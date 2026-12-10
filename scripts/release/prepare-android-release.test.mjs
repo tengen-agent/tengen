@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -70,11 +70,14 @@ describe("Android desktop release flow", () => {
 		expect(staged).toBe(join(secrets.RUNNER_TEMP, "android-release", "Tengen-arm64-v8a.apk"));
 		expect(readFileSync(staged, "utf8")).toBe(`built ${abi} APK`);
 		const uploaded = [];
+		mkdirSync(join(secrets.RUNNER_TEMP, ".github", "release-notes"), { recursive: true });
+		writeFileSync(join(secrets.RUNNER_TEMP, ".github", "release-notes", "v0.5.62.md"), "# Tengen 0.5.62\n");
 		publishGithubInstallers({
 			version: "0.5.62",
 			sha: "a".repeat(40),
 			platform: "android",
 			directory: join(secrets.RUNNER_TEMP, "android-release"),
+			root: secrets.RUNNER_TEMP,
 			github: ([, operation, tag, ...args]) => {
 				expect(tag).toBe("v0.5.62");
 				if (operation === "upload") uploaded.push(...args.filter((arg) => arg !== "--clobber"));
