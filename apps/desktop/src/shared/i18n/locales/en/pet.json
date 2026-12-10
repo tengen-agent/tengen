@@ -1,0 +1,83 @@
+{
+	"settings": {
+		"pageTitle": "Tengen Vivi",
+		"showPet": "Show Pet",
+		"showPetDesc": "When off, the pet window is hidden and stays hidden on next launch.",
+		"alwaysOnTop": "Always on Top",
+		"alwaysOnTopDesc": "When on, the pet floats above other windows; when off, it can be covered like a normal window.",
+		"developerDesc": "Used to distinguish the pet window bounds from the actual video display area.",
+		"debugFrame": "Debug Frame",
+		"debugFrameDesc": "Show the window bounds and video area bounds, and display the live window and video sizes inside the pet window.",
+		"size": "Size",
+		"sizeDesc": "Change how big Vivi appears on your desktop. You can also scroll over Vivi to fine-tune.",
+		"autoMode": "Switch actions automatically",
+		"autoModeDesc": "Vivi picks actions based on the time and your sessions. Turn off to keep the action you chose.",
+		"actions": {
+			"sectionDescription": "Hover an action to preview it, then click Play to have Vivi perform it on your desktop.",
+			"play": "Play",
+			"played": "Playing",
+			"previewHint": "Hover an action to preview",
+			"needShowPet": "Turn on Show Pet to play actions",
+			"videoMissing": "Animation missing",
+			"groups": {
+				"idle": "Idle",
+				"working": "Working",
+				"resting": "Resting",
+				"feedback": "Feedback"
+			},
+			"items": {
+				"stoat_sleep_lie_on_cushion": {
+					"label": "Sleep",
+					"description": "Naps on a cushion after a long idle stretch or late at night."
+				},
+				"stoat_stand_lift_barbell_one_hand_fast": {
+					"label": "Lift weights",
+					"description": "A cheerful reaction when a task finishes or during a short break."
+				},
+				"stoat_work_laptop_typing_desk_cushion": {
+					"label": "Type",
+					"description": "Keeps busy alongside you while you code or the app is active."
+				},
+				"stoat_listen_music_headphones_nod": {
+					"label": "Listen to music",
+					"description": "Nods along with headphones in the evening or when relaxing."
+				},
+				"stoat_spin_color_hula_hoop": {
+					"label": "Hula hoop",
+					"description": "A lively move while idling."
+				},
+				"stoat_skip_rope_jump": {
+					"label": "Jump rope",
+					"description": "A nudge to get up and move after sitting for a while."
+				},
+				"stoat_sit_cushion_drink_tea_slow": {
+					"label": "Drink tea",
+					"description": "Sips tea while waiting for a model reply or idling quietly."
+				},
+				"stoat_wave_backflip_smoke_fade_exit": {
+					"label": "Goodbye",
+					"description": "Waves, backflips, and vanishes in a puff of smoke."
+				}
+			}
+		},
+
+		"decoration": {
+			"sectionDescription": "Currently only shows available decoration materials; actual decoration logic can be connected later.",
+			"materialMissing": "Material missing",
+			"available": "Available",
+			"missing": "Missing",
+			"items": {
+				"monitor": "Monitor",
+				"santa": "Santa outfit",
+				"business": "Business outfit",
+				"office": "Office prayer",
+				"peekingMonitor": "Peeking from monitor",
+				"dragonBoat": "Dragon Boat decoration"
+			}
+		}
+	},
+	"video": {
+		"missingTitle": "Pet video",
+		"missingSubtitle": "Not provided"
+	}
+}

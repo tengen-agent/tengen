@@ -1,0 +1,140 @@
+name: Tengen
+options:
+  bundleIdPrefix: com.tengen
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+configFiles:
+  Debug: Config/Signing.xcconfig
+  Release: Config/Signing.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "3"
+    CODE_SIGN_STYLE: Automatic
+packages:
+  TengenKit:
+    path: TengenKit
+  TengenRTC:
+    path: TengenRTC
+targets:
+  Tengen:
+    type: application
+    platform: iOS
+    sources:
+      - path: Tengen
+      - path: Shared
+    dependencies:
+      - package: TengenKit
+      - package: TengenRTC
+      - target: TengenWidgets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tengen.mobile
+        PRODUCT_NAME: Tengen
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        INFOPLIST_FILE: Tengen/Resources/Info.plist
+        ENABLE_PREVIEWS: YES
+    info:
+      path: Tengen/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Tengen
+        CFBundleDevelopmentRegion: en
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        # Landscape only on the remote desktop page; AppDelegate keeps every other page portrait.
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        CFBundleURLTypes:
+          - CFBundleURLName: com.tengen.mobile.pair
+            CFBundleURLSchemes:
+              - tengen
+        NSCameraUsageDescription: Tengen uses the camera to scan the pairing code on your computer and to take photos you send.
+        NSPhotoLibraryUsageDescription: Tengen shows your latest photos in the attach sheet so you can send one with a tap.
+        NSMicrophoneUsageDescription: Tengen uses the microphone while you hold the message field to dictate.
+        NSSpeechRecognitionUsageDescription: Tengen turns what you say into text for your message.
+        NSLocalNetworkUsageDescription: Tengen needs local network access to connect directly to your computer on the same Wi-Fi.
+        NSBonjourServices:
+          - _tengen._tcp
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSSupportsLiveActivities: true
+        UIBackgroundModes:
+          - fetch
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.tengen.mobile.refresh
+  TengenWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: TengenWidgets
+      - path: Shared
+    dependencies:
+      - package: TengenKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tengen.mobile.widgets
+        PRODUCT_NAME: TengenWidgets
+        TARGETED_DEVICE_FAMILY: "1"
+        INFOPLIST_FILE: TengenWidgets/Info.plist
+    info:
+      path: TengenWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Tengen
+        CFBundleDevelopmentRegion: en
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  TengenRTCTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: TengenRTC/Tests/TengenRTCTests
+    dependencies:
+      - package: TengenRTC
+      - package: TengenKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tengen.mobile.rtctests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+  TengenUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: TengenUITests
+    dependencies:
+      - target: Tengen
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tengen.mobile.uitests
+        TEST_TARGET_NAME: Tengen
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+schemes:
+  Tengen:
+    build:
+      targets:
+        Tengen: all
+        TengenUITests: [test]
+        TengenRTCTests: [test]
+    test:
+      targets:
+        - TengenUITests
+        - TengenRTCTests
+      gatherCoverageData: false

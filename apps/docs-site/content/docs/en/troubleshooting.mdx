@@ -1,0 +1,118 @@
+---
+title: Troubleshooting
+description: Locate failures by layer, then diagnose models, files, knowledge, MCP, plugins, Claw, batch tasks, and automation.
+---
+
+<Takeaways>
+  <li>Preserve the failure state instead of clicking retry repeatedly</li>
+  <li>Narrow the scope from model to project directory, capability, and task</li>
+  <li>Check UI state, execution history, and real artifacts together</li>
+</Takeaways>
+
+Record the time, entry point, and last successful step first. To report a problem, open **Settings → General → Export diagnostics**. The dialog explains what the package contains (recent app logs, in-memory logs from this run, and system information); click **Export diagnostics…** and choose where to save it. Tengen never uploads the package on its own. It may contain project paths, file names, and error text, so review it before sending. Never attach full keys, cookies, OAuth credentials, or private project content.
+
+## Five-minute triage
+
+<Checklist title="Start here">
+  <li>Confirm Tengen, the network, and the target external service are available.</li>
+  <li>Create a short session, explicitly choose a model, and send one minimal message.</li>
+  <li>Confirm that the session's project directory exists and the current user can access it.</li>
+  <li>Temporarily remove unnecessary MCP, skills, attachments, and long context.</li>
+  <li>Open the failed task's session or history and record the original error and time.</li>
+</Checklist>
+
+| Symptom | Likely layer | First check |
+| --- | --- | --- |
+| No session can answer | Model or network | Select a verified model in a new session |
+| Only one project fails | Project directory, project instructions, or permissions | Path exists and sandbox permits the action |
+| One external tool fails | MCP process, URL, or authorization | Connector state under **Personal** on the **Capabilities** page |
+| Success but no file | Acceptance rule or path | Tool record and target directory, not only the final reply |
+| Scheduled run did not happen | Automation state or local environment | Tengen running, device awake, task enabled |
+| Several subtasks fail together | Shared prompt, rate limit, or directory shape | Set concurrency to 1 and open one representative session |
+
+## Diagnose by symptom
+
+<Accordions type="single">
+  <Accordion id="model-failed" title="The model cannot be called">
+    **Check first**:
+
+    1. The session or task explicitly selects a usable model or has a valid default.
+    2. **Settings → Model configuration** has the correct API key, base URL, model ID, and API type.
+    3. The network and proxy reach the upstream and the provider account has not hit quota or rate limits.
+    4. Knowledge-base processing has passed **Test connection** in its settings.
+
+    **Verify**: Create an empty session and send a short message. If that works while the original task fails, inspect context length, tools, and task-specific models.
+
+    <Callout title="Do not expose keys" type="warn">
+      Never put a full access key in logs or issue reports. The default model configuration is `~/.tengen/agent/models.json`.
+    </Callout>
+  </Accordion>
+  <Accordion id="file-access" title="A project file cannot be read or written">
+    **Check first**: The session's project directory is correct, the path still exists, the current user has access, and another process has not locked the file.
+
+    **Recover**: Narrow the task to the project directory in **Sandboxed** mode. Use **Full access** only when broader access is necessary, and recheck the allowed paths. Do not hide a wrong path by escalating permissions.
+  </Accordion>
+  <Accordion id="knowledge" title="The knowledge base will not process or retrieve">
+    **Check first**: The knowledge-base switch is on, a processing model is selected, the connection test passed, and **Processing history** shows the files.
+
+    **Recover**: Use **Retry failed files**. Clearing the knowledge base removes processed results but keeps originals and triggers processing again; confirm quota and time cost first. For an answer problem, ask a question that depends on one completed source and inspect its citation.
+  </Accordion>
+  <Accordion id="mcp" title="An MCP tool is unavailable">
+    **Check first**: The MCP connector is added and enabled under **Personal** on the **Capabilities** page, and credentials or OAuth are complete. Inspect the command or URL in `~/.tengen/agent/mcp.json`; STDIO commands must be executable and HTTP URLs must be reachable from the current network.
+
+    **Verify**: Use the [MCP minimal verification task](/product/mcp/#minimal-verification-task) to list tools and call one read-only tool. If the connection is healthy but no tools appear, inspect server exposure and refresh the session capabilities.
+  </Accordion>
+  <Accordion id="plugin-load" title="A plugin failed to load">
+    **Check first**: The ZIP root contains `plugin.json` and the build artifact such as `dist/mf-manifest.json`; `remoteName`, `expose`, and `entry` match the Vite configuration.
+
+    **Recover**: Rebuild and import the archive again, then enable and authorize it in the **Enable and permissions** dialog. Built-in plugin permissions are automatic; external plugins should request only the permissions required for the task.
+  </Accordion>
+  <Accordion id="claw" title="Claw or IM has no reply">
+    **Check first**: The Claw switch is on, the active channel is correct, the conversation model is usable, and Tengen remains running.
+
+    **Recover**: Send `/help` to verify the command channel, then use **View live logs** under **Status & Logs** to locate the problem and **Restart Bridge** if needed. If commands work but ordinary messages fail, inspect the model and channel binding next.
+  </Accordion>
+  <Accordion id="batch-stop" title="Batch state is wrong or an item cannot be removed">
+    **Check first**: Open one failed subtask and decide whether the cause is the shared prompt, directory shape, rate limit, or timeout. Stop a running batch before deleting it.
+
+    **Recover**: Retry one failed item first. For repeated failures, set concurrency to 1 and validate a representative directory. Stopping resets unfinished sessions, artifacts, and state; the confirmation dialog defines what happens to completed items.
+  </Accordion>
+  <Accordion id="automation" title="An automation did not run or has no artifact">
+    **Check first**: Tengen is running, the device is awake, the task is enabled, the time zone and next run are correct, and the project directory has not moved.
+
+    **Recover**: Check the run history first. Entries marked **Missed** or **Skipped** state the reason, such as the app not running, the system sleeping, or the previous run still in progress. Then pause the schedule and use **Run now** to expose model, path, and permission errors. Check execution history and the real output file together. Re-enable only after validation; missed times are not replayed automatically.
+  </Accordion>
+  <Accordion id="update" title="Update checks fail or new versions never arrive">
+    **Check first**: How Tengen was installed. Windows `.msi` and `.zip` installations do not support in-app updates, and neither do development builds run from source; the `.exe` installer and the macOS and Linux packages update automatically. Then confirm the network can reach GitHub.
+
+    **Recover**: With `.msi` or `.zip`, get the new version from the [download page](https://tengen.dev/download) and install or replace it manually, or switch to the `.exe` installer. If other installations keep failing, export diagnostics and include them in your report; the logs contain the exact update-check error. See [installation, updates, and migration](/getting-started/installation-and-updates/).
+  </Accordion>
+  <Accordion id="phone" title="A phone cannot connect to this computer">
+    **Check first**: Tengen on the computer is still running, and **Settings → Remote access** is not showing an error. A QR code or connection code renews after about 10 minutes, and a used code cannot be reused. If the phone works at home and fails after you leave, check that **Allow access away from home** is on and that the relay address is reachable.
+
+    **Recover**: Click **Refresh** and pair again. For a manual address, the 6-digit codes on both sides must match, and the network must not isolate the two devices. If sessions work but Android shows no desktop, confirm that phone is online and that the computer icon beside it has a green check. Do not put a QR code, connection code, or password in a report. See [remote access and phones](/product/remote-control/).
+  </Accordion>
+  <Accordion id="runtime" title="Node.js, Python, or Git is unavailable in an Agent task">
+    **Check first**: Tengen's bundled environment is separate from the system terminal. The Git panel uses the Git detected under **Environment**, which may differ from `git` in a terminal.
+
+    **Recover**: Open **Settings → Environment**. Get or reinstall Node.js / Python. If Git is missing, follow the install action on that page and click **Check again**. Then verify from a **Tengen session**.
+  </Accordion>
+</Accordions>
+
+## Report a reproducible issue
+
+If the minimal case still fails, send a description and the diagnostics package to the developers: open a [GitHub Issue](https://github.com/tengen-agent/tengen/issues), post in the [Discord community](https://discord.gg/qGqkk22Vg9), or use whatever channel you usually use. Include:
+
+- Tengen version, operating system, and installation source.
+- Minimal reproduction steps, expected result, and actual result.
+- Time of occurrence and whether it is consistent or intermittent.
+- Redacted original error, relevant execution history, and the diagnostics package (it is never uploaded automatically; attach it yourself).
+- A minimal project without private data when genuinely necessary.
+
+Do not publicly disclose exploit details or credentials. Read [Security and data boundaries](/reference/security-and-data/) for the reporting boundary.
+
+<Continue>
+  <ContinueLink href="/product/models/" title="Configure a model" description="Check provider, model ID, default selection, and connection verification." />
+  <ContinueLink href="/core/progress-results-and-recovery/" title="Inspect execution and results" description="Use tools, todos, background tasks, and real artifacts to locate failures." />
+  <ContinueLink href="/reference/security-and-data/" title="Security and data boundaries" description="Understand credentials, files, external services, and safe reporting." />
+</Continue>

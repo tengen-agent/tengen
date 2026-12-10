@@ -1,0 +1,169 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { TeamDefinition } from "@tengen/agent-team";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+	resolveTeamMemberModel,
+	updateMemberFallbackModel,
+	updateMemberLeaderControl,
+} from "../../shared/agent-team-member-model.js";
+import { TeamMemberModelPreferences } from "./team-member-model-preferences.js";
+
+const temporary: string[] = [];
+afterEach(async () => {
+	for (const root of temporary.splice(0)) await rm(root, { recursive: true, force: true });
+});
+
+const team: TeamDefinition = {
+	id: "team",
+	revision: 1,
+	name: "Team",
+	description: "",
+	leaderMemberId: "member",
+	members: [{ id: "member", handle: "worker", binding: { kind: "reference", agentProfileId: "agent-a" } }],
+	orchestrationPolicyId: "leader-delegates-v1",
+	contextPolicyId: "public-results-v1",
+	createdAt: 1,
+	updatedAt: 1,
+};
+
+describe("Team member model preferences", () => {
+	it("persists a user override independently of the team definition and restores inheritance", async () => {
+		const root = await mkdtemp(join(tmpdir(), "tengen-team-model-"));
+		temporary.push(root);
+		const path = join(root, "member-model-preferences.json");
+		const store = new TeamMemberModelPreferences(path);
+		expect(await store.list(team)).toEqual({});
+		await store.set(team, "member", { modelKey: "provider/model-a" });
+		expect(await new TeamMemberModelPreferences(path).list(team)).toEqual({
+			member: { agentProfileId: "agent-a", modelKey: "provider/model-a" },
+		});
+		expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({ version: 1 });
+		await store.set(team, "member", null);
+		expect(await new TeamMemberModelPreferences(path).list(team)).toEqual({});
+	});
+
+	it("does not apply a saved model when a plugin replaces the member's agent", async () => {
+		const root = await mkdtemp(join(tmpdir(), "tengen-team-model-"));
+		temporary.push(root);
+		const store = new TeamMemberModelPreferences(join(root, "models.json"));
+		await store.set(team, "member", { modelKey: "provider/model-a" });
+		const changed = {
+			...team,
+			members: [{ ...team.members[0], binding: { kind: "reference" as const, agentProfileId: "agent-b" } }],
+		};
+		expect(await store.list(changed)).toEqual({});
+		expect(
+			resolveTeamMemberModel({
+				sessionModelKey: "provider/default",
+				agentProfileId: "agent-b",
+				preference: await store.get("team", "member"),
+			}),
+		).toEqual({ modelKey: "provider/default", reasoning: undefined });
+	});
+
+	it("rejects unknown members and malformed model keys", async () => {
+		const root = await mkdtemp(join(tmpdir(), "tengen-team-model-"));
+		temporary.push(root);
+		const store = new TeamMemberModelPreferences(join(root, "models.json"));
+		await expect(store.set(team, "missing", { modelKey: "p/m" })).rejects.toThrow("Team member not found");
+		await expect(store.set(team, "member", { modelKey: "" })).rejects.toThrow();
+		await expect(store.set(team, "member", { reasoning: "high" })).rejects.toThrow("reasoning requires modelKey");
+	});
+
+	it("persists leaderControl without a fixed fallback model, deduplicates keys, and preserves keys when toggled off", async () => {
+		const root = await mkdtemp(join(tmpdir(), "tengen-team-model-"));
+		temporary.push(root);
+		const path = join(root, "member-model-preferences.json");
+		const store = new TeamMemberModelPreferences(path);
+
+		await store.set(team, "member", {
+			leaderControl: { enabled: true, allowedModelKeys: ["p/a", "p/b", "p/a"] },
+		});
+		expect(await new TeamMemberModelPreferences(path).list(team)).toEqual({
+			member: {
+				agentProfileId: "agent-a",
+				leaderControl: { enabled: true, allowedModelKeys: ["p/a", "p/b"] },
+			},
+		});
+
+		await store.set(team, "member", {
+			leaderControl: { enabled: false, allowedModelKeys: ["p/a", "p/b"] },
+		});
+		expect(await store.list(team)).toEqual({
+			member: {
+				agentProfileId: "agent-a",
+				leaderControl: { enabled: false, allowedModelKeys: ["p/a", "p/b"] },
+			},
+		});
+
+		await store.set(team, "member", {
+			leaderControl: { enabled: false, allowedModelKeys: [] },
+		});
+		expect(await store.list(team)).toEqual({});
+	});
+});
+
+describe("resolveTeamMemberModel", () => {
+	it("inherits the conversation selection until this member is pinned, and prioritizes taskModelOverride highest", () => {
+		expect(
+			resolveTeamMemberModel({
+				modelKey: "p/current",
+				reasoning: "high",
+				sessionModelKey: "p/old",
+				agentProfileId: "agent-a",
+			}),
+		).toEqual({ modelKey: "p/current", reasoning: "high" });
+		expect(
+			resolveTeamMemberModel({
+				modelKey: "p/current",
+				reasoning: "high",
+				sessionModelKey: "p/old",
+				agentProfileId: "agent-a",
+				preference: { agentProfileId: "agent-a", modelKey: "p/fixed" },
+			}),
+		).toEqual({ modelKey: "p/fixed", reasoning: undefined });
+		expect(
+			resolveTeamMemberModel({
+				taskModelOverride: { modelKey: "p/leader-picked", reasoning: "medium" },
+				modelKey: "p/current",
+				reasoning: "high",
+				sessionModelKey: "p/old",
+				agentProfileId: "agent-a",
+				preference: { agentProfileId: "agent-a", modelKey: "p/fixed", reasoning: "low" },
+			}),
+		).toEqual({ modelKey: "p/leader-picked", reasoning: "medium" });
+		// Only leaderControl without fallback modelKey still inherits conversation model when no override is passed.
+		expect(
+			resolveTeamMemberModel({
+				sessionModelKey: "p/session-default",
+				sessionReasoning: "low",
+				agentProfileId: "agent-a",
+				preference: {
+					agentProfileId: "agent-a",
+					leaderControl: { enabled: true, allowedModelKeys: ["p/a"] },
+				},
+			}),
+		).toEqual({ modelKey: "p/session-default", reasoning: "low" });
+	});
+
+	it("preserves leaderControl when changing fallback model and vice versa", () => {
+		const initial = updateMemberLeaderControl(undefined, { enabled: true, allowedModelKeys: ["p/a", "p/b"] });
+		const withFallback = updateMemberFallbackModel(initial ?? undefined, "p/fixed", "low");
+		expect(withFallback).toEqual({
+			modelKey: "p/fixed",
+			reasoning: "low",
+			leaderControl: { enabled: true, allowedModelKeys: ["p/a", "p/b"] },
+		});
+		const clearedFallback = updateMemberFallbackModel(withFallback ?? undefined, null);
+		expect(clearedFallback).toEqual({
+			leaderControl: { enabled: true, allowedModelKeys: ["p/a", "p/b"] },
+		});
+		const clearedAll = updateMemberLeaderControl(clearedFallback ?? undefined, {
+			enabled: false,
+			allowedModelKeys: [],
+		});
+		expect(clearedAll).toBeNull();
+	});
+});

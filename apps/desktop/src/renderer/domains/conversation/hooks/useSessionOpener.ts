@@ -1,0 +1,783 @@
+import { useProjectActions } from "@domains/project/hooks/useProjects";
+import { applyActiveTagFilterToNewConversation } from "@domains/project/services/new-conversation-tagging";
+import type { DesktopSessionAttachmentSnapshot } from "@preload/api";
+import { i18n } from "@shared/i18n";
+import { waitForCommittedPaint } from "@shared/lib/committed-paint";
+import { resolveConversationScenario } from "@shared/lib/conversation-scenario";
+import { perfSendMark } from "@shared/lib/perf-send";
+import {
+	perfSessionSwitchBegin,
+	perfSessionSwitchComplete,
+	perfSessionSwitchMark,
+} from "@shared/lib/perf-session-switch";
+import {
+	type ActiveSession,
+	activeSessionAtom,
+	activeSessionStreamingAtom,
+	activeToolNamesAtom,
+	adoptExistingSessionInputDraft,
+	batchProjectsAtom,
+	chatMessagesAtom,
+	claimExistingSessionInputDraft,
+	claimNewSessionInputDraft,
+	contextCompactionEligibilityAtom,
+	contextUsageAtom,
+	conversationBucketCwd,
+	conversationFeedAtom,
+	currentScenarioAtom,
+	defaultConversationCwdAtom,
+	inlineFilePreviewAtom,
+	isCompactingAtom,
+	isReloadingMcpAtom,
+	lastActiveSessionAtom,
+	lastTurnUsageAtom,
+	newSessionInputDraftKey,
+	type OpenSessionOptions,
+	openSettingsModal,
+	type Project,
+	pendingMessageEditAtom,
+	pendingSessionCreationAtom,
+	pendingSessionOpenAtom,
+	projectsAtom,
+	retryProgressAtom,
+	type SessionExecutionMode,
+	selectedModelAtom,
+	sessionsMapAtom,
+} from "@shared/store/atoms";
+import { setQueueForSessionAtom, setQueuePausedAtom } from "@shared/store/message-queue-atoms";
+import { assignSpace, spacesAtom } from "@shared/store/spaces";
+import { showToast } from "@shared/store/toast-atoms";
+import { useNavigate } from "@tanstack/react-router";
+import { getDefaultStore, useAtomValue, useSetAtom } from "jotai";
+import { type MutableRefObject, startTransition, useCallback, useRef } from "react";
+import {
+	bumpOpenSessionToken,
+	currentUnsubscribe,
+	fullHistoryToChat,
+	getOpenSessionToken,
+	setChatStreamOwner,
+	setCurrentUnsubscribe,
+	turnStatsCache,
+} from "../services/chat-service";
+import { resolveSessionContextComposition } from "../services/context-composition-cache";
+import {
+	bindConversationFeed,
+	dispatchConversationFeed,
+	nextConversationHistoryRevision,
+	resetConversationFeed,
+} from "../services/conversation-feed-store";
+import { applySessionHydrationStateAtom } from "../services/session-hydration-state";
+import { isNoAvailableModelError, sessionOpenFailureToast } from "./session-open-failure";
+import { useSessionEventController } from "./useSessionEventController";
+
+export interface SessionOpenerController {
+	openSession: (
+		cwd: string,
+		sessionPath?: string,
+		executionMode?: SessionExecutionMode,
+		options?: OpenSessionOptions,
+	) => Promise<void>;
+	/** 主动解绑当前会话：作废在途打开、拆除订阅与事件闸门并重置会话级瞬态状态。 */
+	detachSession: () => void;
+	openSessionRef: MutableRefObject<SessionOpenerController["openSession"] | undefined>;
+	bumpSuggestionToken: (runtimeId: string) => void;
+}
+
+function getProjects(): Project[] {
+	return getDefaultStore().get(projectsAtom);
+}
+
+const HISTORY_BACKFILL_IDLE_TIMEOUT_MS = 1_500;
+
+function scheduleHistoryBackfill(task: () => void): void {
+	if (typeof window.requestIdleCallback === "function") {
+		window.requestIdleCallback(task, { timeout: HISTORY_BACKFILL_IDLE_TIMEOUT_MS });
+		return;
+	}
+	window.setTimeout(task, 0);
+}
+
+/**
+ * 会话建不起来，是因为远程项目指向的主机已不在列表里吗。
+ *
+ * 只能认报错文案：IPC 只把异常的 message 带到渲染进程，SshTransportError 的类型信息在
+ * 半路就丢了。文案出自 ssh-transport 的 `SshConnectionManager.connection`。
+ */
+export function isUnknownSshHostError(message: string): boolean {
+	return message.includes("Unknown SSH host:");
+}
+
+function sameActiveSession(left: ActiveSession | null, right: ActiveSession): boolean {
+	return (
+		left !== null &&
+		left.cwd === right.cwd &&
+		left.sessionPath === right.sessionPath &&
+		left.runtimeId === right.runtimeId &&
+		left.parentSessionPath === right.parentSessionPath &&
+		left.parentEntryId === right.parentEntryId &&
+		left.agentProfileId === right.agentProfileId
+	);
+}
+
+export function useSessionOpener(): SessionOpenerController {
+	const setActiveSession = useSetAtom(activeSessionAtom);
+	const setPendingSessionCreation = useSetAtom(pendingSessionCreationAtom);
+	const setPendingSessionOpen = useSetAtom(pendingSessionOpenAtom);
+	const setActiveSessionStreaming = useSetAtom(activeSessionStreamingAtom);
+	const navigate = useNavigate();
+	const setLastActiveSession = useSetAtom(lastActiveSessionAtom);
+	const selectedModel = useAtomValue(selectedModelAtom);
+	const selectedModelRef = useRef(selectedModel);
+	selectedModelRef.current = selectedModel;
+	const setActiveToolNames = useSetAtom(activeToolNamesAtom);
+	const setCurrentScenario = useSetAtom(currentScenarioAtom);
+	const applySessionHydrationState = useSetAtom(applySessionHydrationStateAtom);
+	const setContextUsage = useSetAtom(contextUsageAtom);
+	const setCompactionEligibility = useSetAtom(contextCompactionEligibilityAtom);
+	const setLastTurnUsage = useSetAtom(lastTurnUsageAtom);
+	const setIsReloadingMcp = useSetAtom(isReloadingMcpAtom);
+	const setIsCompacting = useSetAtom(isCompactingAtom);
+	const setRetryProgress = useSetAtom(retryProgressAtom);
+	const setInlineFilePreview = useSetAtom(inlineFilePreviewAtom);
+	// 用于判断当前 session 是否归属一个 paused 的 batch-task 子任务。命中时
+	// sendMessage 改走 batchTasks.resumeTaskWithText 入队首恢复运行，而不是
+	// 直接 session.prompt 立即 streaming（与并发上限共生）。
+	const batchProjects = useAtomValue(batchProjectsAtom);
+	const batchProjectsRef = useRef(batchProjects);
+	batchProjectsRef.current = batchProjects;
+	const { loadSessions, ensureLocalSession } = useProjectActions();
+	// ADR-0007：「对话」session 运行 cwd 是项目根下的 per-session 子目录，但其 jsonl 与
+	// 侧边栏 sessionsMap bucket 都挂在项目根 cwd 上。重命名/刷新必须落到「根」bucket，
+	// 否则侧边栏与顶部标题读不到更新。用此 ref 把子目录 cwd 归一回项目根。
+	const defaultConversationCwd = useAtomValue(defaultConversationCwdAtom);
+	const defaultConversationCwdRef = useRef(defaultConversationCwd);
+	defaultConversationCwdRef.current = defaultConversationCwd;
+	const activeSessionRef = useRef<{ cwd: string; sessionPath: string; runtimeId: string } | null>(null);
+	const { bumpSuggestionToken, createSessionEventHandler, resetEventBuffers, holdFeedWrites, releaseFeedWrites } =
+		useSessionEventController({ activeSessionRef });
+	const openSessionRef = useRef<
+		| ((
+				cwd: string,
+				sessionPath?: string,
+				executionMode?: SessionExecutionMode,
+				options?: OpenSessionOptions,
+		  ) => Promise<void>)
+		| undefined
+	>(undefined);
+
+	const teardownSessionState = useCallback(
+		(options?: { readonly preserveMessages?: boolean }) => {
+			// 切换/离开 session 前清掉内嵌文件预览（指向旧 cwd 的某个具体文件），但
+			// **保留**活动面板的展开状态：用户在上一个 session 打开过 ActivityPanel
+			// 后，切到新 session 仍维持打开，避免每次切换都要重新点开。
+			// ActivityPanel 内部以 cwd 为 key remount，新 session 的数据会重拉。
+			setInlineFilePreview(null);
+			// Teardown previous session
+			currentUnsubscribe?.();
+			setCurrentUnsubscribe(null);
+			// Cancel any in-flight flush timer and drop pending deltas — otherwise the
+			// prior session's accumulated delta text gets flushed into the new session's atom.
+			resetEventBuffers();
+			// 切会话时清掉本地 streaming 信号；若新会话仍在跑，下面 state.isStreaming
+			// 分支 + runningSessionPathsAtom 派生兜底会把 TypingIndicator 重新拉回来。
+			setActiveSessionStreaming(false);
+			setIsCompacting(false);
+			setRetryProgress(null);
+			// 同步清掉上一会话的上下文用量、压缩资格、回合统计与 MCP 重载状态，
+			// 避免切换等待 getState 或离开会话时继续展示旧会话进度。
+			setContextUsage(null);
+			setCompactionEligibility({ status: "unknown" });
+			setLastTurnUsage(null);
+			setIsReloadingMcp(false);
+			// Clear messages immediately so the user sees the switch take effect
+			// instead of staring at the old session while history loads. Sends the
+			// previous Runtime has not confirmed come back when it is shown again.
+			if (!options?.preserveMessages) resetConversationFeed();
+			getDefaultStore().set(pendingMessageEditAtom, null);
+			// 切会话先把激活工具集置未知（null）→ badge 回退显示，等 getState 回填真实集合。
+			setActiveToolNames(null);
+			// 场景同样置未知（null）→ 插件插槽 fail-closed 暂不显示，等 getState 回填后按场景显隐。
+			setCurrentScenario(null);
+		},
+		[
+			resetEventBuffers,
+			setActiveSessionStreaming,
+			setActiveToolNames,
+			setCompactionEligibility,
+			setContextUsage,
+			setCurrentScenario,
+			setInlineFilePreview,
+			setIsCompacting,
+			setIsReloadingMcp,
+			setLastTurnUsage,
+			setRetryProgress,
+		],
+	);
+
+	const detachSession = useCallback(() => {
+		// 递增调用令牌以作废仍在飞的 openSession（如 getState 尚未返回），
+		// 并立即断开流归属与活跃引用，阻止旧会话后台事件继续回写全局 atom。
+		bumpOpenSessionToken();
+		setChatStreamOwner(null);
+		activeSessionRef.current = null;
+		setActiveSession(null);
+		setPendingSessionCreation(null);
+		setPendingSessionOpen(null);
+		teardownSessionState();
+	}, [setActiveSession, setPendingSessionCreation, setPendingSessionOpen, teardownSessionState]);
+
+	const openSession = useCallback(
+		async (cwd: string, sessionPath?: string, executionMode?: SessionExecutionMode, options?: OpenSessionOptions) => {
+			const isExistingSessionOpen = sessionPath !== undefined;
+			const interactionId =
+				options?.interactionId ??
+				(isExistingSessionOpen ? perfSessionSwitchBegin("existing-session-open") : undefined);
+			const markSessionSwitch = (label: string): void => {
+				if (isExistingSessionOpen) perfSessionSwitchMark(label, interactionId);
+			};
+			perfSendMark("open-session-enter", interactionId);
+			markSessionSwitch("open-session-enter");
+			// 取自己的调用令牌；每个异步边界都执行 newest-wins 校验。
+			// subscribe() 若已完成还会立即释放旧操作刚建好的 IPC 订阅，避免泄漏。
+			const myOpenToken = bumpOpenSessionToken();
+			const commitActiveSession = (session: ActiveSession): void => {
+				if (!sameActiveSession(activeSessionRef.current, session)) setActiveSession(session);
+				activeSessionRef.current = session;
+			};
+			// 消息流所有权即刻释放：下面的 navigate / session.create 都是 await，
+			// 期间上一个会话仍在流式输出，而视图（乐观用户气泡 + 路由）已经切到新会话。
+			// 不在这里断开归属，旧会话的 tool.phase / delta 会写进新会话的消息流。
+			setChatStreamOwner(null);
+			const shouldNavigate = options?.navigate !== false;
+			const navigateBeforeCreate =
+				sessionPath === undefined && shouldNavigate && options?.navigateBeforeCreate === true;
+			const stageExistingSessionOpen = isExistingSessionOpen && shouldNavigate;
+			const clearOwnPendingTransition = (): void => {
+				if (navigateBeforeCreate) {
+					setPendingSessionCreation((current) => (current?.interactionId === interactionId ? null : current));
+				}
+				if (stageExistingSessionOpen) {
+					setPendingSessionOpen((current) => (current?.interactionId === interactionId ? null : current));
+				}
+			};
+			const finishCancelledOpen = (): void => {
+				clearOwnPendingTransition();
+				if (isExistingSessionOpen) perfSessionSwitchComplete("cancelled", interactionId);
+			};
+			const failSessionHydration = (stage: "path" | "history" | "state" | "subscribe", error: unknown): void => {
+				if (myOpenToken !== getOpenSessionToken()) {
+					finishCancelledOpen();
+					return;
+				}
+				console.error("[useSessionOpener] session hydration failed", { interactionId, stage, error });
+				clearOwnPendingTransition();
+				const message = error instanceof Error ? error.message : String(error);
+				dispatchConversationFeed({ type: "error.appended", message, timestamp: Date.now() });
+				setActiveSession(null);
+				activeSessionRef.current = null;
+				setChatStreamOwner(null);
+				if (isExistingSessionOpen) perfSessionSwitchComplete("failed", interactionId);
+			};
+			if (navigateBeforeCreate) {
+				setPendingSessionCreation({ cwd, interactionId: interactionId ?? "" });
+			} else if (stageExistingSessionOpen) {
+				setPendingSessionOpen({ cwd, sessionPath, interactionId: interactionId ?? "" });
+				// Draft ownership follows the user's click immediately. Runtime readiness
+				// must not be required for typing, attachments or sending to target state.
+				adoptExistingSessionInputDraft(sessionPath);
+			}
+			if (navigateBeforeCreate) {
+				perfSendMark("session-route-start", interactionId);
+				await navigate({ to: "/" });
+				perfSendMark("session-route-ready", interactionId);
+				if (myOpenToken !== getOpenSessionToken()) {
+					finishCancelledOpen();
+					return;
+				}
+			} else if (stageExistingSessionOpen) {
+				// Existing-session restoration must not await a route commit before the old
+				// message tree is cleared. Keeping navigation, pending state and teardown in
+				// one event batch avoids an expensive intermediate render of the old history.
+				void navigate({ to: "/" });
+				markSessionSwitch("navigation-dispatched");
+			}
+			teardownSessionState({ preserveMessages: options?.preserveMessagesBeforeCreate });
+			if (stageExistingSessionOpen) {
+				setActiveSession(null);
+				activeSessionRef.current = null;
+			}
+			markSessionSwitch("renderer-reset-complete");
+			if (navigateBeforeCreate) {
+				const paintBarrierResult = await waitForCommittedPaint();
+				perfSendMark("session-route-painted", interactionId);
+				markSessionSwitch(paintBarrierResult === "painted" ? "pending-ui-painted" : "pending-ui-paint-timeout");
+				if (myOpenToken !== getOpenSessionToken()) {
+					finishCancelledOpen();
+					return;
+				}
+			} else if (stageExistingSessionOpen) {
+				// Atom updates are committed synchronously; the async IPC below yields the
+				// Renderer event loop so the browser can paint without delaying Runtime
+				// restoration. A hard rAF/timer barrier can be throttled for occluded windows.
+				markSessionSwitch("pending-ui-scheduled");
+			}
+
+			// Existing-session history is a presentation concern and does not depend on
+			// acquiring the interactive Runtime handle. Read the file through the existing
+			// lock-free viewer path so the first meaningful content can render before Runtime
+			// capabilities, state and the live subscription begin restoring.
+			// Runtime hydration below remains canonical and will reconcile streaming drafts.
+			// The whole history is presented at once: the virtualized list sizes and places
+			// rows from the items it starts with, and history inserted above shown rows later
+			// cannot be placed without visible corrections while scrolling up (ADR-0147).
+			let previewPresentation: Promise<void> | undefined;
+			if (stageExistingSessionOpen) {
+				markSessionSwitch("session-preview-history-start");
+				const previewRevision = nextConversationHistoryRevision();
+				previewPresentation = window.tengen.session
+					.openViewer(sessionPath)
+					.then(async (snapshot) => {
+						markSessionSwitch("session-preview-history-loaded");
+						if (myOpenToken !== getOpenSessionToken()) {
+							markSessionSwitch("session-preview-history-superseded");
+							return;
+						}
+						const previewMessages = fullHistoryToChat(snapshot.history);
+						markSessionSwitch("session-preview-history-mapped");
+						if (myOpenToken !== getOpenSessionToken()) {
+							markSessionSwitch("session-preview-history-superseded");
+							return;
+						}
+						dispatchConversationFeed({
+							type: "history.loaded",
+							items: previewMessages,
+							revision: previewRevision,
+						});
+						markSessionSwitch("session-preview-history-committed");
+						const paintBarrierResult = await waitForCommittedPaint();
+						if (myOpenToken === getOpenSessionToken()) {
+							markSessionSwitch(
+								paintBarrierResult === "painted"
+									? "session-preview-history-painted"
+									: paintBarrierResult === "skipped-hidden"
+										? "session-preview-history-paint-skipped-hidden"
+										: "session-preview-history-paint-timeout",
+							);
+						}
+					})
+					.catch(() => {
+						// Preview is best-effort. The canonical Runtime history load below still
+						// owns error reporting and can complete the open normally.
+						markSessionSwitch("session-preview-history-failed");
+					});
+			}
+			if (previewPresentation) {
+				await previewPresentation;
+				if (myOpenToken !== getOpenSessionToken()) {
+					finishCancelledOpen();
+					return;
+				}
+			}
+
+			const isBatchSession =
+				sessionPath !== undefined &&
+				batchProjectsRef.current.some((project) => project.tasks.some((task) => task.sessionPath === sessionPath));
+			const isBatchProject = batchProjectsRef.current.some((project) => project.id === cwd);
+			const projectType = getProjects().find((project) => project.cwd === cwd)?.type;
+			const sessionKind = isBatchSession || isBatchProject || projectType === "batch" ? "other" : "conversation";
+			// 对话场景显式下发（不依赖 sessionKind，避免改 kind 牵动 TENGEN_CLI/子目录等行为）：
+			// 批量 → batch（与 batch-task-executor 一致），默认「对话」项目 → conversation，
+			// 其余交互式项目 → project。此前普通项目被 sessionKind="conversation" 误标成
+			// "conversation"，导致 scope_use:["project"] 的工具/插件插槽永不命中。
+			// 新会话页与项目详情页复用同一个纯函数，插槽过滤才不会与建会话时的判定错位。
+			// 标签只落在「对话」项目的会话上；与新会话的场景用同一个归桶谓词。
+			const defaultCwd = defaultConversationCwdRef.current;
+			const isDefaultConversation = !!defaultCwd && conversationBucketCwd(cwd, defaultCwd) === defaultCwd;
+			const scenario = resolveConversationScenario({
+				cwd,
+				defaultConversationCwd: defaultConversationCwdRef.current,
+				batch: isBatchSession || isBatchProject,
+				projectType,
+			});
+			let createResult: Awaited<ReturnType<typeof window.tengen.session.create>>;
+			try {
+				perfSendMark("session-create-start", interactionId);
+				markSessionSwitch("session-create-start");
+				createResult = await window.tengen.session.create(
+					{
+						cwd,
+						sessionPath,
+						executionMode,
+						scenario,
+						...(options?.agentProfileId ? { agentProfileId: options.agentProfileId } : {}),
+					},
+					sessionKind,
+					interactionId ? { interactionId } : undefined,
+				);
+				perfSendMark("session-create-end", interactionId);
+				markSessionSwitch("session-create-end");
+			} catch (error) {
+				perfSendMark("session-create-failed", interactionId);
+				markSessionSwitch("session-create-failed");
+				if (isExistingSessionOpen) perfSessionSwitchComplete("failed", interactionId);
+				const message = error instanceof Error ? error.message : String(error);
+				console.error("[useSessionOpener] session.create failed:", error);
+				dispatchConversationFeed({ type: "error.appended", message, timestamp: Date.now() });
+				setActiveSession(null);
+				activeSessionRef.current = null;
+				setChatStreamOwner(null);
+				clearOwnPendingTransition();
+				const notifyOpenFailure = () =>
+					showToast(
+						sessionOpenFailureToast({
+							message,
+							t: (key) => i18n.t(key),
+							openModelSettings: () => openSettingsModal({ tab: "models" }),
+						}),
+					);
+				if (navigateBeforeCreate) {
+					if (isNoAvailableModelError(message)) notifyOpenFailure();
+					try {
+						options?.onCreateError?.(error);
+					} catch (restoreError) {
+						console.error("[useSessionOpener] staged input restore failed:", restoreError);
+					}
+					void navigate({
+						to: "/new-session/$cwd",
+						params: { cwd: encodeURIComponent(cwd) },
+					});
+				} else if (shouldNavigate) {
+					// 主机已不在列表里的远程项目，退回欢迎页等于把人扔在一个看不出原因的地方；
+					// 带回这个项目的新会话页，那里会换成「重新绑定主机」的卡片。
+					if (isUnknownSshHostError(message)) {
+						void navigate({ to: "/new-session", search: { cwd: encodeURIComponent(cwd) } });
+					} else {
+						// 会话流里那条错误会随退回欢迎页清掉,只留它用户会以为「点了没反应」。
+						notifyOpenFailure();
+						void navigate({ to: "/" });
+					}
+				}
+				return;
+			}
+			const { sessionId } = createResult;
+			if (myOpenToken !== getOpenSessionToken()) {
+				markSessionSwitch("session-create-superseded");
+				finishCancelledOpen();
+				return;
+			}
+			// The feed now belongs to this Runtime: its events and history apply, any other
+			// Runtime's are ignored, and sends it had not confirmed when left reappear.
+			bindConversationFeed(sessionId);
+			const canonicalSessionPath = createResult.sessionPath || sessionPath || "";
+			// ADR-0007: 「对话」项目下 main 会把 cwd 改写成 per-session 子目录，
+			// 这里以 main 返回的 effective cwd 为准，保证 FilesPanel/调试 cwd 都指向子目录。
+			const effectiveCwd = createResult.cwd ?? cwd;
+			const spaceId = options?.newConversationSpace;
+			const assignNewConversation = (path: string): void => {
+				if (isExistingSessionOpen || !spaceId || !path) return;
+				getDefaultStore().set(spacesAtom, (state) =>
+					assignSpace(state, { kind: "conversation", key: path }, spaceId),
+				);
+			};
+			assignNewConversation(canonicalSessionPath);
+
+			// 拿到 sessionId 就立即写 activeSession；默认再 navigate 到 ChatView。
+			// main 返回 Runtime 实际持有的 canonical sessionPath；历史会话导入时它不同于
+			// 用户选择的 Legacy 源路径，必须立即采用，避免切回后再次触发迁移。
+			// 这样 Welcome → Chat 的转场就不会被 getFullHistory / getState / getSessionPath
+			// 的串行 IPC 拖住，体感保持瞬时。
+			// navigate:false：设置页 AI 协助等场景只后台建会话，留在当前路由，由侧栏高亮 + 飞球引导。
+			const earlySessionInfo = {
+				cwd: effectiveCwd,
+				sessionPath: canonicalSessionPath,
+				runtimeId: sessionId,
+				...(createResult.agentProfileId ? { agentProfileId: createResult.agentProfileId } : {}),
+			};
+			// Existing-session UI already follows pendingSessionOpen and the history read from its file.
+			// Keep Runtime identity out of presentation state until getState can commit the
+			// complete session snapshot once. New sessions still need the early identity to
+			// enter ChatView and dispatch their first prompt immediately.
+			if (!isExistingSessionOpen) commitActiveSession(earlySessionInfo);
+			setChatStreamOwner(sessionId);
+			markSessionSwitch(isExistingSessionOpen ? "runtime-handle-ready" : "active-session-set");
+			if (shouldNavigate && !navigateBeforeCreate && !stageExistingSessionOpen) {
+				void navigate({ to: "/" });
+				markSessionSwitch("navigation-dispatched");
+			}
+			let resolvedSessionPath: string;
+			try {
+				resolvedSessionPath =
+					canonicalSessionPath || (await window.tengen.session.getSessionPath(sessionId)) || sessionPath || "";
+			} catch (error) {
+				failSessionHydration("path", error);
+				return;
+			}
+			if (myOpenToken !== getOpenSessionToken()) {
+				finishCancelledOpen();
+				return;
+			}
+			// 标签只落在「对话」项目的会话上（右键菜单也只对这一档开放打标）。
+			// 不 await：标注是旁路的用户资产写入，失败不该拖慢或中断会话打开。
+			if (!isExistingSessionOpen && isDefaultConversation) {
+				void applyActiveTagFilterToNewConversation(resolvedSessionPath).catch((error) => {
+					console.error("[useSessionOpener] inherit tag filter failed:", error);
+				});
+			}
+			const cachedKey = resolvedSessionPath;
+			if (!canonicalSessionPath) assignNewConversation(cachedKey);
+			let subscribed = false;
+			// History and the running Turn's replay arrive as one snapshot (ADR-0146). The
+			// Turn is rebuilt from its events alone, so the snapshot has no gap or overlap.
+			const applyAttachSnapshot = (snapshot: DesktopSessionAttachmentSnapshot): void => {
+				const revision = nextConversationHistoryRevision();
+				const attach = (): void => {
+					const store = getDefaultStore();
+					const shown = store.get(conversationFeedAtom).items;
+					const items = fullHistoryToChat(snapshot.history);
+					markSessionSwitch("session-history-mapped");
+					startTransition(() => {
+						dispatchConversationFeed(
+							{
+								type: "feed.attached",
+								runtimeId: sessionId,
+								items,
+								revision,
+								...(snapshot.runningTurnId ? { runningTurnId: snapshot.runningTurnId } : {}),
+							},
+							store,
+						);
+					});
+					// The feed keeps its items when the canonical history equals the preview.
+					markSessionSwitch(
+						store.get(conversationFeedAtom).items === shown
+							? "session-history-commit-skipped-equivalent"
+							: "session-history-committed",
+					);
+					releaseFeedWrites(sessionId);
+				};
+				// A new session has nothing to map, and a running Turn streams onto this
+				// snapshot, so neither waits.
+				if (sessionPath === undefined || snapshot.runningTurnId) {
+					attach();
+					return;
+				}
+				// An idle session's file history already owns the first screen; mapping the
+				// whole history waits for idle time and any events queue behind it in order.
+				holdFeedWrites(sessionId);
+				perfSendMark("session-history-loaded", interactionId);
+				markSessionSwitch("session-history-loaded");
+				scheduleHistoryBackfill(() => {
+					if (myOpenToken !== getOpenSessionToken()) return;
+					attach();
+				});
+			};
+			const subscribeForPrompt = async (): Promise<boolean> => {
+				perfSendMark("session-subscribe-start", interactionId);
+				markSessionSwitch("session-subscribe-start");
+				let unsubscribeFn: () => void;
+				try {
+					unsubscribeFn = await window.tengen.session.attach(sessionId, {
+						onSnapshot: applyAttachSnapshot,
+						onEvent: createSessionEventHandler(sessionId),
+					});
+				} catch (error) {
+					failSessionHydration("subscribe", error);
+					return false;
+				}
+				perfSendMark("session-subscribe-end", interactionId);
+				markSessionSwitch("session-subscribe-end");
+
+				// 校验令牌：如果 await 期间用户已经切换到下一个 session，本次的
+				// subscribe 已经成了孤儿，必须立即释放，不能覆盖后来者的订阅。
+				if (myOpenToken !== getOpenSessionToken()) {
+					unsubscribeFn();
+					finishCancelledOpen();
+					return false;
+				}
+				setCurrentUnsubscribe(unsubscribeFn);
+				subscribed = true;
+				perfSendMark("open-session-ready", interactionId);
+				if (cachedKey) setLastActiveSession({ cwd, sessionPath: cachedKey });
+				// 只派发首条 Prompt，绝不等它跑完：session.prompt 的 IPC 要到整轮 turn
+				// 结束（或用户暂停）才 resolve。一旦 await，下面的 getState 回填
+				// （scenario / activeToolNames / 上下文用量 / 工作模式）和本次过渡的收尾
+				// 都会被推迟到本轮流式输出之后——期间 scenario 停在 null，插件页签与输入
+				// 栏动作会整体消失，pending 过渡还会挡住本轮内的后续发送。
+				try {
+					const promptReady = options?.onPromptReady?.(sessionId);
+					if (promptReady instanceof Promise) {
+						void promptReady.catch((error: unknown) => {
+							console.error("[useSessionOpener] prompt-ready callback failed", error);
+						});
+					}
+				} catch (error) {
+					console.error("[useSessionOpener] prompt-ready callback failed", error);
+				} finally {
+					if (navigateBeforeCreate) clearOwnPendingTransition();
+				}
+				return true;
+			};
+
+			// 新会话没有历史需要回放。草稿迁移后先建立事件订阅并立刻派发首条 Prompt；
+			// getState、上下文恢复和侧边栏对账都不再位于首条发送的关键路径。
+			if (sessionPath === undefined) {
+				claimNewSessionInputDraft(cachedKey, options?.newSessionDraftKey ?? newSessionInputDraftKey(cwd));
+				if (!(await subscribeForPrompt())) return;
+			}
+
+			// Start canonical history and Runtime state together, but only state belongs to
+			// readiness. Full-history mapping and presentation are deferred until after the
+			// session is interactive; the history read from its file already owns the first screen.
+			perfSendMark("session-state-load-start", interactionId);
+			markSessionSwitch("session-hydration-start");
+			const statePromise = window.tengen.session.getState(sessionId);
+			let state: Awaited<typeof statePromise>;
+			try {
+				state = await statePromise;
+			} catch (error) {
+				failSessionHydration("state", error);
+				return;
+			}
+			if (myOpenToken !== getOpenSessionToken()) {
+				finishCancelledOpen();
+				return;
+			}
+
+			perfSendMark("session-state-loaded", interactionId);
+			markSessionSwitch("session-state-loaded");
+			const contextComposition = resolveSessionContextComposition(resolvedSessionPath, state.contextComposition);
+			// Fork lineage from session header (parentSession / parentEntryId).
+			const parentSessionPath = state.parentSessionPath;
+			const parentEntryId = state.parentEntryId;
+
+			// 打开「已有」会话（sessionPath 有值）：真相源为后端会话 settings，把后端模型 pull
+			// 到前端镜像，避免用全局 atom 的旧值 push 覆盖本会话（会污染其它会话已选的模型）。
+			// 「新建」会话（sessionPath 为 undefined，如欢迎页）：后端刚建出的会话用的是
+			// 默认模型，而前端 selectedModel 才是用户刚在欢迎页选好的真相源。此时若 pull 回填会把
+			// 用户的选择覆盖成默认模型（显示与本轮实际发送的模型不一致），所以反过来把前端选择
+			// push 到后端会话 settings，两端保持一致。
+			const backendModelKey = state.model ? `${state.model.provider}/${state.model.id}` : null;
+			if (sessionPath === undefined) {
+				const desired = selectedModelRef.current;
+				if (desired && desired !== backendModelKey) {
+					void window.tengen.session.updateSettings(sessionId, { modelKey: desired });
+				}
+			}
+
+			applySessionHydrationState({
+				activeToolNames: state.activeToolNames,
+				contextUsage: {
+					percent: state.contextPercent,
+					contextTokens: state.contextTokens ?? null,
+					contextWindow: state.contextWindow,
+					...(contextComposition ? { composition: contextComposition } : {}),
+				},
+				executionMode: state.executionMode,
+				lastTurnUsage: turnStatsCache.get(cachedKey) ?? null,
+				modelSupportsImages: state.model?.input?.includes("image") ?? false,
+				scenario: state.scenario,
+				...(sessionPath !== undefined && backendModelKey ? { selectedModel: backendModelKey } : {}),
+			});
+
+			// The running Turn's messages come from the attach replay; only the busy state is set here.
+			if (state.isStreaming) setActiveSessionStreaming(true);
+
+			// 现有会话到这里才一次性发布完整 Runtime identity；新会话若血缘等字段
+			// 未变化则复用早期 identity，不制造第二次全局订阅更新。
+			{
+				const sessionInfo: ActiveSession = {
+					cwd: effectiveCwd,
+					sessionPath: cachedKey,
+					runtimeId: sessionId,
+					parentSessionPath,
+					parentEntryId,
+					...(createResult.agentProfileId ? { agentProfileId: createResult.agentProfileId } : {}),
+				};
+				commitActiveSession(sessionInfo);
+			}
+
+			// 输入草稿按 sessionPath 隔离：打开已有会话装入该会话草稿；
+			// 新建会话保留工作集（随即 sendMessage），只把归属从 new:cwd 迁到真实 path。
+			if (sessionPath !== undefined) {
+				claimExistingSessionInputDraft(cachedKey, sessionPath);
+			}
+
+			// 已有会话必须先完成历史/流式草稿恢复，再接入实时事件；新会话已在上方订阅。
+			if (!subscribed && !(await subscribeForPrompt())) return;
+			markSessionSwitch("session-hydration-committed");
+			if (stageExistingSessionOpen) clearOwnPendingTransition();
+			if (isExistingSessionOpen) perfSessionSwitchComplete("completed", interactionId);
+
+			// kernel 队列镜像初始化（ADR-0060）：整体替换、不做消费差分——后台期间被
+			// 消费的条目由历史重放呈现，这里只要拿到当前真实队列与 paused 状态。
+			void window.tengen.session
+				.getQueueState(sessionId)
+				.then((state) => {
+					if (activeSessionRef.current?.runtimeId !== sessionId) return;
+					const queueStore = getDefaultStore();
+					queueStore.set(setQueueForSessionAtom, {
+						runtimeId: sessionId,
+						items: state.entries.map((entry) => ({
+							id: entry.id,
+							displayText: entry.displayText,
+							behavior: entry.behavior,
+							kind: entry.kind ?? "message",
+						})),
+					});
+					queueStore.set(setQueuePausedAtom, { runtimeId: sessionId, paused: state.paused });
+				})
+				.catch((err) => {
+					console.warn("[useSessionManager] getQueueState failed", err);
+				});
+
+			// ADR-0007: 侧边栏 sessionsMap 挂在「对话」项目根；运行 cwd 可能是 UUID 子目录。
+			// 必须归一到 bucket 再 list，否则 fork/打开已有会话后侧栏不出现该条。这里不再
+			// 阻塞 openSession：新会话的首条 prompt 只依赖上面的订阅与运行时状态，侧边栏
+			// 对账可以在发送之后异步完成。
+			const bucketCwd = conversationBucketCwd(effectiveCwd, defaultConversationCwdRef.current);
+			void loadSessions(bucketCwd)
+				.then(() => {
+					// 乐观兜底：fork 刚写出的文件若 list 未收录，再插入一次（已有则不动，避免改 modifiedAt 排序）。
+					if (!cachedKey) return;
+					const listed = getDefaultStore().get(sessionsMapAtom).get(bucketCwd) ?? [];
+					if (listed.some((s) => s.path === cachedKey)) return;
+					const firstUser = getDefaultStore()
+						.get(chatMessagesAtom)
+						.find((message) => message.kind === "user");
+					const firstMessage =
+						(firstUser?.text ?? "").trim().slice(0, 80) || i18n.t("chat:session.emptyMessageLabel");
+					ensureLocalSession(bucketCwd, {
+						id: sessionId,
+						path: cachedKey,
+						cwd: effectiveCwd,
+						firstMessage,
+						modifiedAt: Date.now(),
+						parentSessionPath,
+						parentEntryId,
+					});
+				})
+				.catch((err) => {
+					console.warn("[useSessionManager] background session list refresh failed", err);
+				});
+		},
+		[
+			setActiveSession,
+			setPendingSessionCreation,
+			setPendingSessionOpen,
+			setActiveSessionStreaming,
+			navigate,
+			loadSessions,
+			ensureLocalSession,
+			setLastActiveSession,
+			applySessionHydrationState,
+			createSessionEventHandler,
+			teardownSessionState,
+			holdFeedWrites,
+			releaseFeedWrites,
+		],
+	);
+
+	openSessionRef.current = openSession;
+
+	return { openSession, detachSession, openSessionRef, bumpSuggestionToken };
+}

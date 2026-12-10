@@ -1,0 +1,55 @@
+---
+title: 配置与数据路径
+description: 查找模型、设置、MCP、能力、会话、团队、工作空间和项目级配置，并理解各路径的所有权。
+---
+
+下表中的 `~` 表示当前系统用户目录。桌面界面是首选配置入口；直接编辑文件适合开发、诊断和受控迁移。
+
+## 全局路径
+
+| 路径 | 内容 |
+| --- | --- |
+| `~/.tengen/agent/settings.json` | Coding Agent 全局设置 |
+| `~/.tengen/agent/models.json` | 自定义 Provider 和模型覆盖 |
+| `~/.tengen/agent/auth.json` | 模型服务商的 OAuth 或手动凭证记录 |
+| `~/.tengen/agent/mcp.json` | 全局 MCP 服务配置 |
+| `~/.tengen/agent/mcp-auth/` | MCP 的 OAuth 授权状态 |
+| `~/.tengen/agent/sessions/` | 按安全 cwd 组织的会话文件 |
+| `~/.tengen/abilities.json` | 已安装能力索引 |
+| `~/.tengen/skills/` | 用户级技能 |
+| `~/.tengen/plugins/` | 用户级插件 |
+| `~/.tengen/agent-teams/` | 智能体、团队配置，以及不指定项目的团队会话目录 |
+| `~/.tengen/knowledges/` | 知识库资料与整理结果 |
+| `~/.tengen/spaces.v1.json` | 侧栏工作空间列表、项目与会话的归属，以及每个空间的「对话能看见同空间的项目」开关 |
+| `~/.tengen/ssh-hosts.json` | 已登记的 SSH 主机（名称、连接目标、端口、私钥路径、认证方式），不含密码 |
+
+环境变量 `TENGEN_HOME` 可以把整个 `~/.tengen` 换到别处；`TENGEN_CODING_AGENT_DIR` 只覆盖 Agent 目录（默认 `~/.tengen/agent`）。所有读写同一份数据的 Tengen 进程（桌面端、命令行）必须使用相同的值，避免会话和配置分裂。
+
+SSH 主机密码、能力来源的 GitHub 访问令牌等需要保密的凭据加密保存在本机安全存储中，不写入上表这些明文配置文件。
+
+## 项目路径
+
+| 路径 | 内容 |
+| --- | --- |
+| `<cwd>/AGENTS.md` | 项目长期指令，供项目会话自动加载 |
+| `<cwd>/.tengen/settings.json` | 覆盖全局 Agent 设置 |
+| `<cwd>/.tengen/mcp.json` | 项目级 MCP 服务，只在这个项目里生效，可随仓库提交 |
+| `<cwd>/.mcp.json` | 其他工具（如 Claude Code）使用的项目 MCP 文件；Tengen 只读取并入项目层，不改写它，同名连接以 `.tengen/mcp.json` 为准 |
+| `<cwd>/.tengen/skills/` | 项目级技能 |
+| `<cwd>/.tengen/extensions/` | 项目级 Coding Agent Extension |
+
+项目设置中的相对路径相对于 `.tengen/settings.json` 所在目录解析。项目级配置优先于全局配置。项目里的 MCP 文件会在打开项目时启动其中的 stdio 命令，只在信任的仓库里使用，详见 [MCP 连接器](/product/mcp/)。
+
+SSH 远程项目的项目文件（包括上面这些项目级路径）在远端主机上；会话文件和全局配置仍保存在本机。
+
+## 修改和迁移原则
+
+1. 优先通过 Tengen 设置页修改，确保运行时校验和关联状态同步。
+2. 手工编辑前退出相关活动会话，避免与正在写入的进程冲突。
+3. 不让两个进程同时写同一个会话文件。
+4. 迁移时保留目录结构和文件名，不只复制单个会话正文。
+5. 删除前分清原始资料、整理结果、会话历史和产物，它们的保留语义不同。
+
+<Callout type="info" title="路径是实现事实，不是跨版本协议">
+  自动化工具应优先使用公开 SDK、RPC 或导出能力。除文档明确承诺的配置文件外，不要依赖未公开的内部目录结构。
+</Callout>

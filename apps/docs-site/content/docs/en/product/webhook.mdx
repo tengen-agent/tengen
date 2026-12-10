@@ -1,0 +1,39 @@
+---
+title: Configure message notifications
+description: Add a Feishu or DingTalk webhook in Settings so batch tasks and automations can push notifications.
+---
+
+Open **Settings → Webhook**. It pushes the results of batch tasks and automations to group bots, usually **Feishu / DingTalk**. Credentials are stored on this machine (`~/.tengen/desktop-app/webhook-credentials.json`).
+
+## Add a channel
+
+Click **Add Webhook** in the channel list. Typical fields:
+
+| Field | Description |
+| --- | --- |
+| Channel type | Feishu, DingTalk, and so on (the client's options are authoritative) |
+| Name | The name shown in the list |
+| Webhook URL | The bot's webhook address |
+| Signing Secret | Optional; fill it in when the bot uses signed requests |
+| @ options | Such as @All; DingTalk may also offer @ by phone number or keywords (follow the form) |
+
+After saving you can enable or disable, **Edit**, **Delete**, and **Send test message** to verify it.
+
+## What triggers a push
+
+- **Batch tasks** with **Enable notifications** turned on when created or edited: one push when each subtask finishes, then a summary when the whole project finishes.
+- **Automations** configure **Webhook notification** under the task's **Notification** section: which webhooks to send to, when to send (Always / Only on success / Only on failure), and the message. A push goes out when each run ends at the chosen timing; aborted runs and disabled webhooks send nothing. See [Create an automation](/product/automation/).
+- Whether other features push is up to the current client. Do not assume an event triggers a push unless the UI says so.
+
+## Security
+
+- A webhook URL and secret amount to permission to post in the group. Do not commit them to a repository or share them publicly.
+- Test messages really arrive in the group, so verify in a group where that is acceptable.
+
+## Related pages
+
+<Cards>
+  <Card title="Batch tasks" href="/product/batch-tasks/" description="Enable notifications in a batch project." />
+  <Card title="Create an automation" href="/product/automation/" description="Choose webhooks in an automation's notification settings." />
+  <Card title="Troubleshooting" href="/troubleshooting/" description="Other runtime problems." />
+</Cards>

@@ -1,0 +1,70 @@
+---
+title: Settings map
+description: Find models, remote access, SSH hosts, appearance, permissions, and integrations on the current settings pages.
+---
+
+Settings pages change with the operating system and build. If an entry is missing, check the system and whether the package includes that capability. The names below are the current page titles.
+
+## Pages
+
+| Page | What it is for | Related guide |
+| --- | --- | --- |
+| Usage | Tokens used in Tengen: overview, usage trend, by model, and daily activity | This page |
+| General | Basics (including **Open links in**), notifications, network proxy, app and developer options, and diagnostics | [Troubleshooting](/troubleshooting/) |
+| Launcher | Introduces the launcher opened with **⌘T** (**Ctrl+T** on Windows and Linux) and sets its shortcut | This page |
+| Remote access | Pair a phone, away-from-home access, and whether each phone can control the desktop | [Remote access and phones](/product/remote-control/) |
+| Appearance | Appearance mode, interface theme, theme colors, interface size, chat appearance, ornament, texture, app icon, and language | [Themes](/themes/overview/) |
+| Agent | Personalization (including input prediction), images, experimental features, and runtime | [Context, tools, and permissions](/core/context-tools-and-permissions/) |
+| Models | Thinking mode, default model, providers, and the OpenAI Responses transport | [Configure models](/product/models/) |
+| SSH hosts | Register a remote machine so you can add a project there | [Workspaces and sessions](/core/workspaces-and-sessions/) |
+| Claw | IM switch, chat model, automation results, channels, status, and live logs | [Tengen Claw](/product/claw/) |
+| Webhook | Webhook channels and a test message | [Configure webhooks](/product/webhook/) |
+| Workspaces | Create, edit, drag to reorder, and remove the workspaces in the sidebar | [Workspaces and sessions](/core/workspaces-and-sessions/) |
+| Archived | Archived projects, which you can unarchive or delete one at a time or in bulk | [Workspaces and sessions](/core/workspaces-and-sessions/) |
+| Shortcuts | Global shortcuts | This page |
+| App Snapshot | macOS capture gesture and system permissions | [Use App Snapshot](/product/app-snapshot/) |
+| Environment | Bundled Node.js and Python, Git, and mirrors | [Manage the application environment](/product/application-environment/) |
+| Storage | See what uses space, clear caches and idle dependencies, or ask Tengen to list what can be cleaned up | Configured on this page |
+| Knowledge Base | Background processing, model, retry, and records | [Use the knowledge base](/product/knowledge-base/) |
+| Tengen Vivi | Pet display, size, automatic action switching, and action previews | [Use the desktop pet](/product/desktop-pet/) |
+| Permissions | macOS system permission status | [Security and data boundaries](/reference/security-and-data/) |
+| More options | Pages contributed by installed plugins. A plugin's own settings stay on its page | [Use capabilities](/product/abilities/) |
+
+MCP is not in Settings. Discover, install, and manage connectors from the sidebar under **Capabilities → Connectors**.
+
+A few settings that are easy to miss:
+
+- **Open links in** (General → Basics): whether links in conversations open in the **Tengen browser** or the **System browser**. Right-click a link or ⌘/Ctrl-click it to use the other option.
+- **Notifications** (General): system banners and sounds when a task completes, fails, or needs action, each shown only in background, when away from the session, or always. Security alerts such as phone connections are not affected.
+- **Input prediction** (Agent → Personalization): predicts your next message after each reply and shows it faintly in the empty input. Press Tab to fill it in.
+- **Models for automatic titles and input prediction** (Agent → Personalization): both use the conversation's model at its lowest thinking level by default, to stay fast and cheap. You can choose a separate model and level for each. Changes apply to the next generation; choose **Follow session** to clear an override. If the selected model is unavailable, Tengen tries the conversation model or another available model. Turning off input prediction keeps its model preference.
+- Archived lists projects only. Deleting removes a project from the archive list and does not delete its files on disk.
+
+## Platform and build differences
+
+- **Remote access** and **SSH hosts** appear on Windows, macOS, and Linux.
+- **App Snapshot** and **Permissions** appear only on macOS.
+- The theme list depends on the build and on themes packaged with the app.
+- An entry marked **BETA** can still change. Remote access is not marked that way today.
+
+## How to change a setting
+
+1. Change it on the settings page and save. Do not start by editing internal JSON.
+2. After a model, MCP, IM, webhook, SSH, or remote-access change, run the matching connection test or a minimal task.
+3. Before migrating or diagnosing, stop the related task and read [configuration paths](/reference/configuration-paths/).
+4. Copy structure only. Keep tokens, cookies, OAuth state, webhook URLs, pairing QR codes, and connection codes out of projects and issue reports.
+
+## Easy mistakes
+
+| What you see | What it means |
+| --- | --- |
+| Node, Python, or Git works in a system terminal | Tengen's runtime, or the Git it detected, may still be missing |
+| An API key was entered | The model still needs a real call before it counts as working |
+| A plugin permission was granted | The plugin is not in a separate sandbox. It runs in the Desktop interface process |
+| An automation exists | A missed time is not run later |
+| An IM channel was revoked | The third-party account and every local trace are not necessarily gone |
+| A phone can read sessions | It cannot necessarily see the desktop. The picture also needs away-from-home access and a green check on the computer icon beside that phone |
+
+<Callout title="Settings pages are not a cross-version API" type="info">
+  Names, visibility, and form fields are user interface. Scripts and integrations should use the public SDK, RPC, CLI, or a configuration field that is explicitly promised. Do not depend on unpublished DOM, internal paths, or menu order.
+</Callout>

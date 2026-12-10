@@ -1,0 +1,12 @@
+{
+  "title": "Message Center",
+  "tabs": {
+    "all": "All",
+    "notifications": "Notifications"
+  },
+  "empty": {},
+  "notification": {},
+  "time": {
+    "justNow": "Just now"
+  }
+}

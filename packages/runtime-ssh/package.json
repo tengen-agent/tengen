@@ -1,0 +1,32 @@
+{
+	"name": "@tengen/runtime-ssh",
+	"version": "0.1.0",
+	"description": "Coding Agent tool environment that executes against a remote host over SSH.",
+	"type": "module",
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		}
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"clean": "rm -rf dist",
+		"build": "tsgo -p tsconfig.build.json",
+		"test": "bun ../../scripts/quality/run-vitest.mjs --run"
+	},
+	"dependencies": {
+		"@tengen/runtime-core": "workspace:*",
+		"@tengen/runtime-node": "workspace:*",
+		"@tengen/runtime-tools": "workspace:*",
+		"@tengen/ssh-transport": "workspace:*"
+	},
+	"devDependencies": {
+		"@types/node": "^22.10.5",
+		"typescript": "^5.9.2"
+	}
+}

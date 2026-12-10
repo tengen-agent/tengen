@@ -1,0 +1,43 @@
+---
+title: Use the Tengen Vivi desktop pet
+description: Show the desktop pet from Settings, adjust pinning, size, and automatic action switching, and preview each action.
+---
+
+Tengen Vivi is an independent transparent desktop window that follows the current session by switching animations, without text bubbles. It is not another Agent session; confirm important tasks in the main window.
+
+Open **Settings → Tengen Vivi**.
+
+## Display & Window
+
+| Setting | Description |
+| --- | --- |
+| Show Pet | Hides the pet window when off and keeps it hidden on the next launch |
+| Always on Top | Floats above other windows when on; other windows can cover it like a normal window when off |
+| Size | Drag the slider to change how big Vivi appears on your desktop. Requires **Show Pet** |
+
+Hold the pet to drag it. With the pointer over the pet image, you can also scroll to fine-tune its size; different animations may remember their own size. Transparent areas outside the image try to pass mouse events through so they do not block work.
+
+## Behavior
+
+**Switch actions automatically** is on by default: while idle, Vivi rotates through actions based on the time of day and how you are working. Turn it off to keep the action you chose while idle.
+
+## Action previews
+
+The **Actions** section lists every action grouped as **Idle**, **Working**, **Resting**, and **Feedback**. Hover an action to preview it, then click **Play** to have Vivi perform it once on your desktop before returning to its previous state. Playing requires **Show Pet**.
+
+## Session status feedback
+
+Tengen Vivi follows the current session through thinking, working, waiting for input, success, error, and paused states. It stays in the waiting animation while you answer a question, review a plan, grant a permission, or finish MCP setup. Success appears briefly before the pet returns to idle, while an error remains visible until the next turn starts.
+
+To avoid flashing through several animations in a few seconds, rapid changes are coalesced to the latest state and each displayed state remains visible for about 3 seconds. Session status feedback always works; turning off **Switch actions automatically** only affects idle rotation.
+
+## Developer
+
+**Debug Frame** shows the window boundary, video region boundary, and size information. Enable it only for development diagnosis.
+
+## Common issues
+
+- **The pet covers work**: turn off **Always on Top** or drag it to the edge of the screen.
+- **The pet is too large or small**: drag the **Size** slider in Settings, or put the pointer over the image and scroll to fine-tune.
+- **It disappears after enabling**: toggle visibility again, check another monitor or an off-screen position, and confirm the Tengen main process is still running.
+- **It always shows the same action while idle**: confirm **Switch actions automatically** is on. Session status feedback does not depend on this switch; if animations do not follow a session, confirm the session is actually running in the main window.

@@ -1,0 +1,63 @@
+# CI for apps/remote-relay (Cloudflare Worker + Durable Object).
+#
+# Kept outside root Bun workspaces so Desktop/CLI/cross-platform installs
+# (including windows-11-arm) do not pull Cloudflare's workerd toolchain.
+# Triggered whenever the relay app or its shared remote-control/remote-desktop
+# protocol packages change.
+
+name: remote-relay
+
+on:
+  push:
+    branches:
+      - "**"
+    paths:
+      - "apps/remote-relay/**"
+      - "packages/remote-control/**"
+      - "packages/remote-desktop/**"
+      - "scripts/quality/run-vitest.mjs"
+      - ".github/actions/install-bun-dependencies/**"
+      - ".github/workflows/remote-relay.yml"
+  pull_request:
+    paths:
+      - "apps/remote-relay/**"
+      - "packages/remote-control/**"
+      - "packages/remote-desktop/**"
+      - "scripts/quality/run-vitest.mjs"
+      - ".github/actions/install-bun-dependencies/**"
+      - ".github/workflows/remote-relay.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check-and-test:
+    name: typecheck + test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Install dependencies
+        uses: ./.github/actions/install-bun-dependencies
+        with:
+          working-directory: apps/remote-relay
+
+      - name: Typecheck
+        working-directory: apps/remote-relay
+        run: bun run typecheck
+
+      - name: Run Workers tests
+        working-directory: apps/remote-relay
+        run: bun run test

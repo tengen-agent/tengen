@@ -1,0 +1,75 @@
+Tengen
+Copyright 2026 Tengen Agent Contributors
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+this file except in compliance with the License. You may obtain a copy of the
+License in the LICENSE file distributed with this work, or at:
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+================================================================================
+THIRD-PARTY SOFTWARE
+================================================================================
+
+This product includes, derives from, or distributes the following third-party
+software. Each component remains under its own license.
+
+--------------------------------------------------------------------------------
+pi (pi-mono)
+--------------------------------------------------------------------------------
+Copyright (c) Mario Zechner
+Source:  https://github.com/badlogic/pi-mono
+License: MIT
+
+The packages `packages/ai`, `packages/agent`, `packages/coding-agent` and
+`packages/ecosystem-adapter` are derived from pi and have been substantially
+rewritten and extended.
+
+--------------------------------------------------------------------------------
+Codex CLI
+--------------------------------------------------------------------------------
+Copyright (c) OpenAI
+Source:  https://github.com/openai/codex
+License: Apache-2.0
+
+The Windows execution sandbox (`tengen-agent/tengen-sandbox`) builds upon the
+upstream Codex CLI `windows-sandbox-rs` crate under the Apache License 2.0.
+
+--------------------------------------------------------------------------------
+bubblewrap
+--------------------------------------------------------------------------------
+Copyright (c) Project Atomic / bubblewrap contributors
+Source:  https://github.com/containers/bubblewrap
+License: LGPL-2.0-or-later
+
+The `bwrap` binary is used as the Linux sandbox backend and distributed with
+the Linux installer, unmodified.
+
+--------------------------------------------------------------------------------
+PP-OCRv5 (PaddleOCR)
+--------------------------------------------------------------------------------
+Copyright (c) PaddlePaddle Authors
+Source:  https://github.com/PaddlePaddle/PaddleOCR
+License: Apache-2.0
+
+The text detection and recognition model weights used for offline PDF OCR
+(`ppocrv5_det.onnx`, `ppocrv5_rec.onnx`, `ppocrv5_dict.txt`) originate from
+PaddleOCR and are distributed via `tengen-agent/tengen-ocr-models`.
+
+--------------------------------------------------------------------------------
+python-build-standalone
+--------------------------------------------------------------------------------
+Copyright (c) Astral Software Inc. and contributors
+Source:  https://github.com/astral-sh/python-build-standalone
+
+Used as the distribution source for the portable Python runtime provisioned on
+demand.
+
+--------------------------------------------------------------------------------
+sherpa-onnx
+--------------------------------------------------------------------------------
+Copyright (c) Xiaomi Corporation and sherpa-onnx contributors
+Source:  https://github.com/k2-fsa/sherpa-onnx
+License: Apache-2.0
+
+Used for optional on-demand local speech-to-text recognition.

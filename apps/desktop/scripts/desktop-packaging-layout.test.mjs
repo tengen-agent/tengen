@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import {
+	DESKTOP_BUILD_OUTPUTS,
+	DESKTOP_REQUIRED_SOURCE_FILES,
+	TENGEN_PLUGIN_FILE_ASSOCIATION,
+} from "./desktop-packaging-layout.mjs";
+
+const desktopRoot = join(import.meta.dirname, "..");
+
+test("production build outputs have stable staging destinations", () => {
+	assert.deepEqual(
+		DESKTOP_BUILD_OUTPUTS,
+		[
+			{ source: "dist/main", target: "main" },
+			{ source: "dist/preload", target: "preload" },
+			{ source: "dist/renderer", target: "renderer" },
+			{ source: "dist/ocr-preload", target: "ocr-preload" },
+			{ source: "dist/ocr-runner", target: "ocr-runner" },
+		],
+	);
+});
+
+test("required source entry points exist", () => {
+	for (const relativePath of DESKTOP_REQUIRED_SOURCE_FILES) {
+		assert.ok(existsSync(join(desktopRoot, relativePath)), `missing Desktop source entry: ${relativePath}`);
+	}
+});
+
+test("packaged Desktop registers the dedicated Tengen plugin package type", () => {
+	assert.deepEqual(TENGEN_PLUGIN_FILE_ASSOCIATION, {
+		ext: "tengenpkg",
+		name: "Tengen Plugin Package",
+		description: "Installable Tengen plugin package",
+		mimeType: "application/vnd.tengen.plugin+zip",
+		role: "Editor",
+	});
+});

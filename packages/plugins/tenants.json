@@ -1,0 +1,38 @@
+{
+  "default": "common",
+  "defaultProfile": "development",
+  "profiles": {
+    "development": {
+      "common": [
+        "tengen-actions",
+        "preset-agent",
+        "tengen-ui-design",
+        "image-gen",
+        "media-viewer",
+        "office-viewer",
+        "svg-viewer",
+        "git",
+        "scripts",
+        "browser",
+        "open-in-app",
+        "prompt-optimizer"
+      ]
+    },
+    "production": {
+      "common": [
+        "tengen-actions",
+        "preset-agent",
+        "tengen-ui-design",
+        "image-gen",
+        "media-viewer",
+        "office-viewer",
+        "svg-viewer",
+        "git",
+        "scripts",
+        "browser",
+        "open-in-app",
+        "prompt-optimizer"
+      ]
+    }
+  }
+}

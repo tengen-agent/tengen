@@ -1,0 +1,55 @@
+---
+title: Configuration and data paths
+description: Locate model, settings, MCP, ability, session, team, workspace, and project configuration while preserving ownership boundaries.
+---
+
+In the tables below, `~` means the current system user's home directory. The desktop UI is the preferred configuration entry point; direct file edits are for development, diagnosis, and controlled migration.
+
+## Global paths
+
+| Path | Contents |
+| --- | --- |
+| `~/.tengen/agent/settings.json` | Global Coding Agent settings |
+| `~/.tengen/agent/models.json` | Custom providers and model overrides |
+| `~/.tengen/agent/auth.json` | OAuth or manually configured credentials for model providers |
+| `~/.tengen/agent/mcp.json` | Global MCP server configuration |
+| `~/.tengen/agent/mcp-auth/` | OAuth authorization state for MCP servers |
+| `~/.tengen/agent/sessions/` | Session files organized by safe cwd |
+| `~/.tengen/abilities.json` | Installed ability index |
+| `~/.tengen/skills/` | User-level skills |
+| `~/.tengen/plugins/` | User-level plugins |
+| `~/.tengen/agent-teams/` | Agent and team configuration, plus the directories of team sessions started without a project |
+| `~/.tengen/knowledges/` | Knowledge base sources and processed results |
+| `~/.tengen/spaces.v1.json` | Sidebar workspaces, which projects and sessions belong to each, and each space's "Conversations can see projects in this space" switch |
+| `~/.tengen/ssh-hosts.json` | Registered SSH hosts (name, connection target, port, private key path, authentication method), without passwords |
+
+The `TENGEN_HOME` environment variable moves the whole `~/.tengen` elsewhere; `TENGEN_CODING_AGENT_DIR` overrides only the Agent directory (default `~/.tengen/agent`). Every Tengen process that reads and writes the same data (the desktop app and the command line) must use the same values, or sessions and configuration will split across directories.
+
+Secrets such as SSH host passwords and GitHub access tokens for marketplace sources are encrypted in this device's secure storage, not written to the plain configuration files above.
+
+## Project paths
+
+| Path | Contents |
+| --- | --- |
+| `<cwd>/AGENTS.md` | Long-lived project instructions automatically loaded by project sessions |
+| `<cwd>/.tengen/settings.json` | Project overrides for global Agent settings |
+| `<cwd>/.tengen/mcp.json` | Project-level MCP servers, active only in this project; it can be committed with the repository |
+| `<cwd>/.mcp.json` | The project MCP file used by other tools such as Claude Code; Tengen reads it into the project layer without rewriting it, and `.tengen/mcp.json` wins for a server defined in both |
+| `<cwd>/.tengen/skills/` | Project-level skills |
+| `<cwd>/.tengen/extensions/` | Project-level Coding Agent extensions |
+
+Relative paths in project settings resolve from the directory containing `.tengen/settings.json`. Project configuration takes precedence over global configuration. Opening a project starts any stdio commands in its MCP files, so use them only in repositories you trust; see [MCP connectors](/product/mcp/).
+
+In an SSH remote project, the project files, including the project paths above, live on the remote host; session files and global configuration stay on this computer.
+
+## Editing and migration rules
+
+1. Prefer the Tengen settings page so runtime validation and related state stay synchronized.
+2. Close active sessions before manual edits to avoid racing with a writer.
+3. Never let two processes write the same session file.
+4. Preserve directory structure and file names during migration; do not copy only one session body.
+5. Before deleting anything, distinguish original sources, processed results, session history, and artifacts because their retention semantics differ.
+
+<Callout type="info" title="Paths are implementation facts, not cross-version contracts">
+  Automation should prefer the public SDK, RPC, or exported capability. Do not depend on an internal directory unless this documentation explicitly promises it.
+</Callout>

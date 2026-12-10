@@ -1,0 +1,76 @@
+---
+title: Use the knowledge base
+description: Import, process, and retrieve durable source material with clear boundaries and traceable results.
+---
+
+The knowledge base is for source material that should be reused across sessions. It separates original files, processed knowledge, and retrieved context so a response can be traced back to the material that supports it.
+
+## When to use it
+
+Use the knowledge base for stable requirements, product notes, internal guides, and other material that will be queried repeatedly. For a one-off question, providing a small set of project files directly is usually clearer and cheaper.
+
+## Turn on the knowledge base
+
+If the page says the knowledge base is not enabled yet:
+
+1. Click **Enable Knowledge Base**, or open **Settings → Knowledge Base**.
+2. Turn on **Enable Knowledge Base** and choose a **Processing model** (optionally with a thinking level).
+3. Click **Test connection** to confirm the model is reachable.
+
+Automatic processing does not run until a processing model is selected.
+
+## Background processing settings
+
+Open **Settings → Knowledge Base**.
+
+| Setting | Description |
+| --- | --- |
+| Enable Knowledge Base | When off, the AI stops using the knowledge base and stops processing materials |
+| Processing interval | Every 3, 5, 10, or 30 minutes, or Never to process manually only |
+| Parallel batches | How many batches run at once. Higher is faster and uses more model quota |
+| Processing model | The model and thinking level used for processing. Nothing runs automatically without one |
+| Test connection | Checks that the selected processing model is reachable |
+| Process now | Starts a processing round immediately |
+| Retry Failed Files | Files that fail repeatedly stop retrying. Use this after fixing them to clear the pause and retry |
+| Processing Records | **View Records** shows what each round processed |
+| Clear Wiki | Deletes processed wiki notes and records while **keeping the originals**. Everything is processed again next time |
+
+## Import material
+
+<Steps>
+  <Step>
+    ### Select a bounded source
+
+    Import a named directory or a deliberately selected set of files. Exclude secrets, personal data, and files that the configured provider is not allowed to receive.
+  </Step>
+  <Step>
+    ### Review the import list
+
+    Confirm the file count, extensions, and processing model before starting. Scanned PDFs and images are read automatically (viewed directly if the model can see images, otherwise recognised with local OCR); exclude files that still yield no text.
+  </Step>
+  <Step>
+    ### Process and inspect records
+
+    Start processing, then open **Processing Records** to inspect successful and failed files. Keep the originals as the source of truth.
+  </Step>
+</Steps>
+
+## Retrieval boundaries
+
+The Agent receives retrieved excerpts, not an implicit license to invent missing facts. Ask it to cite the source file or heading and to mark a point as pending confirmation when the material does not establish it.
+
+<Checklist title="Before trusting a knowledge answer">
+  <li>The relevant files were imported and processing completed.</li>
+  <li>The response cites source material that actually exists.</li>
+  <li>Facts, inferences, and missing information are separated.</li>
+  <li>The processing model and provider are appropriate for the data.</li>
+  <li>The response is not using a stale result after the source changed.</li>
+</Checklist>
+
+## Retry and remove
+
+- Use **Retry failed files** for isolated processing failures.
+- Clearing the knowledge base removes processed results while keeping original files, and processing must run again afterward.
+- Removing an original file changes what can be retrieved; confirm the deletion scope before accepting it.
+
+Knowledge processing can send source content to the configured model endpoint. Review [Security and data boundaries](/reference/security-and-data/) before importing sensitive material.

@@ -1,0 +1,380 @@
+package org.tengen.android.ui.work
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
+import org.tengen.android.domain.remote.RemoteModelOption
+import org.tengen.android.domain.remote.RemoteSessionState
+import org.tengen.android.domain.work.ChatBlock
+import org.tengen.android.domain.work.ChatTurns
+import org.tengen.android.domain.work.MirrorError
+import org.tengen.android.domain.work.MirrorState
+import org.tengen.android.domain.work.ModelChoice
+import org.tengen.android.domain.work.PromptDraft
+import org.tengen.android.domain.work.ReplyLink
+import org.tengen.android.resources.Res
+import org.tengen.android.resources.chat_compacted
+import org.tengen.android.resources.chat_composer_placeholder
+import org.tengen.android.resources.chat_loading_history
+import org.tengen.android.resources.chat_scroll_to_bottom
+import org.tengen.android.resources.confirm
+import org.tengen.android.resources.files_title
+import org.tengen.android.resources.unlinked_not_cached
+import org.tengen.android.resources.unlinked_readonly
+import org.tengen.android.resources.work_unpaired_scan
+import org.tengen.android.ui.design.GlassCapsuleButton
+import org.tengen.android.ui.design.GlassCircleButton
+import org.tengen.android.ui.design.TengenMotion
+import org.tengen.android.ui.design.edgeFade
+import org.tengen.android.ui.shell.DrawerButton
+import org.tengen.android.ui.theme.tengenExtra
+
+/**
+ * One desktop session as a chat: its history and live turns, the composer, and
+ * the title that switches model and thinking level. `sessionId` may be the local
+ * id New Session opened; the mirror resolves it to the desktop's once created.
+ */
+@Composable
+fun SessionScreen(
+    sessionId: String,
+    state: MirrorState,
+    draft: PromptDraft,
+    actions: WorkActions,
+    onOpenHome: () -> Unit,
+    headerActions: @Composable () -> Unit = {},
+    /** Pairs again, offered while the chat is read-only after an unpairing. */
+    onPair: () -> Unit = {},
+) {
+    // The desktop's id; a chat opened by New Session starts on a local one.
+    val id = state.resolve(sessionId)
+    // The first prompt of a new session is still on its way to the desktop.
+    val starting = state.isStarting(sessionId)
+    val transcript = state.transcript(id)
+    val active = transcript.sessionState.status.isActive
+    val blocks = remember(transcript.items, active) { ChatTurns.build(transcript.items, waiting = active) }
+    val listState = rememberLazyListState()
+    val files = remember(sessionId) { actions.files(sessionId) }
+    var filesOpen by remember { mutableStateOf(false) }
+    // A desktop file being previewed, as the link or listing named it.
+    var previewing by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // A new session's history is fetched once its prompt is out; earlier, it would replace the prompt.
+    LaunchedEffect(id, starting) { if (!starting) actions.open(id) }
+
+    // Whether the chat keeps the newest line in view; off while the user reads further up.
+    var following by remember { mutableStateOf(true) }
+    val density = LocalDensity.current
+    val slack = with(density) { FOLLOW_SLACK.toPx() }
+    // Only the user's own scrolling decides: a drag stops following, and where it comes
+    // to rest says whether to follow again. A follow's own animation never counts.
+    LaunchedEffect(listState) {
+        var dragged = false
+        launch {
+            listState.interactionSource.interactions.collect { interaction ->
+                if (interaction is DragInteraction.Start) {
+                    dragged = true
+                    following = false
+                }
+            }
+        }
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling && dragged) {
+                dragged = false
+                following = listState.distanceToBottom() < slack
+            }
+        }
+    }
+
+    // Changes whenever new content streams in.
+    val last = transcript.items.lastOrNull()
+    val lastTurn = (last as? org.tengen.android.domain.remote.TranscriptItem.Assistant)?.turn
+    val scrollKey = "${transcript.items.size}-${(lastTurn?.text?.length ?: 0) + (lastTurn?.thinking?.length ?: 0) + (lastTurn?.tools?.size ?: 0)}-${transcript.pendingQuestion?.requestId}"
+    LaunchedEffect(scrollKey, following) { if (following) listState.followToBottom() }
+    // Kept at the end while following: the chat opens there, and a reply that grows a
+    // little on every frame as it plays out is glided along with.
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.layoutInfo.totalItemsCount to listState.distanceToBottom() }.collect { (count, gap) ->
+            if (!following || listState.isScrollInProgress || count == 0) return@collect
+            when {
+                gap == Float.MAX_VALUE -> listState.scrollToItem(count - 1, Int.MAX_VALUE)
+                gap > 0f -> listState.scrollBy(gap)
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().background(MaterialTheme.tengenExtra.pageBackground).statusBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            DrawerButton(onOpenHome)
+            Box(Modifier.weight(1f)) {
+                ModelMenu(
+                    sessionId = id,
+                    state = state,
+                    busy = active || starting,
+                    onChoose = { next -> actions.configure(id, next, transcript.sessionState) },
+                )
+            }
+            headerActions()
+            // The desktop's files (ADR-0139). The folder stays in the corner; an older desktop
+            // explains itself when the panel opens. Pin, rename, and refresh live on the session list.
+            if (files != null) {
+                IconButton(
+                    onClick = { filesOpen = true },
+                    enabled = !starting && state.online,
+                    modifier = Modifier.testTag("chat.files"),
+                ) {
+                    Icon(Icons.Outlined.Folder, contentDescription = stringResource(Res.string.files_title))
+                }
+            }
+        }
+        // A link to a file on the desktop opens it here; web links go to the system as before.
+        val systemLinks = LocalUriHandler.current
+        val links =
+            remember(systemLinks, files) {
+                object : UriHandler {
+                    override fun openUri(uri: String) {
+                        when (val link = ReplyLink.classify(uri)) {
+                            ReplyLink.System -> systemLinks.openUri(uri)
+                            is ReplyLink.DesktopFile -> if (files != null) previewing = link.href
+                        }
+                    }
+                }
+            }
+        Box(Modifier.weight(1f)) {
+            CompositionLocalProvider(LocalUriHandler provides links) {
+                LazyColumn(
+                    state = listState,
+                    // The conversation fades out under the title and the composer instead of running into them.
+                    modifier = Modifier.fillMaxSize().edgeFade(top = 12.dp, bottom = 16.dp).testTag("chat.list"),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                ) {
+                    transcript.items.firstOrNull()?.at?.let { at -> item(key = "timestamp") { MarkerRow(clockLabel(at)) } }
+                    items(blocks, key = { it.id }) { block ->
+                        when (block) {
+                            is ChatBlock.User -> UserBubble(block.text, block.attachments, skillName = state::skillName)
+                            is ChatBlock.Marker -> MarkerRow(block.text.ifEmpty { stringResource(Res.string.chat_compacted) })
+                            is ChatBlock.Turn ->
+                                AgentTurnView(block.turn, note = if (block.turn.streaming) activityLabel(transcript.sessionState.detail) else null)
+                        }
+                    }
+                    if (blocks.isEmpty()) {
+                        item(key = "empty") {
+                            Text(
+                                when {
+                                    transcript.loaded -> workSessionTitle(state.session(id)?.title)
+                                    // Unpaired and never kept on the phone: it will not load, so say so.
+                                    state.unlinked != null -> stringResource(Res.string.unlinked_not_cached)
+                                    else -> stringResource(Res.string.chat_loading_history)
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.tengenExtra.secondaryText,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 64.dp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+            }
+            // Back to the newest line, once the user has scrolled away from it.
+            ScrollToBottomButton(!following && blocks.isNotEmpty(), Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)) { following = true }
+        }
+        // While the agent waits on an answer, the question takes the composer's place.
+        AnimatedContent(
+            transcript.pendingQuestion,
+            contentKey = { it?.requestId },
+            transitionSpec = { (fadeIn(TengenMotion.snappy()) togetherWith fadeOut(TengenMotion.snappy())).using(SizeTransform(clip = false)) },
+            label = "composer or question",
+        ) { question ->
+            if (state.unlinked != null) {
+                // After an unpairing the chat stays readable; say why it cannot go on here.
+                UnlinkedBar(onPair)
+            } else if (question != null) {
+                QuestionPanel(
+                    request = question,
+                    onSubmit = { answers -> actions.respond(id, question.requestId, answers) },
+                    onCancel = { actions.respond(id, question.requestId, emptyList(), cancelled = true) },
+                )
+            } else {
+                Composer(
+                    draft = draft,
+                    onDraftChange = { actions.setDraft(sessionId, it) },
+                    placeholder = stringResource(Res.string.chat_composer_placeholder),
+                    onSend = {
+                        following = true
+                        actions.send(sessionId, it)
+                    },
+                    enabled = state.online && !starting,
+                    busy = active,
+                    onStop = { if (!starting) actions.stop(id) },
+                    skills = state.session(id)?.projectCwd.let { cwd -> ComposerSkills(state.skillCatalog(cwd), { actions.loadSkills(cwd) }, state::skillName) },
+                )
+            }
+        }
+    }
+
+    if (filesOpen && files != null) FilesPanel(files, onOpenFile = { previewing = it }, onDismiss = { filesOpen = false }, active = active)
+    previewing?.let { href -> if (files != null) FilePreviewScreen(files, href, onDismiss = { previewing = null }, active = active) }
+
+    MirrorErrorDialog(state.lastError, actions::clearError)
+}
+
+/**
+ * The chat's title: what the session is about, with the model and thinking level
+ * underneath. Tapping it opens the model sheet, which switches either on the desktop;
+ * not mid-turn, which would change the model under a running reply.
+ */
+@Composable
+private fun ModelMenu(
+    sessionId: String,
+    state: MirrorState,
+    busy: Boolean,
+    onChoose: (ModelChoice) -> Unit,
+) {
+    val sessionState = state.transcript(sessionId).sessionState
+    // Every session reads the desktop's one registry: New Session's copy stands in until
+    // this chat's own list arrives, or when asking for it failed.
+    val options = state.models[sessionId]?.takeIf { it.isNotEmpty() } ?: state.newSessionModels
+    val current = options.firstOrNull { it.key == sessionState.modelKey }
+    var picking by remember { mutableStateOf(false) }
+    // A session New Session is still starting is titled by its prompt.
+    val title =
+        state.session(sessionId)?.title?.takeIf(String::isNotBlank)
+            ?: (state.transcript(sessionId).items.firstOrNull() as? org.tengen.android.domain.remote.TranscriptItem.User)?.text
+    ModelTitle(
+        title = workSessionTitle(title),
+        detail = modelDetail(sessionState, current, state.desktop?.desktopName),
+        online = state.online,
+        picks = options.isNotEmpty(),
+        enabled = options.isNotEmpty() && !busy && state.online,
+        onClick = { picking = true },
+        modifier = Modifier.testTag("chat.modelMenu"),
+    )
+    if (picking) {
+        ModelSheet(
+            options = options,
+            initial = ModelChoice(sessionState.modelKey, sessionState.thinkingLevel),
+            onChange = onChoose,
+            onDismiss = { picking = false },
+        )
+    }
+}
+
+@Composable
+private fun modelDetail(state: RemoteSessionState, current: RemoteModelOption?, desktopName: String?): String {
+    val name = current?.name ?: state.model ?: desktopName.orEmpty()
+    val level = ModelChoice.shownLevel(state.thinkingLevel, current)
+    return if (level != null) "$name · ${levelLabel(level)}" else name
+}
+
+/** The alert for a failed desktop action, worded in the phone's language. */
+@Composable
+fun MirrorErrorDialog(error: MirrorError?, onDismiss: () -> Unit) {
+    if (error == null) return
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        text = { Text(error.message()) },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(Res.string.confirm)) } },
+    )
+}
+
+@Composable
+private fun ScrollToBottomButton(visible: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(TengenMotion.snappy()) + scaleIn(TengenMotion.bouncy(), 0.6f),
+        exit = fadeOut(TengenMotion.snappy()) + scaleOut(TengenMotion.snappy(), 0.6f),
+        modifier = modifier,
+    ) {
+        GlassCircleButton(Icons.Filled.KeyboardArrowDown, stringResource(Res.string.chat_scroll_to_bottom), onClick = onClick, size = 40.dp, tag = "chat.toBottom")
+    }
+}
+
+/** How close to the end counts as being at it, so a reply resumes following. */
+private val FOLLOW_SLACK = 80.dp
+
+/** Pixels between what is shown and the end of the list; 0 at the bottom, MAX_VALUE while the last item is off screen. */
+private fun LazyListState.distanceToBottom(): Float {
+    val info = layoutInfo
+    val last = info.visibleItemsInfo.lastOrNull() ?: return 0f
+    if (last.index < info.totalItemsCount - 1) return Float.MAX_VALUE
+    return (last.offset + last.size - (info.viewportEndOffset - info.afterContentPadding)).coerceAtLeast(0).toFloat()
+}
+
+/** Glides to the newest line: to the last item first if it is off screen, then to its end. */
+private suspend fun LazyListState.followToBottom() {
+    val count = layoutInfo.totalItemsCount
+    if (count == 0) return
+    if ((layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) < count - 1) scrollToItem(count - 1)
+    val gap = distanceToBottom()
+    if (gap > 0f && gap < Float.MAX_VALUE) animateScrollBy(gap, TengenMotion.smooth())
+}
+
+@Composable
+private fun UnlinkedBar(onPair: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag("chat.unlinked"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            stringResource(Res.string.unlinked_readonly),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.tengenExtra.secondaryText,
+            modifier = Modifier.weight(1f),
+        )
+        GlassCapsuleButton(text = stringResource(Res.string.work_unpaired_scan), onClick = onPair, height = 40.dp, tag = "chat.unlinked.pair")
+    }
+}

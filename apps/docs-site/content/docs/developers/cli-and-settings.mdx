@@ -1,0 +1,91 @@
+---
+title: CLI 与设置
+description: 用 text 或 json 模式执行脚本任务，并理解全局、项目配置和资源路径的覆盖关系。
+---
+
+CLI 适合从终端执行一次任务、输出 JSON 事件或启动 RPC。桌面应用用户通常不需要手工维护这些文件；宿主和自动化集成应使用公开参数与 Schema。
+
+## 命令入口
+
+| 入口 | 适用场景 |
+| --- | --- |
+| 已安装的桌面应用：`Tengen --agent-rpc <参数…>` | 正式使用。`--agent-rpc` 之后的参数原样交给 Agent 命令行 |
+| 从源码构建 `apps/cli-host`：`tengen <参数…>` | 在 monorepo 内开发或调试；`@tengen/cli-host` 没有发布到 npm |
+
+安装包不会在 `PATH` 中放入独立的 `tengen` 命令，而是复用应用自身的可执行文件：macOS 为 `/Applications/Tengen.app/Contents/MacOS/Tengen`，Windows 为安装目录中的 `Tengen.exe`，Linux 为安装后的 `Tengen` 可执行文件。该模式不启动窗口，日志写入 stderr。`Tengen --help` 只列出桌面应用自己的命令，并且只要参数里出现 `--help` 或 `-h` 就会显示这份帮助；Agent 参数以本页为准，源码入口可用 `tengen --help` 查看完整列表。
+
+下文示例用 `tengen` 代表上述任一入口；使用安装包时替换为 `Tengen --agent-rpc`。
+
+## 运行一次任务
+
+```bash
+# 默认文本输出
+tengen "总结当前目录的项目结构"
+
+# 结构化 JSON 事件流
+tengen --mode json "检查 package.json 中的脚本"
+
+# 选择模型和思考档位
+tengen --model openai/gpt-4o:high "分析这个故障"
+
+# 恢复最近会话
+tengen --continue "继续上次任务"
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `--mode text|json|rpc` | 输出或协议模式 |
+| `--provider <name>` | 指定 Provider |
+| `--model <provider/id[:thinking]>` | 指定模型和可选思考档位 |
+| `--continue` | 恢复当前会话目录中的最近会话 |
+| `--session <path>` | 打开指定会话文件 |
+| `--session-dir <dir>` | 指定会话存储和查找目录 |
+| `--no-session` | 不保存本次会话 |
+| `--thinking <level>` | 思考档位：`off`、`minimal`、`low`、`medium`、`high`、`xhigh` |
+| `--tools <a,b,…>` / `--no-tools` | 指定或禁用内置工具 |
+| `--append-system-prompt <text>` | 在系统提示词后追加文本或文件内容 |
+| `--list-models [search]` | 列出可用模型后退出 |
+| `--export <file>` | 将会话文件导出为 HTML 后退出 |
+| `--offline` | 禁止启动阶段的网络操作 |
+
+`--resume` 已不支持，使用 `--continue` 或 `--session`。
+
+## 设置覆盖
+
+| 范围 | 路径 |
+| --- | --- |
+| 全局 | `~/.tengen/agent/settings.json` |
+| 项目 | `<cwd>/.tengen/settings.json` |
+
+项目设置覆盖全局设置。相对路径相对于各自配置文件目录解析；也支持绝对路径和 `~`。
+
+常用配置包括默认模型、思考档位、消息队列、上下文压缩、自动重试、资源路径、MCP、图片处理、个性化和 shell。完整字段以 `@tengen/coding-agent/settings` 导出的 Schema 为准。
+
+## 命令 Shell
+
+Windows 非沙箱模式默认优先查找 Git Bash（忽略 WSL / WindowsApps 占位入口），命中时使用 `bash` 工具；未找到时依次回退 PATH 中的 `pwsh.exe`、`powershell.exe` 和 `cmd.exe`（使用 `shell` 工具，PowerShell 会自动加上 UTF-8 输出前缀）。Windows 沙箱模式因受限令牌与 MSYS2 命名管道不兼容，继续使用 PowerShell / `cmd.exe`（`shell` 工具）。macOS 和 Linux 默认使用 `/bin/bash`，没有时使用 PATH 中的 `bash` 或 `sh`。
+
+需要显式指定自定义 shell（例如固定某个 Git Bash 路径或显式切回 PowerShell）时可以配置 `shellPath`；程序会按可执行文件类型自动匹配调用参数（POSIX shell 用 `-c`，PowerShell 用 `-Command`，`cmd.exe` 用 `/d /s /c`），路径不存在时命令执行直接报错：
+
+```json
+{
+  "shellPath": "C:\\Program Files\\Git\\bin\\bash.exe",
+  "shellCommandPrefix": "shopt -s expand_aliases"
+}
+```
+
+不要把 API Key 写进 `shellCommandPrefix` 或会被记录的命令。优先使用凭证配置或受控环境变量。
+
+## 安装资源包
+
+`install`、`list`、`update`、`remove` 子命令可以安装包含 extensions、skills 和 prompts 的 npm、Git 或本地资源源：
+
+```bash
+tengen install npm:@scope/package@1.2.3
+tengen install git:github.com/example/repo@v1
+tengen list
+tengen update
+tengen remove npm:@scope/package
+```
+
+资源包中的扩展可以执行代码。安装前审查来源、版本和权限，不要把不可信仓库直接加入长期配置。

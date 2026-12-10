@@ -1,0 +1,53 @@
+{
+	"id": "sherpa-onnx-win-x64-1.13.5",
+	"package": "sherpa-onnx-win-x64",
+	"version": "1.13.5",
+	"entry": "sherpa-onnx.node",
+	"files": [
+		{
+			"name": "sherpa-onnx.node",
+			"size": 671232,
+			"sha256": "fe786f8424bd22bc2b1c1394f8c019d06d40aa88410f18ab56d5d225eb10cf51",
+			"urls": [
+				"https://cdn.jsdelivr.net/npm/sherpa-onnx-win-x64@1.13.5/sherpa-onnx.node",
+				"https://fastly.jsdelivr.net/npm/sherpa-onnx-win-x64@1.13.5/sherpa-onnx.node"
+			]
+		},
+		{
+			"name": "sherpa-onnx-c-api.dll",
+			"size": 4590592,
+			"sha256": "223c0ad56b04e71df9dd4ce01e62ba0781771911987a6c302e4267b079d0a108",
+			"urls": [
+				"https://cdn.jsdelivr.net/npm/sherpa-onnx-win-x64@1.13.5/sherpa-onnx-c-api.dll",
+				"https://fastly.jsdelivr.net/npm/sherpa-onnx-win-x64@1.13.5/sherpa-onnx-c-api.dll"
+			]
+		},
+		{
+			"name": "sherpa-onnx-cxx-api.dll",
+			"size": 258560,
+			"sha256": "8349032fd2c183cdde0e72cc3e12535b0101a5d2be089a7edcb2dce2d9171fdb",
+			"urls": [
+				"https://cdn.jsdelivr.net/npm/sherpa-onnx-win-x64@1.13.5/sherpa-onnx-cxx-api.dll",
+				"https://fastly.jsdelivr.net/npm/sherpa-onnx-win-x64@1.13.5/sherpa-onnx-cxx-api.dll"
+			]
+		},
+		{
+			"name": "onnxruntime.dll",
+			"size": 17378304,
+			"sha256": "b9f6713c3602a4742680a7e6a77e3f9ac4a676ad9447bce609e53efcda795d7e",
+			"urls": [
+				"https://cdn.jsdelivr.net/npm/sherpa-onnx-win-x64@1.13.5/onnxruntime.dll",
+				"https://fastly.jsdelivr.net/npm/sherpa-onnx-win-x64@1.13.5/onnxruntime.dll"
+			]
+		},
+		{
+			"name": "onnxruntime_providers_shared.dll",
+			"size": 104960,
+			"sha256": "1f8b8ebfb07aad2c692669ba77c45b5a24e72b9c708bc3f2be4103ff29370c60",
+			"urls": [
+				"https://cdn.jsdelivr.net/npm/sherpa-onnx-win-x64@1.13.5/onnxruntime_providers_shared.dll",
+				"https://fastly.jsdelivr.net/npm/sherpa-onnx-win-x64@1.13.5/onnxruntime_providers_shared.dll"
+			]
+		}
+	]
+}

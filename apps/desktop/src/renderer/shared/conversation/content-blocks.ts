@@ -1,0 +1,170 @@
+import type { DesktopMcpAppAttachment } from "@preload/api";
+import type { CardDescriptor } from "@tengen-agent/plugin-sdk";
+import type { ToolSearchUiDetails } from "./tool-search-details";
+
+export type ChatErrorKind = "rate_limit" | "quota" | "network" | "auth" | "server" | "unknown";
+
+export interface TextBlock {
+	type: "text";
+	id: string;
+	text: string;
+}
+
+export interface ThinkingBlock {
+	type: "thinking";
+	id: string;
+	text: string;
+}
+
+export interface ToolPhaseInfo {
+	label: string;
+	atMs: number;
+}
+
+export interface ToolImagePreview {
+	data: string;
+	mimeType: string;
+	originalPath?: string;
+	originalMimeType?: string;
+	originalSizeBytes?: number;
+	originalWidth?: number;
+	originalHeight?: number;
+	processedSizeBytes?: number;
+	processedWidth?: number;
+	processedHeight?: number;
+	wasResized?: boolean;
+}
+
+export interface ToolAudioPreview {
+	data: string;
+	mimeType: string;
+}
+
+export interface ToolCallDiffStats {
+	readonly additions: number;
+	readonly deletions: number;
+}
+
+export interface ToolCallUiDetails {
+	diff?: string;
+	diffStats?: ToolCallDiffStats;
+	firstChangedLine?: number;
+	askUserQuestion?: AskUserQuestionResolution;
+	planReview?: PlanReviewResolution;
+	knowledge?: KnowledgeToolUiDetails;
+	toolSearch?: ToolSearchUiDetails;
+	/** 命令输出带 ANSI SGR 样式的展示文本，仅供桌面卡片渲染终端高亮。 */
+	ansiOutput?: string;
+}
+
+/** exit_plan_mode 的审批结论；`plan` 是用户批准的定稿（可能与模型提交的不同）。 */
+export interface PlanReviewResolution {
+	decision: "approve" | "revise" | "cancelled";
+	plan?: string;
+}
+
+export type KnowledgeToolUiDetails =
+	| {
+			kind: "filter";
+			count: number;
+			pages: Array<{ id: string; absolutePath: string; title: string; summary: string; tags: string[] }>;
+	  }
+	| { kind: "tags"; tags: Array<{ tag: string; count: number }> }
+	| { kind: "write"; action: string; id: string; absolutePath: string; movedFrom?: string };
+
+export interface QuestionOption {
+	readonly label: string;
+	readonly description: string;
+	readonly badges?: readonly string[];
+}
+
+export interface QuestionItem {
+	readonly question: string;
+	readonly header: string;
+	readonly options: readonly QuestionOption[];
+	readonly multiSelect?: boolean;
+}
+
+export interface QuestionAnswer {
+	question: string;
+	answers: string[];
+}
+
+export interface AskUserQuestionResolution {
+	cancelled: boolean;
+	answers: QuestionAnswer[];
+}
+
+export interface PendingQuestion {
+	readonly requestId: string;
+	readonly sessionId: string;
+	readonly questions: readonly QuestionItem[];
+}
+
+export interface ToolCallBlock {
+	type: "tool_call";
+	toolCallId: string;
+	toolName: string;
+	args: Record<string, unknown>;
+	status: "pending" | "success" | "error" | "cancelled";
+	result?: string;
+	/** 运行中由 `tool.update` 推送的实时增量输出，仅存在于运行期内存，与终态 `result` 严格隔离。 */
+	streamingOutput?: string;
+	/** 运行中由 `tool.update` 推送的带 ANSI 样式实时输出，仅存在于运行期内存。 */
+	streamingAnsiOutput?: string;
+	imagePreview?: ToolImagePreview;
+	imagePreviews?: ToolImagePreview[];
+	audioPreviews?: ToolAudioPreview[];
+	mcpApp?: DesktopMcpAppAttachment;
+	uiDetails?: ToolCallUiDetails;
+	cards?: CardDescriptor[];
+	isError?: boolean;
+	startedAt?: number;
+	durationMs?: number;
+	phases?: ToolPhaseInfo[];
+	currentPhase?: string;
+}
+
+export interface ToolResultBlock {
+	type: "tool_result";
+	toolCallId: string;
+	toolName: string;
+	content: string;
+	isError: boolean;
+}
+
+export interface ErrorBlock {
+	type: "error";
+	id: string;
+	turnId?: string;
+	text: string;
+	kind: ChatErrorKind;
+	attempts?: number;
+	repeated?: number;
+	details?: ChatErrorDetails;
+}
+
+/** Automatic context compaction, shown as a step of the reply whose Turn triggered it. */
+export interface CompactionBlock {
+	type: "compaction";
+	id: string;
+	status: "running" | "success" | "error";
+	summary?: string;
+	tokensBefore?: number;
+	errorMessage?: string;
+}
+
+export interface ChatErrorDetails {
+	code?: string;
+	origin?: "runtime" | "provider" | "tool" | "extension";
+	retryable?: boolean;
+	statusCode?: number;
+	provider?: string;
+	modelId?: string;
+	requestId?: string;
+	providerCode?: string;
+	phase?: "resolve" | "request" | "response" | "stream" | "decode";
+	retryAfterMs?: number;
+}
+
+export type ContentBlock = TextBlock | ThinkingBlock | ToolCallBlock | ToolResultBlock | ErrorBlock | CompactionBlock;

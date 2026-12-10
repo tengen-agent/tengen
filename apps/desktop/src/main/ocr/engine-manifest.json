@@ -1,0 +1,51 @@
+{
+	"id": "ppocrv5-ort-1.26.0",
+	"onnxruntimeWebVersion": "1.26.0",
+	"files": [
+		{
+			"name": "ort-wasm-simd-threaded.jsep.mjs",
+			"size": 46489,
+			"sha256": "33949a3310b723a3ee14dc2da989e55060de26a75e2346095a150a042c9aad4e",
+			"urls": [
+				"https://cdn.jsdelivr.net/npm/onnxruntime-web@1.26.0/dist/ort-wasm-simd-threaded.jsep.mjs",
+				"https://registry.npmmirror.com/onnxruntime-web/1.26.0/files/dist/ort-wasm-simd-threaded.jsep.mjs"
+			]
+		},
+		{
+			"name": "ort-wasm-simd-threaded.jsep.wasm",
+			"size": 26239907,
+			"sha256": "411b39a77bb006ce0cf17b30c978c66a130ebb2ba39c8dfdbdc9c1c5a251ae76",
+			"urls": [
+				"https://cdn.jsdelivr.net/npm/onnxruntime-web@1.26.0/dist/ort-wasm-simd-threaded.jsep.wasm",
+				"https://registry.npmmirror.com/onnxruntime-web/1.26.0/files/dist/ort-wasm-simd-threaded.jsep.wasm"
+			]
+		},
+		{
+			"name": "ppocrv5_det.onnx",
+			"size": 4819576,
+			"sha256": "34c3923180271102580a1287bad09f57536a6813b512b4b2d5de29bf8cd9d81a",
+			"urls": [
+				"https://cdn.jsdelivr.net/gh/tengen-agent/tengen-ocr-models@v0.1.0/models/ppocrv5_det.onnx",
+				"https://fastly.jsdelivr.net/gh/tengen-agent/tengen-ocr-models@v0.1.0/models/ppocrv5_det.onnx"
+			]
+		},
+		{
+			"name": "ppocrv5_rec.onnx",
+			"size": 16557276,
+			"sha256": "18eda85c91de8f569c35e0e0e8d4b7177e8f0ef46a066d1f9d8ae04996867078",
+			"urls": [
+				"https://cdn.jsdelivr.net/gh/tengen-agent/tengen-ocr-models@v0.1.0/models/ppocrv5_rec.onnx",
+				"https://fastly.jsdelivr.net/gh/tengen-agent/tengen-ocr-models@v0.1.0/models/ppocrv5_rec.onnx"
+			]
+		},
+		{
+			"name": "ppocrv5_dict.txt",
+			"size": 74012,
+			"sha256": "d1979e9f794c464c0d2e0b70a7fe14dd978e9dc644c0e71f14158cdf8342af1b",
+			"urls": [
+				"https://cdn.jsdelivr.net/gh/tengen-agent/tengen-ocr-models@v0.1.0/models/ppocrv5_dict.txt",
+				"https://fastly.jsdelivr.net/gh/tengen-agent/tengen-ocr-models@v0.1.0/models/ppocrv5_dict.txt"
+			]
+		}
+	]
+}

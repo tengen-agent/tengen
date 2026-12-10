@@ -1,0 +1,279 @@
+import { PerfSendProfiler } from "@shared/lib/perf-send";
+import { useThemeComponent } from "@tengen-agent/theme-sdk";
+import { useThemeSurface } from "@tengen-agent/theme-sdk/appearance";
+import { MessageInput } from "@tengen-agent/theme-ui/chat/MessageInputView";
+import { InputBarContextMenuView } from "@tengen-agent/theme-ui/chat/InputBarContextMenuView";
+import { InputBarPlaceholder } from "@tengen-agent/theme-ui/chat/InputBarPlaceholder";
+import { BottomPanelPillsView } from "@tengen-agent/theme-ui/bottom-panel/BottomPanelView";
+import { useDelayedUnmount } from "@tengen-agent/theme-ui/shared/useDelayedUnmount";
+import { AnimatePresence, motion } from "motion/react";
+import { createPortal } from "react-dom";
+import { ActionButtonBar } from "../ActionButtonBar";
+import { AtPanel } from "../AtPanel";
+import { CommandPanel } from "../command-panel/CommandPanel";
+import { McpElicitationPanel } from "../McpElicitationPanel";
+import { PlanReviewPanel } from "../PlanReviewPanel";
+import { QuestionPanel } from "../QuestionPanel";
+import { InputBarBackground } from "./InputBarBackground";
+import { InputBarAttachmentPreview } from "./InputBarAttachmentPreview";
+import { InputBarDrawer } from "./InputBarDrawer";
+import { InputBarFooter } from "./InputBarFooter";
+import { InputBarGoalStatus } from "./InputBarGoalStatus";
+import { InputBarSpeechStatus } from "./InputBarSpeechStatus";
+import { InputBarTodoStatus } from "./InputBarTodoStatus";
+import { InputEditor } from "./editor/InputEditor";
+import { inputBarContentWidthClassName } from "./input-bar-layout";
+import { PromptAttachmentLabels } from "./PromptAttachmentLabels";
+import type { InputBarViewProps } from "./types";
+
+const SOFT = { duration: 0.18, ease: [0.22, 0.61, 0.36, 1] as const };
+
+export function InputBarView({ model, className, classNames, children }: InputBarViewProps): JSX.Element {
+	const hasPendingInteraction = Boolean(
+		model.pendingMcpElicitation || model.pendingQuestion || model.pendingPlanReview,
+	);
+	const commands = model.commands;
+	const slashVisible = commands?.slashVisible ?? false;
+	const surface = useThemeSurface("chat.inputBar");
+	const ThemedInputBarBackground = useThemeComponent(
+		"chat.inputBarBackground",
+		InputBarBackground,
+	);
+	const ThemedInputBarPlaceholder = useThemeComponent(
+		"chat.inputBarPlaceholder",
+		InputBarPlaceholder,
+	);
+	// 附件胶囊区折叠动画播完（200ms）后再卸载内容，动画本身是纯 CSS grid 过渡。
+	const renderCapsules = useDelayedUnmount(model.hasCapsules, 220);
+
+	return (
+		<div
+			className={["relative px-2 pb-3 pt-1 sm:px-4 sm:pb-4", className, classNames?.root]
+				.filter(Boolean)
+				.join(" ")}
+		>
+			<AnimatePresence>
+				{model.pendingMcpElicitation ? (
+					<motion.div
+						key="mcp-elicitation"
+						initial={{ opacity: 0, y: 12 }}
+						animate={{ opacity: 1, y: 0 }}
+						exit={{ opacity: 0, y: 12 }}
+						transition={SOFT}
+						className="absolute inset-x-0 bottom-0 z-20"
+					>
+						<McpElicitationPanel request={model.pendingMcpElicitation} />
+					</motion.div>
+				) : model.pendingQuestion ? (
+					<motion.div
+						key="ask-user-question"
+						initial={{ opacity: 0, y: 12 }}
+						animate={{ opacity: 1, y: 0 }}
+						exit={{ opacity: 0, y: 12 }}
+						transition={SOFT}
+						className="absolute inset-x-0 bottom-0 z-20"
+					>
+						<QuestionPanel pending={model.pendingQuestion} />
+					</motion.div>
+				) : model.pendingPlanReview ? (
+					<motion.div
+						key="plan-review"
+						initial={{ opacity: 0, y: 12 }}
+						animate={{ opacity: 1, y: 0 }}
+						exit={{ opacity: 0, y: 12 }}
+						transition={SOFT}
+						className="absolute inset-x-0 bottom-0 z-20"
+					>
+						<PlanReviewPanel pending={model.pendingPlanReview} />
+					</motion.div>
+				) : null}
+			</AnimatePresence>
+
+			<div
+				className={[
+					// @container：工具栏/动作条按输入区宽度折叠文案（非视口），避免窄栏换行
+					"relative mx-auto w-full @container transition-opacity duration-150",
+					inputBarContentWidthClassName(model.contentWidth),
+					hasPendingInteraction ? "pointer-events-none opacity-0" : "",
+					classNames?.stack,
+				]
+					.filter(Boolean)
+					.join(" ")}
+				aria-hidden={hasPendingInteraction ? true : undefined}
+			>
+				{commands ? <PerfSendProfiler id="ib:AtPanel">
+					<AtPanel
+						open={commands.atOpen}
+						onClose={commands.onAtClose}
+						onSelect={commands.onAtSelect}
+						filter={commands.atFilter}
+						cwd={model.effectiveCwd}
+						items={commands.atItems}
+					/>
+				</PerfSendProfiler> : null}
+				{commands ? <PerfSendProfiler id="ib:ActionButtonBar">
+					<ActionButtonBar />
+				</PerfSendProfiler> : null}
+				<InputBarDrawer
+					items={model.drawerItems}
+					activeTabId={model.drawerActiveTab}
+					onActiveTabChange={model.actions.setDrawerActiveTab}
+					drawerLabels={model.labels.drawer}
+					permissionLabels={model.labels.permission}
+				/>
+
+				<InputBarFooter.Item>
+					{model.todo ? (
+						<div className="px-1 pb-1.5" data-input-bar-todo-row="">
+							<InputBarTodoStatus todo={model.todo} className="p-0" />
+						</div>
+					) : null}
+				</InputBarFooter.Item>
+
+				<MessageInput.Root
+					focused={model.isFocused}
+					topConnected={slashVisible}
+				>
+					<MessageInput.Surface
+						asChild
+						className={[surface?.rootClassName, classNames?.card].filter(Boolean).join(" ")}
+					>
+						<MessageInput.DropZone
+							{...model.dropZone}
+							style={{
+								opacity: model.hasSession ? 1 : 0.55,
+								...(slashVisible ? { borderTopColor: "transparent" } : null),
+							}}
+						>
+							<ThemedInputBarBackground />
+							<MessageInput.Content className={classNames?.cardContent}>
+								{commands ? (
+									<PerfSendProfiler id="ib:CommandPanel">
+										<CommandPanel
+											inputActions={commands.inputActions}
+											open={commands.slashOpen}
+											onClose={commands.onSlashClose}
+											onSelect={commands.onSlashSelect}
+											onSelectConnector={commands.onConnectorSelect}
+											filter={commands.slashFilter}
+											cwd={model.effectiveCwd || undefined}
+											className={model.isFocused ? "border-primary/10" : "border-border/60 dark:border-border/70"}
+											allowCompaction={commands.allowCompaction}
+										/>
+									</PerfSendProfiler>
+								) : null}
+
+								{/*
+								 * 顶部附件区只剩「不是一个词」的东西：重编辑提示、Appshot 复合卡片、
+								 * 插件上下文、场景胶囊。文件 / 图片 / skill 都已进入文本流。
+								 */}
+								<InputBarAttachmentPreview
+									open={model.hasCapsules}
+									renderContent={renderCapsules}
+									className={classNames?.capsules}
+									pendingMessageEdit={model.pendingMessageEdit}
+									pendingEditHint={model.pendingEditHint}
+									cancelPendingEditLabel={model.cancelPendingEditLabel}
+									appshotAttachment={model.appshotAttachment}
+									images={model.imageAttachments}
+									removeImageLabel={model.labels.capsule.removeImage}
+									onCancelPendingEdit={model.actions.cancelPendingEdit}
+									onRemoveAppshot={model.actions.removeAppshot}
+									onOpenImagePreview={model.actions.openImagePreview}
+									onRemoveImage={model.actions.removeImage}
+								/>
+
+								<div
+									className={["px-4 pb-1 pt-3", classNames?.editorWrap]
+										.filter(Boolean)
+										.join(" ")}
+								>
+									<div
+										className="relative"
+										onKeyDownCapture={(event) => {
+											// 先于编辑器拿到按键：被连接层认领的组合键不再进入 Lexical。
+											if (model.actions.handleKeyDown?.(event.nativeEvent)) event.stopPropagation();
+										}}
+									>
+										<PerfSendProfiler id="ib:InputEditor">
+											<InputEditor
+												ariaLabel={model.placeholderTexts[0]}
+												editable={model.hasSession}
+												namespace={model.editor.namespace}
+											value={model.editor.value}
+											segments={model.editor.segments}
+												history={model.editor.history}
+												onValueChange={model.editor.onValueChange}
+												persistenceId={model.editor.persistenceId}
+												onContextMenu={model.actions.handleContextMenu}
+												onEnter={model.actions.handleEnter}
+												onFocusChange={model.actions.setFocused}
+												onTriggerChange={commands?.onTriggerChange}
+											/>
+										</PerfSendProfiler>
+										<ThemedInputBarPlaceholder
+											texts={model.placeholderTexts}
+											visible={model.showPlaceholder}
+											rotating={model.placeholderRotating}
+										/>
+									</div>
+								</div>
+
+								<PerfSendProfiler id="ib:Toolbar">
+									<MessageInput.Toolbar className={classNames?.toolbar}>{children}</MessageInput.Toolbar>
+								</PerfSendProfiler>
+							</MessageInput.Content>
+						</MessageInput.DropZone>
+					</MessageInput.Surface>
+				</MessageInput.Root>
+
+				{/*
+				 * 卡片下沿的附属区：出现时整条输入栏被平滑抬高，消失时落回去，动画由
+				 * InputBarFooter 用 CSS 过渡承担。待办只是第一个住户，后续元素加进 items 即可。
+				 */}
+				<InputBarFooter.Root>
+					<InputBarFooter.Item>
+						{/* 插件引用排在下沿最上面：它离卡片最近，跟「这一条要发什么」关系最紧。 */}
+						{model.promptAttachmentLabels?.length ? (
+							<PromptAttachmentLabels
+								labels={model.promptAttachmentLabels}
+								icon={model.promptAttachmentIcon}
+								iconUrl={model.promptAttachmentIconUrl}
+								removeLabel={model.labels.capsule.removeDefault}
+								onRemove={model.actions.removePromptAttachment}
+							/>
+						) : null}
+					</InputBarFooter.Item>
+					<InputBarFooter.Item>
+						{/*
+						 * 目标与底部面板 pill 同属一行：放进多个 Item 会变成纵向堆叠，
+						 * 而它们是同一类「这个会话现在有什么在跑」的指示物。
+						 */}
+						{model.goal || model.bottomPanelPills ? (
+							// 行距由这一行统一给：各摘要不再各自占一行，也不会与右侧 pill 错位。
+							<div className="flex min-w-0 items-center gap-2 px-1 pt-1.5" data-input-bar-status-row="">
+								{model.goal ? <InputBarGoalStatus goal={model.goal} className="p-0" /> : null}
+								{model.bottomPanelPills ? (
+									<BottomPanelPillsView
+										pills={model.bottomPanelPills.pills}
+										onSelect={model.bottomPanelPills.onSelect}
+										labels={{ group: model.bottomPanelPills.groupLabel }}
+									/>
+								) : null}
+							</div>
+						) : null}
+					</InputBarFooter.Item>
+					<InputBarFooter.Item>
+						{model.speechInput?.statusText ? (
+							<InputBarSpeechStatus text={model.speechInput.statusText} />
+						) : null}
+					</InputBarFooter.Item>
+				</InputBarFooter.Root>
+			</div>
+
+			{model.contextMenu
+				? createPortal(<InputBarContextMenuView {...model.contextMenu} />, document.body)
+				: null}
+		</div>
+	);
+}

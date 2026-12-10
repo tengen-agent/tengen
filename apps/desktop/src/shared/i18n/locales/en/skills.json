@@ -1,0 +1,36 @@
+{
+	"tour": {
+		"capabilities": {
+			"banner": {
+				"title": "Extend with capabilities",
+				"description": "This page lists skills and connectors. Pick what you want to accomplish and add it in one click to use it in chat."
+			},
+			"searchAdd": {
+				"title": "Search and add",
+				"description": "Search to find a capability quickly, or use Add to import a local Skill / plugin or configure an MCP connector."
+			},
+			"scope": {
+				"title": "Public / Personal",
+				"description": "Public browses available capabilities and Tengen built-in abilities. Personal manages universal skills and manually installed capabilities — enable, configure, or remove."
+			},
+			"list": {
+				"title": "Capability cards",
+				"description": "Each card is one capability. View details, add or enable it; you will be prompted when credentials are required."
+			}
+		}
+	},
+	"builtin": {
+		"create-skill": {
+			"name": "Create Skill",
+			"description": "Create or update an Agent Skill that follows the Tengen spec: place the files, register it in skills-manifest.json, or update the plugin config."
+		},
+		"install-ability": {
+			"name": "Install Ability",
+			"description": "Install plugins, Skills, and MCP servers into this machine's Tengen, reloading right away when a plugin upgrade leaves a pending version."
+		},
+		"plugin-dev": {
+			"name": "Plugin Dev",
+			"description": "Create, modify and debug Tengen desktop plugins: cold start in an empty directory, read the manual shipped with the SDK, install locally and iterate with hot reload."
+		}
+	}
+}

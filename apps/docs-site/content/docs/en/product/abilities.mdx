@@ -1,0 +1,98 @@
+---
+title: Manage abilities
+description: Install and manage skills, MCP connectors, plugins, and bundles from the Abilities page.
+---
+
+**Abilities** in the sidebar (route `/abilities`) is the extension entry point. As its subtitle says, it gives your agent more to work with: **skills, MCP, plugins, and bundles**.
+
+<MediaFrame portrait>
+  <img src="/images/product/capabilities.webp" alt="Tengen Abilities page showing connectors, skills, and plugins" width="1024" height="1365" />
+  <figcaption>Use **Public** to find abilities and **Personal** to inspect installed items, configuration, permissions, and updates.</figcaption>
+</MediaFrame>
+
+## Ability types
+
+| Type | Purpose |
+| --- | --- |
+| Skill | Task instructions and workflow prompts |
+| MCP | A connection to external tools and data |
+| Plugin | An extension to the desktop UI and Agent capabilities |
+| Bundle | Several abilities organized as one install, with members you can tick |
+
+## Choose by goal
+
+| Goal | Prefer | Why |
+| --- | --- | --- |
+| Make the Agent follow a stable method | Skill | Guides one task with instructions and a workflow |
+| Call an external service or data source | MCP | Provides a structured tool connection |
+| Extend the desktop UI, files, or messages | Plugin | Enters the host UI and Agent lifecycle |
+| Install coordinated abilities together | Bundle | One place to discover and choose members |
+
+If you only need an external API, do not start with a desktop plugin. If you only need a stable prompt workflow, you do not need an MCP server.
+
+## Public and Personal
+
+- **Public** browses what the enabled sources offer, grouped into sections such as **Connections** and **Built into Tengen**.
+- **Personal** manages installed items: enable, disable, configure, update, and remove.
+
+Search by ability name, or use **Filter** to narrow by type or source (All / Marketplace / Built-in). Cards show the source, version, and state, such as **Setup required**, **Update available**, or **Disabled**.
+
+## Add from the list
+
+<Steps>
+  <Step>
+    ### Open details
+
+    Select an ability in the Public list. The details page shows its description, source, version, and permissions; once an MCP server is installed and enabled, it also lists the **Available tools**.
+  </Step>
+  <Step>
+    ### Add it
+
+    Select **Add ability**. A bundle lets you tick its members; members that are already installed and need no update are not installed again.
+  </Step>
+  <Step>
+    ### Complete configuration
+
+    - MCP may ask for credentials, browser account authorization, or a QR-code sign-in with the matching app. Sign-in state stays on this device.
+    - After a plugin is installed, **Enable and permissions** opens: confirm that it is enabled and grant each permission before it takes effect.
+  </Step>
+  <Step>
+    ### Verify in a session
+
+    Return to a session and confirm that the expected skill, tool, or plugin entry point appears.
+  </Step>
+</Steps>
+
+## Add ability menu
+
+Select **Add ability** to choose one of these methods:
+
+| Method | Description |
+| --- | --- |
+| Import skill archive | A local zip, tar.gz, or tgz |
+| Import plugin package | A local `.tengenpkg`; a legacy zip containing `plugin.json` also works |
+| Add MCP manually | Configure a STDIO, HTTP, or SSE MCP server; see [MCP connectors](/product/mcp/) |
+
+Import files only from sources you trust.
+
+## Marketplace sources
+
+The Public list aggregates every enabled source. Select **Sources** at the top right of the page to open **Marketplace sources**:
+
+- **Add source**: enter a GitHub repository (`owner/repo` or the full URL), plus an optional name and branch (default `main`). The repository must contain `.tengen/marketplace.json`; **Add and sync** syncs it right away.
+- **Private repositories**: put a fine-grained token in **GitHub access token (optional)**; read-only Contents permission is enough. The token stays in this device's secure storage and is never uploaded to Tengen.
+- Each source can be refreshed, edited, disabled, or removed on its own, and has its own **Auto update** switch.
+
+Each source row shows its sync state, for example a missing or expired GitHub credential, a credential that cannot read the repository, a missing repository or branch, a GitHub rate limit, or a Tengen version too old to load it. When a sync fails but a cached copy exists, the last synced content stays visible.
+
+The Tengen official source (`tengen-agent/tengen-marketplace`) ships with the app as a built-in source: it is always enabled and cannot be disabled or removed. Sources you add yourself can be disabled or removed at any time.
+
+## Management and troubleshooting
+
+- **Disable** keeps the installation but stops using it.
+- **Remove** uninstalls the local content.
+- **Update / reload** is for new versions and development debugging.
+- If another source already owns the same ability ID, Tengen does not overwrite it automatically; confirm the source in the details view.
+- MCP is written to `~/.tengen/agent/mcp.json`; skills and plugins are stored under `~/.tengen/skills` and `~/.tengen/plugins`. The installation index is `~/.tengen/abilities.json`.
+
+For plugin development, read [Plugin development](/plugins/overview/). To connect a tool service only, read [MCP connectors](/product/mcp/).

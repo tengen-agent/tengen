@@ -1,0 +1,36 @@
+{
+	"tour": {
+		"capabilities": {
+			"banner": {
+				"title": "扩展专业能力",
+				"description": "能力页汇总技能与连接器。按想实现的功能挑选，一键添加后即可在对话中使用。"
+			},
+			"searchAdd": {
+				"title": "搜索与添加",
+				"description": "用搜索快速定位能力；也可点「添加能力」从本地导入 Skill / 插件，或手动配置 MCP 连接器。"
+			},
+			"scope": {
+				"title": "公开 / 个人",
+				"description": "「公开」浏览公共能力与 Tengen 内置能力；「个人」管理通用 Skill 与手动安装的能力，包括启用、配置与移除。"
+			},
+			"list": {
+				"title": "能力卡片",
+				"description": "每张卡片对应一项能力。可查看说明、添加或启用；需要凭证时会提示完成配置。"
+			}
+		}
+	},
+	"builtin": {
+		"create-skill": {
+			"name": "创建技能",
+			"description": "创建或更新符合 Tengen 规范的 Agent Skill，并正确放置文件、注册 skills-manifest.json 或更新插件配置。"
+		},
+		"install-ability": {
+			"name": "安装能力",
+			"description": "在本机 Tengen 中安装插件、Skill 与 MCP 能力，并在插件升级挂起待应用版本时立即重载。"
+		},
+		"plugin-dev": {
+			"name": "制作插件",
+			"description": "创建、修改、调试 Tengen 桌面插件：空目录冷启动，读随 SDK 发布的最新手册，装进本机并热更新迭代。"
+		}
+	}
+}

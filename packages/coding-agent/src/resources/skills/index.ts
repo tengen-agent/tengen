@@ -1,0 +1,34 @@
+export type {
+	LoadSkillsFromDirOptions,
+	LoadSkillsOptions,
+	LoadSkillsResult,
+	Skill,
+	SkillFrontmatter,
+	SkillProvenance,
+} from "./contracts.js";
+export { loadSkills, loadSkillsFromDir } from "./discovery.js";
+export { formatSkillsForPrompt } from "./prompt.js";
+export {
+	buildSkillPolicyKey,
+	EMPTY_SKILL_ACTIVATION_POLICY,
+	evaluateSkillActivation,
+	parseSkillActivationPolicy,
+	resolveSkillPolicyScope,
+	SKILL_ACTIVATION_POLICY_SCHEMA_VERSION,
+	type SkillActivationEvaluation,
+	type SkillActivationPolicy,
+	type SkillPolicyScope,
+	type SkillPolicyScopeLocations,
+} from "./skill-activation-policy.js";
+export {
+	createInvokeSkillTool,
+	createInvokeSkillToolRegistration,
+	INVOKE_SKILL_TOOL_CATEGORY,
+	INVOKE_SKILL_TOOL_DESCRIPTION,
+	INVOKE_SKILL_TOOL_SCOPES,
+	type InvokeSkillToolDetails,
+	type InvokeSkillToolInput,
+	InvokeSkillToolInputSchema,
+	type InvokeSkillToolOptions,
+	type InvokeSkillToolRegistrationOptions,
+} from "./tool/index.js";

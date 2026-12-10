@@ -1,0 +1,65 @@
+---
+title: Platform and capability compatibility
+description: Check the support boundary for Tengen Desktop, the phone apps, Windows packages, and SSH remote projects.
+---
+
+This page describes the public boundary of the current implementation. After installation, the settings page and the download page decide what you actually have.
+
+## Platform matrix
+
+| Capability | Windows | macOS | Linux | Android | iPhone |
+| --- | --- | --- | --- | --- | --- |
+| Desktop workspace and Agent | Supported | Supported | Supported | — | — |
+| Models, MCP, knowledge, batch, automation | Supported | Supported | Supported | — | — |
+| Desktop IM gateway | Depends on the gateway build | Depends on the gateway build | Depends on the gateway build | — | — |
+| SSH remote projects (this computer connects out) | Supported | Supported | Supported | — | — |
+| Application snapshots | — | Supported | — | — | — |
+| macOS iMessage | — | Beta | — | — | — |
+| Pair a phone and continue sessions | As the computer | As the computer | As the computer | Supported | Supported on iOS 26 or later |
+| Pair with a connection code | The computer can show one | The computer can show one | The computer can show one | Supported | Supported |
+| View and control the computer desktop | As the controlled computer | As the controlled computer | As the controlled computer | Supported | Supported |
+
+Phone columns describe the Tengen phone app; the desktop columns say whether that Desktop can be the paired computer. iPhone can also pair by entering the computer's address on the same Wi-Fi.
+
+## Windows packages
+
+| Architecture | Downloads | Notes |
+| --- | --- | --- |
+| x64 | Installer, MSI, ZIP | — |
+| ARM64 | Installer, MSI, ZIP | Native builds since v0.6.21, so devices such as Snapdragon laptops no longer run Tengen under x64 emulation. Voice input is not available yet; the command sandbox still runs under x64 emulation |
+
+Only a copy installed with the **installer** (.exe) can check for and install updates from inside the app. The MSI and ZIP builds cannot update automatically for now; download new versions from the download page by hand.
+
+## SSH remote projects
+
+For a remote project, the Agent, model keys, session history, MCP servers, and plugins stay on this computer; commands and file reads and writes happen on the remote host.
+
+**This computer (connecting out)**
+
+- Needs the system OpenSSH `ssh` command. `~/.ssh/config`, ssh-agent, ProxyJump, and the rest follow OpenSSH's own rules: if `ssh host` works in a terminal, Tengen can connect.
+- Supported on Windows since v0.6.23. The OpenSSH built into Windows cannot reuse connections, so every action opens its own: running a command takes one extra handshake, and hosts with two-step login may ask you to verify more than once.
+
+**Remote host (where the project lives)**
+
+- Linux or macOS (x64 or ARM64) is recommended. Tengen uploads a small helper program automatically so background tasks keep running after a disconnect and the file tree refreshes promptly. When the helper cannot be used, Tengen falls back to plain `ssh` commands: the basics still work, but background tasks end when the connection drops.
+- Commands run through the remote `/bin/sh`. A Windows host cannot hold a remote project.
+- Common login shells such as bash and zsh work as-is; since v0.6.23, csh and tcsh login shells also run commands, read and write files, and run background tasks normally.
+- Remote projects have no sandbox and do not use the runtimes from this computer's **Environment** settings; they use the remote host's own tools.
+
+## What the labels mean
+
+- **Stable**: a normal user can follow the page. Behavior still follows the current release.
+- **Beta**: it is in the client or gateway, but a third-party dependency, platform condition, or interface may still change.
+- **Varies by platform**: it is an ordinary settings entry, while phone OS requirements, connection codes, and the desktop picture still differ by platform. Remote access is in this group. It is no longer a developer preview.
+- **Internal-only**: outside this public site. Do not guess an internal path.
+
+## Reporting a compatibility issue
+
+Include:
+
+- Tengen version, how it was installed (installer, MSI, ZIP, and so on), and the operating system version. For a phone, include the phone OS version too.
+- CPU architecture, and whether a proxy or corporate network is in use. For a remote project, also include the remote system, architecture, and login shell.
+- Whether the settings page shows the entry, and the last step that succeeded.
+- A redacted error, the time, and the smallest steps that reproduce it.
+
+Do not upload API keys, OAuth cookies, pairing QR codes, connection codes, passwords, webhook URLs, a full project directory, or an unredacted diagnostics package. For a security issue, read [security and data boundaries](/reference/security-and-data/) first.

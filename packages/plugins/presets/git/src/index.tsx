@@ -1,0 +1,93 @@
+import { definePlugin } from "@tengen-agent/plugin-sdk";
+import "./style.css";
+import { GitPanel } from "./components/GitPanel";
+import { GitSettingsView } from "./components/GitSettingsView";
+import { useGitHeaderAction } from "./components/HeaderStatusAction";
+import { GitIcon } from "./components/icons";
+import { useGitTabMeta } from "./components/useGitTabMeta";
+import {
+	emitRefreshSignal,
+	invalidateGitTabProbe,
+	setAiApi,
+	setFsApi,
+	setGitCommand,
+	setOfficialApi,
+	setPanelOpener,
+	setPanelResizer,
+	setStorageApi,
+	setUiApi,
+} from "./git/runtime";
+import { CHANGES_TAB_ID } from "./git/tab-visibility";
+
+export default definePlugin({
+	activate(ctx) {
+		// Stash the command API for panels (zero-prop activity-tab components read it
+		// via the globalThis runtime holder).
+		setGitCommand(ctx.command);
+		// 同理：右键菜单的「忽略此文件」要写 .gitignore，「在文件管理器中显示」走官方窄口子。
+		setFsApi(ctx.fs);
+		setOfficialApi(ctx.official);
+		// 提交信息草稿按仓库持久化，避免切会话/重启后白写一场。
+		setStorageApi(ctx.storage);
+		// 提交信息的一键生成走宿主推理，不建会话、不落 session 文件。
+		setAiApi(ctx.ai);
+		// 失败统一走宿主 toast（自带「复制堆栈」），不在面板里长期占位。
+		setUiApi(ctx.ui);
+
+		// Let panels resize their host activity panel (narrow click → max, close → narrow).
+		// 面板内部改宽度走 setActivityPanelWidth：openActivityTab 语义是「打开某个标签卡」，
+		// 在已经身处该标签卡里时用它拉宽，等于每次点文件都重新打开一次自己。
+		setPanelResizer((width) => ctx.ui.setActivityPanelWidth(width));
+		// 顶栏状态里的「打开 Git 面板」只需要把标签卡拿到眼前，不覆盖用户拖出来的宽度。
+		setPanelOpener(() => ctx.ui.openActivityTab(CHANGES_TAB_ID));
+
+		// Refresh the panel after each agent turn (it may have edited files or run git commands).
+		// 标签卡本身的显隐由 useGitTabMeta 按工作空间决定；turn 结束时作废探测缓存让它重算一次。
+		ctx.conversation.on((event) => {
+			if (event.type === "turn-end") {
+				invalidateGitTabProbe();
+				emitRefreshSignal();
+			}
+		});
+
+		// 顶栏状态：分支名 + 未提交文件数，点开就能切分支 / 提交 / 拉推。
+		// 声明 `pin: "prefer"`：用户没调整过布局时它优先上顶栏——「我在哪个分支」
+		// 这类信息藏在收纳托盘里就等于没有。仍然受 7 格上限与用户布局的约束。
+		ctx.ui.registerHeaderAction({
+			id: "status",
+			order: 40,
+			surfaces: ["conversation"],
+			pin: "prefer",
+			useAction: useGitHeaderAction,
+		});
+
+		ctx.ui.registerActivityTab({
+			id: CHANGES_TAB_ID,
+			label: "%tab.label%",
+			icon: <GitIcon className="h-4 w-4" />,
+			component: GitPanel,
+			// 排在计划/待办之后、后台任务之前：写代码的项目里，Git 比后台任务更常看。
+			order: 25,
+			// 凡是可能出现真实代码目录的场景都放开：`project` 覆盖项目会话、新会话页与
+			// 项目详情页（后两者现在都下推 project），另外批量与自动化会话也跑在项目里。
+			// 「对话」项目（conversation）的 cwd 是宿主内部目录，永远不是仓库，
+			// 列进来只会在那里多一个空的可选面板。
+			scope_use: ["project", "batch", "automation"],
+			// 默认不上栏：由 useMeta 按工作空间决定——Git 工作区里固定上栏且不可移除，
+			// 其它目录只留在「+」可添加池里（「初始化仓库」仍需从那里进入）。
+			initiallyVisible: false,
+			useMeta: useGitTabMeta,
+		});
+
+		// Git 相关配置（提交信息模板、常用行为开关）。纯配置页，配好之后很少再来：
+		// sidebar: false 仅收纳在侧边栏「更多 → 插件配置」，不占置顶导航。
+		ctx.ui.registerWorkspaceView({
+			id: "settings",
+			label: "%settings.title%",
+			icon: "icon-[mdi--source-branch]",
+			description: "%settings.tagline%",
+			sidebar: false,
+			component: GitSettingsView,
+		});
+	},
+});

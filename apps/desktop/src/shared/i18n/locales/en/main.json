@@ -1,0 +1,131 @@
+{
+	"gitSsh": {
+		"cancelled": "Git SSH authentication was cancelled.",
+		"timedOut": "The Git operation timed out.",
+		"notSaved": "Git completed, but the SSH key passphrase could not be saved securely."
+	},
+	"tray": {
+		"showWindow": "Show Window",
+		"hideWindow": "Hide Window",
+		"quitTengen": "Quit Tengen",
+		"quit": "Quit",
+		"hideToTray": "Hide to Tray"
+	},
+	"quitConfirmation": {
+		"title": "Quit Tengen?",
+		"detail": "Saved conversations will be here when you return. Running tasks will stop.",
+		"quit": "Quit",
+		"cancel": "Cancel"
+	},
+	"menu": {
+		"app": {
+			"title": "Tengen",
+			"about": "About Tengen",
+			"checkUpdates": "Check for Updates…",
+			"services": "Services",
+			"hide": "Hide Tengen",
+			"hideOthers": "Hide Others",
+			"unhide": "Show All",
+			"quit": "Quit Tengen"
+		},
+		"edit": {
+			"title": "Edit",
+			"undo": "Undo",
+			"redo": "Redo",
+			"cut": "Cut",
+			"copy": "Copy",
+			"paste": "Paste",
+			"pasteAndMatchStyle": "Paste and Match Style",
+			"delete": "Delete",
+			"selectAll": "Select All"
+		},
+		"view": {
+			"title": "View",
+			"reload": "Reload",
+			"forceReload": "Force Reload",
+			"toggleDevTools": "Toggle Developer Tools",
+			"resetZoom": "Actual Size",
+			"zoomIn": "Zoom In",
+			"zoomOut": "Zoom Out",
+			"toggleFullScreen": "Toggle Full Screen"
+		},
+		"window": {
+			"title": "Window",
+			"minimize": "Minimize",
+			"zoom": "Zoom",
+			"front": "Bring All to Front",
+			"close": "Close Window"
+		}
+	},
+	"notification": {
+		"turnComplete": "Response completed",
+		"turnError": "Response failed",
+		"questionPending": "A question needs your confirmation. Click to view.",
+		"sessionFallback": "New Session",
+		"remoteDeviceConnectedTitle": "Phone connected",
+		"remoteDeviceConnected": "{{device}} connected to this computer. Not you? Remove it under Remote access.",
+		"remotePairingRequestTitle": "A phone wants to pair",
+		"remotePairingRequest": "{{device}} is asking to connect, code {{code}}. Click to verify and allow.",
+		"remoteScreenPermissionTitle": "A phone wants to see this screen",
+		"remoteScreenPermissionScreen": "{{device}} opened the remote desktop, but Tengen does not have Screen Recording permission yet, so the phone shows nothing. Click to grant it, then restart Tengen.",
+		"remoteScreenPermissionInput": "{{device}} can see the screen, but Tengen does not have Accessibility permission yet, so taps and typing on the phone do nothing. Click to grant it.",
+		"remoteScreenPermissionBoth": "{{device}} opened the remote desktop, but Tengen does not have Screen Recording or Accessibility permission yet. Click to grant them, then restart Tengen."
+	},
+	"remote": {
+		"conversationProject": "Conversations"
+	},
+	"pet": {
+		"openDevTools": "Open Pet DevTools"
+	},
+	"pluginPackage": {
+		"confirmTitle": "Install Tengen Plugin",
+		"confirmMessage": "Install and enable {{name}} {{version}}?",
+		"confirmDetail": "File: {{file}}\nPlugin ID: {{id}}\nVersion: {{version}}\n\nPermissions to grant:\n{{permissions}}\n\nCommands to enable:\n{{commands}}\n\nPlugin code runs inside Tengen. Install files only from sources you trust.",
+		"none": "None",
+		"install": "Install and Enable",
+		"cancel": "Cancel",
+		"done": "Done",
+		"installedTitle": "Plugin Installed",
+		"installedMessage": "{{name}} {{version}} is installed and enabled.",
+		"failedTitle": "Plugin Installation Failed",
+		"failedMessage": "{{file}} is not a valid Tengen plugin package or is incompatible with this version."
+	},
+	"mcpOAuth": {
+		"authorizationSuccessful": "Authorization successful",
+		"authorizationFailed": "Authorization failed",
+		"returnToTengen": "You can close this window and return to Tengen.",
+		"closeAndRetry": "You can close this window and try again in Tengen.",
+		"missingAuthorizationCode": "Missing authorization code",
+		"callbackAlreadySettled": "OAuth callback already settled",
+		"callbackTimedOut": "Timed out waiting for OAuth authorization in the browser",
+		"callbackBindFailed": "Failed to bind OAuth callback server",
+		"devicePageBindFailed": "Failed to bind device-code page server",
+		"connectGitHub": "Connect GitHub",
+		"enterDeviceCode": "Enter this code on the GitHub page, then click Authorize.",
+		"copyCode": "Copy code",
+		"openGitHub": "Open GitHub to authorize",
+		"closeAfterAuthorization": "You can close this window once you have authorized in Tengen.",
+		"deviceFlowDisabled": "Device code request failed (422). Enable Device Flow in the OAuth or GitHub App settings: {{details}}"
+	},
+	"updater": {
+		"errors": {
+			"developmentUnsupported": "Automatic updates are unavailable in development mode",
+			"configurationUnavailable": "This build has no update source configured",
+			"checkFailed": "Couldn't reach the update server (GitHub). Check your network or proxy and try again, or download the latest version from GitHub.",
+			"metadataUnavailable": "The update manifest for the latest release isn't ready yet. Try again later, or download the latest version from GitHub.",
+			"rateLimited": "The update server is temporarily rate-limiting requests. Try again later, or download the latest version from GitHub.",
+			"serverError": "The update server returned an unexpected response. Try again later, or download the latest version from GitHub.",
+			"downloadFailed": "Failed to download the update",
+			"installFailed": "Failed to install the update"
+		}
+	},
+	"terminal": {
+		"remoteOutputDropped": "[remote output too fast; {{bytes}} bytes omitted]"
+	},
+	"markdown": {
+		"previewTitle": "HTML preview · closes after 30 seconds"
+	},
+	"runtime": {
+		"noAvailableModel": "No model is available, so this conversation can't continue yet. Add a model provider in Settings, or connect Tengen in Magpie, then try again."
+	}
+}

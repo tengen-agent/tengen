@@ -1,0 +1,244 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+	createGrepTool,
+	createGrepToolRegistration,
+	GREP_TOOL_DESCRIPTION,
+	GrepToolInputSchema,
+	type ToolProcessSpawner,
+} from "../../../src/coding/index.js";
+
+describe("runtime grep tool", () => {
+	const temporaryDirectories: string[] = [];
+
+	afterEach(() => {
+		for (const directory of temporaryDirectories.splice(0)) {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	it("keeps the public runtime definition", () => {
+		const runtime = createGrepToolRegistration(process.cwd(), { rgPath: "rg" });
+		expect(runtime.tool).toMatchObject({
+			name: "grep",
+			label: "grep",
+			description: GREP_TOOL_DESCRIPTION,
+			inputSchema: GrepToolInputSchema,
+		});
+	});
+
+	it("uses an injected host resolver without downloading or discovering tools itself", async () => {
+		const resolvedTools: string[] = [];
+		const runtime = createGrepTool(process.cwd(), {
+			operations: {
+				isDirectory: () => true,
+			},
+			executableResolver: {
+				resolve: async (tool) => {
+					resolvedTools.push(tool);
+					return undefined;
+				},
+			},
+		});
+
+		await expect(
+			runtime.execute({
+				sessionId: "session-1",
+				turnId: "turn-1",
+				toolCallId: "runtime-grep",
+				input: { pattern: "never-called" },
+				signal: new AbortController().signal,
+			}),
+		).rejects.toThrow("ripgrep (rg) is not available and could not be downloaded");
+		expect(resolvedTools).toEqual(["rg"]);
+	});
+
+	it("resolves the executable again after a runtime availability change", async () => {
+		let resolutions = 0;
+		const runtime = createGrepTool(process.cwd(), {
+			operations: {
+				isDirectory: () => true,
+			},
+			executableResolver: {
+				resolve: async () => {
+					resolutions += 1;
+					return undefined;
+				},
+			},
+		});
+
+		for (let attempt = 0; attempt < 2; attempt += 1) {
+			await expect(
+				runtime.execute({
+					sessionId: "session-1",
+					turnId: `turn-${attempt}`,
+					toolCallId: `runtime-grep-${attempt}`,
+					input: { pattern: "never-called" },
+					signal: new AbortController().signal,
+				}),
+			).rejects.toThrow("ripgrep (rg) is not available and could not be downloaded");
+		}
+
+		expect(resolutions).toBe(2);
+	});
+
+	it("preserves matching output, context lines, anchors, and limit notices", async () => {
+		const directory = mkdtempSync(join(tmpdir(), "runtime-tools-grep-"));
+		temporaryDirectories.push(directory);
+		const filePath = join(directory, "context.txt");
+		writeFileSync(filePath, ["before", "match one", "after", "middle", "match two", "after two"].join("\n"));
+
+		const runtime = createGrepTool(directory, { rgPath: "rg" });
+		const input = { pattern: "match", path: filePath, limit: 1, context: 1 };
+		const runtimeResult = await runtime.execute({
+			sessionId: "session-1",
+			turnId: "turn-1",
+			toolCallId: "runtime-grep",
+			input,
+			signal: new AbortController().signal,
+		});
+
+		expect(runtimeResult.content).toEqual([
+			{
+				type: "text",
+				text: expect.stringMatching(
+					/^context\.txt-1- before\ncontext\.txt:2: match one\ncontext\.txt-3- after\n\n\[1 matches limit reached\. Use limit=2 for more, or refine pattern\]$/,
+				),
+			},
+		]);
+		expect(runtimeResult.details).toMatchObject({ matchLimitReached: 1 });
+	});
+
+	it("keeps the line number of a non-UTF-8 line usable for a block edit", async () => {
+		const directory = mkdtempSync(join(tmpdir(), "runtime-tools-grep-bytes-"));
+		temporaryDirectories.push(directory);
+		const filePath = join(directory, "binary.txt");
+		// A latin-1 byte makes ripgrep report the line as base64 `bytes` instead of `text`.
+		writeFileSync(filePath, Buffer.concat([Buffer.from("caf"), Buffer.from([0xe9]), Buffer.from(" marker\n")]));
+
+		const runtime = createGrepTool(directory, { rgPath: "rg" });
+		const runtimeResult = await runtime.execute({
+			sessionId: "session-1",
+			turnId: "turn-1",
+			toolCallId: "runtime-grep",
+			input: { pattern: "marker", path: filePath },
+			signal: new AbortController().signal,
+		});
+
+		const text = (runtimeResult.content[0] as { text: string }).text;
+		// The output carries `path:line: content`; the content survives the base64 `bytes` fallback
+		// ripgrep uses for non-UTF-8 lines, which is what an edit quotes back as oldText.
+		const match = /^binary\.txt:(\d+): (.*)$/.exec(text);
+		expect(match?.[1]).toBe("1");
+		expect(match?.[2]).toContain("marker");
+	});
+
+	it("returns only file paths when filesOnly is set", async () => {
+		const directory = mkdtempSync(join(tmpdir(), "runtime-tools-grep-files-"));
+		temporaryDirectories.push(directory);
+		writeFileSync(join(directory, "a.txt"), "needle here\nneedle again\n");
+		writeFileSync(join(directory, "b.txt"), "nothing\n");
+
+		const runtime = createGrepTool(directory, { rgPath: "rg" });
+		const runtimeResult = await runtime.execute({
+			sessionId: "session-1",
+			turnId: "turn-1",
+			toolCallId: "runtime-grep",
+			input: { pattern: "needle", filesOnly: true },
+			signal: new AbortController().signal,
+		});
+
+		expect(runtimeResult.content).toEqual([{ type: "text", text: "a.txt" }]);
+	});
+
+	it("reports a missing path with the working directory", async () => {
+		const directory = mkdtempSync(join(tmpdir(), "runtime-tools-grep-missing-"));
+		temporaryDirectories.push(directory);
+		const runtime = createGrepTool(directory, { rgPath: "rg" });
+
+		await expect(
+			runtime.execute({
+				sessionId: "session-1",
+				turnId: "turn-1",
+				toolCallId: "runtime-grep",
+				input: { pattern: "anything", path: "does-not-exist" },
+				signal: new AbortController().signal,
+			}),
+		).rejects.toThrow(`Note: your current working directory is ${directory}`);
+	});
+
+	it("keeps cancellation at the runtime tool boundary", async () => {
+		const controller = new AbortController();
+		controller.abort();
+		const runtime = createGrepTool(process.cwd(), { rgPath: "rg" });
+
+		await expect(
+			runtime.execute({
+				sessionId: "session-1",
+				turnId: "turn-1",
+				toolCallId: "runtime-grep",
+				input: { pattern: "never-called" },
+				signal: controller.signal,
+			}),
+		).rejects.toThrow("Operation aborted");
+	});
+
+	it("surfaces shim failures that exit with code 1 and stderr instead of reporting no matches", async () => {
+		const fakeSpawner = (stderrText: string): ToolProcessSpawner => {
+			return () => {
+				const stdout = new PassThrough();
+				const stderr = new PassThrough();
+				let closeListener: ((code: number | null) => void) | undefined;
+				queueMicrotask(() => {
+					if (stderrText) stderr.write(stderrText);
+					stdout.end();
+					stderr.end();
+					closeListener?.(1);
+				});
+				return {
+					stdout,
+					stderr,
+					kill: () => {},
+					onClose: (listener) => {
+						closeListener = listener;
+					},
+					onError: () => {},
+				};
+			};
+		};
+
+		const shimError = "Shim: Could not create process with command 'mise.exe x -- rg'.";
+		const brokenRuntime = createGrepTool(process.cwd(), {
+			operations: { isDirectory: () => true },
+			rgPath: "rg",
+			spawnProcess: fakeSpawner(shimError),
+		});
+		await expect(
+			brokenRuntime.execute({
+				sessionId: "session-1",
+				turnId: "turn-1",
+				toolCallId: "runtime-grep-shim-error",
+				input: { pattern: "robot" },
+				signal: new AbortController().signal,
+			}),
+		).rejects.toThrow(shimError);
+
+		const emptyRuntime = createGrepTool(process.cwd(), {
+			operations: { isDirectory: () => true },
+			rgPath: "rg",
+			spawnProcess: fakeSpawner(""),
+		});
+		await expect(
+			emptyRuntime.execute({
+				sessionId: "session-1",
+				turnId: "turn-2",
+				toolCallId: "runtime-grep-no-match",
+				input: { pattern: "robot" },
+				signal: new AbortController().signal,
+			}),
+		).resolves.toEqual({ content: [{ type: "text", text: "No matches found" }] });
+	});
+});

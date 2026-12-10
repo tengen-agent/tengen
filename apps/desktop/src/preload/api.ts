@@ -1,0 +1,161 @@
+import type { BrowserCaptureApi } from "../shared/browser-capture.js";
+import type { BuiltinBrowserApi } from "../shared/builtin-browser.js";
+import type { DesktopMarkdownApi } from "../shared/markdown-ipc.js";
+import type { MessageAnnotationsApi } from "../shared/message-annotations.js";
+import type { DesktopTurnChangesApi } from "../shared/turn-changes.js";
+import type { DesktopAbilitiesApi } from "./api-types/abilities.js";
+import type { DesktopActionApprovalApi } from "./api-types/action-approval.js";
+import type { DesktopAgentTeamsApi } from "./api-types/agent-teams.js";
+import type { DesktopAppIconApi } from "./api-types/app-icon.js";
+import type { DesktopAppLifecycleApi } from "./api-types/app-lifecycle.js";
+import type { DesktopAppMonitorApi } from "./api-types/app-monitor.js";
+import type { DesktopAppshotApi } from "./api-types/appshot.js";
+import type { DesktopBatchTasksApi } from "./api-types/batch-tasks.js";
+import type { DesktopConfigApi } from "./api-types/config.js";
+import type { DesktopConversationTagsApi } from "./api-types/conversation-tags.js";
+import type { DesktopDebugApi } from "./api-types/debug.js";
+import type { DesktopDiagnosticsApi } from "./api-types/diagnostics.js";
+import type { DesktopDialogApi } from "./api-types/dialog.js";
+import type { DesktopDownloadsApi } from "./api-types/downloads.js";
+import type { DesktopI18nApi } from "./api-types/i18n.js";
+import type { DesktopImApi } from "./api-types/im.js";
+import type { DesktopKnowledgeApi } from "./api-types/knowledge.js";
+import type { DesktopMcpApi } from "./api-types/mcp.js";
+import type { DesktopMediaApi } from "./api-types/media.js";
+import type { DesktopModelsApi } from "./api-types/models.js";
+import type { DesktopNotificationApi } from "./api-types/notification.js";
+import type { DesktopOcrEngineApi } from "./api-types/ocr-engine.js";
+import type { DesktopPetApi } from "./api-types/pet.js";
+import type { DesktopPluginsApi } from "./api-types/plugins.js";
+import type { DesktopProjectApi } from "./api-types/project.js";
+import type { RemotePairingApi } from "./api-types/remote-pairing.js";
+import type { DesktopRuntimeConfigurationApi } from "./api-types/runtime-configuration.js";
+import type { DesktopSchedulerApi } from "./api-types/scheduler.js";
+import type { DesktopSessionApi } from "./api-types/session.js";
+import type { DesktopSessionPinsApi } from "./api-types/session-pins.js";
+import type { DesktopSkillsApi } from "./api-types/skills.js";
+import type { DesktopSpeechInputApi } from "./api-types/speech-input.js";
+import type { DesktopSshApi } from "./api-types/ssh.js";
+import type { DesktopStorageApi } from "./api-types/storage.js";
+import type {
+	DesktopClipboardApi,
+	DesktopPermissionsApi,
+	DesktopRuntimesApi,
+	DesktopSettingsApi,
+	DesktopShellApi,
+	DesktopTrayApi,
+	DesktopWindowApi,
+} from "./api-types/system.js";
+import type { DesktopTerminalApi } from "./api-types/terminal.js";
+import type { DesktopThemeApi } from "./api-types/theme.js";
+import type { DesktopThemesApi } from "./api-types/themes.js";
+import type { DesktopUiZoomApi } from "./api-types/ui-zoom.js";
+import type { DesktopUpdaterApi } from "./api-types/updater.js";
+import type { DesktopWebhookApi } from "./api-types/webhook.js";
+import type { DesktopFsApi } from "./fs-types.js";
+
+export type * from "./api-types/abilities.js";
+export type * from "./api-types/action-approval.js";
+export type * from "./api-types/agent-teams.js";
+export type * from "./api-types/app-icon.js";
+export type * from "./api-types/app-lifecycle.js";
+export type * from "./api-types/app-monitor.js";
+export type * from "./api-types/appshot.js";
+export type * from "./api-types/batch-tasks.js";
+export type * from "./api-types/config.js";
+export type * from "./api-types/debug.js";
+export type * from "./api-types/dialog.js";
+export type * from "./api-types/downloads.js";
+export type * from "./api-types/i18n.js";
+export type * from "./api-types/im.js";
+export type * from "./api-types/mcp.js";
+export type * from "./api-types/media.js";
+export type * from "./api-types/models.js";
+export type * from "./api-types/notification.js";
+export type * from "./api-types/ocr-engine.js";
+export type * from "./api-types/pet.js";
+export type * from "./api-types/plugins.js";
+export type * from "./api-types/project.js";
+export type * from "./api-types/runtime-configuration.js";
+export type * from "./api-types/scheduler.js";
+export type * from "./api-types/session.js";
+export type * from "./api-types/shared.js";
+export type * from "./api-types/skills.js";
+export type * from "./api-types/speech-input.js";
+export type * from "./api-types/ssh.js";
+export type * from "./api-types/storage.js";
+export type * from "./api-types/system.js";
+export type * from "./api-types/terminal.js";
+export type * from "./api-types/theme.js";
+export type * from "./api-types/themes.js";
+export type * from "./api-types/ui-zoom.js";
+export type * from "./api-types/updater.js";
+export type * from "./api-types/webhook.js";
+
+export interface DesktopHostAccessApi {
+	/** 仅供 renderer 启动模块领取一次；插件运行前令牌已经被宿主持有。 */
+	claim(): string;
+}
+
+export interface DesktopApi {
+	browser: BuiltinBrowserApi;
+	browserCapture: BrowserCaptureApi;
+	markdown: DesktopMarkdownApi;
+	messageAnnotations: MessageAnnotationsApi;
+	hostAccess: DesktopHostAccessApi;
+	abilities: DesktopAbilitiesApi;
+	agentTeams: DesktopAgentTeamsApi;
+	actionApproval: DesktopActionApprovalApi;
+	appLifecycle: DesktopAppLifecycleApi;
+	appMonitor: DesktopAppMonitorApi;
+	session: DesktopSessionApi;
+	speechInput: DesktopSpeechInputApi;
+	ocrEngine: DesktopOcrEngineApi;
+	dialog: DesktopDialogApi;
+	theme: DesktopThemeApi;
+	themes: DesktopThemesApi;
+	i18n: DesktopI18nApi;
+	uiZoom: DesktopUiZoomApi;
+	appIcon: DesktopAppIconApi;
+	fs: DesktopFsApi;
+	skills: DesktopSkillsApi;
+	config: DesktopConfigApi;
+	remotePairing: RemotePairingApi;
+	knowledge: DesktopKnowledgeApi;
+	models: DesktopModelsApi;
+	mcp: DesktopMcpApi;
+	media: DesktopMediaApi;
+	settings: DesktopSettingsApi;
+	shell: DesktopShellApi;
+	clipboard: DesktopClipboardApi;
+	window: DesktopWindowApi;
+	updater: DesktopUpdaterApi;
+	tray: DesktopTrayApi;
+	scheduler: DesktopSchedulerApi;
+	batchTasks: DesktopBatchTasksApi;
+	downloads: DesktopDownloadsApi;
+	im: DesktopImApi;
+	debug: DesktopDebugApi;
+	diagnostics: DesktopDiagnosticsApi;
+	project: DesktopProjectApi;
+	ssh: DesktopSshApi;
+	storage: DesktopStorageApi;
+	terminal: DesktopTerminalApi;
+	webhook: DesktopWebhookApi;
+	runtimes: DesktopRuntimesApi;
+	permissions: DesktopPermissionsApi;
+	notification: DesktopNotificationApi;
+	plugins: DesktopPluginsApi;
+	pet: DesktopPetApi;
+	conversationTags: DesktopConversationTagsApi;
+	sessionPins: DesktopSessionPinsApi;
+	turnChanges: DesktopTurnChangesApi;
+	runtimeConfiguration: DesktopRuntimeConfigurationApi;
+	appshot: DesktopAppshotApi;
+}
+
+declare global {
+	interface Window {
+		tengen: DesktopApi;
+	}
+}

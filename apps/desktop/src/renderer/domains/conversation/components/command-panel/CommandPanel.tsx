@@ -1,0 +1,32 @@
+import type { SkillInfo } from "@preload/api";
+import { useThemeComponent } from "@tengen-agent/theme-sdk";
+import { useCommandPanelModel } from "../../hooks/useCommandPanelModel";
+import type { ConnectorTokenInput } from "../input-bar/editor/inputEditorHandle";
+import type { InputActionBarModel } from "../useInputActionBarModel";
+import { CommandPanelView } from "./CommandPanelView";
+
+export interface CommandPanelProps {
+	/** 已由输入框 Connector 装配时直接复用，确保面板和激活胶囊来自同一动作模型。 */
+	inputActions?: InputActionBarModel;
+	open: boolean;
+	onClose: () => void;
+	/** icon 是从市场目录解析出的那张图，交给调用方在行内胶囊上复用。 */
+	onSelect: (skill: SkillInfo, icon?: string) => void;
+	onSelectConnector: (connector: ConnectorTokenInput) => void;
+	/** 触发词原文（含 `/`）。 */
+	filter: string;
+	/** 当前会话/项目 cwd，用于列出项目级 skill 目录。 */
+	cwd?: string;
+	className?: string;
+	allowCompaction?: boolean;
+}
+
+/**
+ * 聊天输入框的命令面板：连接器宫格 + skill 列表 + 底部固定动作条。
+ * 批量任务 / 自动化 dialog 用的是精简版 SkillPickerPanel，两者共用 SkillList。
+ */
+export function CommandPanel(props: CommandPanelProps): JSX.Element {
+	const model = useCommandPanelModel(props);
+	const ThemedCommandPanelView = useThemeComponent("chat.commandPanelView", CommandPanelView);
+	return <ThemedCommandPanelView {...model.viewProps} />;
+}

@@ -1,0 +1,90 @@
+/* ─── 流光 ───
+   页面正中那团光：几团柔边色斑铺在底下，上面压一张点阵——点是页面底色，
+   点与点之间的空隙才漏出光，于是这团光看着像半调网点里透出来的。
+
+   只在中间露出一团圆的：遮罩给的是固定半径的圆而不是按比例的椭圆，窗口拉大也仍是
+   一团光晕，不会摊成一整屏网点。四周淡到全透，因此不需要页面为它让出边距或掀掉页头。
+
+   性能约束（改这份样式前先读）：这团光是**静态**的，不要给它加任何动画。新会话页会长时间
+   停着不动，任何常驻动效都会让窗口一直逐帧重新合成：最早的写法是整页 filter: blur 加色相
+   与 background-position 动画，单这一项就占满一台 M3 的 GPU；改成只动 transform / opacity
+   后仍要每帧把三层色斑、点阵与圆形遮罩重新合成一遍，GPU 依旧明显抬高。静态画面只在首帧
+   栅格化一次，之后不再产生帧。同理也不要用 filter / backdrop-filter，柔边直接画进渐变里。
+
+   尺寸一律写成 var(名, 默认值)，不在这里声明这几个变量：自身声明会盖过继承，
+   外面那枚小方格（设置页预览卡）就再也调不动了。
+
+   类名一律带 ns-aurora 前缀：这是全局样式表，`.container` 这种裸名字会串到别处。 */
+
+.ns-aurora {
+	/* 深色：页面底色本身就暗，光略提亮（往白里兑一点）就够；整层压到一成半，
+	   让它退回「底纹」而不是发光体。 */
+	--ns-aurora-lift: 28%;
+	--ns-aurora-opacity: 0.15;
+	--ns-aurora-color-a: color-mix(in srgb, var(--primary), #fff var(--ns-aurora-lift));
+	--ns-aurora-color-b: color-mix(in srgb, #09f, #fff var(--ns-aurora-lift));
+	/* 紫色压在最上面，只给六成，让三色交叠处能透出底下的主色与蓝。 */
+	--ns-aurora-color-c: color-mix(in srgb, color-mix(in srgb, #a5f, #fff var(--ns-aurora-lift)) 60%, transparent);
+	position: absolute;
+	/* 只占那团圆的外接方框：圆心与网格那档的光晕同高（50% 45%）。 */
+	top: 45%;
+	left: 50%;
+	width: calc(var(--ns-aurora-radius, 360px) * 2);
+	height: calc(var(--ns-aurora-radius, 360px) * 2);
+	transform: translate(-50%, -50%);
+	overflow: hidden;
+	opacity: var(--ns-aurora-opacity);
+	pointer-events: none;
+	mask-image: radial-gradient(circle closest-side at 50% 50%, #000 0%, rgb(0 0 0 / 65%) 45%, transparent 100%);
+	-webkit-mask-image: radial-gradient(
+		circle closest-side at 50% 50%,
+		#000 0%,
+		rgb(0 0 0 / 65%) 45%,
+		transparent 100%
+	);
+}
+
+/* 浅色（深浅由 :root 的 data-mode 决定，data-theme 是配色方案不是明暗）：
+   点阵是近白的页面底色，提亮后的光同样近白，两者一叠就什么都看不见，所以这一套
+   不提亮、用原色，整层给到两成：白底上还辨得出颜色，又不至于把页面衬脏。 */
+:root[data-mode="light"] .ns-aurora {
+	--ns-aurora-lift: 0%;
+	--ns-aurora-opacity: 0.2;
+}
+
+/* 色斑层：主色、蓝、紫三组平铺渐变，各自的平铺周期不同，叠起来才像几团散开的光
+   而不是一张规整的花纹。尺寸乘 --ns-aurora-field-scale，预览方格里按比例缩小。 */
+.ns-aurora-glow {
+	--ns-aurora-scale: var(--ns-aurora-field-scale, 0.45);
+	position: absolute;
+	inset: 0;
+	background-image:
+		radial-gradient(ellipse 32% 32% at 40% 60%, var(--ns-aurora-color-c) 0%, transparent 100%),
+		radial-gradient(ellipse 24% 30% at 84% 18%, var(--ns-aurora-color-c) 0%, transparent 100%),
+		radial-gradient(ellipse 30% 34% at 66% 30%, var(--ns-aurora-color-b) 0%, transparent 100%),
+		radial-gradient(ellipse 36% 26% at 22% 72%, var(--ns-aurora-color-b) 0%, transparent 100%),
+		radial-gradient(ellipse 34% 30% at 28% 32%, var(--ns-aurora-color-a) 0%, transparent 100%),
+		radial-gradient(ellipse 26% 36% at 76% 74%, var(--ns-aurora-color-a) 0%, transparent 100%);
+	background-size:
+		calc(820px * var(--ns-aurora-scale)) calc(640px * var(--ns-aurora-scale)),
+		calc(820px * var(--ns-aurora-scale)) calc(640px * var(--ns-aurora-scale)),
+		calc(700px * var(--ns-aurora-scale)) calc(520px * var(--ns-aurora-scale)),
+		calc(700px * var(--ns-aurora-scale)) calc(520px * var(--ns-aurora-scale)),
+		calc(560px * var(--ns-aurora-scale)) calc(440px * var(--ns-aurora-scale)),
+		calc(560px * var(--ns-aurora-scale)) calc(440px * var(--ns-aurora-scale));
+	background-position: center;
+}
+
+/* 点阵层：点画的是页面底色，因此深浅两套外观下都自动成立。 */
+.ns-aurora-field {
+	position: absolute;
+	inset: 0;
+	background-image: radial-gradient(
+		circle at 50% 50%,
+		transparent 0,
+		transparent var(--ns-aurora-dot, 2px),
+		var(--background) var(--ns-aurora-dot, 2px)
+	);
+	/* 点阵格距：点越大漏光越少，8px/2px 是原始配方。 */
+	background-size: var(--ns-aurora-cell, 8px) var(--ns-aurora-cell, 8px);
+}

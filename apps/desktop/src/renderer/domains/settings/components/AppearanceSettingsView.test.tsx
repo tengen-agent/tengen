@@ -1,0 +1,601 @@
+// @vitest-environment jsdom
+/**
+ * 外观设置页的「新会话页装饰」这块区域：装饰件与纹理收在同一块里，
+ * 用户点纹理卡片能把选择交回模型，选中态跟着走。
+ */
+import { act, fireEvent, render, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useChatBackground } from "@shared/hooks/useChatBackground";
+import { installInactiveWindowAnimationPause, PAUSED_ATTRIBUTE } from "@shared/lib/inactive-window-animations";
+import {
+	ANIMATION_PREFERENCES_STORAGE_KEY,
+	animationPreferencesAtom,
+	readStoredAnimationPreferences,
+	subscribeAnimationPreferences,
+} from "@shared/theme/animation-preferences";
+import { CHAT_BACKGROUND_STORAGE_KEY } from "@shared/theme/chat-background";
+import {
+	applyInitialFontSizePreferences,
+	FONT_SIZE_STORAGE_KEY,
+	fontSizePreferencesAtom,
+	PROCESS_FONT_SIZE_DEFAULT,
+	PROCESS_FONT_SIZE_STEPS,
+	type ProcessFontSizeStep,
+	processFontSizeStepIndex,
+	resolveEffectiveProcessFontSize,
+	UI_FONT_SIZE_DEFAULT,
+	UI_FONT_SIZE_STEPS,
+	uiFontSizeStepIndex,
+} from "@shared/theme/font-size";
+import { applyInitialUserBubbleAppearance, USER_BUBBLE_PALETTE } from "@shared/theme/user-bubble-appearance";
+import { createStore, Provider, useAtom } from "jotai";
+import { useState } from "react";
+import { describe, expect, it, vi } from "vitest";
+import type { AppIconId } from "@/shared/app-icon";
+import type { AppearanceSettingsModel } from "./useAppearanceSettingsModel";
+
+const { renderMarioPreview } = vi.hoisted(() => ({ renderMarioPreview: vi.fn() }));
+
+vi.mock("@shared/components/mario/PixelMarioBlocks", () => ({
+	PixelMarioBlocks: () => {
+		renderMarioPreview();
+		return <div data-testid="mario-preview" />;
+	},
+}));
+
+vi.mock("react-i18next", () => ({
+	useTranslation: () => ({ t: (key: string) => key, i18n: { exists: () => true } }),
+}));
+
+const { AppearanceSettingsView } = await import("./AppearanceSettingsView.js");
+
+function model(
+	overrides: Partial<Omit<AppearanceSettingsModel, "actions">> & {
+		actions?: Partial<AppearanceSettingsModel["actions"]>;
+	} = {},
+): AppearanceSettingsModel {
+	return {
+		actions: Object.assign(
+			{
+				changeLanguage: vi.fn(),
+				changeMode: vi.fn(),
+				changeThemeName: vi.fn(),
+				setAppIcon: vi.fn(),
+				setChatBackground: vi.fn(),
+				selectUiTheme: vi.fn(),
+				setOrnament: vi.fn(),
+				setPauseAnimationsWhenUnfocused: vi.fn(),
+				setProcessFontSize: vi.fn(),
+				setTexture: vi.fn(),
+				setUiFontSize: vi.fn(),
+				setUiZoom: vi.fn(),
+				resetProcessFontSize: vi.fn(),
+				resetUiFontSize: vi.fn(),
+				resetUiZoom: vi.fn(),
+			},
+			overrides.actions,
+		),
+		activeUiThemeId: "default",
+		appIconOptions: [
+			{ active: true, id: "default", label: "默认", preview: "default.png" },
+			{ active: false, id: "router", label: "柯基", preview: "router.png" },
+			{ active: false, id: "coding", label: "编程", preview: "coding.png" },
+		],
+		chatBackgroundId: "none",
+		chatBackgroundOptions: [
+			{ hint: "chatBackgroundNoneHint", id: "none", label: "无" },
+			{ hint: "chatBackgroundDoodleHint", id: "doodle", label: "涂鸦" },
+		],
+		labels: {
+			appIcon: { close: "关闭", description: "拖动浏览" },
+			newSessionDecorHint: "newSessionDecorHint",
+			newSessionDecorTitle: "新会话页装饰",
+			ornamentHint: "ornamentHint",
+			pauseAnimationsWhenUnfocusedHint: "切到其他应用后暂停循环动画。",
+			processFontSizeFollow: "跟随界面",
+			processFontSizeHint: "单独调整思考过程与工具调用输出的文字大小。",
+			processFontSizeReset: "恢复过程字号默认",
+			processFontSizeSliderLabel: "执行过程文字大小滑块",
+			processFontSizeThinkingPreview: "思考预览",
+			processFontSizeToolPreview: "工具输出预览",
+			sections: {
+				appIcon: "应用图标",
+				language: "语言",
+				mode: "外观模式",
+				ornament: "装饰件",
+				pauseAnimationsWhenUnfocused: "失去焦点时暂停动画",
+				processFontSize: "执行过程文字大小",
+				texture: "纹理",
+				theme: "主题颜色",
+				uiFontSize: "界面字体大小",
+				uiTheme: "界面主题",
+				uiZoom: "界面大小",
+			},
+			textureHint: "textureHint",
+			title: "外观",
+			uiFontSizeHint: "调整界面与对话正文字号，不改变布局缩放。",
+			uiFontSizePreview: "对话正文预览",
+			uiFontSizeReset: "恢复界面字号默认",
+			uiFontSizeSliderLabel: "界面字体大小滑块",
+			uiZoomHint: "整窗等比缩放界面元素与间距。",
+			uiZoomReset: "恢复默认",
+			uiZoomSliderLabel: "界面大小滑块",
+		},
+		language: "system",
+		languages: [],
+		mode: "dark",
+		modeOptions: [],
+		ornamentId: "none",
+		ornamentOptions: [{ active: true, hint: "ornamentNoneHint", id: "none", label: "无" }],
+		pauseAnimationsWhenUnfocused: false,
+		processFontSize: {
+			default: PROCESS_FONT_SIZE_DEFAULT,
+			effectiveSize: 12,
+			followUi: true,
+			size: PROCESS_FONT_SIZE_DEFAULT,
+			stepIndex: processFontSizeStepIndex(12),
+			steps: PROCESS_FONT_SIZE_STEPS,
+		},
+		showUiTheme: false,
+		textureId: "grid",
+		textureOptions: [
+			{ active: false, hint: "textureNoneHint", id: "none", label: "无" },
+			{ active: true, hint: "textureGridHint", id: "grid", label: "网格" },
+		],
+		themeName: "default",
+		themes: [],
+		uiFontSize: {
+			default: UI_FONT_SIZE_DEFAULT,
+			size: UI_FONT_SIZE_DEFAULT,
+			stepIndex: uiFontSizeStepIndex(UI_FONT_SIZE_DEFAULT),
+			steps: UI_FONT_SIZE_STEPS,
+		},
+		uiThemes: [],
+		uiZoom: { default: 1, factor: 1, stepIndex: 2, steps: [0.75, 0.9, 1, 1.1, 1.25, 1.5] },
+		...overrides,
+	};
+}
+
+function AppearanceWithChatBackground() {
+	const { backgroundId, setBackground } = useChatBackground();
+	return <AppearanceSettingsView model={model({ chatBackgroundId: backgroundId, actions: { setChatBackground: setBackground } })} />;
+}
+
+function AppearanceWithAppIcon() {
+	const [iconId, setIconId] = useState<AppIconId>("default");
+	const base = model();
+	return (
+		<AppearanceSettingsView
+			model={{
+				...base,
+				actions: { ...base.actions, setAppIcon: setIconId },
+				appIconOptions: base.appIconOptions.map((option) => ({ ...option, active: option.id === iconId })),
+			}}
+		/>
+	);
+}
+
+function AppearanceWithAnimationPreferences() {
+	const [preferences, updatePreferences] = useAtom(animationPreferencesAtom);
+	return (
+		<AppearanceSettingsView
+			model={model({
+				actions: {
+					setPauseAnimationsWhenUnfocused: (value) => updatePreferences({ pauseWhenUnfocused: value }),
+				},
+				pauseAnimationsWhenUnfocused: preferences.pauseWhenUnfocused,
+			})}
+		/>
+	);
+}
+
+function AppearanceWithFontSize() {
+	const [preferences, updatePreferences] = useAtom(fontSizePreferencesAtom);
+	const effectiveProcessSize = resolveEffectiveProcessFontSize(preferences);
+	const processStep = (
+		preferences.processFontSize === "follow" ? effectiveProcessSize : preferences.processFontSize
+	) as ProcessFontSizeStep;
+	return (
+		<AppearanceSettingsView
+			model={model({
+				actions: {
+					setUiFontSize: (uiFontSize) => updatePreferences({ uiFontSize }),
+					resetUiFontSize: () => updatePreferences({ uiFontSize: UI_FONT_SIZE_DEFAULT }),
+					setProcessFontSize: (processFontSize) => updatePreferences({ processFontSize }),
+					resetProcessFontSize: () => updatePreferences({ processFontSize: PROCESS_FONT_SIZE_DEFAULT }),
+				},
+				uiFontSize: {
+					default: UI_FONT_SIZE_DEFAULT,
+					size: preferences.uiFontSize,
+					stepIndex: uiFontSizeStepIndex(preferences.uiFontSize),
+					steps: UI_FONT_SIZE_STEPS,
+				},
+				processFontSize: {
+					default: PROCESS_FONT_SIZE_DEFAULT,
+					effectiveSize: effectiveProcessSize,
+					followUi: preferences.processFontSize === "follow",
+					size: preferences.processFontSize,
+					stepIndex: processFontSizeStepIndex(processStep),
+					steps: PROCESS_FONT_SIZE_STEPS,
+				},
+			})}
+		/>
+	);
+}
+
+describe("AppearanceSettingsView 的聊天外观区域", () => {
+	it("预览聊天背景，独立切换气泡形状、颜色和字重并恢复气泡偏好", async () => {
+		const root = document.documentElement;
+		const user = userEvent.setup();
+		const openSettings = () => render(<Provider store={createStore()}><AppearanceWithChatBackground /></Provider>);
+		applyInitialUserBubbleAppearance();
+		try {
+			const settings = openSettings();
+			const shape = settings.getByRole("button", { name: "userBubbleShape" });
+			const colorGroup = () => settings.getByRole("radiogroup", { name: "userBubbleColor" });
+			const preview = settings.getByText("userBubblePreview");
+			expect(preview.closest('[data-message-visual="outgoingbubble"]')).not.toBeNull();
+			const section = preview.closest('[data-setting-section-id="appearance-chat-background"]');
+			expect(settings.getByRole("heading", { name: "section_appearance-chat-background" })).toBeTruthy();
+			// 没选过时默认铺涂鸦，预览里就有那层纹路。
+			expect(section?.querySelector("svg pattern")).not.toBeNull();
+			await user.click(settings.getByRole("button", { name: "chatAppearanceBackground" }));
+			await user.click(settings.getByRole("button", { name: "无" }));
+			expect(section?.querySelector("svg pattern")).toBeNull();
+			expect(localStorage.getItem(CHAT_BACKGROUND_STORAGE_KEY)).toBe("none");
+			expect(root.dataset.userBubbleShape).toBe("default");
+			expect(root.style.getPropertyValue("--user-bubble-bg")).toBe("");
+
+			await user.click(shape);
+			await user.click(settings.getByRole("button", { name: "userBubbleShapes.chat" }));
+			expect(root.dataset.userBubbleShape).toBe("chat");
+			// 气泡颜色是一排色点：默认（跟随主题）在最前，选中的那枚标出 aria-checked。
+			expect(colorGroup()).toBeTruthy();
+			expect(settings.getByRole("radio", { name: "userBubbleColors.default" }).getAttribute("aria-checked")).toBe("true");
+
+			await user.click(settings.getByRole("radio", { name: "userBubbleColors.yellow" }));
+			expect(root.dataset.userBubbleShape).toBe("chat");
+			expect(root.style.getPropertyValue("--user-bubble-bg")).toBe(USER_BUBBLE_PALETTE.yellow.background);
+			expect(root.style.getPropertyValue("--user-bubble-fg")).toBe(USER_BUBBLE_PALETTE.yellow.foreground);
+			await user.click(settings.getByRole("button", { name: "userBubbleWeight" }));
+			await user.click(settings.getByRole("button", { name: "userBubbleWeights.semibold" }));
+			expect(root.dataset.userBubbleWeight).toBe("semibold");
+			settings.unmount();
+
+			delete root.dataset.userBubbleShape;
+			delete root.dataset.userBubbleWeight;
+			root.style.removeProperty("--user-bubble-bg");
+			applyInitialUserBubbleAppearance();
+			const reopened = openSettings();
+			expect(reopened.getByRole("button", { name: "userBubbleWeight" }).textContent).toContain("userBubbleWeights.semibold");
+			expect(root.dataset.userBubbleWeight).toBe("semibold");
+			expect(reopened.getByRole("button", { name: "userBubbleShape" }).textContent).toContain("userBubbleShapes.chat");
+			expect(reopened.getByRole("radio", { name: "userBubbleColors.yellow" }).getAttribute("aria-checked")).toBe("true");
+			expect(root.dataset.userBubbleShape).toBe("chat");
+			expect(root.style.getPropertyValue("--user-bubble-bg")).toBe(USER_BUBBLE_PALETTE.yellow.background);
+
+			await user.click(reopened.getByRole("button", { name: "userBubbleShape" }));
+			await user.click(reopened.getByRole("button", { name: "userBubbleShapes.default" }));
+			expect(root.dataset.userBubbleShape).toBe("default");
+			expect(root.dataset.userBubbleColor).toBe("yellow");
+			await user.click(reopened.getByRole("radio", { name: "userBubbleColors.default" }));
+			expect(root.dataset.userBubbleColor).toBe("default");
+			expect(root.style.getPropertyValue("--user-bubble-bg")).toBe("");
+			expect(root.style.getPropertyValue("--user-bubble-fg")).toBe("");
+			expect(root.dataset.userBubbleWeight).toBe("semibold");
+		} finally {
+			localStorage.removeItem(CHAT_BACKGROUND_STORAGE_KEY);
+			localStorage.removeItem("tengen-user-bubble-appearance");
+			applyInitialUserBubbleAppearance();
+		}
+	});
+
+	it("气泡颜色可以自定义：挑完颜色后气泡变量、选中态与持久化都跟着走", async () => {
+		const root = document.documentElement;
+		const user = userEvent.setup();
+		applyInitialUserBubbleAppearance();
+		try {
+			const settings = render(<Provider store={createStore()}><AppearanceWithChatBackground /></Provider>);
+
+			await user.click(settings.getByRole("radio", { name: "userBubbleColorCustom" }));
+			const input = await settings.findByRole("textbox", { name: "userBubbleColorValueInput" });
+			await user.clear(input);
+			await user.type(input, "#8ec5ff{Enter}");
+
+			// 亮底黑字：自选色要自己决定前景，否则浅色气泡上的白字看不清。
+			expect(root.dataset.userBubbleColor).toBe("#8ec5ff");
+			expect(root.style.getPropertyValue("--user-bubble-bg")).toBe("#8ec5ff");
+			expect(root.style.getPropertyValue("--user-bubble-fg")).toBe("#1d1d1f");
+			const saved = JSON.parse(localStorage.getItem("tengen-user-bubble-appearance") ?? "null") as { color?: string } | null;
+			expect(saved?.color).toBe("#8ec5ff");
+			settings.unmount();
+
+			delete root.dataset.userBubbleColor;
+			root.style.removeProperty("--user-bubble-bg");
+			root.style.removeProperty("--user-bubble-fg");
+			applyInitialUserBubbleAppearance();
+			const reopened = render(<Provider store={createStore()}><AppearanceWithChatBackground /></Provider>);
+			expect(reopened.getByRole("radio", { name: "userBubbleColorCustom" }).getAttribute("aria-checked")).toBe("true");
+			expect(reopened.getByRole("radio", { name: "userBubbleColors.yellow" }).getAttribute("aria-checked")).toBe("false");
+			expect(root.style.getPropertyValue("--user-bubble-bg")).toBe("#8ec5ff");
+		} finally {
+			localStorage.removeItem("tengen-user-bubble-appearance");
+			applyInitialUserBubbleAppearance();
+		}
+	});
+});
+
+describe("AppearanceSettingsView 的新会话页装饰区域", () => {
+	it("装饰件与纹理是「新会话页装饰」这一组里的两个设置项，选项收在 popover 里", () => {
+		const view = render(<AppearanceSettingsView model={model()} />);
+
+		const headings = Array.from(view.container.querySelectorAll("h2")).map((h) => h.textContent?.trim());
+		expect(headings).toContain("新会话页装饰");
+		expect(view.getByRole("button", { name: "newSessionDecorHint" })).toBeTruthy();
+		// 触发器只显示当前选中的那一档，别的档在 popover 打开前不渲染。
+		expect(view.getByRole("button", { name: "纹理" }).textContent).toContain("网格");
+		expect(view.queryByTitle("textureNoneHint")).toBeNull();
+	});
+
+	it("点开纹理 popover 选「无」，把纹理选择交回模型", async () => {
+		const setTexture = vi.fn();
+		const view = render(<AppearanceSettingsView model={model({ actions: { setTexture } })} />);
+
+		await userEvent.click(view.getByRole("button", { name: "纹理" }));
+		await userEvent.click(await view.findByTitle("textureNoneHint"));
+
+		expect(setTexture).toHaveBeenCalledWith("none");
+	});
+
+	it("popover 里当前铺着的那档带选中态，另一档没有", async () => {
+		const view = render(<AppearanceSettingsView model={model()} />);
+
+		await userEvent.click(view.getByRole("button", { name: "纹理" }));
+		const grid = await view.findByTitle("textureGridHint");
+		const none = await view.findByTitle("textureNoneHint");
+
+		expect(grid.querySelector('[class*="mdi--check"]')).not.toBeNull();
+		expect(none.querySelector('[class*="mdi--check"]')).toBeNull();
+	});
+
+	it("切换外观模式时不会重新渲染无关的装饰预览", async () => {
+		const initial = model({
+			ornamentId: "mario",
+			ornamentOptions: [{ active: true, hint: "marioHint", id: "mario", label: "马里奥" }],
+		});
+		renderMarioPreview.mockClear();
+		const view = render(<AppearanceSettingsView model={initial} />);
+		await userEvent.click(view.getByRole("button", { name: "装饰件" }));
+		await view.findByTitle("marioHint");
+		const rendered = renderMarioPreview.mock.calls.length;
+
+		view.rerender(<AppearanceSettingsView model={{ ...initial, mode: "light" }} />);
+
+		expect(renderMarioPreview).toHaveBeenCalledTimes(rendered);
+	});
+
+	it("应用图标：点一枚立即换上，浮层留着可以接着换，Esc 关闭后设置行显示新图标", async () => {
+		const user = userEvent.setup();
+		const view = render(<AppearanceWithAppIcon />);
+
+		await user.click(view.getByRole("button", { name: "默认" }));
+		const dialog = within(await view.findByRole("dialog", { name: "应用图标" }));
+		expect(dialog.getByRole("button", { name: "默认", pressed: true })).toBeTruthy();
+
+		await user.click(dialog.getByRole("button", { name: "柯基" }));
+		expect(dialog.getByRole("button", { name: "柯基", pressed: true })).toBeTruthy();
+		await user.click(dialog.getByRole("button", { name: "编程" }));
+		expect(dialog.getByRole("button", { name: "编程", pressed: true })).toBeTruthy();
+		expect(dialog.getByRole("button", { name: "柯基", pressed: false })).toBeTruthy();
+
+		await user.keyboard("{Escape}");
+		expect(view.queryByRole("dialog")).toBeNull();
+		expect(view.getByRole("button", { name: "编程" })).toBeTruthy();
+
+		await user.click(view.getByRole("button", { name: "编程" }));
+		await user.click(await view.findByRole("button", { name: "关闭" }));
+		expect(view.queryByRole("dialog")).toBeNull();
+	});
+
+	it("应用图标：从图标上开始拖动只移动表盘，松手不会换图标", async () => {
+		const user = userEvent.setup();
+		const view = render(<AppearanceWithAppIcon />);
+		await user.click(view.getByRole("button", { name: "默认" }));
+		const icon = await view.findByRole("button", { name: "柯基" });
+		// jsdom 的指针事件不带坐标与主指针标记，补上才会被识别为拖动。
+		const pointer = (target: Element | Window, type: string, pageX: number) =>
+			act(async () => {
+				const event = new MouseEvent(type, { bubbles: true, button: 0, buttons: 1 });
+				Object.defineProperties(event, {
+					pageX: { value: pageX },
+					pageY: { value: 0 },
+					isPrimary: { value: true },
+					pointerId: { value: 1 },
+					pointerType: { value: "mouse" },
+				});
+				target.dispatchEvent(event);
+				await new Promise((resolve) => setTimeout(resolve, 40));
+			});
+
+		await pointer(icon, "pointerdown", 0);
+		for (const pageX of [20, 60, 100]) await pointer(window, "pointermove", pageX);
+		await pointer(window, "pointerup", 100);
+		fireEvent.click(icon);
+		expect(view.getByRole("button", { name: "默认", pressed: true })).toBeTruthy();
+
+		await user.click(icon);
+		expect(view.getByRole("button", { name: "柯基", pressed: true })).toBeTruthy();
+	});
+
+	it("界面大小行只显示当前百分比，点开 popover 后恢复默认在默认值时不可点", async () => {
+		const view = render(<AppearanceSettingsView model={model()} />);
+
+		expect(view.queryByRole("button", { name: "恢复默认" })).toBeNull();
+		await userEvent.click(view.getByText("100%"));
+
+		expect(((await view.findByRole("button", { name: "恢复默认" })) as HTMLButtonElement).disabled).toBe(true);
+	});
+
+	it("偏离默认值时可在 popover 里恢复默认", async () => {
+		const resetUiZoom = vi.fn();
+		const view = render(
+			<AppearanceSettingsView
+				model={model({
+					uiZoom: { default: 1, factor: 1.25, stepIndex: 4, steps: [0.75, 0.9, 1, 1.1, 1.25, 1.5] },
+					actions: { resetUiZoom },
+				})}
+			/>,
+		);
+
+		await userEvent.click(view.getByText("125%"));
+		await userEvent.click(await view.findByRole("button", { name: "恢复默认" }));
+
+		expect(resetUiZoom).toHaveBeenCalledTimes(1);
+	});
+
+	it("在 popover 里点某一档的文字，按该档的比例设置界面大小", async () => {
+		const setUiZoom = vi.fn();
+		const view = render(<AppearanceSettingsView model={model({ actions: { setUiZoom } })} />);
+
+		await userEvent.click(view.getByText("100%"));
+		await userEvent.click(await view.findByRole("button", { name: "125%" }));
+
+		expect(setUiZoom).toHaveBeenCalledWith(1.25);
+	});
+});
+
+describe("AppearanceSettingsView 的字体大小区域", () => {
+	it("可分别调整界面字体大小与执行过程文字大小，并持久化且在重开后恢复", async () => {
+		const root = document.documentElement;
+		const user = userEvent.setup();
+		localStorage.removeItem(FONT_SIZE_STORAGE_KEY);
+		applyInitialFontSizePreferences();
+		try {
+			const view = render(
+				<Provider store={createStore()}>
+					<AppearanceWithFontSize />
+				</Provider>,
+			);
+
+			// 1. 界面字体大小默认 14px，调整到 18px 后写入 CSS 变量与 localStorage
+			const uiTrigger = view.getByRole("button", { name: "界面字体大小" });
+			expect(uiTrigger.textContent).toContain("14px");
+			await user.click(uiTrigger);
+			expect(((await view.findByRole("button", { name: "恢复界面字号默认" })) as HTMLButtonElement).disabled).toBe(
+				true,
+			);
+			await user.click(await view.findByRole("button", { name: "18px" }));
+			expect(uiTrigger.textContent).toContain("18px");
+			expect(root.style.getPropertyValue("--ui-font-scale")).toBe("1.2857");
+			expect(root.style.getPropertyValue("--process-font-scale")).toBe("");
+			await user.keyboard("{Escape}");
+
+			// 2. 执行过程文字大小默认「跟随界面」，点选 16px 后独立生效
+			const processTrigger = view.getByRole("button", { name: "执行过程文字大小" });
+			expect(processTrigger.textContent).toContain("跟随界面");
+			await user.click(processTrigger);
+			expect(view.getByRole("switch", { name: "跟随界面" }).getAttribute("aria-checked")).toBe("true");
+			await user.click(await view.findByRole("button", { name: "16px" }));
+			expect(processTrigger.textContent).toContain("16px");
+			expect(view.getByRole("switch", { name: "跟随界面" }).getAttribute("aria-checked")).toBe("false");
+			expect(root.style.getPropertyValue("--process-font-scale")).toBe("1.3333");
+			view.unmount();
+
+			// 3. 模拟重启：清理 DOM 变量后用首帧恢复 + 新 store 挂载，两个字号都还原
+			root.style.removeProperty("--ui-font-scale");
+			root.style.removeProperty("--process-font-scale");
+			applyInitialFontSizePreferences();
+			expect(root.style.getPropertyValue("--ui-font-scale")).toBe("1.2857");
+			expect(root.style.getPropertyValue("--process-font-scale")).toBe("1.3333");
+
+			const reopened = render(
+				<Provider store={createStore()}>
+					<AppearanceWithFontSize />
+				</Provider>,
+			);
+			expect(reopened.getByRole("button", { name: "界面字体大小" }).textContent).toContain("18px");
+			expect(reopened.getByRole("button", { name: "执行过程文字大小" }).textContent).toContain("16px");
+
+			// 4. 在执行过程弹窗里切回「跟随界面」，移除独立变量
+			await user.click(reopened.getByRole("button", { name: "执行过程文字大小" }));
+			await user.click(await reopened.findByRole("switch", { name: "跟随界面" }));
+			expect(reopened.getByRole("button", { name: "执行过程文字大小" }).textContent).toContain("跟随界面");
+			expect(root.style.getPropertyValue("--process-font-scale")).toBe("");
+			await user.keyboard("{Escape}");
+
+			// 5. 界面字号恢复默认 14px
+			await user.click(reopened.getByRole("button", { name: "界面字体大小" }));
+			await user.click(await reopened.findByRole("button", { name: "恢复界面字号默认" }));
+			expect(reopened.getByRole("button", { name: "界面字体大小" }).textContent).toContain("14px");
+			expect(root.style.getPropertyValue("--ui-font-scale")).toBe("1");
+		} finally {
+			localStorage.removeItem(FONT_SIZE_STORAGE_KEY);
+			applyInitialFontSizePreferences();
+		}
+	});
+});
+
+describe("AppearanceSettingsView 的动画区域", () => {
+	it("默认切到别的应用后运行中的动画继续转；打开「失去焦点时暂停动画」后立即停下，重开后仍生效，关掉又恢复", async () => {
+		const user = userEvent.setup();
+		localStorage.removeItem(ANIMATION_PREFERENCES_STORAGE_KEY);
+		// 窗口还看得见，只是用户切到了别的应用。
+		vi.spyOn(document, "hasFocus").mockReturnValue(false);
+		const spinner = document.createElement("span");
+		document.body.appendChild(spinner);
+		Object.defineProperty(document, "getAnimations", {
+			configurable: true,
+			value: () => [
+				{
+					animationName: "spin",
+					playState: "running",
+					effect: { getComputedTiming: () => ({ iterations: Number.POSITIVE_INFINITY }), target: spinner },
+					pause: vi.fn(),
+					play: vi.fn(),
+				},
+			],
+		});
+		// 与 main.tsx 相同的装配：启动时读偏好，设置切换时跟着改。
+		const pause = installInactiveWindowAnimationPause({
+			pauseWhenUnfocused: readStoredAnimationPreferences().pauseWhenUnfocused,
+		});
+		const unsubscribe = subscribeAnimationPreferences((preferences) =>
+			pause.setPauseWhenUnfocused(preferences.pauseWhenUnfocused),
+		);
+		try {
+			window.dispatchEvent(new Event("blur"));
+			expect(spinner.hasAttribute(PAUSED_ATTRIBUTE)).toBe(false);
+
+			const view = render(
+				<Provider store={createStore()}>
+					<AppearanceWithAnimationPreferences />
+				</Provider>,
+			);
+			const toggle = view.getByRole("switch", { name: "失去焦点时暂停动画" });
+			expect(toggle.getAttribute("aria-checked")).toBe("false");
+			await user.click(toggle);
+			expect(toggle.getAttribute("aria-checked")).toBe("true");
+			expect(spinner.hasAttribute(PAUSED_ATTRIBUTE)).toBe(true);
+			view.unmount();
+
+			// 重开设置（新 store）：开关从持久化里恢复。
+			const reopened = render(
+				<Provider store={createStore()}>
+					<AppearanceWithAnimationPreferences />
+				</Provider>,
+			);
+			const reopenedToggle = reopened.getByRole("switch", { name: "失去焦点时暂停动画" });
+			expect(reopenedToggle.getAttribute("aria-checked")).toBe("true");
+			await user.click(reopenedToggle);
+			expect(spinner.hasAttribute(PAUSED_ATTRIBUTE)).toBe(false);
+			reopened.unmount();
+		} finally {
+			unsubscribe();
+			pause.dispose();
+			spinner.remove();
+			Reflect.deleteProperty(document, "getAnimations");
+			localStorage.removeItem(ANIMATION_PREFERENCES_STORAGE_KEY);
+			vi.restoreAllMocks();
+		}
+	});
+});

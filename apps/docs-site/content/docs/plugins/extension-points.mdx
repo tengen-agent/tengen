@@ -1,0 +1,167 @@
+---
+title: 选择插件扩展点
+description: 按产品目标选择界面、文件、Agent、Provider 或 App Action 扩展点，并对齐每项所需权限。
+---
+
+先选择最接近用户任务的扩展点，再在 `activate(ctx)` 中注册。一个插件可以组合多个扩展点，但每项都应有明确用途和独立权限。
+
+清单声明面（技能、MCP、智能体、引导词）在插件安装时就生效，不依赖 `activate()` 执行；运行时注册面需要插件被启用并加载。
+
+<Callout title="宿主不再提供设置页配置槽" type="warn">
+  `plugin.json` 的 `contributes.settings` 与只读的 `ctx.settings` 已在 Plugin API 1.6.0 移除。配置界面由插件自己渲染：完整配置页用 `ctx.ui.registerWorkspaceView`，一两个开关直接放进已有的活动 Tab 或全局槽；普通配置值存 `ctx.storage`，API Key 等密钥存 `ctx.secrets`。
+</Callout>
+
+## 界面扩展点
+
+`ctx.ui` 提供的注册面，每项对应一个独立权限：
+
+| 扩展点 | API | 权限 |
+| --- | --- | --- |
+| 全局通知 Toast | `ctx.ui.notify` | 无需权限 |
+| 全局浮层 | `registerGlobalSlot` | `ui.slot.global` |
+| 工作区视图（整页 + 侧边栏入口） | `registerWorkspaceView`、`openWorkspaceView`、`setWorkspaceViewBadge`、`setWorkspaceViewHeader` | `ui.slot.workspace-view` |
+| 文件预览 | `registerFilePreview` | `ui.slot.file-preview` |
+| 活动面板 Tab | `registerActivityTab`、`openActivityTab`、`setActivityTabVisible`、`setActivityPanelWidth` | `ui.slot.activity-tab` |
+| 会话底部面板（可多开实例） | `registerBottomPanel`、`useBottomPanel` | `ui.slot.bottom-panel`；在面板里开终端另需 `terminal.run` |
+| 输入栏动作与附件 | `registerInputAction`、`setPromptAttachment` | `ui.slot.input-action` |
+| 新会话上下文区 | `registerNewSessionContext` | `ui.slot.new-session-context` |
+| 会话页顶栏动作（声明式，用户可收纳、拖动） | `registerHeaderAction` | `ui.slot.header-action` |
+| 消息卡片渲染器 | `registerCardRenderer` | `ui.slot.message` |
+| 工具调用行内渲染 | `registerToolCallSlot` | `ui.slot.tool-call` |
+| 本轮 Turn 卡 | `registerTurnCard` | `ui.slot.turn-card` |
+| 能力详情页运行时区块 | `registerAbilityDetailSlot` | `ui.slot.ability-detail` |
+| 键盘快捷键 scope | `registerShortcutScope`、`usePluginShortcutScope` | `ui.shortcuts.register` |
+| 打开系统默认浏览器 | `openExternal` | `shell.openExternal` |
+| 判断会话是否在用户眼前 | `isSessionInView` | 无需权限 |
+
+组件使用宿主共享的 React 与设计令牌。注册函数返回 `Disposable`，在停用阶段释放，避免重载后重复注册。
+
+### 活动面板 Tab
+
+`registerActivityTab` 只把标签卡放进面板的「+」可添加池，上栏记录按会话 cwd 保存。几个可选字段决定它怎么出现：
+
+- `order`（`^2.6.0`）：在栏里的默认排位，用户拖动过就以用户为准。
+- `useMeta`（`^2.10.0`）：一个 React hook，按工作空间自报这一帧的可用性、标题和角标，可以只在满足条件的目录里上栏。
+- `defaultWidth`（`^2.14.0`）：这张卡一直需要的宽度，像素值或 `"max"`。面板宽度跟随选中的卡，用户在这张卡上拖出的宽度始终优先。
+
+`openActivityTab(tabId, { cwd, width, sessionId })` 是「用户此刻要看它」：上栏、激活并展开面板。工具 handler 和后台任务应传入自己会话的 `cwd` 与 `sessionId`（`^2.14.0`）：目标会话不在用户眼前时，宿主只把标签卡放到那个会话的栏里，不打开面板、不切换选中项也不改宽度。`setActivityTabVisible` 只决定「它该不该在栏里」，不激活也不展开。
+
+`setActivityPanelWidth(width, { sessionId })` 用于标签卡内部切换模式（例如进出全宽视图）时要一个临时宽度：只在面板当前选中的是本插件的卡时生效，切走即失效，不落盘；`sessionId` 指向后台会话时直接忽略。卡片一直需要的宽度请用 `defaultWidth`，不要在挂载时调用它。
+
+工具同时跑在多个会话里时，用 `ctx.ui.isSessionInView(session.id)`（`^2.14.0`，旧宿主上不存在，先判断）决定副作用该不该落到用户眼前的界面上；团队会话里任一成员在显示都算。
+
+### 底部面板
+
+`registerBottomPanel`（`^2.7.0`）把组件放进会话底部面板的「+」菜单，同一贡献可以在一个会话里开多份实例，用 `maxInstances` 限制数量。组件里用 `useBottomPanel()` 拿到本实例的 `instanceId`、所属会话的 `cwd` 和 `active`（不活动时应暂停轮询与动画），并可调用：
+
+- `setMeta()`：实时改名字、图标与状态点。
+- `setCloseGuard()`：关闭前裁决，例如有未保存内容时让用户确认。
+- `openTerminal({ command, ... })`（`^2.8.0`，需要 `terminal.run`）：在同一格子里新开一个终端，替用户把命令敲进他自己的 shell，全程可见；cwd 只能在会话目录之内。缺权限或请求不合规时抛错。
+- `revealInstance(instanceId)`：把同一底部面板里的某个实例切到前台。
+
+### 顶栏动作
+
+顶栏动作（`registerHeaderAction`）把状态和入口合在一格：`label` 让分支名这类状态直接出现在图标右侧，`tone` 给角标和图标加语义色，菜单项可以声明 `checkbox` / `radio` / 分组标题 / 加载 / 空态 / 一层子菜单，气泡可选宽度（`size`）或升级成宿主对话框（`host: "dialog"`）。`surfaces` 决定动作出现在会话页还是新会话页，`pin: "prefer"` 让「状态就该看得见」的动作在用户没调整过布局时优先上栏。这些字段需要 Plugin API `^2.11.0`。`labelRole: "readout"`（`^2.13.0`）把文字标成随时间变化的读数（如 `≈123 tok/s`），顶栏超过 4 格时仍然显示；被收纳或页头挤窄时照样只剩图标，所以读数也要写进 `title`，命令名称不要标成 readout。完整规则见 SDK 手册的 `ui-slots.md`（`npx tengen-plugin-cli docs` 打印手册目录）。
+
+<Callout title="样式只用 className" type="warn">
+  插件与宿主共享同一个页面。在样式入口里写 `button`、`div`、`*` 这类元素选择器会污染整个界面，而且是只在用户机器上复现的那种污染。`@tengen-agent/plugin-vite` 会自动把插件 CSS 限定到插件根节点并接入宿主主题令牌，`text-foreground`、`bg-card` 这类语义类直接可用。
+</Callout>
+
+面板类槽位（文件预览、活动 Tab、工作区视图）禁止使用铺满视口的固定定位浮层，它们会盖住宿主自己的界面。
+
+## 文件浏览器扩展点
+
+`ctx.fileExplorer` 单独成组，读取工作区结构与写入界面装饰是两类权限：
+
+| 扩展点 | API | 权限 |
+| --- | --- | --- |
+| 右键菜单动作 | `registerContextMenuAction` | `ui.file-explorer.context-menu` |
+| 工具栏动作 | `registerToolbarAction` | `ui.file-explorer.toolbar` |
+| 文件状态装饰（角标、语义色、淡化、删除线、父目录聚合） | `registerDecorationProvider` | `ui.file-explorer.decorations` |
+| 文件图标主题（文件名、扩展名、文件夹与明暗模式） | `registerIconTheme` | `ui.file-explorer.decorations` |
+| 读取根目录、选择、定位与刷新 | `getWorkspaceRoots`、`getSelection`、`reveal`、`refresh`、`onDidChangeSelection`、`onDidChangeFiles` | `workspace.read` |
+
+文件解析和界面渲染应分离，解析失败时返回可理解的错误状态，不要让单个文件使整个会话视图崩溃。
+动态状态通过 `onDidChangeDecorations` 精确失效，不需要刷新文件系统。图标主题由用户在文件列表里选择；插件只能使用宿主语义色和声明式图标关联，不能改文件行的任意 CSS、布局或排序。新装饰能力要求 Plugin API `^2.7.0`。
+
+## Agent 扩展点
+
+运行时注册面（`ctx.agent`）：
+
+| 扩展点 | API | 权限 |
+| --- | --- | --- |
+| 注册 Agent 工具 | `registerTool` | `agent.tools.register` + `agent.toolHandler.execute` |
+| 注册 Coding Agent 生命周期 Hook | `registerHook` | `agent.hooks.register` + `agent.hookHandler.execute` |
+| 动态系统提示词 Provider | `registerSystemPromptProvider` | `agent.systemPrompt.write`；操作非本插件的 block 另需 `agent.systemPrompt.fullControl` |
+| 自动续跑策略 | `registerContinuationProvider` | `agent.continuation.register` |
+| 动态开关工具 | Provider 的 `actions.tools.setEnabled` | `agent.tools.control` |
+
+清单声明面（`plugin.json`）：
+
+| 扩展点 | 字段 | 权限 |
+| --- | --- | --- |
+| 打包技能 | `agent.skillPaths` | `agent.skills.control` |
+| 追加系统提示词文件 | `agent.systemPrompt.promptPaths` | `agent.systemPrompt.write` |
+| 工具策略 | `agent.toolPolicy` | `agent.tools.control` |
+| 插件内聚 MCP Server | `agent.mcpServers` | `agent.mcp.control` |
+| 贡献智能体与团队 | `agent.agents`、`agent.teams` | 无需权限 |
+| 新会话引导词 | `guidingWords` | 无需权限 |
+
+工具输入使用结构化 schema，并把外部 I/O 错误映射为稳定结果。需要宿主文件、网络或模型能力时，先在清单中声明最小权限。
+
+### 插件内聚 MCP 是第三配置源
+
+会话的 MCP 工具面来自三源合并，互相并列而不是覆盖：用户全局 `mcp.json`、项目侧配置、以及插件清单贡献。插件源不回写用户文件，禁用或卸载插件只撤掉自己那部分。插件 Server 的运行时名统一为 `plugin-<插件 id>-<本地 key>`，与另外两源同时存在也不会撞名。
+
+设置页的 MCP 编辑器只读写用户文件，不会列出也无法编辑插件内聚的 Server。
+
+### 智能体与团队
+
+插件在清单里贡献的智能体与团队会被铺成普通档案，与用户自己创建的并列。人设、头像和提示词由插件维护：停用插件时档案灰着留在原地，重新启用即恢复。
+
+团队有两条硬约束：队长必须是本插件自己的智能体（否则被引用的插件一卸载，这支团队就成了打不开的壳），队长的任务书写在团队的 `workflow` 而不是成员条目上（两处都写就无法确定哪份生效）。其余成员可以用 `<插件 id>/<智能体 id>` 引用别的插件的智能体。
+
+选中这类智能体后还可以用新会话上下文区在输入框下方摆出接下来要用的素材，激活条件只能写本插件自己的东西。
+
+## Provider 扩展点
+
+插件不只消费宿主能力，也可以反过来给宿主提供能力：
+
+<Cards>
+  <Card title="模型 Provider" description="ctx.models 维护以本插件 id 命名的模型服务商。replaceOwnedProviders 是原子快照，写入前先读回对账。需要 models.manage。" />
+  <Card title="媒体生成 Provider" description="ctx.media.registerProvider 接入本地或远程的图像与视频生成服务。需要 media.provider.register。" />
+  <Card title="OCR Provider" description="ctx.ocr.registerProvider 提供识别能力；消费识别能力是另一个权限 ai.ocr.recognize。" />
+  <Card title="CLI Provider" description="清单 providers.cli 声明探测与安装命令，宿主负责检测、引导安装并汇报状态。" />
+  <Card title="受管本地服务" description="清单 providers.services 声明分平台产物、配置模板、凭据与健康检查，宿主负责生命周期；MCP 可用 type: service 绑上去。" />
+</Cards>
+
+## App Action
+
+App Action 让插件通过宿主动作系统暴露可发现命令，适合导航、打开面板或执行确定性操作。注册需要 `app.actions.register`，handler 被调用时需要 `app.actionHandler.execute`。
+
+<Callout title="不要绕过确认" type="warn">
+  不要用 App Action 绕过用户确认去执行高风险文件或网络操作。
+</Callout>
+
+## 缺权限时会发生什么
+
+不同注册点对「声明了但未授权」的处理不同，这个差异会直接影响你怎么组织 `activate()`：
+
+| 行为 | 涉及的注册点 |
+| --- | --- |
+| 抛出 `Plugin permission denied` 并中断调用 | `registerInputAction`、`registerCardRenderer`、`registerToolCallSlot`、`registerTurnCard`、`registerShortcutScope`、`openWorkspaceView`、`setWorkspaceViewBadge`、`setWorkspaceViewHeader`、`openActivityTab`、`setActivityTabVisible`、`setActivityPanelWidth`、`setPromptAttachment`、`previewImage`、`previewFile`、`captureRegion`、`openExternal`、`useBottomPanel().openTerminal`、`fileExplorer.*`、`registerSystemPromptProvider`、`registerContinuationProvider`、`conversation.*`、`fs.*`、`network.*`、`storage.*`、`media.*`、`ai.*`、`command.run` |
+| 跳过该贡献并打印警告，不影响其它能力 | `registerGlobalSlot`、`registerWorkspaceView`、`registerAbilityDetailSlot`、`registerFilePreview`、`registerActivityTab`、`registerBottomPanel`、`registerNewSessionContext`、`registerHeaderAction`、`agent.registerTool`、`agent.registerHook`、`appActions.register` |
+
+<Callout title="把可选能力的注册拆开" type="info">
+  一个缺失权限不应拖垮插件的其它能力。在 `activate()` 里让各项注册互相独立，避免一处抛错中断整段初始化。运行时也可以用 `ctx.permissions.has()` 自查后再决定是否注册。
+</Callout>
+
+界面槽位的权限缺失不会在构建期暴露，装上去只是静默不显示，需要对照上表核对。
+
+## 相关文档
+
+<Cards>
+  <Card title="创建第一个插件" href="/plugins/getting-started/" description="完整加载、构建与安装流程。" />
+  <Card title="清单与权限" href="/plugins/manifest-and-permissions/" description="清单全字段、权限清单与发布前检查。" />
+  <Card title="插件能力参考" href="/plugins/capabilities/" description="按目标查找对应的 ctx API 与边界。" />
+</Cards>

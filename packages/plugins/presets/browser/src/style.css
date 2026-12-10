@@ -1,0 +1,7 @@
+/* 导入 theme 层 + utilities 层（不要 preflight，避免 reset 污染宿主全局）。
+   只 @import utilities 会漏掉依赖 theme 变量的工具类，故 theme 层必须一并导入。
+   语义色（bg-card / text-muted-foreground …）由 tengenPluginFederation 在编译前注入宿主 Token 契约，
+   页面上的卡片与按钮都来自宿主组件，这里不再自绘样式。 */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);

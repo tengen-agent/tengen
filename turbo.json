@@ -1,0 +1,39 @@
+{
+	"$schema": "https://turborepo.dev/schema.json",
+	"envMode": "strict",
+	"globalDependencies": ["tsconfig.base.json", ".env", ".env.*"],
+	"remoteCache": {
+		"enabled": false,
+		"signature": true
+	},
+	"tasks": {
+		"build": {
+			"dependsOn": ["^build"],
+			"inputs": ["$TURBO_DEFAULT$", "!test/**", "!tests/**", "!README*", "!CHANGELOG*"],
+			"env": ["NODE_ENV", "TENGEN_PLUGIN_DEV_WATCH", "TENGEN_PLUGIN_DOCS_SRC", "VETD_SRC"],
+			"outputs": ["dist/**", "release/**", ".next/**", "!.next/cache/**"]
+		},
+		"@tengen-agent/plugin-sdk#build": {
+			"dependsOn": ["^build"],
+			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/plugin/**", "!test/**", "!tests/**", "!README*", "!CHANGELOG*"],
+			"env": ["NODE_ENV", "TENGEN_PLUGIN_DEV_WATCH", "TENGEN_PLUGIN_DOCS_SRC", "VETD_SRC"],
+			"outputs": ["dist/**", "release/**", ".next/**", "!.next/cache/**"]
+		},
+		"@tengen/desktop#build": {
+			"dependsOn": ["^build", "@tengen-agent/plugin-vite#build"],
+			"cache": false,
+			"env": ["NODE_ENV", "TENGEN_*", "VETD_*"]
+		},
+		"@tengen/docs-site#build": {
+			"dependsOn": ["^build"],
+			"inputs": ["$TURBO_DEFAULT$", "!test/**", "!tests/**", "!README*", "!CHANGELOG*"],
+			"env": ["DOCS_SITE_URL", "NODE_ENV"],
+			"outputs": ["dist/**", "release/**", ".next/**", "!.next/cache/**"]
+		},
+		"dev": {
+			"cache": false,
+			"env": ["TENGEN_*", "VETD_*", "DOCS_SITE_URL", "NODE_ENV"],
+			"persistent": true
+		}
+	}
+}

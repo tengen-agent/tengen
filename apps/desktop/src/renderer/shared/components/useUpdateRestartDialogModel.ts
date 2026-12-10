@@ -1,0 +1,199 @@
+import { useShortcutScope } from "@shared/shortcuts";
+import {
+	type FilePreviewItem,
+	filePreviewAtom,
+	updaterCurrentNotesDialogOpenAtom,
+	updaterRestartDialogOpenAtom,
+	updaterStateAtom,
+} from "@shared/store/atoms";
+import type { ReleaseNoteImageTarget } from "@tengen-agent/theme-ui/overlays";
+import { useAtom, useAtomValue } from "jotai";
+import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import type { UpdateRestartDialogViewProps } from "./UpdateRestartDialogView";
+
+export type UpdateRestartDialogModel = UpdateRestartDialogViewProps;
+
+const BANNER_SRC = "./update-banner.webp";
+
+/** 说明配图交给通用灯箱：文件名取自 Release 地址，开发态内嵌的 data URL 按类型补一个。 */
+export function releaseNoteImagePreviewItem(image: ReleaseNoteImageTarget): FilePreviewItem {
+	const inline = /^data:image\/([a-z]+);/i.exec(image.src);
+	const fromUrl = inline ? undefined : image.src.split(/[?#]/)[0]?.split("/").pop();
+	const name = fromUrl || `${image.alt.trim() || "release-note"}.${inline?.[1] ?? "webp"}`;
+	return { name, url: image.src, kind: "image" };
+}
+
+/**
+ * 更新对话框的数据：同一个视图承载两种内容。
+ * - 版本介绍（currentNotes 打开）：当前运行版本的发布说明，打包时随安装包带上。
+ * - 更新（restart 打开）：按 updater 阶段显示检查中 / 已是最新 / 新版本 / 下载进度 / 立即重启 / 出错。
+ */
+export function useUpdateRestartDialogModel(): UpdateRestartDialogModel {
+	const { t } = useTranslation("common");
+	const [updateOpen, setUpdateOpen] = useAtom(updaterRestartDialogOpenAtom);
+	const [notesOpen, setNotesOpen] = useAtom(updaterCurrentNotesDialogOpenAtom);
+	const state = useAtomValue(updaterStateAtom);
+	const overlayRef = useRef<HTMLDivElement>(null);
+	const [previewItem, setFilePreview] = useAtom(filePreviewAtom);
+	// undefined = 读取中；null = 没有随包说明
+	const [currentNote, setCurrentNote] = useState<string | null | undefined>(undefined);
+
+	const visible = notesOpen || updateOpen;
+
+	useEffect(() => {
+		if (!notesOpen) return;
+		let cancelled = false;
+		setCurrentNote(undefined);
+		window.tengen.updater
+			.getCurrentReleaseNote()
+			.then((note) => {
+				if (!cancelled) setCurrentNote(note);
+			})
+			.catch(() => {
+				if (!cancelled) setCurrentNote(null);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [notesOpen]);
+
+	const close = () => {
+		setNotesOpen(false);
+		setUpdateOpen(false);
+	};
+
+	// 灯箱开着时让出键盘：Esc 先关灯箱，再按一次才关弹窗。
+	useShortcutScope({
+		id: "modal:update-restart",
+		kind: "modal",
+		active: visible && previewItem === null,
+		exclusive: true,
+		bindings: [{ key: "escape", run: close }],
+	});
+
+	const base = {
+		bannerSrc: BANNER_SRC,
+		closeLabel: t("updateDialog.close"),
+		onClose: close,
+		onOpenImage: (image: ReleaseNoteImageTarget) => setFilePreview(releaseNoteImagePreviewItem(image)),
+		overlayRef,
+		visible,
+	};
+
+	if (notesOpen) {
+		return {
+			...base,
+			emptyText: t("updateDialog.currentEmpty"),
+			loading: currentNote === undefined,
+			releaseNote: currentNote ?? undefined,
+			subtitle: t("updateDialog.currentSubtitle"),
+			title: t("updateDialog.currentTitle", { version: state.currentVersion }),
+		};
+	}
+
+	const latest = state.latestVersion ?? "";
+	const { releasePageUrl } = state;
+	// 跨多个版本更新：最新一版直接展示，更早的各版折叠，末尾给出完整更新记录的入口。
+	const earlier = state.earlierReleaseNotes?.length
+		? {
+				earlierReleaseNotes: state.earlierReleaseNotes.map((item) => ({
+					id: item.version,
+					note: item.note,
+					title: t("updateDialog.versionHeading", { version: item.version }),
+				})),
+				earlierTitle: t("updateDialog.earlierTitle"),
+				viewAll: releasePageUrl
+					? {
+							label: t("updateDialog.viewAll"),
+							onClick: () => void window.tengen.shell.openExternal(releasePageUrl),
+						}
+					: undefined,
+			}
+		: {};
+
+	switch (state.phase) {
+		case "checking":
+			return {
+				...base,
+				status: { kind: "checking", text: t("updateDialog.checking") },
+				subtitle: t("updateDialog.currentVersion", { version: state.currentVersion }),
+				title: t("updateDialog.checkingTitle"),
+			};
+		case "available":
+			return {
+				...base,
+				primary: {
+					label: t("updateDialog.updateNow"),
+					onClick: () => void window.tengen.updater.download(),
+				},
+				...earlier,
+				releaseNote: state.releaseNote,
+				subtitle: t("updateDialog.versionChange", { currentVersion: state.currentVersion, latestVersion: latest }),
+				title: t("updateDialog.availableTitle", { version: latest }),
+			};
+		case "downloading": {
+			const progress = state.progress ?? 0;
+			return {
+				...base,
+				...earlier,
+				releaseNote: state.releaseNote,
+				status: {
+					kind: "progress",
+					progress,
+					text: t("updateDialog.downloading", { progress: Math.round(progress * 100) }),
+				},
+				subtitle: t("updateDialog.versionChange", { currentVersion: state.currentVersion, latestVersion: latest }),
+				title: t("updateDialog.downloadingTitle", { version: latest }),
+			};
+		}
+		case "ready":
+			return {
+				...base,
+				primary: {
+					label: t("updateDialog.updateNow"),
+					onClick: () => {
+						close();
+						void window.tengen.updater.install();
+					},
+				},
+				...earlier,
+				releaseNote: state.releaseNote,
+				subtitle: t("updateDialog.readyMessage", { currentVersion: state.currentVersion, latestVersion: latest }),
+				title: t("updateDialog.readyTitle", { version: latest }),
+			};
+		case "installing":
+			return {
+				...base,
+				primary: { disabled: true, label: t("updateDialog.installing"), onClick: close },
+				title: t("updateDialog.installingTitle"),
+			};
+		case "error":
+			return {
+				...base,
+				primary: { label: t("updateDialog.retry"), onClick: () => void window.tengen.updater.check() },
+				status: { kind: "error", text: state.error ?? t("updateDialog.errorFallback") },
+				subtitle: t("updateDialog.currentVersion", { version: state.currentVersion }),
+				title: t("updateDialog.errorTitle"),
+				viewAll: releasePageUrl
+					? {
+							label: t("updateDialog.openReleases"),
+							onClick: () => void window.tengen.shell.openExternal(releasePageUrl),
+						}
+					: undefined,
+			};
+		default:
+			return {
+				...base,
+				primary: {
+					label: t("updateDialog.viewCurrent"),
+					onClick: () => {
+						setUpdateOpen(false);
+						setNotesOpen(true);
+					},
+				},
+				subtitle: t("updateDialog.currentVersion", { version: state.currentVersion }),
+				title: t("updateDialog.latestTitle"),
+			};
+	}
+}

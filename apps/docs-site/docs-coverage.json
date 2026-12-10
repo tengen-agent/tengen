@@ -1,0 +1,178 @@
+{
+	"schemaVersion": 1,
+	"statusValues": ["complete", "partial", "beta", "developer-preview", "internal-only", "not-applicable"],
+	"areas": [
+		{
+			"id": "onboarding",
+			"source": "apps/desktop/src/renderer/onboarding",
+			"status": "complete",
+			"pages": ["/getting-started/"]
+		},
+		{
+			"id": "core-workflow",
+			"source": "apps/desktop/src/renderer/domains/conversation",
+			"status": "complete",
+			"pages": ["/getting-started/first-task/", "/core/overview/", "/core/workspaces-and-sessions/", "/core/context-tools-and-permissions/", "/core/progress-results-and-recovery/"]
+		},
+		{
+			"id": "workflow-examples",
+			"source": "apps/desktop/src/renderer/domains/conversation, batch-tasks, knowledge-base and scheduler",
+			"status": "complete",
+			"pages": ["/examples/", "/examples/review-and-fix-code/", "/examples/document-to-brief/", "/examples/batch-project-audit/", "/examples/scheduled-project-report/"]
+		},
+		{
+			"id": "project-files",
+			"source": "apps/desktop/src/renderer/domains/project and domains/file-explorer",
+			"status": "complete",
+			"pages": ["/core/workspaces-and-sessions/", "/core/progress-results-and-recovery/"]
+		},
+		{
+			"id": "ssh-remote-projects",
+			"source": ["apps/desktop/src/main/ssh", "packages/ssh-transport", "apps/ssh-helper"],
+			"status": "partial",
+			"platforms": ["windows", "macos", "linux"],
+			"pages": ["/core/workspaces-and-sessions/", "/product/settings/", "/reference/compatibility/", "/reference/security-and-data/", "/reference/configuration-paths/"],
+			"note": "已覆盖添加主机、远程项目、发起端与远端条件（Windows 发起端、csh/tcsh 登录 shell）、凭据保存和无沙盒边界；端口转发与远程终端还没有完整的任务说明。"
+		},
+		{
+			"id": "workspaces",
+			"source": ["apps/desktop/src/main/spaces", "apps/desktop/src/renderer/domains/project"],
+			"status": "complete",
+			"pages": ["/core/workspaces-and-sessions/", "/core/context-tools-and-permissions/", "/reference/security-and-data/", "/reference/configuration-paths/", "/product/agent-teams/"],
+			"note": "已覆盖侧栏分组、Ctrl+1–9 切换与移除、同空间项目可见开关（默认开启、免确认只读、不是隔离）与存储位置。"
+		},
+		{
+			"id": "models",
+			"source": "apps/desktop/src/renderer/domains/settings",
+			"status": "complete",
+			"pages": ["/product/models/"]
+		},
+		{
+			"id": "abilities",
+			"source": "apps/desktop/src/renderer/domains/abilities",
+			"status": "complete",
+			"pages": ["/product/abilities/", "/product/mcp/", "/plugins/overview/"]
+		},
+		{
+			"id": "knowledge-base",
+			"source": "apps/desktop/src/renderer/domains/knowledge-base",
+			"status": "complete",
+			"pages": ["/product/knowledge-base/"]
+		},
+		{
+			"id": "design-canvas",
+			"source": "packages/plugins/presets/tengen-ui-design",
+			"status": "complete",
+			"pages": ["/product/design/"]
+		},
+		{
+			"id": "agent-teams",
+			"source": ["packages/agent-team", "apps/desktop/src/main/agent-teams", "packages/plugins/presets/preset-agent"],
+			"status": "complete",
+			"pages": ["/product/agent-teams/"]
+		},
+		{
+			"id": "batch-tasks",
+			"source": "apps/desktop/src/renderer/domains/batch-tasks",
+			"status": "complete",
+			"pages": ["/product/batch-tasks/"]
+		},
+		{
+			"id": "automation",
+			"source": "apps/desktop/src/renderer/domains/scheduler",
+			"status": "complete",
+			"pages": ["/product/automation/"]
+		},
+		{
+			"id": "application-environment",
+			"source": ["apps/desktop/src/renderer/domains/settings", "apps/desktop/src/main/runtimes"],
+			"status": "complete",
+			"pages": ["/product/application-environment/"]
+		},
+		{
+			"id": "git-detection",
+			"source": ["apps/desktop/src/main/runtimes/git-detection.ts", "apps/desktop/src/renderer/domains/settings/components/EnvironmentSettingsView.tsx"],
+			"status": "complete",
+			"platforms": ["windows", "macos", "linux"],
+			"pages": ["/product/application-environment/"]
+		},
+		{
+			"id": "claw-im",
+			"source": "apps/desktop/src/main/im-host",
+			"status": "partial",
+			"platforms": ["windows", "macos", "linux"],
+			"pages": ["/product/claw/", "/product/im/"],
+			"note": "八种渠道已登记；渠道成熟度、第三方平台条件和本机权限需要分别说明。"
+		},
+		{
+			"id": "notifications-webhook",
+			"source": "apps/desktop/src/renderer/domains/settings",
+			"status": "complete",
+			"pages": ["/product/webhook/"]
+		},
+		{
+			"id": "browser-use",
+			"source": "packages/plugins/presets/browser",
+			"status": "complete",
+			"pages": ["/product/browser/"]
+		},
+		{
+			"id": "app-snapshot",
+			"source": ["apps/desktop/src/main/appshot", "apps/desktop/native/appshot"],
+			"status": "complete",
+			"pages": ["/product/app-snapshot/"]
+		},
+		{
+			"id": "desktop-pet",
+			"source": "apps/desktop/src/renderer/domains/pet",
+			"status": "complete",
+			"pages": ["/product/desktop-pet/"]
+		},
+		{
+			"id": "coding-agent-public-api",
+			"source": "packages/coding-agent/package.json#exports",
+			"status": "partial",
+			"pages": ["/developers/overview/", "/developers/sdk/", "/developers/sdk-reference/", "/developers/rpc/", "/developers/cli-and-settings/"]
+		},
+		{
+			"id": "themes",
+			"source": ["apps/desktop/src/main/themes", "packages/theme-sdk"],
+			"status": "developer-preview",
+			"pages": ["/themes/overview/", "/themes/getting-started/", "/themes/module-reference/"]
+		},
+		{
+			"id": "settings",
+			"source": "apps/desktop/src/renderer/domains/settings/registry.ts",
+			"status": "partial",
+			"pages": ["/product/settings/", "/product/models/", "/product/application-environment/", "/product/knowledge-base/", "/product/im/", "/product/webhook/"]
+		},
+		{
+			"id": "remote-control",
+			"source": ["apps/desktop/src/main/remote-control", "packages/remote-control", "packages/remote-desktop"],
+			"status": "beta",
+			"platforms": ["windows", "macos", "linux", "android", "ios"],
+			"pages": ["/product/remote-control/", "/reference/compatibility/", "/product/settings/"],
+			"note": "桌面三端都有远程连接。iPhone 与 Android 都能继续会话、用连接码配对并操作桌面；同身份重新配对保留设备与权限，重装后身份丢失的旧记录可解除配对。"
+		},
+		{
+			"id": "mobile-client",
+			"source": ["apps/mobile/client-android", "apps/mobile/client-apple"],
+			"status": "beta",
+			"platforms": ["android", "ios"],
+			"pages": ["/product/remote-control/", "/reference/compatibility/"],
+			"note": "iPhone 需要 iOS 26 起。两端都能继续会话、用连接码配对，并查看与操作电脑桌面；都缓存最近会话，解除配对后 iPhone 清缓存，Android 保留只读记录。"
+		},
+		{
+			"id": "plugin-capabilities",
+			"source": ["packages/plugins/plugin-sdk", "packages/plugins/plugin-vite", "packages/plugins/plugin-cli", "docs/plugin"],
+			"status": "partial",
+			"pages": ["/plugins/overview/", "/plugins/getting-started/", "/plugins/manifest-and-permissions/", "/plugins/extension-points/", "/plugins/capabilities/", "/plugins/ui-and-hooks/"]
+		},
+		{
+			"id": "internal-operations",
+			"source": "docs/adr and docs/deploy",
+			"status": "internal-only",
+			"pages": []
+		}
+	]
+}

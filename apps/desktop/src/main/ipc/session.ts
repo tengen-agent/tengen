@@ -1,0 +1,1920 @@
+import { randomUUID } from "node:crypto";
+import { type Dirent, type FSWatcher, watch } from "node:fs";
+import { mkdir, readdir, rm } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
+import type {
+	CodingAgentQuestionFunctionRequest,
+	CodingAgentQuestionResult,
+	CodingAgentSandboxAuthorizationDecision,
+	CodingAgentSandboxAuthorizationFunctionRequest,
+} from "@tengen/coding-agent/function-extensions";
+import type {
+	AgentPluginContinuationInvocation,
+	AgentPluginContinuationResult,
+	AgentPluginHandlerResult,
+	AgentPluginSystemPromptInvocation,
+	AgentPluginToolInvocation,
+} from "@tengen/coding-agent/plugin-runtime";
+import { DEFAULT_PERSONA_ID, PERSONAS } from "@tengen/coding-agent/profile";
+import {
+	CODING_AGENT_BACKGROUND_TASK_KILL,
+	CODING_AGENT_BACKGROUND_TASKS_CLEAR_FINISHED,
+	CODING_AGENT_BACKGROUND_TASKS_OBSERVATION,
+	CODING_AGENT_BACKGROUND_TASKS_READ,
+	CODING_AGENT_NEXT_PROMPT_SUGGESTIONS,
+	CODING_AGENT_PERMISSION_MODE_SET,
+	CODING_AGENT_PLAN_MODE_STATE_READ,
+	CODING_AGENT_SESSION_PROFILE_STATE_READ,
+	CODING_AGENT_SESSION_TITLE_GENERATE,
+	CODING_AGENT_SUBAGENT_INTERRUPT,
+	CODING_AGENT_SUBAGENTS_OBSERVATION,
+	CODING_AGENT_SUBAGENTS_READ,
+	CODING_AGENT_TODO_CLEAR,
+	isCodingAgentPermissionMode,
+} from "@tengen/coding-agent/session-extensions";
+import type { SessionEvent, SessionExecutionMode, SettingsPatch } from "@tengen/runtime-core";
+import { sessionExtensionObservation } from "@tengen/runtime-core/session-extensions";
+import { assertProjectSupportsExecutionMode, isUnavailableModel } from "@tengen/runtime-desktop";
+import { isMcpJsonValue, type McpJsonObject } from "@tengen/runtime-mcp";
+import { BrowserWindow, ipcMain, type WebContents } from "electron";
+import type { DesktopMcpAppResourceRead, DesktopMcpAppToolCall } from "../../shared/mcp-app.js";
+import type { DesktopMcpElicitationResponse, DesktopMcpElicitationValue } from "../../shared/mcp-interaction.js";
+import { PLUGIN_CONTRIBUTION_CHANNELS } from "../../shared/plugin-ipc.js";
+import { SESSION_SEARCH_CHANNELS } from "../../shared/session-search.js";
+import { DEFAULT_AGENT_MODE, isAgentMode, MODE_PROMPTS } from "../agent-modes/index.js";
+import { stopSessionBackgroundWork } from "../agent-runtime/stop-session-work.js";
+import { agentTeamSessionService } from "../agent-teams/team-session-service.js";
+import { stopMonitoringRuntimeSession } from "../app-monitor/app-monitor-service.js";
+import { createToolCallDeltaCoalescer } from "../conversations/coalesce-tool-call-deltas.js";
+import { onConversationListChanged } from "../conversations/conversation-list-events.js";
+import { getDesktopConversationService } from "../conversations/desktop-conversation-service.js";
+import { DesktopGoalController } from "../conversations/desktop-goal-controller.js";
+import { createDesktopSessionCommands, deleteSessionsInDirectory } from "../conversations/desktop-session-commands.js";
+import { desktopSessionSearch } from "../conversations/desktop-session-search.js";
+import {
+	collectRunningInteractiveSessionIds,
+	InteractiveSessionResidencyTracker,
+	reconcileIdleInteractiveSessions,
+} from "../conversations/idle-session-residency.js";
+import { getDesktopMcpElicitationBroker } from "../conversations/mcp-elicitation-broker.js";
+import { PendingInteractions } from "../conversations/pending-interactions.js";
+import { getDesktopPlanReviewBroker } from "../conversations/plan-review-broker.js";
+import { parsePromptRequest } from "../conversations/prompt-request-schema.js";
+import type { DesktopCodingAgentSessionConfig } from "../conversations/resolve-session-config.js";
+import { getDesktopSandboxAuthorizationBroker } from "../conversations/sandbox-authorization-broker.js";
+import { isConversationSubCwd, readSessionCwdFromHeader } from "../conversations/session-paths.js";
+import { listRuntimeSessionProjects, listSessionHistory } from "../conversations/session-query-service.js";
+import { slimSessionEventForIpc } from "../conversations/slim-session-event-for-ipc.js";
+import { getDesktopUserQuestionBroker } from "../conversations/user-question-broker.js";
+import { type DebugRequestData, writeDebugRequest } from "../debug-writer.js";
+import { getAppLogger } from "../logger.js";
+import { getDesktopMcpAppRegistry } from "../mcp/mcp-app-runtime.js";
+import { getDesktopMcpTaskCoordinator, getDesktopMcpTaskRegistry } from "../mcp/mcp-task-runtime.js";
+import { forgetMessageAnnotations } from "../message-annotations/host.js";
+import { forgetDeletedSessionAttention, notify } from "../notifications/index.js";
+import { SessionTurnNotificationController } from "../notifications/session-turn-notification-controller.js";
+import { PetSessionPresentationController } from "../pet/pet-session-presentation-controller.js";
+import { sendPetCommandToWindow } from "../pet-window.js";
+import { setDesktopPluginHookInvoker } from "../plugins/coding-agent-hook-invocation.js";
+import { listPlugins, pluginAgentContributionService } from "../plugins/plugin-catalog.js";
+import { summarizeAgentPluginRuntimeConfig } from "../plugins/plugin-runtime-config-builder.js";
+import { getDesktopCodingAgentPluginRuntimeSource } from "../plugins/plugin-runtime-service.js";
+import { PluginToolRendererHostLifecycle } from "../plugins/plugin-tool-renderer-host-lifecycle.js";
+import {
+	filterSystemPromptInvocationForPlugin,
+	tryNormalizeDynamicSystemPromptOperations,
+} from "../plugins/system-prompt-operations.js";
+import { getSharedRuntime } from "../runtime.js";
+import { assertSandboxAvailableForMode } from "../sandbox/capability.js";
+import { notifyAutomationSessionsDeleted } from "../scheduler/session-deletion.js";
+import {
+	DEFAULT_CONVERSATION_CWD,
+	DEFAULT_CONVERSATION_SESSION_DIR,
+	DEFAULT_IM_CONVERSATION_CWD,
+	DEFAULT_IM_CONVERSATION_SESSION_DIR,
+	readConfigSync,
+	readDesktopConfig,
+	updateDesktopConfig,
+} from "./fs.js";
+import { parseSessionTraceContext } from "./session-trace-context.js";
+import { readSettings, updateSettings } from "./settings.js";
+
+export { ensureConversationSubCwd, resolveSessionDirForCwd } from "../conversations/session-paths.js";
+
+/** ADR-0007 per-session dir name under conversation roots (UUID). */
+function isSessionArtifactDirName(name: string): boolean {
+	return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(name);
+}
+
+/** Wipe files/dirs inside dir but keep dir itself (for session cwd recovery). */
+async function clearDirectoryContents(dir: string): Promise<void> {
+	let entries: Dirent[];
+	try {
+		entries = await readdir(dir, { withFileTypes: true });
+	} catch {
+		return;
+	}
+	await Promise.all(entries.map((entry) => rm(join(dir, entry.name), { recursive: true, force: true })));
+}
+
+/**
+ * 递归删除 dir 下内容，但保留 preserve 集合中的文件以及通往它们的祖先目录。
+ * 返回 true 表示本目录尚有保留内容（调用方据此判断是否还能整体删除）。
+ */
+async function rmExceptPreserved(dir: string, preserve: Set<string>): Promise<boolean> {
+	let entries: Dirent[];
+	try {
+		entries = await readdir(dir, { withFileTypes: true });
+	} catch {
+		return false;
+	}
+	let kept = false;
+	await Promise.all(
+		entries.map(async (entry) => {
+			const full = join(dir, entry.name);
+			const abs = resolve(full);
+			if (preserve.has(abs)) {
+				kept = true;
+				return;
+			}
+			if (entry.isDirectory()) {
+				const childKept = await rmExceptPreserved(full, preserve);
+				if (childKept) {
+					kept = true;
+				} else {
+					await rm(full, { recursive: true, force: true });
+				}
+			} else {
+				await rm(full, { force: true });
+			}
+		}),
+	);
+	return kept;
+}
+
+const sessionLog = getAppLogger("session");
+const pluginLog = getAppLogger("plugin");
+
+const CHANNELS = {
+	CREATE: "tengen:session:create",
+	LIST_PROJECTS: "tengen:session:list-projects",
+	LIST_SESSIONS: "tengen:session:list-sessions",
+	SESSIONS_CHANGED: "tengen:session:sessions-changed",
+	PROMPT: "tengen:session:prompt",
+	CONTINUE: "tengen:session:continue",
+	RESUME_AFTER_FAILURE: "tengen:session:resume-after-failure",
+	ABORT: "tengen:session:abort",
+	QUEUE_STATE: "tengen:session:queue-state",
+	QUEUE_CONTEXT_COMPACTION: "tengen:session:queue-context-compaction",
+	QUEUE_REMOVE: "tengen:session:queue-remove",
+	QUEUE_REORDER: "tengen:session:queue-reorder",
+	QUEUE_SEND_NOW: "tengen:session:queue-send-now",
+	QUEUE_RESUME: "tengen:session:queue-resume",
+	QUEUE_CLEAR: "tengen:session:queue-clear",
+	CLEAR_TODOS: "tengen:session:clear-todos",
+	SUBSCRIBE: "tengen:session:subscribe",
+	ATTACH: "tengen:session:attach",
+	UNSUBSCRIBE: "tengen:session:unsubscribe",
+	UPDATE_SETTINGS: "tengen:session:update-settings",
+	SET_EXECUTION_MODE: "tengen:session:set-execution-mode",
+	SET_GLOBAL_EXECUTION_MODE: "tengen:session:set-global-execution-mode",
+	/** 设置「新会话默认工作模式」。不影响任何已存在会话：mode 在会话创建时固化。 */
+	SET_GLOBAL_AGENT_MODE: "tengen:session:set-global-agent-mode",
+	/** 默认工作模式已变更；仅用于各窗口新会话页 toggle 的显示同步，不改变任何活跃会话的行为。 */
+	AGENT_MODE_CHANGED: "tengen:session:agent-mode-changed",
+	GET_STATE: "tengen:session:get-state",
+	GET_MESSAGES: "tengen:session:get-messages",
+	DELETE: "tengen:session:delete",
+	RENAME: "tengen:session:rename",
+	AUTO_TITLE: "tengen:session:auto-title",
+	NEXT_PROMPT_SUGGESTIONS: "tengen:session:next-prompt-suggestions",
+	DISPOSE: "tengen:session:dispose",
+	GET_FULL_HISTORY: "tengen:session:get-full-history",
+	NAVIGATE_FOR_EDIT: "tengen:session:navigate-for-edit",
+	SWITCH_BRANCH: "tengen:session:switch-branch",
+	DELETE_MESSAGE: "tengen:session:delete-message",
+	REPLACE_LAST_USER_MESSAGE: "tengen:session:replace-last-user-message",
+	FORK_SESSION: "tengen:session:fork-session",
+	GET_SESSION_PATH: "tengen:session:get-session-path",
+	SET_GLOBAL_THINKING: "tengen:session:set-global-thinking-level",
+	GET_GLOBAL_THINKING: "tengen:session:get-global-thinking-level",
+	GET_PERSONAS: "tengen:session:get-personas",
+	GET_AGENT_MODES: "tengen:session:get-agent-modes",
+	GET_PERSONALIZATION: "tengen:session:get-personalization",
+	SET_PERSONALIZATION: "tengen:session:set-personalization",
+	EVENT: "tengen:session:event",
+	QUESTION_REQUEST: "tengen:session:question-request",
+	QUESTION_LIST_PENDING: "tengen:session:question-list-pending",
+	QUESTION_RESOLVED: "tengen:session:question-resolved",
+	QUESTION_RESPONSE: "tengen:session:question-response",
+	PLAN_MODE_GET_STATE: "tengen:session:plan-mode-get-state",
+	PLAN_MODE_SET_PERMISSION_MODE: "tengen:session:plan-mode-set-permission-mode",
+	GOAL_GET_STATE: "tengen:session:goal-get-state",
+	GOAL_START: "tengen:session:goal-start",
+	GOAL_PAUSE: "tengen:session:goal-pause",
+	GOAL_RESUME: "tengen:session:goal-resume",
+	GOAL_CLEAR: "tengen:session:goal-clear",
+	PLAN_REVIEW_REQUEST: "tengen:session:plan-review-request",
+	PLAN_REVIEW_LIST_PENDING: "tengen:session:plan-review-list-pending",
+	PLAN_REVIEW_RESOLVED: "tengen:session:plan-review-resolved",
+	PLAN_REVIEW_RESPONSE: "tengen:session:plan-review-response",
+	MCP_ELICITATION_REQUEST: "tengen:session:mcp-elicitation-request",
+	MCP_ELICITATION_LIST_PENDING: "tengen:session:mcp-elicitation-list-pending",
+	MCP_ELICITATION_RESOLVED: "tengen:session:mcp-elicitation-resolved",
+	MCP_ELICITATION_RESPONSE: "tengen:session:mcp-elicitation-response",
+	MCP_TASKS_CHANGED: "tengen:session:mcp-tasks-changed",
+	MCP_TASKS_LIST: "tengen:session:mcp-tasks-list",
+	MCP_TASKS_CANCEL: "tengen:session:mcp-tasks-cancel",
+	MCP_TASKS_CLEAR_FINISHED: "tengen:session:mcp-tasks-clear-finished",
+	MCP_APP_SURFACE_GET: "tengen:session:mcp-app-surface-get",
+	MCP_APP_CALL_TOOL: "tengen:session:mcp-app-call-tool",
+	MCP_APP_READ_RESOURCE: "tengen:session:mcp-app-read-resource",
+	MCP_APP_RELEASE: "tengen:session:mcp-app-release",
+	SANDBOX_GRANT_REQUEST: "tengen:session:sandbox-grant-request",
+	SANDBOX_GRANT_RESPONSE: "tengen:session:sandbox-grant-response",
+	SANDBOX_GRANTS_LIST: "tengen:session:sandbox-grants-list",
+	SANDBOX_GRANTS_REVOKE: "tengen:session:sandbox-grants-revoke",
+	SANDBOX_GRANTS_REVOKE_ALL: "tengen:session:sandbox-grants-revoke-all",
+	BACKGROUND_TASKS_CLEAR_FINISHED: "tengen:session:background-tasks-clear-finished",
+	BACKGROUND_TASKS_KILL: "tengen:session:background-tasks-kill",
+	SUBAGENT_INTERRUPT: "tengen:session:subagent-interrupt",
+	LIST_RUNNING: "tengen:session:list-running",
+	/** 有会话在跑的项目 cwd 列表；会话路径无法反推项目，见处理器上的说明。 */
+	LIST_RUNNING_CWDS: "tengen:session:list-running-cwds",
+	RUNNING_CHANGED: "tengen:session:running-changed",
+	// 某 session 是否有待用户处理的交互（提问 / 计划审批 / MCP 询问 / 沙箱授权）；
+	// 广播给所有窗口。
+	PENDING_QUESTION_CHANGED: "tengen:session:pending-question-changed",
+	/** 仍在等用户处理的会话快照；窗口重载后用它收敛，事件只带增量。 */
+	PENDING_QUESTION_LIST: "tengen:session:pending-question-list",
+	CLEAR_DEFAULT_CONVERSATION: "tengen:session:clear-default-conversation",
+	CLEAR_DEFAULT_ARTIFACTS: "tengen:session:clear-default-artifacts",
+	// Read-only viewer for sessions we don't want to (or can't) take the
+	// write lock on — currently IM sessions, see ADR-0004. The viewer
+	// reads the .jsonl directly and tails fs.watch for new entries.
+	VIEWER_OPEN: "tengen:session:viewer-open",
+	VIEWER_SUBSCRIBE: "tengen:session:viewer-subscribe",
+	VIEWER_UNSUBSCRIBE: "tengen:session:viewer-unsubscribe",
+	VIEWER_EVENT: "tengen:session:viewer-event",
+	PLUGIN_TOOL_REQUEST: PLUGIN_CONTRIBUTION_CHANNELS.TOOL_REQUEST,
+	PLUGIN_TOOL_RESPONSE: PLUGIN_CONTRIBUTION_CHANNELS.TOOL_RESPONSE,
+	PLUGIN_HOST_READY: PLUGIN_CONTRIBUTION_CHANNELS.HOST_READY,
+	PLUGIN_HOOK_REQUEST: PLUGIN_CONTRIBUTION_CHANNELS.HOOK_REQUEST,
+	PLUGIN_HOOK_RESPONSE: PLUGIN_CONTRIBUTION_CHANNELS.HOOK_RESPONSE,
+	PLUGIN_CONTINUATION_REQUEST: PLUGIN_CONTRIBUTION_CHANNELS.CONTINUATION_REQUEST,
+	PLUGIN_CONTINUATION_RESPONSE: PLUGIN_CONTRIBUTION_CHANNELS.CONTINUATION_RESPONSE,
+	PLUGIN_SYSTEM_PROMPT_REQUEST: PLUGIN_CONTRIBUTION_CHANNELS.SYSTEM_PROMPT_REQUEST,
+	PLUGIN_SYSTEM_PROMPT_RESPONSE: PLUGIN_CONTRIBUTION_CHANNELS.SYSTEM_PROMPT_RESPONSE,
+} as const;
+
+/** 向所有存活窗口广播一个事件。 */
+function broadcastToAllWindows(channel: string, payload: unknown): void {
+	for (const win of BrowserWindow.getAllWindows()) {
+		if (win.isDestroyed()) continue;
+		const wc = win.webContents;
+		if (wc.isDestroyed()) continue;
+		wc.send(channel, payload);
+	}
+}
+
+/**
+ * 所有窗口共享的「这条会话在等用户」账本（模块级，跨 `registerSessionIpc` 调用存活）。
+ * 账本本身只管记账，广播在下面这个包装里统一发。
+ */
+const pendingInteractions = new PendingInteractions();
+
+/**
+ * `sessionPath` 上某个交互请求开始/结束等待，并把最新计数广播给所有窗口。
+ * 广播字段沿用 `hasPendingQuestion`，兼容既有订阅。
+ */
+function setPendingInteraction(sessionPath: string, requestId: string, pending: boolean): void {
+	const changed = pending
+		? pendingInteractions.begin(sessionPath, requestId)
+		: pendingInteractions.end(sessionPath, requestId);
+	if (!changed) return;
+	const count = pendingInteractions.countOf(sessionPath);
+	broadcastToAllWindows(CHANNELS.PENDING_QUESTION_CHANGED, { sessionPath, hasPendingQuestion: count > 0, count });
+}
+
+/** 当前仍在等用户处理的会话快照；增量事件在窗口重载期间会丢，靠它收敛。 */
+function listPendingInteractions(): { sessionPath: string; count: number }[] {
+	return pendingInteractions.list();
+}
+
+function assertNonEmptyString(value: unknown, fieldName: string): asserts value is string {
+	if (typeof value !== "string" || value.trim().length === 0) {
+		throw new Error(`Invalid ${fieldName}`);
+	}
+}
+
+function assertExecutionMode(value: unknown): void {
+	if (value === undefined) return;
+	if (value !== "sandbox" && value !== "full-access") {
+		throw new Error("Invalid executionMode");
+	}
+}
+
+function assertSessionKind(value: unknown): asserts value is "conversation" | "other" {
+	if (value !== "conversation" && value !== "other") {
+		throw new Error("Invalid session kind");
+	}
+}
+
+/** Sanitize the renderer's ask_user_question reply into the Coding Agent product result. */
+function normalizeQuestionResult(value: unknown): CodingAgentQuestionResult {
+	if (typeof value !== "object" || value === null) return { cancelled: true, answers: [] };
+	const v = value as Record<string, unknown>;
+	if (v.cancelled === true || !Array.isArray(v.answers)) return { cancelled: true, answers: [] };
+	const answers = (v.answers as Array<Record<string, unknown>>)
+		.filter((a) => a && typeof a.question === "string" && Array.isArray(a.answers))
+		.map((a) => ({
+			question: a.question as string,
+			answers: (a.answers as unknown[]).filter((x): x is string => typeof x === "string"),
+		}));
+	return { cancelled: false, answers };
+}
+
+function normalizeMcpElicitationResponse(value: unknown): DesktopMcpElicitationResponse {
+	if (!value || typeof value !== "object") return { action: "cancel" };
+	const record = value as Record<string, unknown>;
+	if (record.action !== "accept" && record.action !== "decline" && record.action !== "cancel") {
+		return { action: "cancel" };
+	}
+	if (record.action !== "accept") return { action: record.action };
+	if (!record.content || typeof record.content !== "object" || Array.isArray(record.content)) {
+		return { action: "accept" };
+	}
+	const content: Record<string, DesktopMcpElicitationValue> = {};
+	for (const [key, field] of Object.entries(record.content)) {
+		if (
+			typeof field === "string" ||
+			typeof field === "number" ||
+			typeof field === "boolean" ||
+			(Array.isArray(field) && field.every((item) => typeof item === "string"))
+		) {
+			content[key] = field as DesktopMcpElicitationValue;
+		}
+	}
+	return { action: "accept", content };
+}
+
+function normalizeMcpAppToolCall(value: unknown): DesktopMcpAppToolCall & { readonly arguments?: McpJsonObject } {
+	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid MCP App tool call");
+	const record = value as Record<string, unknown>;
+	assertNonEmptyString(record.surfaceId, "MCP App surface id");
+	assertNonEmptyString(record.name, "MCP App tool name");
+	if (record.surfaceId.length > 128 || record.name.length > 256)
+		throw new Error("MCP App tool call identifiers are too long");
+	if (record.arguments !== undefined && (!isMcpJsonValue(record.arguments) || Array.isArray(record.arguments))) {
+		throw new Error("Invalid MCP App tool arguments");
+	}
+	if (
+		record.arguments !== undefined &&
+		new TextEncoder().encode(JSON.stringify(record.arguments)).byteLength > 256_000
+	) {
+		throw new Error("MCP App tool arguments exceed the host limit");
+	}
+	return {
+		surfaceId: record.surfaceId,
+		name: record.name,
+		...(record.arguments === undefined ? {} : { arguments: record.arguments as McpJsonObject }),
+	};
+}
+
+function normalizeMcpAppResourceRead(value: unknown): DesktopMcpAppResourceRead {
+	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid MCP App resource read");
+	const record = value as Record<string, unknown>;
+	assertNonEmptyString(record.surfaceId, "MCP App surface id");
+	assertNonEmptyString(record.uri, "MCP App resource URI");
+	if (record.surfaceId.length > 128 || record.uri.length > 2048)
+		throw new Error("MCP App resource request is too long");
+	if (!record.uri.startsWith("ui://")) throw new Error("MCP App resource URI must use ui://");
+	return { surfaceId: record.surfaceId, uri: record.uri };
+}
+
+function assertMcpAppSender(sender: WebContents, expected: WebContents): void {
+	if (sender !== expected || sender.isDestroyed()) throw new Error("Untrusted MCP App IPC sender");
+}
+
+export function registerSessionIpc(webContents: WebContents): () => void {
+	const resolveDefaultExecutionMode = async (): Promise<SessionExecutionMode> => {
+		const config = await readDesktopConfig();
+		return config.defaultExecutionMode;
+	};
+
+	const runtime = getSharedRuntime();
+	const goalController = new DesktopGoalController(runtime);
+	const handleSessionsDeleted = (isDeleted: (sessionPath: string) => boolean): void => {
+		notifyAutomationSessionsDeleted(isDeleted);
+		forgetDeletedSessionAttention(isDeleted);
+	};
+	const sessionCommands = createDesktopSessionCommands({
+		runtime,
+		onSessionsDeleted: handleSessionsDeleted,
+		forgetAnnotations: forgetMessageAnnotations,
+	});
+	const pluginRuntimeSource = getDesktopCodingAgentPluginRuntimeSource();
+	const conversationService = getDesktopConversationService();
+	const questionBroker = getDesktopUserQuestionBroker();
+	const mcpElicitationBroker = getDesktopMcpElicitationBroker();
+	const mcpTaskRegistry = getDesktopMcpTaskRegistry();
+	const mcpTaskCoordinator = getDesktopMcpTaskCoordinator();
+	const mcpAppRegistry = getDesktopMcpAppRegistry();
+	const sandboxAuthorizationBroker = getDesktopSandboxAuthorizationBroker();
+	const petPresentationController = new PetSessionPresentationController({ send: sendPetCommandToWindow });
+	const unsubscribeConversationListChanged = onConversationListChanged((event) => {
+		broadcastToAllWindows(CHANNELS.SESSIONS_CHANGED, event);
+	});
+	const subscriptionMap = new Map<string, () => void>();
+	const questionMap = new Map<string, (result: CodingAgentQuestionResult) => void>();
+	const mcpElicitationMap = new Map<string, (result: DesktopMcpElicitationResponse) => void>();
+	const sandboxGrantMap = new Map<string, (decision: CodingAgentSandboxAuthorizationDecision) => void>();
+	const pluginToolMap = new Map<string, (result: unknown) => void>();
+	const pluginToolRendererHost = new PluginToolRendererHostLifecycle({
+		// 插件工具干活期间主窗口不节流，窗口在后台（切到别的应用、最小化）也照常推进。
+		onBusyChange: (busy) => {
+			if (!webContents.isDestroyed()) webContents.setBackgroundThrottling(!busy);
+		},
+	});
+	const pluginHookMap = new Map<string, (result: unknown) => void>();
+	const pluginContinuationMap = new Map<string, (result: unknown) => void>();
+	const pluginSystemPromptMap = new Map<string, (result: unknown) => void>();
+	/** Track session cwd for debug file writing */
+	const sessionCwdMap = new Map<string, string>();
+	/** Track debug request sequence per session */
+	const debugSeqMap = new Map<string, number>();
+	/** Track turn start time per session for duration calculation */
+	const turnStartMap = new Map<string, number>();
+	const interactiveResidency = new InteractiveSessionResidencyTracker();
+	/**
+	 * ADR-0002: 交互式 session 的常驻通知订阅（独立于渲染端视图订阅，不随
+	 * 切换 session 销毁）。只有经本 IPC CHANNELS.CREATE 创建的 session 才会挂，
+	 * 故天然只覆盖交互式 session（批量/定时任务直接调 runtime.createSession）。
+	 */
+	const notificationSubs = new Map<string, () => void>();
+
+	/** 给某交互式 session 挂常驻通知订阅；已挂则跳过。 */
+	const attachNotificationSub = (sessionId: string, cwd: string): void => {
+		if (notificationSubs.has(sessionId)) return;
+		const notificationController = new SessionTurnNotificationController();
+		const unsubscribe = runtime.subscribe(sessionId, (ev: SessionEvent) => {
+			petPresentationController.handleSessionEvent(ev);
+			const outcome = notificationController.handle(ev);
+			const sessionPath = outcome ? runtime.getSessionPath(sessionId) : undefined;
+			if (outcome && sessionPath) {
+				void notify({
+					type: "agent-turn-complete",
+					sessionPath,
+					cwd,
+					outcome: outcome === "failed" ? "error" : "completed",
+				});
+			}
+		});
+		notificationSubs.set(sessionId, unsubscribe);
+	};
+
+	/** 释放某 session 的常驻通知订阅。 */
+	const detachNotificationSub = (sessionId: string): void => {
+		const unsubscribe = notificationSubs.get(sessionId);
+		if (unsubscribe) {
+			unsubscribe();
+			notificationSubs.delete(sessionId);
+		}
+	};
+
+	const forgetInteractiveSession = (sessionId: string): void => {
+		interactiveResidency.forget(sessionId);
+		sessionCwdMap.delete(sessionId);
+		debugSeqMap.delete(sessionId);
+		turnStartMap.delete(sessionId);
+		detachNotificationSub(sessionId);
+		petPresentationController.forgetSession(sessionId);
+		stopMonitoringRuntimeSession(sessionId);
+	};
+
+	const disposeInteractiveSession = async (sessionId: string): Promise<void> => {
+		await runtime.disposeSession(sessionId);
+		forgetInteractiveSession(sessionId);
+	};
+
+	const scheduleIdleInteractiveSessionReconcile = (): void => {
+		const runningIds = collectRunningInteractiveSessionIds(
+			interactiveResidency.trackedIds(),
+			(sessionId) => runtime.getSessionPath(sessionId),
+			runtime.getRunningSessionPaths(),
+		);
+		void reconcileIdleInteractiveSessions({
+			tracker: interactiveResidency,
+			runningIds,
+			dispose: disposeInteractiveSession,
+			onDisposeError: (sessionId, error) => {
+				sessionLog.warn("idle interactive session dispose failed", sessionId, error);
+			},
+		});
+	};
+
+	const CANCELLED_QUESTION: CodingAgentQuestionResult = { cancelled: true, answers: [] };
+
+	// ask_user_question 后端：把请求送到渲染端「问答面板」，阻塞等用户提交/取消。
+	// 镜像 confirm 的 requestId map 模式；abort（中断/窗口销毁）一律视为取消。
+	const questionHandler = (
+		request: CodingAgentQuestionFunctionRequest,
+		signal?: AbortSignal,
+	): Promise<CodingAgentQuestionResult> => {
+		if (webContents.isDestroyed()) return Promise.resolve(CANCELLED_QUESTION);
+		return new Promise<CodingAgentQuestionResult>((resolve) => {
+			const sessionPath = runtime.getSessionPath(request.sessionId);
+			const waitingKey = `question:${request.requestId}`;
+			const finish = (result: CodingAgentQuestionResult): void => {
+				questionMap.delete(request.requestId);
+				if (signal) signal.removeEventListener("abort", onAbort);
+				petPresentationController.endWaiting(request.sessionId, waitingKey);
+				// 问答结束（提交/取消/中断）后清掉「待答」标记并广播。
+				if (sessionPath) setPendingInteraction(sessionPath, waitingKey, false);
+				resolve(result);
+			};
+			const onAbort = (): void => finish(CANCELLED_QUESTION);
+			if (signal?.aborted) {
+				resolve(CANCELLED_QUESTION);
+				return;
+			}
+			if (signal) signal.addEventListener("abort", onAbort, { once: true });
+			questionMap.set(request.requestId, finish);
+			petPresentationController.beginWaiting(request.sessionId, waitingKey);
+			webContents.send(CHANNELS.QUESTION_REQUEST, request);
+			// 广播「待答」给所有窗口。
+			if (sessionPath) setPendingInteraction(sessionPath, waitingKey, true);
+			// 同时发系统通知「有问题待确认」（点击跳转该 session）；前台看着该 session 时自动抑制。
+			const cwd = sessionCwdMap.get(request.sessionId);
+			if (sessionPath && cwd) {
+				void notify({ type: "agent-question-pending", sessionPath, cwd });
+			}
+		});
+	};
+
+	// 提问用户面板不再是用户开关：问答 handler 恒注入（能力始终在）。是否向 agent 暴露
+	// ask_user_question 改由该工具的 scope_use（仅 conversation/project 场景）决定。
+	const unregisterInteractiveQuestionHandler = questionBroker.setInteractiveHandler(questionHandler);
+	const unregisterQuestionResolved = questionBroker.onQuestionResolved((event) => {
+		if (webContents.isDestroyed()) return;
+		try {
+			webContents.send(CHANNELS.QUESTION_RESOLVED, event);
+		} catch {
+			// Renderer may be between render-process-gone and reload; snapshot sync will recover.
+		}
+	});
+
+	// exit_plan_mode 后端：审批的挂起与应答由 broker 拥有，这里只把它接到本窗口。
+	// 计划等待审批与「有问题待回答」对用户是同一件事——会话在等你，复用同一个待办标记与通知。
+	const planReviewBroker = getDesktopPlanReviewBroker();
+	const unregisterPlanReviewPresenter = planReviewBroker.setPresenter({
+		present: (request) => {
+			if (webContents.isDestroyed()) {
+				planReviewBroker.respond(request.requestId, undefined);
+				return;
+			}
+			petPresentationController.beginWaiting(request.sessionId, `plan-review:${request.requestId}`);
+			webContents.send(CHANNELS.PLAN_REVIEW_REQUEST, request);
+			const sessionPath = runtime.getSessionPath(request.sessionId);
+			const cwd = sessionCwdMap.get(request.sessionId);
+			if (sessionPath) setPendingInteraction(sessionPath, `plan-review:${request.requestId}`, true);
+			if (sessionPath && cwd) void notify({ type: "agent-question-pending", sessionPath, cwd });
+		},
+		resolved: (event) => {
+			petPresentationController.endWaiting(event.sessionId, `plan-review:${event.requestId}`);
+			const sessionPath = runtime.getSessionPath(event.sessionId);
+			if (sessionPath) setPendingInteraction(sessionPath, `plan-review:${event.requestId}`, false);
+			if (!webContents.isDestroyed()) webContents.send(CHANNELS.PLAN_REVIEW_RESOLVED, event);
+		},
+	});
+
+	const unregisterMcpElicitationHandler = mcpElicitationBroker.setInteractiveHandler((request, signal) => {
+		if (webContents.isDestroyed()) return Promise.resolve({ action: "cancel" });
+		return new Promise<DesktopMcpElicitationResponse>((resolve) => {
+			const waitingKey = `mcp-elicitation:${request.requestId}`;
+			const finish = (result: DesktopMcpElicitationResponse): void => {
+				mcpElicitationMap.delete(request.requestId);
+				signal?.removeEventListener("abort", onAbort);
+				petPresentationController.endWaiting(request.sessionId, waitingKey);
+				const path = runtime.getSessionPath(request.sessionId);
+				if (path) setPendingInteraction(path, waitingKey, false);
+				resolve(result);
+			};
+			const onAbort = (): void => finish({ action: "cancel" });
+			if (signal?.aborted) {
+				resolve({ action: "cancel" });
+				return;
+			}
+			signal?.addEventListener("abort", onAbort, { once: true });
+			mcpElicitationMap.set(request.requestId, finish);
+			petPresentationController.beginWaiting(request.sessionId, waitingKey);
+			webContents.send(CHANNELS.MCP_ELICITATION_REQUEST, request);
+			const sessionPath = runtime.getSessionPath(request.sessionId);
+			if (sessionPath) setPendingInteraction(sessionPath, waitingKey, true);
+			const cwd = sessionCwdMap.get(request.sessionId);
+			if (sessionPath && cwd) void notify({ type: "agent-question-pending", sessionPath, cwd });
+		});
+	});
+	const unregisterMcpElicitationResolved = mcpElicitationBroker.onResolved((event) => {
+		if (!webContents.isDestroyed()) webContents.send(CHANNELS.MCP_ELICITATION_RESOLVED, event);
+	});
+	const unregisterMcpTasksChanged = mcpTaskRegistry.onChanged((event) => {
+		if (!webContents.isDestroyed()) webContents.send(CHANNELS.MCP_TASKS_CHANGED, event);
+	});
+
+	const sandboxAuthorizationHandler = (
+		request: CodingAgentSandboxAuthorizationFunctionRequest,
+		signal?: AbortSignal,
+	): Promise<CodingAgentSandboxAuthorizationDecision> => {
+		if (webContents.isDestroyed()) return Promise.resolve("deny");
+		return new Promise<CodingAgentSandboxAuthorizationDecision>((resolve) => {
+			const waitingKey = `sandbox:${request.requestId}`;
+			const finish = (decision: CodingAgentSandboxAuthorizationDecision): void => {
+				sandboxGrantMap.delete(request.requestId);
+				if (signal) signal.removeEventListener("abort", onAbort);
+				petPresentationController.endWaiting(request.sessionId, waitingKey);
+				const path = runtime.getSessionPath(request.sessionId);
+				if (path) setPendingInteraction(path, waitingKey, false);
+				resolve(decision);
+			};
+			const onAbort = (): void => finish("deny");
+			if (signal?.aborted) {
+				resolve("deny");
+				return;
+			}
+			if (signal) signal.addEventListener("abort", onAbort, { once: true });
+			sandboxGrantMap.set(request.requestId, finish);
+			petPresentationController.beginWaiting(request.sessionId, waitingKey);
+			webContents.send(CHANNELS.SANDBOX_GRANT_REQUEST, request);
+			const sessionPath = runtime.getSessionPath(request.sessionId);
+			if (sessionPath) setPendingInteraction(sessionPath, waitingKey, true);
+			const cwd = sessionCwdMap.get(request.sessionId);
+			if (sessionPath && cwd) void notify({ type: "agent-question-pending", sessionPath, cwd });
+		});
+	};
+	const unregisterSandboxAuthorizationHandler =
+		sandboxAuthorizationBroker.setInteractiveHandler(sandboxAuthorizationHandler);
+
+	ipcMain.handle(CHANNELS.PLUGIN_HOST_READY, (event) => {
+		if (event.sender !== webContents) return;
+		pluginToolRendererHost.markReady();
+	});
+
+	pluginRuntimeSource.setToolInvoker((request: AgentPluginToolInvocation, signal?: AbortSignal) => {
+		if (webContents.isDestroyed()) {
+			return Promise.reject(new Error("Plugin host renderer is unavailable"));
+		}
+		const rejection = pluginAgentContributionService.readHandlerInvocationRejection(
+			"tool",
+			request.pluginId,
+			request.handlerId,
+			request.activationId,
+		);
+		if (rejection) return Promise.reject(new Error(rejection));
+		return new Promise<AgentPluginHandlerResult<unknown>>((resolve, reject) => {
+			const requestId = randomUUID();
+			let releaseRendererLease: (() => void) | undefined;
+			const cleanup = (): void => {
+				pluginToolMap.delete(requestId);
+				releaseRendererLease?.();
+				releaseRendererLease = undefined;
+				if (signal) signal.removeEventListener("abort", onAbort);
+			};
+			const rejectInvocation = (error: Error): void => {
+				cleanup();
+				reject(error);
+			};
+			const finish = (result: unknown): void => {
+				cleanup();
+				if (typeof result === "object" && result !== null && "error" in result) {
+					reject(new Error(String((result as { error?: unknown }).error ?? "Plugin tool failed")));
+					return;
+				}
+				const currentRejection = pluginAgentContributionService.readHandlerInvocationRejection(
+					"tool",
+					request.pluginId,
+					request.handlerId,
+					request.activationId,
+				);
+				if (currentRejection) {
+					reject(new Error(currentRejection));
+					return;
+				}
+				const plugin = listPlugins().find((candidate) => candidate.id === request.pluginId);
+				if (!plugin) {
+					reject(new Error(`Plugin not found: ${request.pluginId}`));
+					return;
+				}
+				const effects = tryNormalizeDynamicSystemPromptOperations(
+					plugin,
+					(result as { effects?: unknown }).effects ?? [],
+				);
+				if (!effects.ok) {
+					reject(effects.error);
+					return;
+				}
+				resolve({
+					value: (result as { value?: unknown })?.value,
+					effects: effects.value,
+				});
+			};
+			const onAbort = (): void => {
+				rejectInvocation(
+					signal?.reason instanceof Error ? signal.reason : new Error("Plugin tool invocation was aborted"),
+				);
+			};
+			if (signal?.aborted) {
+				rejectInvocation(
+					signal.reason instanceof Error ? signal.reason : new Error("Plugin tool invocation was aborted"),
+				);
+				return;
+			}
+			const rendererLease = pluginToolRendererHost.acquire(rejectInvocation);
+			if (!rendererLease.ok) {
+				rejectInvocation(rendererLease.error);
+				return;
+			}
+			releaseRendererLease = rendererLease.release;
+			if (signal) signal.addEventListener("abort", onAbort, { once: true });
+			pluginToolMap.set(requestId, finish);
+			try {
+				webContents.send(CHANNELS.PLUGIN_TOOL_REQUEST, {
+					...request,
+					requestId,
+				});
+			} catch (error) {
+				rejectInvocation(error instanceof Error ? error : new Error(String(error)));
+			}
+		});
+	});
+
+	setDesktopPluginHookInvoker((request, signal?: AbortSignal) => {
+		if (webContents.isDestroyed()) return Promise.resolve(undefined);
+		const rejection = pluginAgentContributionService.readHookInvocationRejection(
+			request.pluginId,
+			request.handlerId,
+			request.activationId,
+		);
+		if (rejection) return Promise.reject(new Error(rejection));
+		return new Promise<unknown>((resolve, reject) => {
+			const requestId = randomUUID();
+			const finish = (result: unknown): void => {
+				pluginHookMap.delete(requestId);
+				if (signal) signal.removeEventListener("abort", onAbort);
+				if (typeof result === "object" && result !== null && "error" in result) {
+					reject(new Error(String((result as { error?: unknown }).error ?? "Plugin hook failed")));
+					return;
+				}
+				const currentRejection = pluginAgentContributionService.readHookInvocationRejection(
+					request.pluginId,
+					request.handlerId,
+					request.activationId,
+				);
+				if (currentRejection) {
+					reject(new Error(currentRejection));
+					return;
+				}
+				resolve((result as { value?: unknown })?.value);
+			};
+			const onAbort = (): void => {
+				pluginHookMap.delete(requestId);
+				reject(new Error("Plugin hook invocation was aborted"));
+			};
+			if (signal?.aborted) {
+				reject(new Error("Plugin hook invocation was aborted"));
+				return;
+			}
+			if (signal) signal.addEventListener("abort", onAbort, { once: true });
+			pluginHookMap.set(requestId, finish);
+			webContents.send(CHANNELS.PLUGIN_HOOK_REQUEST, {
+				...request,
+				requestId,
+			});
+		});
+	});
+
+	pluginRuntimeSource.setContinuationInvoker((request: AgentPluginContinuationInvocation, signal?: AbortSignal) => {
+		if (webContents.isDestroyed()) return Promise.resolve({ value: null, effects: [] });
+		const rejection = pluginAgentContributionService.readHandlerInvocationRejection(
+			"continuation",
+			request.pluginId,
+			request.handlerId,
+			request.activationId,
+		);
+		if (rejection) return Promise.reject(new Error(rejection));
+		return new Promise<AgentPluginHandlerResult<AgentPluginContinuationResult | null>>((resolve, reject) => {
+			const requestId = randomUUID();
+			const finish = (result: unknown): void => {
+				pluginContinuationMap.delete(requestId);
+				if (signal) signal.removeEventListener("abort", onAbort);
+				if (typeof result === "object" && result !== null && "error" in result) {
+					reject(new Error(String((result as { error?: unknown }).error ?? "Plugin continuation failed")));
+					return;
+				}
+				const value = (result as { value?: unknown })?.value;
+				const currentRejection = pluginAgentContributionService.readHandlerInvocationRejection(
+					"continuation",
+					request.pluginId,
+					request.handlerId,
+					request.activationId,
+				);
+				if (currentRejection) {
+					reject(new Error(currentRejection));
+					return;
+				}
+				const plugin = listPlugins().find((item) => item.id === request.pluginId);
+				if (!plugin) {
+					reject(new Error(`Plugin not found: ${request.pluginId}`));
+					return;
+				}
+				const effects = tryNormalizeDynamicSystemPromptOperations(
+					plugin,
+					(result as { effects?: unknown }).effects ?? [],
+				);
+				if (!effects.ok) {
+					reject(effects.error);
+					return;
+				}
+				if (value === null || value === undefined) {
+					resolve({ value: null, effects: effects.value });
+					return;
+				}
+				if (typeof value !== "object" || typeof (value as { text?: unknown }).text !== "string") {
+					reject(new Error("Plugin continuation returned an invalid result"));
+					return;
+				}
+				const candidate = value as { text: string; idempotencyKey?: unknown };
+				resolve({
+					value: {
+						text: candidate.text,
+						idempotencyKey: typeof candidate.idempotencyKey === "string" ? candidate.idempotencyKey : undefined,
+					},
+					effects: effects.value,
+				});
+			};
+			const onAbort = (): void => {
+				pluginContinuationMap.delete(requestId);
+				resolve({ value: null, effects: [] });
+			};
+			if (signal?.aborted) {
+				resolve({ value: null, effects: [] });
+				return;
+			}
+			if (signal) signal.addEventListener("abort", onAbort, { once: true });
+			pluginContinuationMap.set(requestId, finish);
+			webContents.send(CHANNELS.PLUGIN_CONTINUATION_REQUEST, {
+				...request,
+				requestId,
+			});
+		});
+	});
+
+	pluginRuntimeSource.setSystemPromptInvoker((request: AgentPluginSystemPromptInvocation, signal?: AbortSignal) => {
+		if (webContents.isDestroyed()) {
+			pluginLog.warn("[plugin-system-prompt] invocation skipped: renderer destroyed", {
+				pluginId: request.pluginId,
+				providerId: request.providerId,
+				sessionId: request.session.id,
+				runIndex: request.runtime.runIndex,
+			});
+			return Promise.resolve([]);
+		}
+		const rejection = pluginAgentContributionService.readHandlerInvocationRejection(
+			"system-prompt",
+			request.pluginId,
+			request.handlerId,
+			request.activationId,
+		);
+		if (rejection) return Promise.reject(new Error(rejection));
+		return new Promise((resolve, reject) => {
+			const requestId = randomUUID();
+			const finish = (result: unknown): void => {
+				pluginSystemPromptMap.delete(requestId);
+				if (signal) signal.removeEventListener("abort", onAbort);
+				if (typeof result === "object" && result !== null && "error" in result) {
+					pluginLog.warn("[plugin-system-prompt] renderer handler failed", {
+						requestId,
+						pluginId: request.pluginId,
+						providerId: request.providerId,
+						error: String((result as { error?: unknown }).error ?? "Plugin system prompt failed"),
+					});
+					reject(new Error(String((result as { error?: unknown }).error ?? "Plugin system prompt failed")));
+					return;
+				}
+				const currentRejection = pluginAgentContributionService.readHandlerInvocationRejection(
+					"system-prompt",
+					request.pluginId,
+					request.handlerId,
+					request.activationId,
+				);
+				if (currentRejection) {
+					reject(new Error(currentRejection));
+					return;
+				}
+				const plugin = listPlugins().find((candidate) => candidate.id === request.pluginId);
+				if (!plugin) {
+					reject(new Error(`Plugin not found: ${request.pluginId}`));
+					return;
+				}
+				const operations = tryNormalizeDynamicSystemPromptOperations(
+					plugin,
+					(result as { value?: unknown })?.value,
+				);
+				if (!operations.ok) {
+					reject(operations.error);
+					return;
+				}
+				pluginLog.debug("[plugin-system-prompt] operations normalized", {
+					requestId,
+					pluginId: request.pluginId,
+					providerId: request.providerId,
+					operationTypes: operations.value.map((operation) => operation.type),
+				});
+				resolve(operations.value);
+			};
+			const onAbort = (): void => {
+				pluginSystemPromptMap.delete(requestId);
+				reject(new Error("Plugin system prompt invocation was aborted"));
+			};
+			if (signal?.aborted) {
+				reject(new Error("Plugin system prompt invocation was aborted"));
+				return;
+			}
+			if (signal) signal.addEventListener("abort", onAbort, { once: true });
+			pluginSystemPromptMap.set(requestId, finish);
+			pluginLog.debug("[plugin-system-prompt] sending renderer request", {
+				requestId,
+				pluginId: request.pluginId,
+				providerId: request.providerId,
+				handlerId: request.handlerId,
+				sessionId: request.session.id,
+				runIndex: request.runtime.runIndex,
+				messageCount: request.conversation.messageCount,
+			});
+			const plugin = listPlugins().find((candidate) => candidate.id === request.pluginId);
+			if (!plugin) {
+				pluginSystemPromptMap.delete(requestId);
+				reject(new Error(`Plugin not found: ${request.pluginId}`));
+				return;
+			}
+			const filteredRequest = filterSystemPromptInvocationForPlugin(plugin, request);
+			webContents.send(CHANNELS.PLUGIN_SYSTEM_PROMPT_REQUEST, {
+				...filteredRequest,
+				requestId,
+			});
+		});
+	});
+
+	ipcMain.handle(
+		CHANNELS.CREATE,
+		async (_event, config: DesktopCodingAgentSessionConfig | undefined, kind: unknown, rawTraceContext: unknown) => {
+			assertSessionKind(kind);
+			assertExecutionMode(config?.executionMode);
+			const traceContext = parseSessionTraceContext(rawTraceContext);
+			const result = await conversationService.createSession(config, kind, "interactive", traceContext);
+			const effectiveCwd = result.cwd;
+			interactiveResidency.touch(result.sessionId);
+			if (effectiveCwd) {
+				sessionCwdMap.set(result.sessionId, effectiveCwd);
+			}
+			// ADR-0002: 经本通道创建的即交互式 session，挂常驻通知订阅。
+			attachNotificationSub(result.sessionId, effectiveCwd);
+			scheduleIdleInteractiveSessionReconcile();
+			// ADR-0007: 把实际 cwd（可能是「对话」per-session 子目录）返回给渲染端，
+			// 否则 activeSession.cwd 仍是用户传入的项目根，ActivityPanel 文件树会
+			// 落到项目根、看到其他 session 的子目录。
+			return {
+				sessionId: result.sessionId,
+				sessionPath: result.sessionPath,
+				cwd: effectiveCwd,
+				// 回传生效的 Agent 绑定：新建时是渲染层自己传的，恢复时是主进程读回的，
+				// 渲染层据此在消息列表上展示该 Agent 的头像与昵称。
+				...(result.agentProfileId ? { agentProfileId: result.agentProfileId } : {}),
+			};
+		},
+	);
+
+	ipcMain.handle(CHANNELS.LIST_PROJECTS, async () => {
+		return listRuntimeSessionProjects();
+	});
+
+	ipcMain.handle(CHANNELS.LIST_SESSIONS, async (_event, cwd: unknown) => {
+		assertNonEmptyString(cwd, "cwd");
+		return listSessionHistory(cwd);
+	});
+
+	ipcMain.handle(SESSION_SEARCH_CHANNELS.start, (event, requestId: unknown, request: unknown) => {
+		desktopSessionSearch.start(event.sender, requestId, request);
+	});
+	ipcMain.handle(SESSION_SEARCH_CHANNELS.cancel, (event, requestId: unknown) => {
+		desktopSessionSearch.cancel(event.sender, requestId);
+	});
+
+	ipcMain.handle(CHANNELS.PROMPT, async (_event, sessionId: unknown, request: unknown, rawTraceContext: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		interactiveResidency.touch(sessionId);
+		const traceContext = parseSessionTraceContext(rawTraceContext);
+		const req = parsePromptRequest(request);
+		sessionLog.info(
+			`prompt session=${sessionId} textLength=${req.text.length} images=${req.images?.length ?? 0} streamingBehavior=${req.streamingBehavior ?? "default"}`,
+			traceContext ? { interactionId: traceContext.interactionId } : undefined,
+		);
+		pluginLog.debug("session prompt plugin snapshot", {
+			sessionId,
+			...summarizeAgentPluginRuntimeConfig(pluginAgentContributionService.buildRuntimeConfig()),
+		});
+		return conversationService.promptInteractiveSession(sessionId, req, sessionCwdMap.get(sessionId));
+	});
+
+	ipcMain.handle(CHANNELS.CONTINUE, async (_event, sessionId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		await runtime.continue(sessionId);
+	});
+
+	// Runtime retry leaves the failed reply out of the model context, so the Turn picks up
+	// after the last valid step instead of replaying the error.
+	ipcMain.handle(CHANNELS.RESUME_AFTER_FAILURE, async (_event, sessionId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		await runtime.retry(sessionId);
+	});
+
+	ipcMain.handle(CHANNELS.ABORT, async (_event, sessionId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		// Stopping is unconditional: the turn comes down together with the work it
+		// spawned. Subagents and background commands outlive the turn by design, so
+		// cancelling the turn alone would leave workflows running behind the button.
+		await Promise.allSettled([runtime.abort(sessionId), stopSessionBackgroundWork(runtime, sessionId)]);
+	});
+
+	// 输入队列管理（ADR-0060）：薄桥接，能力全部在 RuntimeHost。
+	ipcMain.handle(CHANNELS.QUEUE_STATE, async (_event, sessionId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		return runtime.getQueueState(sessionId);
+	});
+	ipcMain.handle(CHANNELS.QUEUE_CONTEXT_COMPACTION, async (_event, sessionId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		return runtime.queueSessionContextCompaction(sessionId);
+	});
+	ipcMain.handle(CHANNELS.QUEUE_REMOVE, async (_event, sessionId: unknown, itemId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		assertNonEmptyString(itemId, "itemId");
+		return runtime.removeQueuedMessage(sessionId, itemId);
+	});
+	ipcMain.handle(CHANNELS.QUEUE_REORDER, async (_event, sessionId: unknown, itemIds: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		if (!Array.isArray(itemIds) || itemIds.some((id) => typeof id !== "string" || id.length === 0)) {
+			throw new Error("itemIds must be a non-empty-string array");
+		}
+		runtime.reorderQueuedMessages(sessionId, itemIds as string[]);
+	});
+	ipcMain.handle(CHANNELS.QUEUE_SEND_NOW, async (_event, sessionId: unknown, itemId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		assertNonEmptyString(itemId, "itemId");
+		return runtime.sendQueuedMessageNow(sessionId, itemId);
+	});
+	ipcMain.handle(CHANNELS.QUEUE_RESUME, async (_event, sessionId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		await runtime.resumeQueue(sessionId);
+	});
+	ipcMain.handle(CHANNELS.QUEUE_CLEAR, async (_event, sessionId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		runtime.clearQueue(sessionId);
+	});
+
+	ipcMain.handle(CHANNELS.CLEAR_TODOS, async (_event, sessionId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		return runtime.invokeSessionExtension(sessionId, CODING_AGENT_TODO_CLEAR, undefined);
+	});
+
+	ipcMain.handle(CHANNELS.UPDATE_SETTINGS, async (_event, sessionId: unknown, partialSettings: SettingsPatch) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		await runtime.updateSettings(sessionId, partialSettings);
+	});
+	ipcMain.handle(CHANNELS.SET_EXECUTION_MODE, async (_event, sessionId: unknown, mode: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		assertExecutionMode(mode);
+		const sessionPath = runtime.getSessionPath(sessionId);
+		const sessionCwd = sessionPath ? await readSessionCwdFromHeader(sessionPath) : undefined;
+		assertProjectSupportsExecutionMode(sessionCwd, mode as SessionExecutionMode);
+		await assertSandboxAvailableForMode(mode as SessionExecutionMode, resolveDefaultExecutionMode);
+		await runtime.setExecutionMode(sessionId, mode as SessionExecutionMode);
+	});
+
+	ipcMain.handle(CHANNELS.SET_GLOBAL_EXECUTION_MODE, async (_event, mode: unknown) => {
+		assertExecutionMode(mode);
+		await assertSandboxAvailableForMode(mode as SessionExecutionMode, resolveDefaultExecutionMode);
+		await updateDesktopConfig((settings) => ({
+			...settings,
+			defaultExecutionMode: mode as SessionExecutionMode,
+		}));
+	});
+
+	// 只更新「新会话默认工作模式」。工作模式在会话创建时固化、会话内不可变，
+	// 因此这里不重建任何活跃 session 的插件配置，也不重载 renderer 插件清单
+	// （模式已不再排除任何插件，重建出来的是同一份配置）。
+	// 广播仅用于各窗口新会话页 toggle 的显示同步。
+	ipcMain.handle(CHANNELS.SET_GLOBAL_AGENT_MODE, async (_event, mode: unknown) => {
+		const next = isAgentMode(mode) ? mode : DEFAULT_AGENT_MODE;
+		await updateDesktopConfig((settings) => ({ ...settings, defaultAgentMode: next }));
+		for (const win of BrowserWindow.getAllWindows()) {
+			win.webContents.send(CHANNELS.AGENT_MODE_CHANGED, next);
+		}
+	});
+
+	ipcMain.handle(CHANNELS.SET_GLOBAL_THINKING, (_event, level: unknown) => {
+		assertNonEmptyString(level, "level");
+		// Broadcast to all open sessions
+		runtime.updateGlobalThinkingLevel(level as any);
+		// Persist to settings.json
+		updateSettings((settings) => {
+			settings.defaultThinkingLevel = level;
+		});
+	});
+
+	ipcMain.handle(CHANNELS.GET_GLOBAL_THINKING, () => {
+		const settings = readSettings();
+		return (settings.defaultThinkingLevel as string) ?? "off";
+	});
+
+	// 个性化人设清单：唯一来源是 coding-agent 注册表，只下发 id/label/description，不含提示词正文。
+	ipcMain.handle(CHANNELS.GET_PERSONAS, () => {
+		return PERSONAS.map((p) => ({ id: p.id, label: p.label, description: p.description }));
+	});
+
+	// 工作模式注册表：唯一来源是 main/agent-modes 的 modes/*.md（ADR-0071），只下发
+	// id/label/description/icon，不含提示词正文。renderer 的模式 toggle 据此遍历渲染，
+	// 新增模式无需改任何 UI 代码。
+	ipcMain.handle(CHANNELS.GET_AGENT_MODES, () => {
+		return MODE_PROMPTS.map((m) => ({
+			id: m.id,
+			label: m.label,
+			description: m.description,
+			icon: m.icon,
+		}));
+	});
+
+	// 个性化配置（人设 + 自定义指令）。仅写盘；运行中的 session 在下一轮 prompt 经
+	// settingsManager.reloadPersonalizationSettings() 懒重建生效，无需重启或广播。
+	ipcMain.handle(CHANNELS.GET_PERSONALIZATION, () => {
+		const settings = readSettings();
+		const p = settings.personalization as { personaId?: string; customPrompt?: string } | undefined;
+		return {
+			personaId: p?.personaId ?? DEFAULT_PERSONA_ID,
+			customPrompt: p?.customPrompt ?? "",
+		};
+	});
+
+	ipcMain.handle(CHANNELS.SET_PERSONALIZATION, (_event, input: unknown) => {
+		if (typeof input !== "object" || input === null) {
+			throw new Error("Invalid personalization payload");
+		}
+		const { personaId, customPrompt } = input as { personaId?: unknown; customPrompt?: unknown };
+		if (typeof personaId !== "string" || !PERSONAS.some((p) => p.id === personaId)) {
+			throw new Error("Invalid personaId");
+		}
+		if (typeof customPrompt !== "string") {
+			throw new Error("Invalid customPrompt");
+		}
+		updateSettings((settings) => {
+			settings.personalization = { personaId, customPrompt };
+		});
+	});
+
+	ipcMain.handle(CHANNELS.GET_STATE, async (_event, sessionId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		const state = runtime.getState(sessionId);
+		const productState = runtime.invokeSessionExtensionSync(
+			sessionId,
+			CODING_AGENT_SESSION_PROFILE_STATE_READ,
+			undefined,
+		);
+		return {
+			...state,
+			// 没有模型时恢复的旧会话挂的是占位模型:不交给界面,免得模型选择器把它当成一个可选的模型显示。
+			model: isUnavailableModel(state.model) ? undefined : state.model,
+			scenario: productState.scenario,
+			...(productState.agentMode !== undefined ? { agentMode: productState.agentMode } : {}),
+		};
+	});
+
+	ipcMain.handle(CHANNELS.GET_MESSAGES, async (_event, sessionId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		return runtime.getMessages(sessionId);
+	});
+
+	ipcMain.handle(CHANNELS.GET_FULL_HISTORY, async (_event, sessionId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		return runtime.getFullHistory(sessionId);
+	});
+
+	ipcMain.handle(CHANNELS.NAVIGATE_FOR_EDIT, async (_event, sessionId: unknown, entryId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		assertNonEmptyString(entryId, "entryId");
+		return runtime.navigateForEdit(sessionId, entryId);
+	});
+
+	ipcMain.handle(CHANNELS.SWITCH_BRANCH, async (_event, sessionId: unknown, entryId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		assertNonEmptyString(entryId, "entryId");
+		return runtime.switchBranch(sessionId, entryId);
+	});
+
+	ipcMain.handle(CHANNELS.DELETE_MESSAGE, async (_event, sessionId: unknown, entryId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		assertNonEmptyString(entryId, "entryId");
+		return runtime.deleteMessage(sessionId, entryId);
+	});
+
+	ipcMain.handle(CHANNELS.REPLACE_LAST_USER_MESSAGE, async (_event, sessionId: unknown, entryId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		assertNonEmptyString(entryId, "entryId");
+		return runtime.replaceLastUserMessage(sessionId, entryId);
+	});
+
+	ipcMain.handle(CHANNELS.FORK_SESSION, async (_event, sessionId: unknown, entryId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		assertNonEmptyString(entryId, "entryId");
+		return runtime.forkSession(sessionId, entryId);
+	});
+
+	ipcMain.handle(CHANNELS.DELETE, async (_event, sessionPath: unknown) => {
+		assertNonEmptyString(sessionPath, "sessionPath");
+		await sessionCommands.delete(sessionPath);
+	});
+
+	ipcMain.handle(CHANNELS.RENAME, async (_event, sessionPath: unknown, name: unknown) => {
+		assertNonEmptyString(sessionPath, "sessionPath");
+		assertNonEmptyString(name, "name");
+		await sessionCommands.rename(sessionPath, name);
+	});
+
+	ipcMain.handle(
+		CHANNELS.AUTO_TITLE,
+		async (_event, sessionId: unknown, userText: unknown, assistantText: unknown): Promise<string | null> => {
+			assertNonEmptyString(sessionId, "sessionId");
+			if (typeof userText !== "string" || typeof assistantText !== "string") {
+				throw new Error("Invalid auto-title payload");
+			}
+			if (userText.trim().length === 0 && assistantText.trim().length === 0) return null;
+			const title = await runtime.invokeSessionExtension(sessionId, CODING_AGENT_SESSION_TITLE_GENERATE, {
+				userText,
+				assistantText,
+			});
+			if (title) await runtime.renameSessionById(sessionId, title);
+			return title;
+		},
+	);
+
+	ipcMain.handle(
+		CHANNELS.NEXT_PROMPT_SUGGESTIONS,
+		async (_event, sessionId: unknown, conversation: unknown): Promise<string[]> => {
+			assertNonEmptyString(sessionId, "sessionId");
+			if (typeof conversation !== "string" || conversation.trim().length === 0) return [];
+			return [
+				...(await runtime.invokeSessionExtension(sessionId, CODING_AGENT_NEXT_PROMPT_SUGGESTIONS, {
+					conversation,
+				})),
+			];
+		},
+	);
+
+	ipcMain.handle(CHANNELS.DISPOSE, async (_event, sessionId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		await disposeInteractiveSession(sessionId);
+	});
+
+	ipcMain.handle(CHANNELS.GET_SESSION_PATH, (_event, sessionId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		return runtime.getSessionPath(sessionId);
+	});
+
+	ipcMain.handle(CHANNELS.LIST_RUNNING, () => [
+		...new Set([
+			...runtime.getRunningSessionPaths(),
+			...agentTeamSessionService.getRunningCoordinationSessionPaths(),
+		]),
+	]);
+
+	/**
+	 * 当前有会话在跑的项目 cwd（去重）。
+	 *
+	 * 为什么不让调用方拿 LIST_RUNNING 的路径自己反推：会话文件默认落在
+	 * `<agentDir>/sessions/--编码后的 cwd--/` 下，而那个编码把 `/`、`\`、`:` 全压成 `-`
+	 * 且不可逆，`my-project` 与 `my/project` 会撞进同一个分片；`<cwd>/.tengen/sessions`
+	 * 等别的布局也同时存在。唯一可靠的来源是会话头里的 cwd。
+	 * 运行中的会话通常只有个位数，逐个读头的代价可以忽略。
+	 */
+	ipcMain.handle(CHANNELS.LIST_RUNNING_CWDS, async () => {
+		const paths = runtime.getRunningSessionPaths();
+		const cwds = await Promise.all(paths.map((path) => readSessionCwdFromHeader(path).catch(() => undefined)));
+		return [...new Set(cwds.filter((cwd): cwd is string => typeof cwd === "string" && cwd.length > 0))];
+	});
+
+	ipcMain.handle(CHANNELS.CLEAR_DEFAULT_CONVERSATION, async (_event, scope: unknown) => {
+		// 物理分家后（ADR-0005）每个 scope 对应一个独立 cwd，互不干扰：
+		// - "conversation"：清桌面「对话」cwd 下 .tengen/sessions 内的全部会话及其工作目录
+		// - "claw"：清 IM cwd 下 .tengen/sessions 内的全部会话
+		if (scope !== "conversation" && scope !== "claw") {
+			throw new Error("Invalid scope for clearDefaultConversation");
+		}
+		const targetCwd = resolve(scope === "claw" ? DEFAULT_IM_CONVERSATION_CWD : DEFAULT_CONVERSATION_CWD);
+		const targetSessionDir = resolve(
+			scope === "claw" ? DEFAULT_IM_CONVERSATION_SESSION_DIR : DEFAULT_CONVERSATION_SESSION_DIR,
+		);
+
+		const running = runtime.getRunningSessionPaths();
+		const sessionDirWithSep = `${targetSessionDir}/`;
+		const blocking = running.filter((p) => resolve(p).startsWith(sessionDirWithSep));
+		if (blocking.length > 0) {
+			throw new Error(
+				scope === "claw"
+					? "存在运行中的 Claw 会话，请先停止后再清空。"
+					: "默认项目存在运行中的会话，请先停止后再清空。",
+			);
+		}
+
+		const toDispose: string[] = [];
+		for (const [sessionId, cwd] of sessionCwdMap.entries()) {
+			const absCwd = resolve(cwd);
+			// "conversation" 场景下 session cwd 可能是 DEFAULT_CONVERSATION_CWD
+			// 本身（老 session）或其 per-session 子目录（ADR-0007 之后的新 session）。
+			const matched = absCwd === targetCwd || (scope === "conversation" && isConversationSubCwd(cwd));
+			if (!matched) continue;
+			toDispose.push(sessionId);
+		}
+		await Promise.all(
+			toDispose.map(async (sessionId) => {
+				try {
+					await disposeInteractiveSession(sessionId);
+				} catch (err) {
+					sessionLog.error("clear-default-conversation dispose failed", sessionId, err);
+				}
+			}),
+		);
+
+		// 逐条走普通会话删除：工作目录、置顶、标签、批注、自动化绑定都跟着回收。只删 jsonl 会把
+		// 每个会话的 uuid 工作目录留成看不见的孤儿，越清越多。Agent Team 名下的会话不归它管，
+		// 由最后的会话目录清理兜底。
+		await deleteSessionsInDirectory({
+			dir: targetSessionDir,
+			commands: sessionCommands,
+			onError: (sessionPath, error) =>
+				sessionLog.error("clear-default-conversation delete failed", sessionPath, error),
+		});
+
+		try {
+			await rmExceptPreserved(targetSessionDir, new Set());
+		} catch (err) {
+			sessionLog.error("clear-default-conversation failed to clear session dir", err);
+			throw err;
+		}
+		await mkdir(targetSessionDir, { recursive: true });
+		handleSessionsDeleted((path) => resolve(path).startsWith(sessionDirWithSep));
+	});
+
+	ipcMain.handle(CHANNELS.CLEAR_DEFAULT_ARTIFACTS, async (_event, scope: unknown) => {
+		// 清空「对话」或 Claw cwd 下的产物文件（保留 .tengen 目录，会话不受影响）。
+		// ADR-0007：UUID 子目录 *就是* session 的运行 cwd，不能整目录删除——否则 header
+		// 仍指向该路径，重开/编辑后 bash、文件树全部 ENOENT。只清空目录内容并保留壳。
+		if (scope !== "conversation" && scope !== "claw") {
+			throw new Error("Invalid scope for clearDefaultArtifacts");
+		}
+		const targetCwd = resolve(scope === "claw" ? DEFAULT_IM_CONVERSATION_CWD : DEFAULT_CONVERSATION_CWD);
+
+		let entries: Dirent[];
+		try {
+			entries = await readdir(targetCwd, { withFileTypes: true });
+		} catch {
+			return;
+		}
+		await Promise.all(
+			entries
+				.filter((entry) => entry.name !== ".tengen")
+				.map(async (entry) => {
+					const full = join(targetCwd, entry.name);
+					if (entry.isDirectory() && isSessionArtifactDirName(entry.name)) {
+						await clearDirectoryContents(full);
+						return;
+					}
+					await rm(full, { recursive: true, force: true });
+				}),
+		);
+	});
+
+	const broadcastRunningChanged = (payload: {
+		sessionPath: string;
+		running: boolean;
+		sessionId?: string;
+		reason?: "agent_end" | "aborted" | "error";
+	}) => {
+		// 主窗口（订阅方）原样投递，保持既有行为。
+		if (!webContents.isDestroyed()) {
+			webContents.send(CHANNELS.RUNNING_CHANGED, payload);
+		}
+		// 并行广播给其它窗口，让它们也能跟随运行态。
+		for (const win of BrowserWindow.getAllWindows()) {
+			if (win.isDestroyed()) continue;
+			const wc = win.webContents;
+			if (wc === webContents || wc.isDestroyed()) continue;
+			wc.send(CHANNELS.RUNNING_CHANGED, payload);
+		}
+	};
+	const unsubscribeRunning = runtime.onRunningChanged((sessionPath, running, sessionId, reason) => {
+		broadcastRunningChanged({ sessionPath, running, sessionId, reason });
+		if (!sessionId || !interactiveResidency.has(sessionId)) return;
+		interactiveResidency.touch(sessionId);
+		if (!running) scheduleIdleInteractiveSessionReconcile();
+	});
+	const unsubscribeTeamRunning = agentTeamSessionService.onRunningChanged((sessionPath, running, sessionId) =>
+		broadcastRunningChanged({ sessionPath, running, sessionId }),
+	);
+
+	ipcMain.handle(CHANNELS.QUESTION_LIST_PENDING, () => questionBroker.listPendingQuestions());
+	ipcMain.handle(CHANNELS.MCP_ELICITATION_LIST_PENDING, () => mcpElicitationBroker.listPending());
+	// 侧栏「这条会话在等你」的集合快照：事件只带增量，窗口重载后靠它收敛。
+	ipcMain.handle(CHANNELS.PENDING_QUESTION_LIST, () => listPendingInteractions());
+
+	ipcMain.handle(CHANNELS.QUESTION_RESPONSE, (_event, requestId: unknown, result: unknown) => {
+		assertNonEmptyString(requestId, "requestId");
+		const resolve = questionMap.get(requestId);
+		if (!resolve) return;
+		resolve(normalizeQuestionResult(result));
+	});
+
+	ipcMain.handle(CHANNELS.PLAN_REVIEW_LIST_PENDING, () => planReviewBroker.listPending());
+	ipcMain.handle(CHANNELS.PLAN_REVIEW_RESPONSE, (_event, requestId: unknown, result: unknown) => {
+		assertNonEmptyString(requestId, "requestId");
+		planReviewBroker.respond(requestId, result);
+	});
+	ipcMain.handle(CHANNELS.PLAN_MODE_GET_STATE, (_event, sessionId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		return runtime.invokeSessionExtensionSync(sessionId, CODING_AGENT_PLAN_MODE_STATE_READ, undefined);
+	});
+	ipcMain.handle(CHANNELS.PLAN_MODE_SET_PERMISSION_MODE, (_event, sessionId: unknown, permissionMode: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		if (!isCodingAgentPermissionMode(permissionMode)) throw new Error("Invalid permission mode");
+		return runtime.invokeSessionExtensionSync(sessionId, CODING_AGENT_PERMISSION_MODE_SET, { permissionMode });
+	});
+	ipcMain.handle(CHANNELS.GOAL_GET_STATE, (_event, sessionId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		return goalController.read(sessionId);
+	});
+	ipcMain.handle(CHANNELS.GOAL_START, (_event, sessionId: unknown, objective: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		assertNonEmptyString(objective, "objective");
+		return goalController.start(sessionId, objective);
+	});
+	ipcMain.handle(CHANNELS.GOAL_PAUSE, (_event, sessionId: unknown, goalId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		assertNonEmptyString(goalId, "goalId");
+		return goalController.pause(sessionId, goalId);
+	});
+	ipcMain.handle(CHANNELS.GOAL_RESUME, (_event, sessionId: unknown, goalId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		assertNonEmptyString(goalId, "goalId");
+		return goalController.resume(sessionId, goalId);
+	});
+	ipcMain.handle(CHANNELS.GOAL_CLEAR, (_event, sessionId: unknown, goalId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		assertNonEmptyString(goalId, "goalId");
+		return goalController.clear(sessionId, goalId);
+	});
+
+	ipcMain.handle(CHANNELS.MCP_ELICITATION_RESPONSE, (_event, requestId: unknown, result: unknown) => {
+		assertNonEmptyString(requestId, "requestId");
+		mcpElicitationMap.get(requestId)?.(normalizeMcpElicitationResponse(result));
+	});
+	ipcMain.handle(CHANNELS.MCP_TASKS_LIST, (_event, sessionId: unknown) => {
+		if (sessionId === undefined) return mcpTaskRegistry.listPublic();
+		assertNonEmptyString(sessionId, "sessionId");
+		return mcpTaskRegistry.listPublic(sessionId);
+	});
+	ipcMain.handle(CHANNELS.MCP_TASKS_CANCEL, (_event, id: unknown) => {
+		assertNonEmptyString(id, "MCP task id");
+		return mcpTaskCoordinator.cancel(id);
+	});
+	ipcMain.handle(CHANNELS.MCP_TASKS_CLEAR_FINISHED, (_event, sessionId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		return mcpTaskRegistry.clearTerminal(sessionId);
+	});
+	ipcMain.handle(CHANNELS.MCP_APP_SURFACE_GET, (event, id: unknown) => {
+		assertMcpAppSender(event.sender, webContents);
+		assertNonEmptyString(id, "MCP App surface id");
+		return mcpAppRegistry.getSurface(id);
+	});
+	ipcMain.handle(CHANNELS.MCP_APP_CALL_TOOL, async (event, input: unknown) => {
+		assertMcpAppSender(event.sender, webContents);
+		const request = normalizeMcpAppToolCall(input);
+		return await mcpAppRegistry.callTool(request.surfaceId, request.name, request.arguments);
+	});
+	ipcMain.handle(CHANNELS.MCP_APP_READ_RESOURCE, async (event, input: unknown) => {
+		assertMcpAppSender(event.sender, webContents);
+		const request = normalizeMcpAppResourceRead(input);
+		return await mcpAppRegistry.readResource(request.surfaceId, request.uri);
+	});
+	ipcMain.handle(CHANNELS.MCP_APP_RELEASE, (event, id: unknown) => {
+		assertMcpAppSender(event.sender, webContents);
+		assertNonEmptyString(id, "MCP App surface id");
+		return mcpAppRegistry.release(id);
+	});
+
+	ipcMain.handle(CHANNELS.SANDBOX_GRANT_RESPONSE, (_event, requestId: unknown, decision: unknown) => {
+		assertNonEmptyString(requestId, "requestId");
+		const resolve = sandboxGrantMap.get(requestId);
+		if (!resolve) return;
+		const value: CodingAgentSandboxAuthorizationDecision =
+			decision === "allow_once" || decision === "allow_session" ? decision : "deny";
+		resolve(value);
+	});
+
+	ipcMain.handle(CHANNELS.PLUGIN_TOOL_RESPONSE, (_event, requestId: unknown, result: unknown) => {
+		assertNonEmptyString(requestId, "requestId");
+		const resolve = pluginToolMap.get(requestId);
+		if (!resolve) return;
+		resolve(result);
+	});
+	ipcMain.handle(CHANNELS.PLUGIN_HOOK_RESPONSE, (_event, requestId: unknown, result: unknown) => {
+		assertNonEmptyString(requestId, "requestId");
+		pluginHookMap.get(requestId)?.(result);
+	});
+
+	ipcMain.handle(CHANNELS.PLUGIN_CONTINUATION_RESPONSE, (_event, requestId: unknown, result: unknown) => {
+		assertNonEmptyString(requestId, "requestId");
+		const resolve = pluginContinuationMap.get(requestId);
+		if (resolve) resolve(result);
+	});
+	ipcMain.handle(CHANNELS.PLUGIN_SYSTEM_PROMPT_RESPONSE, (_event, requestId: unknown, result: unknown) => {
+		assertNonEmptyString(requestId, "plugin system prompt request id");
+		const resolve = pluginSystemPromptMap.get(requestId);
+		pluginLog.debug("[plugin-system-prompt] renderer response received", {
+			requestId,
+			hasPendingRequest: Boolean(resolve),
+			operationCount:
+				typeof result === "object" &&
+				result !== null &&
+				"value" in result &&
+				Array.isArray((result as { value?: unknown }).value)
+					? (result as { value: unknown[] }).value.length
+					: undefined,
+		});
+		if (resolve) resolve(result);
+	});
+
+	ipcMain.handle(CHANNELS.SANDBOX_GRANTS_LIST, (_event, sessionId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		return runtime.listSandboxGrants(sessionId);
+	});
+
+	ipcMain.handle(CHANNELS.SANDBOX_GRANTS_REVOKE, (_event, sessionId: unknown, grantId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		assertNonEmptyString(grantId, "grantId");
+		return runtime.revokeSandboxGrant(sessionId, grantId);
+	});
+
+	ipcMain.handle(CHANNELS.SANDBOX_GRANTS_REVOKE_ALL, (_event, sessionId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		return runtime.revokeAllSandboxGrants(sessionId);
+	});
+
+	ipcMain.handle(CHANNELS.BACKGROUND_TASKS_CLEAR_FINISHED, (_event, sessionId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		return runtime.invokeSessionExtension(sessionId, CODING_AGENT_BACKGROUND_TASKS_CLEAR_FINISHED, undefined);
+	});
+
+	ipcMain.handle(CHANNELS.BACKGROUND_TASKS_KILL, (_event, sessionId: unknown, taskId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		assertNonEmptyString(taskId, "taskId");
+		return runtime.invokeSessionExtension(sessionId, CODING_AGENT_BACKGROUND_TASK_KILL, { taskId });
+	});
+
+	ipcMain.handle(CHANNELS.SUBAGENT_INTERRUPT, async (_event, sessionId: unknown, target: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		assertNonEmptyString(target, "target");
+		const snap = await runtime.invokeSessionExtension(sessionId, CODING_AGENT_SUBAGENT_INTERRUPT, { target });
+		return snap != null;
+	});
+
+	const forwardSessionEvents = (
+		sessionId: string,
+		subscriptionId: string,
+	): { listener: (runtimeEvent: SessionEvent) => void; dispose: () => void } => {
+		const sender = createToolCallDeltaCoalescer((event) => {
+			// 渲染进程崩溃后 webContents 短暂处于"frame 已 disposed"状态——
+			// runtime 这边 agent 还在跑，每个事件都尝试 send 就会刷屏
+			// "Render frame was disposed before WebFrameMain could be accessed"。
+			// 此处提前 bail，避免把事件 buffer 灌进死掉的渲染端。
+			if (webContents.isDestroyed()) return;
+			webContents.send(CHANNELS.EVENT, subscriptionId, event);
+		});
+		const listener = (runtimeEvent: SessionEvent): void => {
+			// Debug mode: intercept events for request history recording
+			try {
+				if (runtimeEvent.type === "session.lifecycle" && runtimeEvent.phase === "turn_start") {
+					turnStartMap.set(sessionId, Date.now());
+				}
+				const assistantMessage =
+					runtimeEvent.channel === "assistant" && runtimeEvent.type === "done"
+						? runtimeEvent.message
+						: runtimeEvent.channel === "assistant" && runtimeEvent.type === "error"
+							? runtimeEvent.error
+							: undefined;
+				if (assistantMessage && readConfigSync().debugMode) {
+					const cwd = sessionCwdMap.get(sessionId);
+					if (cwd) {
+						const projectName = basename(cwd);
+						const seq = (debugSeqMap.get(sessionId) ?? 0) + 1;
+						debugSeqMap.set(sessionId, seq);
+						const msg = assistantMessage as unknown as Record<string, unknown>;
+						const usage = (msg.usage ?? {}) as DebugRequestData["usage"];
+						const turnStart = turnStartMap.get(sessionId) ?? Date.now();
+						const now = Date.now();
+						const data: DebugRequestData = {
+							timestamp: now,
+							sessionId,
+							model: (msg.model as string) ?? "unknown",
+							provider: (msg.provider as string) ?? "unknown",
+							api: (msg.api as string) ?? "unknown",
+							usage,
+							stopReason: (msg.stopReason as string) ?? "unknown",
+							durationMs: now - turnStart,
+							message: msg,
+						};
+						void writeDebugRequest(projectName, sessionId, data, seq);
+					}
+				}
+			} catch {
+				// Debug recording should never break the event pipeline
+			}
+			if (webContents.isDestroyed()) return;
+			sender.push(slimSessionEventForIpc(runtimeEvent));
+		};
+		return { listener, dispose: sender.dispose };
+	};
+
+	/** Session-wide state that is pushed only on change; a new subscriber needs it replayed once. */
+	const replaySessionRegistries = async (sessionId: string, subscriptionId: string): Promise<void> => {
+		// 回放后台任务快照：注册表在主进程内存中跨 renderer 重载存活，但
+		// 后台任务扩展观察只在状态变化时推送——renderer 刷新后 atom
+		// 清空，若不回放，无输出的运行中任务（如 sleep）要等到结束才再现。
+		const backgroundTasks = await runtime.invokeSessionExtension(
+			sessionId,
+			CODING_AGENT_BACKGROUND_TASKS_READ,
+			undefined,
+		);
+		if (backgroundTasks.length > 0 && !webContents.isDestroyed()) {
+			webContents.send(CHANNELS.EVENT, subscriptionId, {
+				schemaVersion: 1,
+				channel: "runtime",
+				sessionId,
+				eventId: randomUUID(),
+				timestamp: Date.now(),
+				source: "extension",
+				...sessionExtensionObservation(CODING_AGENT_BACKGROUND_TASKS_OBSERVATION, backgroundTasks),
+			});
+		}
+
+		// 回放激活工具集：renderer 的 getState 快照取于 subscribe 之前，插件若恰好在这两步
+		// 之间才 activate，那次 active_tools_update 就没人接。补一次当前快照堵住这个窗口。
+		if (!webContents.isDestroyed()) {
+			try {
+				webContents.send(CHANNELS.EVENT, subscriptionId, {
+					schemaVersion: 1,
+					channel: "runtime",
+					sessionId,
+					eventId: randomUUID(),
+					timestamp: Date.now(),
+					source: "runtime-core",
+					type: "active_tools_update",
+					activeToolNames: runtime.getState(sessionId).activeToolNames,
+				});
+			} catch {
+				// session 可能已被销毁，回放失败不影响订阅本身。
+			}
+		}
+
+		const subagents = await runtime.invokeSessionExtension(sessionId, CODING_AGENT_SUBAGENTS_READ, undefined);
+		if (subagents.length > 0 && !webContents.isDestroyed()) {
+			webContents.send(CHANNELS.EVENT, subscriptionId, {
+				schemaVersion: 1,
+				channel: "runtime",
+				sessionId,
+				eventId: randomUUID(),
+				timestamp: Date.now(),
+				source: "extension",
+				...sessionExtensionObservation(CODING_AGENT_SUBAGENTS_OBSERVATION, subagents),
+			});
+		}
+	};
+
+	ipcMain.handle(CHANNELS.SUBSCRIBE, async (_event, sessionId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		const subscriptionId = `${sessionId}:${randomUUID()}`;
+		const forwarder = forwardSessionEvents(sessionId, subscriptionId);
+		const unsubscribe = runtime.subscribe(sessionId, forwarder.listener);
+		subscriptionMap.set(subscriptionId, () => {
+			unsubscribe();
+			forwarder.dispose();
+		});
+		await replaySessionRegistries(sessionId, subscriptionId);
+		return { subscriptionId };
+	});
+
+	// Subscribe and read history as one snapshot (ADR-0146): the running Turn is replayed
+	// from its start before this reply, and the preload holds those events until the
+	// renderer has applied the snapshot.
+	ipcMain.handle(CHANNELS.ATTACH, async (_event, sessionId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		const subscriptionId = `${sessionId}:${randomUUID()}`;
+		const forwarder = forwardSessionEvents(sessionId, subscriptionId);
+		const attachment = runtime.attach(sessionId, forwarder.listener);
+		subscriptionMap.set(subscriptionId, () => {
+			attachment.unsubscribe();
+			forwarder.dispose();
+		});
+		const snapshot = {
+			history: attachment.history,
+			...(attachment.runningTurnId ? { runningTurnId: attachment.runningTurnId } : {}),
+		};
+		await replaySessionRegistries(sessionId, subscriptionId);
+		return { subscriptionId, snapshot };
+	});
+
+	ipcMain.handle(CHANNELS.UNSUBSCRIBE, async (_event, subscriptionId: unknown) => {
+		assertNonEmptyString(subscriptionId, "subscriptionId");
+		sessionLog.debug(`unsubscribe subscription=${subscriptionId}`);
+		const unsubscribe = subscriptionMap.get(subscriptionId);
+		if (unsubscribe) {
+			unsubscribe();
+			subscriptionMap.delete(subscriptionId);
+		}
+	});
+
+	// 渲染进程崩溃 / 重新加载时，旧 subscription 永远不会等到 UNSUBSCRIBE IPC
+	// 调用——它们的回调还挂在 runtime 上、继续接收 agent 事件、继续往 dead
+	// frame 上 send（哪怕有 isDestroyed 守卫，事件流仍在 runtime 端继续）。
+	// 这里集中清理一次：渲染端恢复后会重新 SUBSCRIBE，生成新的 subscriptionId。
+	const onDidStartNavigation = (details: { isMainFrame: boolean; isSameDocument: boolean }): void => {
+		if (!details.isMainFrame || details.isSameDocument) return;
+		pluginToolRendererHost.markLoading();
+	};
+	webContents.on("did-start-navigation", onDidStartNavigation);
+
+	const onRenderGone = (): void => {
+		sessionLog.warn(`render-process-gone; clearing ${subscriptionMap.size} subscription(s)`);
+		pluginToolRendererHost.markUnavailable();
+		for (const unsubscribe of subscriptionMap.values()) {
+			unsubscribe();
+		}
+		subscriptionMap.clear();
+		for (const resolve of questionMap.values()) {
+			resolve(CANCELLED_QUESTION);
+		}
+		questionMap.clear();
+		planReviewBroker.cancelAll();
+		for (const resolve of mcpElicitationMap.values()) resolve({ action: "cancel" });
+		mcpElicitationMap.clear();
+		for (const resolve of sandboxGrantMap.values()) {
+			resolve("deny");
+		}
+		sandboxGrantMap.clear();
+		for (const resolve of pluginToolMap.values()) {
+			resolve({ error: "Plugin host renderer is unavailable" });
+		}
+		pluginToolMap.clear();
+		for (const resolve of pluginHookMap.values()) {
+			resolve({ error: "Plugin host renderer is unavailable" });
+		}
+		pluginHookMap.clear();
+		for (const resolve of pluginContinuationMap.values()) {
+			resolve({ value: null });
+		}
+		pluginContinuationMap.clear();
+		for (const resolve of pluginSystemPromptMap.values()) {
+			resolve({ error: "Plugin host renderer disposed" });
+		}
+		pluginSystemPromptMap.clear();
+	};
+	webContents.on("render-process-gone", onRenderGone);
+
+	// ----- read-only viewer (no lock) -----------------------------------
+	// Tracks live fs watchers per subscription id so the renderer can
+	// open/close many concurrent viewers (e.g. preview hover) without
+	// leaking watchers.
+	interface ViewerSub {
+		watcher: FSWatcher;
+		path: string;
+	}
+	const viewerSubs = new Map<string, ViewerSub>();
+	let viewerSeq = 0;
+
+	ipcMain.handle(CHANNELS.VIEWER_OPEN, async (_event, path: unknown) => {
+		assertNonEmptyString(path, "path");
+		return runtime.readSessionHistoryFromFile(resolve(path));
+	});
+
+	ipcMain.handle(CHANNELS.VIEWER_SUBSCRIBE, async (_event, path: unknown) => {
+		assertNonEmptyString(path, "path");
+		const abs = resolve(path);
+		viewerSeq += 1;
+		const subscriptionId = `viewer-${viewerSeq}`;
+		// Debounce flurries of write events (jsonl is append-only but
+		// editors/fs sometimes fire multiple change events per write).
+		let pending: NodeJS.Timeout | undefined;
+		// The reader returns the same history array while the file has no new complete record.
+		let lastHistory: unknown;
+		const emit = () => {
+			pending = undefined;
+			if (webContents.isDestroyed()) return;
+			try {
+				const snapshot = runtime.readSessionHistoryFromFile(abs);
+				if (snapshot.history === lastHistory) return;
+				lastHistory = snapshot.history;
+				webContents.send(CHANNELS.VIEWER_EVENT, subscriptionId, snapshot);
+			} catch {
+				// File may have been deleted between events; ignore.
+			}
+		};
+		const watcher = watch(abs, { persistent: false }, () => {
+			if (pending) return;
+			pending = setTimeout(emit, 80);
+		});
+		viewerSubs.set(subscriptionId, { watcher, path: abs });
+		return { subscriptionId };
+	});
+
+	ipcMain.handle(CHANNELS.VIEWER_UNSUBSCRIBE, (_event, subscriptionId: unknown) => {
+		if (typeof subscriptionId !== "string") return;
+		const sub = viewerSubs.get(subscriptionId);
+		if (sub) {
+			try {
+				sub.watcher.close();
+			} catch {
+				// already closed
+			}
+			viewerSubs.delete(subscriptionId);
+		}
+	});
+
+	return () => {
+		unsubscribeConversationListChanged();
+		webContents.removeListener("did-start-navigation", onDidStartNavigation);
+		webContents.removeListener("render-process-gone", onRenderGone);
+		pluginToolRendererHost.dispose();
+		for (const sub of viewerSubs.values()) {
+			try {
+				sub.watcher.close();
+			} catch {
+				// ignore
+			}
+		}
+		viewerSubs.clear();
+		unsubscribeRunning();
+		unsubscribeTeamRunning();
+		for (const unsubscribe of notificationSubs.values()) {
+			unsubscribe();
+		}
+		notificationSubs.clear();
+		petPresentationController.dispose();
+		for (const unsubscribe of subscriptionMap.values()) {
+			unsubscribe();
+		}
+		subscriptionMap.clear();
+		for (const resolve of questionMap.values()) {
+			resolve(CANCELLED_QUESTION);
+		}
+		questionMap.clear();
+		planReviewBroker.cancelAll();
+		for (const resolve of mcpElicitationMap.values()) resolve({ action: "cancel" });
+		mcpElicitationMap.clear();
+		for (const resolve of sandboxGrantMap.values()) {
+			resolve("deny");
+		}
+		sandboxGrantMap.clear();
+		for (const resolve of pluginToolMap.values()) {
+			resolve({ error: "Plugin host renderer disposed" });
+		}
+		pluginToolMap.clear();
+		for (const resolve of pluginHookMap.values()) {
+			resolve({ error: "Plugin host renderer disposed" });
+		}
+		pluginHookMap.clear();
+		for (const resolve of pluginContinuationMap.values()) {
+			resolve({ value: null });
+		}
+		pluginContinuationMap.clear();
+		unregisterInteractiveQuestionHandler();
+		unregisterPlanReviewPresenter();
+		unregisterQuestionResolved();
+		unregisterMcpElicitationHandler();
+		unregisterMcpElicitationResolved();
+		unregisterMcpTasksChanged();
+		unregisterSandboxAuthorizationHandler();
+		pluginRuntimeSource.setToolInvoker(undefined);
+		setDesktopPluginHookInvoker(undefined);
+		pluginRuntimeSource.setContinuationInvoker(undefined);
+		pluginRuntimeSource.setSystemPromptInvoker(undefined);
+		// 不在此处 disposeAllSessions：共享 runtime 的 session 可能正被
+		// scheduler/batch-tasks 在后台使用。全进程 session 释放由 main.ts
+		// 的 before-quit 负责（见 disposeSharedRuntime）。
+	};
+}

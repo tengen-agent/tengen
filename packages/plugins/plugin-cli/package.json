@@ -1,0 +1,51 @@
+{
+	"name": "@tengen-agent/plugin-cli",
+	"version": "0.1.0",
+	"description": "Install npm-distributed plugins into Tengen Desktop",
+	"type": "module",
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		}
+	},
+	"bin": {
+		"tengen-plugin-cli": "./dist/cli.js"
+	},
+	"files": [
+		"dist",
+		"README.md",
+		"CHANGELOG.md"
+	],
+	"scripts": {
+		"clean": "rm -rf dist",
+		"build": "bun run clean && tsgo -p tsconfig.build.json && bun build src/index.ts --target node --format esm --outfile dist/index.js && bun build src/cli.ts --target node --format esm --outfile dist/cli.js",
+		"typecheck": "tsgo --noEmit -p tsconfig.json",
+		"test": "bun ../../../scripts/quality/run-vitest.mjs --run"
+	},
+	"devDependencies": {
+		"@types/node": "^22.10.5",
+		"@types/npm-package-arg": "^6.1.4",
+		"@tengen-agent/plugin-sdk": "workspace:*",
+		"@tengen/action-rpc": "workspace:*",
+		"npm-package-arg": "^14.0.0",
+		"tar": "^7.5.22",
+		"typescript": "^5.9.2",
+		"vitest": "^3.2.4"
+	},
+	"publishConfig": {
+		"access": "public",
+		"registry": "https://registry.npmjs.org/"
+	},
+	"engines": {
+		"node": ">=20.0.0"
+	},
+	"license": "Apache-2.0",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/tengen-agent/tengen.git",
+		"directory": "packages/plugins/plugin-cli"
+	}
+}

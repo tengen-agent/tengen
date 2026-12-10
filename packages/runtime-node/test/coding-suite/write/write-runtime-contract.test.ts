@@ -1,0 +1,214 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+	createWriteTool,
+	createWriteToolRegistration,
+	WRITE_TOOL_DESCRIPTION,
+	type WriteOperations,
+	type WritePathPolicy,
+	WriteToolInputSchema,
+} from "../../../src/coding/index.js";
+import { createTestWritePathPolicy } from "../../support/path-policy.js";
+
+const temporaryDirectories: string[] = [];
+const permissivePathPolicy: WritePathPolicy = {
+	getRejectionReason: () => undefined,
+};
+
+afterEach(() => {
+	for (const directory of temporaryDirectories) rmSync(directory, { recursive: true, force: true });
+	temporaryDirectories.length = 0;
+});
+
+function createTemporaryDirectory(label: string): string {
+	const directory = mkdtempSync(join(tmpdir(), `tengen-runtime-write-${label}-`));
+	temporaryDirectories.push(directory);
+	return directory;
+}
+
+function runtimeRequest(
+	input: { readonly path: string; readonly content: string },
+	signal = new AbortController().signal,
+) {
+	return {
+		sessionId: "session-1",
+		turnId: "turn-1",
+		toolCallId: "runtime-write",
+		input,
+		signal,
+	};
+}
+
+function recordingOperations(calls: string[]): WriteOperations {
+	return {
+		mkdir: async (directory) => {
+			calls.push(`mkdir:${directory}`);
+		},
+		writeFile: async (path, content) => {
+			calls.push(`write:${path}:${content}`);
+		},
+	};
+}
+
+describe("runtime write tool", () => {
+	it("keeps the public runtime definition", () => {
+		const runtime = createWriteToolRegistration(process.cwd(), { pathPolicy: permissivePathPolicy });
+		expect(runtime.tool).toMatchObject({
+			name: "write",
+			label: "write",
+			description: WRITE_TOOL_DESCRIPTION,
+			inputSchema: WriteToolInputSchema,
+		});
+	});
+
+	it("preserves local parent creation, verbatim UTF-8 content, result text, and line diff stats details", async () => {
+		const runtimeDirectory = createTemporaryDirectory("local");
+		const relativePath = "nested/deep/output.txt";
+		const content = 'héllo🙂\nconst path = "招标文件 - 发布稿.docx";\n';
+		const runtime = createWriteTool(runtimeDirectory, { pathPolicy: permissivePathPolicy });
+
+		const runtimeResult = await runtime.execute(runtimeRequest({ path: relativePath, content }));
+		expect(runtimeResult.content[0]).toMatchObject({ text: expect.stringContaining("Successfully wrote 40 bytes") });
+		expect(readFileSync(join(runtimeDirectory, relativePath), "utf-8")).toBe(content);
+		expect(runtimeResult.details).toEqual({ additions: 2, deletions: 0 });
+	});
+
+	it("computes accurate additions and deletions when overwriting an existing file and omits details for binary or custom operations without tryReadFile", async () => {
+		const runtimeDirectory = createTemporaryDirectory("overwrite-stats");
+		const filePath = join(runtimeDirectory, "config.txt");
+		writeFileSync(filePath, "alpha\nbeta\ngamma\n", "utf-8");
+		const runtime = createWriteTool(runtimeDirectory, { pathPolicy: permissivePathPolicy });
+
+		const overwriteResult = await runtime.execute(
+			runtimeRequest({ path: "config.txt", content: "alpha\nbeta-2\ndelta\ngamma\n" }),
+		);
+		expect(overwriteResult.details).toEqual({ additions: 2, deletions: 1 });
+
+		const binaryPath = join(runtimeDirectory, "blob.bin");
+		writeFileSync(binaryPath, Buffer.from([0, 1, 2, 3]));
+		const binaryOverwrite = await runtime.execute(runtimeRequest({ path: "blob.bin", content: "text\n" }));
+		expect(binaryOverwrite.details).toBeUndefined();
+
+		const noProbeRuntime = createWriteTool(runtimeDirectory, {
+			operations: recordingOperations([]),
+			pathPolicy: permissivePathPolicy,
+		});
+		const noProbeResult = await noProbeRuntime.execute(runtimeRequest({ path: "plain.txt", content: "one\ntwo\n" }));
+		expect(noProbeResult.details).toBeUndefined();
+	});
+
+	it("preserves custom operation order and content.length success accounting", async () => {
+		const cwd = createTemporaryDirectory("operations");
+		const runtimeCalls: string[] = [];
+		const runtime = createWriteTool(cwd, {
+			operations: recordingOperations(runtimeCalls),
+			pathPolicy: permissivePathPolicy,
+		});
+		const input = { path: "nested/file.txt", content: "🙂" };
+
+		const runtimeResult = await runtime.execute(runtimeRequest(input));
+		expect(runtimeCalls.map((call) => call.split(":", 1)[0])).toEqual(["mkdir", "write"]);
+		expect(runtimeResult.content[0]).toMatchObject({ text: expect.stringContaining("Successfully wrote 2 bytes") });
+	});
+
+	it("preserves fuzzy output-path retargeting and its notice", async () => {
+		const runtimeDirectory = createTemporaryDirectory("retarget");
+		const exactName = "招标文件-发布稿.docx";
+		const requestedName = "招标文件 - 发布稿.docx";
+		writeFileSync(join(runtimeDirectory, exactName), "old");
+		const runtime = createWriteTool(runtimeDirectory, { pathPolicy: permissivePathPolicy });
+
+		const runtimeResult = await runtime.execute(runtimeRequest({ path: requestedName, content: "new" }));
+		expect(readFileSync(join(runtimeDirectory, exactName), "utf-8")).toBe("new");
+		expect(runtimeResult.content[0]).toMatchObject({ text: expect.stringContaining("[Auto-corrected output path:") });
+	});
+
+	it.each([".tengen/skills/output.txt", ".agents/skills/output.txt"])(
+		"preserves protected skill path rejection for %s",
+		async (path) => {
+			const cwd = createTemporaryDirectory("protected");
+			const runtime = createWriteTool(cwd, {
+				pathPolicy: createTestWritePathPolicy({ cwd, knowledgeRoot: join(cwd, "knowledges") }),
+			});
+			const input = { path, content: "blocked" };
+			const runtimeResult = await runtime.execute(runtimeRequest(input));
+			expect(runtimeResult.content[0]).toMatchObject({
+				text: expect.stringContaining("inside a skill directory"),
+			});
+		},
+	);
+
+	it("preserves knowledge wiki rejection", async () => {
+		const cwd = createTemporaryDirectory("wiki-policy");
+		const knowledgeRoot = join(cwd, "knowledges");
+		const path = join(knowledgeRoot, "wiki", "page.md");
+		const runtime = createWriteTool(cwd, {
+			pathPolicy: createTestWritePathPolicy({ cwd, knowledgeRoot }),
+		});
+		const input = { path, content: "blocked" };
+		const runtimeResult = await runtime.execute(runtimeRequest(input));
+		expect(runtimeResult.content[0]).toMatchObject({ text: expect.stringContaining("kb_write_page tool") });
+	});
+
+	it("preserves early cancellation before filesystem operations", async () => {
+		const cwd = createTemporaryDirectory("early-abort");
+		const controller = new AbortController();
+		controller.abort();
+		const runtimeCalls: string[] = [];
+		const runtime = createWriteTool(cwd, {
+			operations: recordingOperations(runtimeCalls),
+			pathPolicy: permissivePathPolicy,
+		});
+		const input = { path: "output.txt", content: "blocked" };
+		await expect(runtime.execute(runtimeRequest(input, controller.signal))).rejects.toThrow("Operation aborted");
+		expect(runtimeCalls).toEqual([]);
+	});
+
+	it("preserves cancellation during mkdir and prevents the later write", async () => {
+		const cwd = createTemporaryDirectory("mkdir-abort");
+		const runtimeController = new AbortController();
+		let resolveRuntimeMkdir: (() => void) | undefined;
+		const runtimeWrites: string[] = [];
+		const runtime = createWriteTool(cwd, {
+			operations: {
+				mkdir: () =>
+					new Promise<void>((resolve) => {
+						resolveRuntimeMkdir = resolve;
+					}),
+				writeFile: async (path) => {
+					runtimeWrites.push(path);
+				},
+			},
+			pathPolicy: permissivePathPolicy,
+		});
+		const input = { path: "output.txt", content: "blocked" };
+		const runtimePromise = runtime.execute(runtimeRequest(input, runtimeController.signal));
+		runtimeController.abort();
+		await expect(runtimePromise).rejects.toThrow("Operation aborted");
+		resolveRuntimeMkdir?.();
+		await Promise.resolve();
+		expect(runtimeWrites).toEqual([]);
+	});
+
+	it.each(["mkdir", "writeFile"] as const)("preserves %s operation errors", async (failurePoint) => {
+		const cwd = createTemporaryDirectory(`error-${failurePoint}`);
+		const operations = (): WriteOperations => ({
+			mkdir: async () => {
+				if (failurePoint === "mkdir") throw new Error("mkdir failed");
+			},
+			writeFile: async () => {
+				if (failurePoint === "writeFile") throw new Error("write failed");
+			},
+		});
+		const runtime = createWriteTool(cwd, {
+			operations: operations(),
+			pathPolicy: permissivePathPolicy,
+		});
+		const input = { path: "output.txt", content: "content" };
+		await expect(runtime.execute(runtimeRequest(input))).rejects.toThrow(
+			`${failurePoint === "mkdir" ? "mkdir" : "write"} failed`,
+		);
+	});
+});

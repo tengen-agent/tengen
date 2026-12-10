@@ -1,0 +1,286 @@
+// @vitest-environment jsdom
+
+import { createConversationAgentMessage } from "@shared/conversation";
+import { chatDisplayPreferencesAtom, type ChatConversationItem } from "@shared/store/atoms";
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { atom, createStore, Provider } from "jotai";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AgentMessage } from "./agent-message";
+import { ConversationFeedContext, createConversationFeed } from "./feed";
+import { ConversationMessageScope } from "./message-scope";
+
+vi.mock("react-i18next", () => ({
+	useTranslation: () => ({
+		t: (key: string, values?: Record<string, unknown>) => {
+			if (key === "messageList.assistantFoldTip.work.expand") return "运行完成";
+			if (key === "messageList.assistantFoldTip.work.collapse") return "运行完成";
+			if (key === "messageList.assistantFoldTip.work.expandZero") return "运行完成";
+			if (key === "messageList.assistantFoldTip.work.collapseZero") return "运行完成";
+			if (key === "messageList.duration.seconds") return `${values?.seconds}秒`;
+			if (key === "messageList.processSummary.toolCount") return `${values?.count} 个工具`;
+			if (key === "messageList.processSummary.shellCount") return `${values?.count} 条命令`;
+			if (key === "messageList.processSummary.hasThinking") return "含思考";
+			if (key === "messageList.processSummary.skillChip") return `技能: ${values?.name}`;
+			if (key === "messageList.processSummary.mcpChip") return `MCP: ${values?.server}`;
+			return key;
+		},
+	}),
+}));
+vi.mock("@shared/components/BotAvatar", () => ({ BotAvatar: () => null }));
+vi.mock("../components/MessageCardsHost", () => ({ MessageCardsHost: () => null }));
+
+const reply = createConversationAgentMessage({ id: "a1", text: "answer", blocks: [] });
+
+function Row({
+	predicting = false,
+	streaming = false,
+	pendingLabel,
+	message = reply,
+	children,
+}: {
+	readonly predicting?: boolean;
+	readonly streaming?: boolean;
+	readonly pendingLabel?: string;
+	readonly message?: typeof reply;
+	readonly children: ReactNode;
+}) {
+	const feed = createConversationFeed({
+		key: "conversation",
+		items: atom<readonly ChatConversationItem[]>([message]),
+		predicting: atom(predicting),
+		streaming: atom(streaming),
+		workspace: { id: "/repo", cwd: "/repo", runtimeIds: [] },
+		...(pendingLabel ? { pendingLabel } : {}),
+	});
+	return (
+		<ConversationFeedContext.Provider value={feed}>
+			<ConversationMessageScope row={{ message, index: 0, isTail: true, isLastUserMessage: false }}>
+				{children}
+			</ConversationMessageScope>
+		</ConversationFeedContext.Provider>
+	);
+}
+
+afterEach(cleanup);
+
+describe("AgentMessage parts", () => {
+	it("renders only the parts placed in the template", () => {
+		const { rerender } = render(
+			<Row>
+				<AgentMessage.Root>
+					<AgentMessage.Content />
+					<AgentMessage.Actions>
+						<AgentMessage.ActionBar>
+							<AgentMessage.CopyAction />
+						</AgentMessage.ActionBar>
+					</AgentMessage.Actions>
+				</AgentMessage.Root>
+			</Row>,
+		);
+		expect(screen.getByText("answer")).toBeTruthy();
+		expect(screen.getByRole("button", { name: "messageList.copyButton.copy" })).toBeTruthy();
+
+		rerender(
+			<Row>
+				<AgentMessage.Root>
+					<AgentMessage.Content />
+				</AgentMessage.Root>
+			</Row>,
+		);
+		expect(screen.getByText("answer")).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "messageList.copyButton.copy" })).toBeNull();
+	});
+
+	it("labels only a reply that has produced no output with the feed's pending label", () => {
+		const template = (
+			<AgentMessage.Root>
+				<AgentMessage.Header />
+			</AgentMessage.Root>
+		);
+		const waiting = createConversationAgentMessage({ id: "a1", phase: "pending", text: "", blocks: [] });
+		const { rerender } = render(
+			<Row streaming pendingLabel="团队正在加载" message={waiting}>
+				{template}
+			</Row>,
+		);
+		expect(screen.getByText("团队正在加载")).toBeTruthy();
+
+		const answering = createConversationAgentMessage({ id: "a1", phase: "streaming", text: "回答", blocks: [] });
+		rerender(
+			<Row streaming pendingLabel="团队正在加载" message={answering}>
+				{template}
+			</Row>,
+		);
+		expect(screen.queryByText("团队正在加载")).toBeNull();
+	});
+
+	it("shows the prediction status only when the feed is predicting", () => {
+		const template = (
+			<AgentMessage.Root>
+				<AgentMessage.Actions>
+					<AgentMessage.PredictingStatus />
+				</AgentMessage.Actions>
+			</AgentMessage.Root>
+		);
+		const { rerender } = render(<Row>{template}</Row>);
+		expect(screen.queryByText("messageList.assistantMessage.predicting")).toBeNull();
+		rerender(<Row predicting>{template}</Row>);
+		expect(screen.getByText("messageList.assistantMessage.predicting")).toBeTruthy();
+	});
+
+	it("总耗时归位至过程摘要栏，折叠态直接透出工具、命令、思考与 Skill/MCP 徽章，且不再渲染重复底部完成行", async () => {
+		const store = createStore();
+		const richReply = createConversationAgentMessage({
+			id: "a-rich",
+			text: "最终结论",
+			durationSeconds: 43,
+			blocks: [
+				{ type: "thinking", id: "th-1", text: "分析现有实现" },
+				{
+					type: "tool_call",
+					toolCallId: "tc-1",
+					toolName: "bash",
+					args: { command: "ls", description: "列出目录" },
+					status: "success",
+				},
+				{
+					type: "tool_call",
+					toolCallId: "tc-2",
+					toolName: "invoke_skill",
+					args: { name: "pdf" },
+					status: "success",
+				},
+				{
+					type: "tool_call",
+					toolCallId: "tc-3",
+					toolName: "mcp_github_list_prs",
+					args: {},
+					status: "success",
+				},
+				{ type: "text", id: "txt-final", text: "最终结论" },
+			],
+		});
+
+		render(
+			<Provider store={store}>
+				<Row message={richReply}>
+					<AgentMessage.Root>
+						<AgentMessage.Header />
+						<AgentMessage.Fold />
+						<AgentMessage.Content />
+					</AgentMessage.Root>
+				</Row>
+			</Provider>,
+		);
+
+		// 总耗时只出现在过程摘要栏一次，不在消息头重复；命令执行数从工具数中单独剥离
+		expect(screen.getAllByText("43秒")).toHaveLength(1);
+		expect(screen.getByLabelText("2 个工具").textContent).toBe("2");
+		expect(screen.getByLabelText("1 条命令").textContent).toBe("1");
+		expect(screen.getByLabelText("含思考").textContent).toBe("1");
+		expect(screen.getByText("技能: pdf")).toBeTruthy();
+		expect(screen.getByText("MCP: github")).toBeTruthy();
+
+		// 默认「全折叠显示」模式：折叠按钮处于收起状态
+		const foldButton = screen.getByRole("button", { name: /运行完成/ });
+		expect(foldButton.getAttribute("aria-expanded")).toBe("false");
+
+		await userEvent.click(foldButton);
+		expect(foldButton.getAttribute("aria-expanded")).toBe("true");
+		// 不再渲染重复的底部「完成」节点
+		expect(screen.queryByText("完成")).toBeNull();
+	});
+
+	it("过程显示设为平铺或关键工具优先时，完成后过程区默认保持展开", () => {
+		const store = createStore();
+		store.set(chatDisplayPreferencesAtom, { processDisplayMode: "flat" });
+		const messageWithTool = createConversationAgentMessage({
+			id: "a-flat",
+			text: "回答",
+			blocks: [
+				{
+					type: "tool_call",
+					toolCallId: "tc-flat-1",
+					toolName: "bash",
+					args: { command: "echo ok" },
+					status: "success",
+				},
+				{ type: "text", id: "txt-flat-final", text: "回答" },
+			],
+		});
+
+		render(
+			<Provider store={store}>
+				<Row message={messageWithTool}>
+					<AgentMessage.Root>
+						<AgentMessage.Fold />
+						<AgentMessage.Content />
+					</AgentMessage.Root>
+				</Row>
+			</Provider>,
+		);
+
+		const foldButton = screen.getByRole("button", { name: /运行完成/ });
+		expect(foldButton.getAttribute("aria-expanded")).toBe("true");
+	});
+
+	it("执行过程结束并自动折叠时，尾段正文保持原位挂载不重挂，避免平滑流式状态被清零", () => {
+		const store = createStore();
+		// 放字节奏有单独的测试（agent-message.reveal.test），这里只看完成态切换时的挂载身份。
+		store.set(chatDisplayPreferencesAtom, { smoothStreaming: false });
+		const blocks = [
+			{
+				type: "tool_call" as const,
+				toolCallId: "tc-stream-1",
+				toolName: "read",
+				args: { path: "README.md" },
+				status: "success" as const,
+			},
+			{ type: "text" as const, id: "txt-stream-final", text: "最终流式正文内容" },
+		];
+		const streamingMessage = createConversationAgentMessage({
+			id: "a-stream-handoff",
+			phase: "streaming",
+			text: "最终流式正文内容",
+			blocks,
+		});
+		const completedMessage = createConversationAgentMessage({
+			id: "a-stream-handoff",
+			phase: "completed",
+			text: "最终流式正文内容",
+			durationSeconds: 3,
+			blocks,
+		});
+
+		const { container, rerender } = render(
+			<Provider store={store}>
+				<Row streaming message={streamingMessage}>
+					<AgentMessage.Root>
+						<AgentMessage.Fold />
+						<AgentMessage.Content />
+					</AgentMessage.Root>
+				</Row>
+			</Provider>,
+		);
+
+		const markdownBefore = container.querySelector(".markdown-body");
+		expect(markdownBefore).not.toBeNull();
+
+		rerender(
+			<Provider store={store}>
+				<Row streaming={false} message={completedMessage}>
+					<AgentMessage.Root>
+						<AgentMessage.Fold />
+						<AgentMessage.Content />
+					</AgentMessage.Root>
+				</Row>
+			</Provider>,
+		);
+
+		const markdownAfter = container.querySelector(".markdown-body");
+		expect(markdownAfter).toBe(markdownBefore);
+		expect(screen.getByRole("button", { name: /运行完成/ }).getAttribute("aria-expanded")).toBe("false");
+	});
+});

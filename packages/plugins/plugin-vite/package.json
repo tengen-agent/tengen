@@ -1,0 +1,56 @@
+{
+	"name": "@tengen-agent/plugin-vite",
+	"version": "0.1.0",
+	"type": "module",
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"bin": {
+		"tengen-plugin": "./dist/cli.js"
+	},
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		},
+		"./cli": "./dist/cli.js",
+		"./pack": {
+			"types": "./dist/pack.d.ts",
+			"import": "./dist/pack.js"
+		}
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"clean": "rm -rf dist",
+		"build": "tsgo -p tsconfig.build.json",
+		"test": "bun ../../../scripts/quality/run-vitest.mjs --run"
+	},
+	"dependencies": {
+		"@module-federation/vite": "^1.16.6",
+		"@vitejs/plugin-react": "^5.0.4",
+		"chokidar": "^4.0.3",
+		"postcss": "^8.5.15",
+		"postcss-selector-parser": "^7.1.4"
+	},
+	"peerDependencies": {
+		"@tengen-agent/plugin-sdk": ">=0.1.0 <1.0.0",
+		"vite": "^7.0.0"
+	},
+	"devDependencies": {
+		"@tengen-agent/plugin-sdk": "workspace:*",
+		"typescript": "^5.9.2",
+		"vite": "^7.1.7",
+		"vitest": "^3.2.4"
+	},
+	"publishConfig": {
+		"access": "public",
+		"registry": "https://registry.npmjs.org/"
+	},
+	"license": "Apache-2.0",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/tengen-agent/tengen.git",
+		"directory": "packages/plugins/plugin-vite"
+	}
+}

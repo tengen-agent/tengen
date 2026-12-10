@@ -1,0 +1,43 @@
+{
+	"name": "@tengen/runtime-desktop",
+	"version": "0.1.0",
+	"description": "Desktop platform runtime composition and host adapters for Tengen agents",
+	"type": "module",
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		}
+	},
+	"files": [
+		"dist",
+		"README.md"
+	],
+	"scripts": {
+		"clean": "rm -rf dist",
+		"build": "tsgo -p tsconfig.build.json",
+		"test": "bun ../../scripts/quality/run-vitest.mjs --run --config vitest.config.ts",
+		"prepublishOnly": "bun run clean && bun run build"
+	},
+	"dependencies": {
+		"@tengen/runtime-ssh": "workspace:*",
+		"@tengen/ssh-transport": "workspace:*",
+		"@tengen/ai": "workspace:*",
+		"@tengen/coding-agent": "workspace:*",
+		"@tengen/runtime-core": "workspace:*",
+		"@tengen/runtime-mcp": "workspace:*",
+		"@tengen/runtime-node": "workspace:*",
+		"@tengen/runtime-storage": "workspace:*",
+		"@tengen/runtime-tools": "workspace:*"
+	},
+	"devDependencies": {
+		"@types/node": "^22.10.5",
+		"typescript": "^5.9.2",
+		"vitest": "^3.2.4"
+	},
+	"engines": {
+		"node": ">=20.0.0"
+	}
+}

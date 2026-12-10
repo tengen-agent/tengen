@@ -1,0 +1,65 @@
+---
+title: Manage the application environment
+description: See which Node.js, Python, and Git Tengen uses, and install a private copy for Tengen when one is missing.
+---
+
+Open **Settings → Environment**. It shows the Node.js, Python, and Git that Agent tools and related command processes actually use. The installer no longer ships Node.js or Python; without them Tengen still starts and runs sessions, and you only need them when a tool depends on them.
+
+Tengen does **not** change the system PATH, the registry, shell configuration, the global npm prefix, or pip configuration, and it does not add its private copies to your system terminal.
+
+## Runtime
+
+The **Runtime** section lists:
+
+| Runtime | UI-described purpose |
+| --- | --- |
+| Node.js | Run JavaScript / TypeScript tools and npm packages |
+| Python | Run Python scripts and pip packages |
+
+Tengen chooses in this order:
+
+1. **A compatible installation on this machine**: Tengen uses it and shows the source (**System**), the actual path, and the version. It wins even when a private copy for Tengen is also installed.
+2. **Nothing usable on the machine, but a compatible private copy installed for Tengen**: Tengen uses the private copy, preferring the current recommended version and otherwise keeping any installed version that is still compatible. Installed copies are never removed automatically.
+3. **Neither**: the page shows **Not detected** or **Version not compatible**. Features that need the runtime explain why and link to the install options.
+
+Available actions:
+
+- **Check again**: re-detect after you install or upgrade the runtime your usual way.
+- **Install for Tengen**: download a copy used only inside Tengen. Node.js comes from the official `nodejs.org` release archives; Python comes from the `install_only` archives that `astral-sh/python-build-standalone` publishes on GitHub. Downloads are verified against the manifest and installed under `~/.tengen/runtimes/<type>/<version>/`. A failed or cancelled install keeps the environment that already worked.
+- **Repair / Uninstall**: apply only to Tengen's private copy. Uninstalling also removes packages installed into it (for example global npm or pip packages); your system installation, projects, and virtual environments are untouched.
+
+After a re-check or install, newly started commands use the new result. **Terminals, MCP servers, plugin services, and messaging-channel processes that are already running are not restarted for you**; restart the session, service, or Tengen when needed.
+
+Verify from a **Tengen session**:
+
+```bash
+node --version
+python --version
+```
+
+When Tengen uses the system runtime, the output matches your system terminal; with a private copy, the system terminal may report a different version.
+
+## Package sources and project environments
+
+With a system Node.js / Python, Tengen respects the npm registry, pip configuration, and virtual environments that you and your projects already use, and no longer injects mirror settings. An interpreter a project selects explicitly, or an activated virtual environment, is not overridden by Tengen's private copy. When a Python package is missing, install it into the project's virtual environment first.
+
+## Developer tools
+
+**Developer tools** shows the Git version and where it came from. The Git panel and git commands the Agent runs both depend on it.
+
+A Git already installed on the system is used first. Tengen does not replace your configuration or credentials with its own Git. When none is found:
+
+| System | What the page offers |
+| --- | --- |
+| macOS | **Install** opens the system Command Line Developer Tools window. Click **Check again** when it finishes |
+| Windows | **Install for Tengen** works only inside Tengen and does not change the system. To use Git in a terminal or other apps, use the download link beside that hint |
+| Linux | Copy the command for your distribution, run it in a terminal, then click **Check again** |
+
+Until Git is installed, the Git panel offers this same install guidance instead of asking you to initialize a repository.
+
+## Limitations
+
+- Tengen's private copies do not contain a complete native build toolchain. Native dependencies that require C/C++ or a platform SDK may fail; use a prepared system development environment or a prebuilt package.
+- Private copies provide only the recommended version in the current Tengen manifest; there is no version switcher.
+- Some platforms have no downloadable private copy; the page then shows only the detection result and guidance for installing it yourself.
+- Commands in an SSH remote project run on the remote host and use that machine's own Node.js, Python, and Git, not the runtimes managed here.

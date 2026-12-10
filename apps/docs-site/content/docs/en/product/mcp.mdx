@@ -1,0 +1,141 @@
+---
+title: Configure MCP connectors
+description: Add MCP servers from the public list or by hand on the Abilities page, and manage credentials and auto-approval.
+---
+
+MCP lets the Agent call external tools and data sources. In the desktop app, MCP is managed from **Abilities** in the sidebar (the **Connections** group in the **Public** list, and **Add ability → Add MCP manually**). Settings no longer has a separate MCP tab.
+
+Configuration file: `~/.tengen/agent/mcp.json` (global). OAuth credentials may additionally be stored in `~/.tengen/agent/mcp-auth/`.
+
+MCP servers always run on this computer, including in SSH remote projects: stdio commands start locally and HTTP requests leave from this machine.
+
+Global MCP connections are prewarmed after application startup and reused across sessions. Servers from a project's `.tengen/mcp.json`, global servers that reference `${PROJECT_ROOT}`, and global servers with `"resourceScope": "workspace"` stay isolated per project and use the current project directory as their MCP roots. If a global server depends on `roots/list` without referencing `${PROJECT_ROOT}` in its configuration, set `resourceScope` to `workspace` in the advanced JSON configuration.
+
+## Project `.mcp.json` compatibility
+
+A `.mcp.json` at the project root (the format used by Claude Code and other tools) is merged into the project layer when read, on equal footing with `.tengen/mcp.json`. For a server defined in both, `.tengen/mcp.json` wins. Tengen never rewrites `.mcp.json`. Both `${VAR}` and `${VAR:-default}` are supported.
+
+Entries with `type` set to `sse` (the legacy HTTP+SSE transport) are read as well; entries Tengen cannot recognize are skipped and logged, without affecting the other servers in the file.
+
+> A stdio server in a project file runs a local command when that project is opened. Use it only in repositories you trust.
+
+## Ask the Agent to install: global or project
+
+When you ask the Agent to install an MCP server, it first confirms where to put it:
+
+- **Global**: written to `~/.tengen/agent/mcp.json`; available in all your projects and affects only you.
+- **Project**: written to that project's `.tengen/mcp.json`; active in this project only. The file lives in the repository and can be committed, so teammates who pull it will start the server too.
+
+It does not ask when you have already said "only this project" or "all projects". The approval dialog shows the config location. Because project files end up in the repository, secrets in a project-level server should be written as `${ENV_VAR}` references with the real value kept in the environment, never as plaintext.
+
+## Add an MCP server from the public list
+
+The **Connections** group under **Abilities → Public** lists the MCP servers offered by enabled marketplace sources. By default they come from the built-in Tengen official source; MCP servers from [marketplace sources](/product/abilities/) you add yourself are listed here too. The list you see is the authoritative one.
+
+<Steps>
+  <Step>
+    ### Choose a connector
+
+    Open the MCP details under **Abilities → Public** and select **Add ability**.
+  </Step>
+  <Step>
+    ### Complete credentials or authorization
+
+    Enter keys as prompted, finish browser account authorization, or sign in by scanning a QR code with the matching app. Until setup is complete the state is **Setup required**. Some connectors run as a server managed by Tengen on this machine; the first use may download runtime dependencies, and their **Connection settings** accept a proxy address.
+  </Step>
+  <Step>
+    ### Verify in a session
+
+    Once enabled, **Available tools** on the details page lists the tools this MCP server provides. Then ask the Agent in a conversation to list or call the relevant tools.
+  </Step>
+</Steps>
+
+## Add an MCP server manually
+
+**Add ability → Add MCP manually** offers these transports:
+
+<Tabs items={["STDIO", "HTTP", "SSE"]}>
+  <Tab value="STDIO">
+    A local process: enter the command and arguments, plus optional environment variables and working directory.
+
+    Example of what is written to disk (the key is the server name):
+
+    ```json
+    {
+      "mcpServers": {
+        "my-tools": {
+          "command": "node",
+          "args": ["./tools/server.mjs"],
+          "env": {
+            "TOKEN": "..."
+          }
+        }
+      }
+    }
+    ```
+  </Tab>
+  <Tab value="HTTP">
+    A remote service: enter the URL, plus optional headers and OAuth fields (such as a pre-registered `oauthClientId` or the device-code flow; the form is authoritative).
+
+    ```json
+    {
+      "mcpServers": {
+        "my-api": {
+          "type": "http",
+          "url": "https://example.com/mcp",
+          "headers": {
+            "Authorization": "Bearer ..."
+          }
+        }
+      }
+    }
+    ```
+  </Tab>
+  <Tab value="SSE">
+    The legacy HTTP+SSE transport, only for servers that still expose nothing but an SSE endpoint; choose HTTP when the server supports Streamable HTTP. The fields match HTTP (URL, headers, OAuth); managed runtimes are not supported.
+
+    ```json
+    {
+      "mcpServers": {
+        "legacy-api": {
+          "type": "sse",
+          "url": "https://example.com/sse",
+          "headers": {
+            "Authorization": "Bearer ..."
+          }
+        }
+      }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## Auto-approval and troubleshooting
+
+- **Auto-approved tools**: in the manual or advanced configuration you can list tool names (comma separated) that skip per-call confirmation. Enable this only for tools with predictable behavior and controlled inputs.
+- When a connection fails, check that the command is executable, the working directory, environment variables, the HTTP URL, the authentication state, and the startup timeout.
+- An added server can be changed with **Edit config**, **Connect account / Disconnect account** (OAuth), **Disable**, or **Remove**.
+
+For the first verification, use read-only tools and have the Agent report the tool names and results it actually saw:
+
+<Plate no="01" title="Minimal MCP verification">
+
+```text
+List the tools from [connector name] available in this session without running any write operation.
+Make one minimal call to a read-only tool and report the tool name, key arguments, and a summary of the result.
+If no tools are found, extra authorization is needed, or only write tools exist, stop and describe the connection state.
+```
+
+</Plate>
+
+A working connection does not mean every tool should be auto-approved. Enable auto-approval for stable read-only calls only after you have confirmed the tool's behavior, argument range, and data boundary.
+
+<Callout title="Security" type="warn">
+  Do not write tokens into project files that get committed. Prefer the forms in the app; when configuration must be shared, use environment variables or local secret management, and redact before troubleshooting.
+</Callout>
+
+<Continue>
+  <ContinueLink href="/product/abilities/" title="Manage abilities" description="Public, Personal, enabled state, and the other ability types." />
+  <ContinueLink href="/core/context-tools-and-permissions/" title="Tools and permissions" description="Understand tool calls, confirmation requests, and the limits of full access." />
+  <ContinueLink href="/troubleshooting/" title="Connector unavailable" description="Work through connection state, process, network, and authentication layer by layer." />
+</Continue>

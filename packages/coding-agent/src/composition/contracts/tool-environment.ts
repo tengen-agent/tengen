@@ -1,0 +1,21 @@
+import type { RuntimeConfigurationSnapshotSource } from "@tengen/runtime-core/configuration";
+import type { BackgroundCommandService, CodingToolRegistration } from "@tengen/runtime-tools";
+import type { ConversationScenario } from "../../profiles/index.js";
+
+export interface CodingAgentToolEnvironmentContext {
+	readonly cwd: string;
+	readonly agentDir?: string;
+	readonly scenario: ConversationScenario;
+	readonly configurationSource?: RuntimeConfigurationSnapshotSource;
+}
+
+/** 平台提供的文件、命令等基础 Tool；产品 Tool、选择、排序和结果策略由 Coding Agent 决定。 */
+export interface CodingAgentToolEnvironment {
+	readonly registrations: readonly CodingToolRegistration[];
+	readonly backgroundService?: BackgroundCommandService;
+	dispose(): void;
+}
+
+export type CodingAgentToolEnvironmentFactory = (
+	context: CodingAgentToolEnvironmentContext,
+) => CodingAgentToolEnvironment | Promise<CodingAgentToolEnvironment>;

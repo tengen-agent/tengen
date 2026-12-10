@@ -1,0 +1,213 @@
+import { DEFAULT_THEME_ID, resolveThemeId } from "@shared/theme/themes";
+import { atom, getDefaultStore } from "jotai";
+import type { ReactNode } from "react";
+import {
+	type AppLanguage,
+	DEFAULT_LANGUAGE,
+	DEFAULT_LANGUAGE_PREFERENCE,
+	isLanguagePreference,
+	isSupportedLanguage,
+	type LanguagePreference,
+} from "@/shared/i18n/config";
+import { type ChatBackgroundId, getStoredChatBackgroundId } from "../theme/chat-background";
+import { getStoredNewSessionTextureId, type NewSessionTextureId } from "../theme/new-session-texture";
+import { getStoredOrnamentId, type OrnamentId } from "../theme/ornament";
+
+// ─── i18n ───
+// 初值取主进程同步暴露的语言状态（preference + 解析后 language）。
+// 切换写主进程，见 useLanguage。
+const initialState = typeof window !== "undefined" ? window.tengen?.i18n?.initialState : undefined;
+const initialPreference: LanguagePreference = isLanguagePreference(initialState?.preference)
+	? initialState.preference
+	: isLanguagePreference(typeof window !== "undefined" ? window.tengen?.i18n?.initialLanguagePreference : undefined)
+		? (window.tengen!.i18n.initialLanguagePreference as LanguagePreference)
+		: DEFAULT_LANGUAGE_PREFERENCE;
+const initialResolved: AppLanguage = isSupportedLanguage(initialState?.language)
+	? initialState.language
+	: isSupportedLanguage(typeof window !== "undefined" ? window.tengen?.i18n?.initialLanguage : undefined)
+		? (window.tengen!.i18n.initialLanguage as AppLanguage)
+		: DEFAULT_LANGUAGE;
+
+/** 用户语言偏好（含 system）；设置/引导页选中态。 */
+export const languagePreferenceAtom = atom<LanguagePreference>(initialPreference);
+/** 解析后的实际界面语言（i18next lng）。 */
+export const languageAtom = atom<AppLanguage>(initialResolved);
+
+// ─── Page header overrides ───
+// Pages can set these to override the default route-based title and inject
+// custom right-side action buttons into the global PageHeader.
+export const pageHeaderTitleAtom = atom<string | null>(null);
+export const pageHeaderRightSlotAtom = atom<ReactNode | null>(null);
+/** 顶栏左侧（侧边栏触发按钮之后、标题之前）的自定义插槽，如设置页的返回按钮。 */
+export const pageHeaderLeftSlotAtom = atom<ReactNode | null>(null);
+/** 顶栏左侧与「展开侧边栏」按钮合成一个按钮组的动作（会话页的新会话）；侧边栏展开时不显示。 */
+export const pageHeaderLeftActionsAtom = atom<ReactNode | null>(null);
+/** 紧贴顶栏标题 label 右侧的徽标插槽（如知识库「正在建立索引…」）。 */
+export const pageHeaderTitleBadgeAtom = atom<ReactNode | null>(null);
+// 设为 true 时彻底隐藏顶栏标题（连路由兜底标题也不显示），用于 NewSessionPage 等。
+export const pageHeaderTitleHiddenAtom = atom<boolean>(false);
+/**
+ * 设为 true 时顶栏浮在页面内容之上（沉浸式 / soft titlebar）：内容占满全高，
+ * 自己负责顶部留白与滚动时的渐隐。由会话页挂载期间置位，卸载时复位。
+ */
+export const pageHeaderImmersiveAtom = atom<boolean>(false);
+
+// ─── Settings modal ───
+
+export type SettingsTab =
+	| "usage"
+	| "general"
+	| "launcher"
+	| "appearance"
+	| "conversation"
+	| "models"
+	| "mcp"
+	| "environment"
+	| "storage"
+	| "extensions"
+	| "permissions"
+	| "im"
+	| "webhook"
+	| "shortcuts"
+	| "appshot"
+	| "spaces"
+	| "archive"
+	| "context"
+	| "knowledge"
+	| "pet"
+	| "remote"
+	| "sshHosts"
+	| "about";
+
+export type ActiveSettingsTab = Exclude<SettingsTab, "mcp" | "extensions">;
+
+const ACTIVE_SETTINGS_TAB_SET: ReadonlySet<string> = new Set<ActiveSettingsTab>([
+	"usage",
+	"general",
+	"launcher",
+	"appearance",
+	"conversation",
+	"models",
+	"environment",
+	"storage",
+	"permissions",
+	"im",
+	"webhook",
+	"shortcuts",
+	"appshot",
+	"spaces",
+	"archive",
+	"context",
+	"knowledge",
+	"pet",
+	"remote",
+	"sshHosts",
+	"about",
+]);
+
+export function normalizeActiveSettingsTab(tab?: string | null): ActiveSettingsTab {
+	return tab && ACTIVE_SETTINGS_TAB_SET.has(tab) ? (tab as ActiveSettingsTab) : "general";
+}
+
+export interface SettingsModalState {
+	readonly open: boolean;
+	readonly tab: ActiveSettingsTab;
+	readonly section?: string;
+	readonly nav?: string;
+}
+
+export interface OpenSettingsModalOptions {
+	readonly tab?: SettingsTab | string;
+	readonly section?: string;
+	readonly nav?: string;
+}
+
+export const settingsModalAtom = atom<SettingsModalState>({
+	open: false,
+	tab: "general",
+});
+
+export function openSettingsModal(options?: OpenSettingsModalOptions): void {
+	const store = getDefaultStore();
+	const current = store.get(settingsModalAtom);
+	const nextTab = options?.tab !== undefined ? normalizeActiveSettingsTab(options.tab) : current.tab;
+	store.set(settingsModalAtom, {
+		open: true,
+		tab: nextTab,
+		...(options?.section ? { section: options.section } : {}),
+		...(options?.nav ? { nav: options.nav } : options?.section ? { nav: String(Date.now()) } : {}),
+	});
+}
+
+export function selectSettingsModalTab(tab: ActiveSettingsTab): void {
+	const store = getDefaultStore();
+	store.set(settingsModalAtom, (prev) => ({
+		...prev,
+		open: true,
+		tab,
+		section: undefined,
+		nav: undefined,
+	}));
+}
+
+export function closeSettingsModal(): void {
+	const store = getDefaultStore();
+	store.set(settingsModalAtom, (prev) => (prev.open ? { open: false, tab: prev.tab } : prev));
+}
+
+// ─── Theme ───
+
+export type ThemeMode = "light" | "dark" | "auto";
+export const themeModeAtom = atom<ThemeMode>((localStorage.getItem("tengen-theme") as ThemeMode) || "dark");
+export const resolvedThemeAtom = atom<"light" | "dark">("dark");
+export const themeNameAtom = atom<string>(
+	resolveThemeId(localStorage.getItem("tengen-color-theme") || DEFAULT_THEME_ID),
+);
+export type { OrnamentId };
+/** 新会话页装饰件位当前挂着谁。 */
+export const heroOrnamentAtom = atom<OrnamentId>(getStoredOrnamentId());
+export type { NewSessionTextureId };
+/** 新会话页背后当前铺着哪层纹理。 */
+export const newSessionTextureAtom = atom<NewSessionTextureId>(getStoredNewSessionTextureId());
+export type { ChatBackgroundId };
+/** 对话页背后当前铺着哪档聊天背景。 */
+export const chatBackgroundAtom = atom<ChatBackgroundId>(getStoredChatBackgroundId());
+
+// ─── Confirm dialog ───
+
+export interface ConfirmDialogState {
+	title: string;
+	message: string;
+	confirmLabel?: string;
+	cancelLabel?: string;
+	checkbox?: {
+		label: string;
+		checked: boolean;
+	};
+	variant?: "danger" | "default";
+	onConfirm: (checkboxChecked: boolean) => void;
+	onCancel?: () => void;
+}
+
+export const confirmDialogAtom = atom<ConfirmDialogState | null>(null);
+
+export interface SandboxPermissionDrawerState {
+	requestId: string;
+	/** Runtime session that owns this request; used to keep Chat and Team drawers scoped. */
+	runtimeId: string;
+	title: string;
+	message: string;
+	/** True when the request is for a sensitive deny-root path; UI must hide the "allow for session" button. */
+	sensitive?: boolean;
+	onConfirm: () => void;
+	onCancel: () => void;
+	onAllowSession?: () => void;
+}
+
+export const sandboxPermissionDrawerAtom = atom<SandboxPermissionDrawerState | null>(null);
+
+/**
+ * 全局 Command Menu（⌘T）的开合。放 atom 而非组件内部 state：唤起点有两个
+ * ——全局快捷键与侧栏顶部的入口按钮，而面板本身挂在 RootGlobalOverlays 下。
+ */
+export const commandMenuOpenAtom = atom<boolean>(false);

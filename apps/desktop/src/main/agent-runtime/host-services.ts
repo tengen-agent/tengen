@@ -1,0 +1,70 @@
+// Shared Desktop host services used by the production Agent Runtime composition.
+
+import { join } from "node:path";
+import { getAgentDir } from "@tengen/coding-agent/config";
+import {
+	AuthStorage,
+	type CodingAgentAuthRuntime,
+	type CodingAgentModelRuntime,
+	createCodingAgentModelRuntime,
+	SettingsRuntime,
+} from "@tengen/coding-agent/host-services";
+import { resolveProjectSettingsPath } from "@tengen/runtime-desktop";
+import {
+	NodeScopedTextStorage,
+	NodeTransactionalTextStorage,
+	nodeConfigurationValueResolver,
+	nodeSyncTextFileSource,
+} from "@tengen/runtime-node/host";
+import { getDesktopModelCredentialStore, type ModelCredentialStore } from "../models/model-credential-store.js";
+import { readModelsConfigSync } from "../models/model-settings-service.js";
+
+let sharedModelRuntime: CodingAgentModelRuntime | undefined;
+let sharedModelAuth: CodingAgentAuthRuntime | undefined;
+let syncedCredentialProviderIds = new Set<string>();
+
+export function getOrCreateSharedModelRuntime(): CodingAgentModelRuntime {
+	if (sharedModelRuntime) return sharedModelRuntime;
+	const agentDir = getAgentDir();
+	const authStorage = AuthStorage.fromStorage(new NodeTransactionalTextStorage(join(agentDir, "auth.json")), {
+		configurationValueResolver: nodeConfigurationValueResolver,
+	});
+	sharedModelAuth = authStorage;
+	syncSharedModelRuntimeCredentials(getDesktopModelCredentialStore(), readModelsConfigSync().providers);
+	const runtime = createCodingAgentModelRuntime(authStorage, {
+		modelsJsonPath: join(agentDir, "models.json"),
+		configFileSource: nodeSyncTextFileSource,
+		configurationValueResolver: nodeConfigurationValueResolver,
+	});
+	sharedModelRuntime = runtime;
+	return runtime;
+}
+
+export function syncSharedModelRuntimeCredentials(
+	credentials: ModelCredentialStore,
+	providers: Record<string, { credentialRef?: string }>,
+): void {
+	const auth = sharedModelAuth;
+	if (!auth) return;
+	const nextProviderIds = new Set<string>();
+	for (const [providerId, provider] of Object.entries(providers)) {
+		if (!provider.credentialRef) continue;
+		const apiKey = credentials.get(provider.credentialRef);
+		if (!apiKey) continue;
+		auth.setRuntimeApiKey(providerId, apiKey);
+		nextProviderIds.add(providerId);
+	}
+	for (const providerId of syncedCredentialProviderIds) {
+		if (!nextProviderIds.has(providerId)) auth.removeRuntimeApiKey(providerId);
+	}
+	syncedCredentialProviderIds = nextProviderIds;
+}
+
+export function readDesktopMcpDebug(cwd: string, agentDir: string): boolean {
+	return SettingsRuntime.fromStorage(
+		new NodeScopedTextStorage({
+			global: join(agentDir, "settings.json"),
+			project: resolveProjectSettingsPath(cwd, agentDir),
+		}),
+	).getMcpDebug();
+}

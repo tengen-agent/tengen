@@ -1,0 +1,37 @@
+import type { IpcRenderer } from "electron";
+import type { DesktopApi } from "../api.js";
+import { onIpcEvent } from "./helper.js";
+
+const SCHEDULER_CHANNELS = {
+	GET_TASKS: "tengen:scheduler:get-tasks",
+	CREATE_TASK: "tengen:scheduler:create-task",
+	UPDATE_TASK: "tengen:scheduler:update-task",
+	DELETE_TASK: "tengen:scheduler:delete-task",
+	TOGGLE_TASK: "tengen:scheduler:toggle-task",
+	DISABLE_TASK: "tengen:scheduler:disable-task",
+	GET_RECORDS: "tengen:scheduler:get-records",
+	GET_RUNNING: "tengen:scheduler:get-running",
+	GET_SESSION_LINKS: "tengen:scheduler:get-session-links",
+	RUN_NOW: "tengen:scheduler:run-now",
+	ABORT: "tengen:scheduler:abort",
+	EVENT: "tengen:scheduler:event",
+} as const;
+
+export function createSchedulerApi(ipc: IpcRenderer): Pick<DesktopApi, "scheduler"> {
+	return {
+		scheduler: {
+			getTasks: () => ipc.invoke(SCHEDULER_CHANNELS.GET_TASKS),
+			createTask: (task) => ipc.invoke(SCHEDULER_CHANNELS.CREATE_TASK, task),
+			updateTask: (id, patch) => ipc.invoke(SCHEDULER_CHANNELS.UPDATE_TASK, id, patch),
+			deleteTask: (id) => ipc.invoke(SCHEDULER_CHANNELS.DELETE_TASK, id),
+			toggleTask: (id) => ipc.invoke(SCHEDULER_CHANNELS.TOGGLE_TASK, id),
+			disableTask: (id) => ipc.invoke(SCHEDULER_CHANNELS.DISABLE_TASK, id),
+			getRecords: (taskId) => ipc.invoke(SCHEDULER_CHANNELS.GET_RECORDS, taskId),
+			getRunningTaskIds: () => ipc.invoke(SCHEDULER_CHANNELS.GET_RUNNING),
+			getSessionLinks: () => ipc.invoke(SCHEDULER_CHANNELS.GET_SESSION_LINKS),
+			runTaskNow: (id) => ipc.invoke(SCHEDULER_CHANNELS.RUN_NOW, id),
+			abortTask: (id) => ipc.invoke(SCHEDULER_CHANNELS.ABORT, id),
+			onTaskEvent: (handler) => onIpcEvent(ipc, SCHEDULER_CHANNELS.EVENT, handler),
+		},
+	};
+}

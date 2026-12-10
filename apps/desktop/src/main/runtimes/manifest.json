@@ -1,0 +1,45 @@
+{
+	"$comment": "Tengen 私有运行时的固定下载清单。系统运行时优先；私有版本仅用户显式安装。SHA-256 取自 Node.js SHASUMS256.txt 与 python-build-standalone GitHub release asset digest。",
+	"node": {
+		"version": "22.22.2",
+		"sources": [
+			"https://nodejs.org/dist/v{version}/{filename}"
+		],
+		"platforms": {
+			"darwin-arm64": { "filename": "node-v22.22.2-darwin-arm64.tar.gz", "dir": "node-v22.22.2-darwin-arm64", "archive": "tar.gz", "sha256": "db4b275b83736df67533529a18cc55de2549a8329ace6c7bcc68f8d22d3c9000" },
+			"darwin-x64": { "filename": "node-v22.22.2-darwin-x64.tar.gz", "dir": "node-v22.22.2-darwin-x64", "archive": "tar.gz", "sha256": "12a6abb9c2902cf48a21120da13f87fde1ed1b71a13330712949e8db818708ba" },
+			"linux-x64": { "filename": "node-v22.22.2-linux-x64.tar.gz", "dir": "node-v22.22.2-linux-x64", "archive": "tar.gz", "sha256": "978978a635eef872fa68beae09f0aad0bbbae6757e444da80b570964a97e62a3" },
+			"linux-arm64": { "filename": "node-v22.22.2-linux-arm64.tar.gz", "dir": "node-v22.22.2-linux-arm64", "archive": "tar.gz", "sha256": "b2f3a96f31486bfc365192ad65ced14833ad2a3c2e1bcefec4846902f264fa28" },
+			"win32-x64": { "filename": "node-v22.22.2-win-x64.zip", "dir": "node-v22.22.2-win-x64", "archive": "zip", "sha256": "7c93e9d92bf68c07182b471aa187e35ee6cd08ef0f24ab060dfff605fcc1c57c" },
+			"win32-arm64": { "filename": "node-v22.22.2-win-arm64.zip", "dir": "node-v22.22.2-win-arm64", "archive": "zip", "sha256": "380d375cf650c5a7f2ef3ce29ac6ea9a1c9d2ec8ea8e8391e1a34fd543886ab3" }
+		}
+	},
+	"python": {
+		"version": "3.13.12",
+		"release": "20260203",
+		"sources": [
+			"https://github.com/astral-sh/python-build-standalone/releases/download/{release}/{filename}"
+		],
+		"platforms": {
+			"darwin-arm64": { "filename": "cpython-3.13.12+20260203-aarch64-apple-darwin-install_only.tar.gz", "dir": "python", "archive": "tar.gz", "sha256": "740b063ae2ddb79da346ca9e3fca0181c32732456bcddb0437bdc0f661362f37" },
+			"darwin-x64": { "filename": "cpython-3.13.12+20260203-x86_64-apple-darwin-install_only.tar.gz", "dir": "python", "archive": "tar.gz", "sha256": "1daac91f096e86d8817aca0660e4d0e390f5aaa7e01f594531128b6444f03830" },
+			"linux-x64": { "filename": "cpython-3.13.12+20260203-x86_64-unknown-linux-gnu-install_only.tar.gz", "dir": "python", "archive": "tar.gz", "sha256": "10fb795dce760dbaef80866aace71ab6334bd028095a5932ad2c2dac876dbfcc" },
+			"linux-arm64": { "filename": "cpython-3.13.12+20260203-aarch64-unknown-linux-gnu-install_only.tar.gz", "dir": "python", "archive": "tar.gz", "sha256": "a63f33edd6fd772439740f74891e9d040bfbbd2c68d76c94d16fc2bf3f252147" },
+			"win32-x64": { "filename": "cpython-3.13.12+20260203-x86_64-pc-windows-msvc-install_only.tar.gz", "dir": "python", "archive": "tar.gz", "sha256": "b32c687869cf13d6d2f0c6a19fcbaa9868603d9b1c79117e2184e94a3adfc5c7" },
+			"win32-arm64": { "filename": "cpython-3.13.12+20260203-aarch64-pc-windows-msvc-install_only.tar.gz", "dir": "python", "archive": "tar.gz", "sha256": "7cf2e62b01f92ac0d0f841a63eef646001c5e736af93d4bcfd4e7101c09b59f9" }
+		}
+	},
+	"git": {
+		"$comment": "MinGit 只给 Windows 做可选的托管安装，系统 git 始终优先（ADR-0134）。tag 与 sha256 取自 git-for-windows 官方 release 说明。",
+		"version": "2.55.0.5",
+		"tag": "v2.55.0.windows.5",
+		"sources": [
+			"https://registry.npmmirror.com/-/binary/git-for-windows/{tag}/{filename}",
+			"https://github.com/git-for-windows/git/releases/download/{tag}/{filename}"
+		],
+		"platforms": {
+			"win32-x64": { "filename": "MinGit-2.55.0.5-64-bit.zip", "sha256": "56d7b226b7693196cfc71fef26568f536c4a021ab6c37ff2db4287bed908e96e" },
+			"win32-arm64": { "filename": "MinGit-2.55.0.5-arm64.zip", "sha256": "05843f9d6e60306c3ab886799e2c67200caab921571f10512df3493049179ddb" }
+		}
+	}
+}

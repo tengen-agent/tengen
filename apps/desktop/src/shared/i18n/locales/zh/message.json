@@ -1,0 +1,12 @@
+{
+  "title": "消息中心",
+  "tabs": {
+    "all": "全部",
+    "notifications": "通知"
+  },
+  "empty": {},
+  "notification": {},
+  "time": {
+    "justNow": "刚刚"
+  }
+}

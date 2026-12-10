@@ -1,0 +1,933 @@
+/**
+ * Fast, task-scoped test selection for local development and coding agents.
+ * CI uses the same file-level selection through test:changed on each supported platform.
+ *
+ * Usage:
+ *   bun run test:impact
+ *   bun run test:impact -- packages/ai/src/provider.ts packages/ai/test/provider.test.ts
+ *   bun run test:impact --dry-run -- packages/ai/src/provider.ts
+ */
+
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import ts from "typescript";
+import {
+	buildableTestDependencies,
+	changedFiles,
+	isDirectRun,
+	ok,
+	parseFileSelectionArgs,
+	repoRoot,
+	runBun,
+	WORKSPACE_PACKAGES,
+	walkFiles,
+} from "./lib.mjs";
+
+const ROOT_GLOBAL_TEST_FILES = new Set([
+	"biome.json",
+	"biome.jsonc",
+	"bun.lock",
+	"package.json",
+	"turbo.json",
+	"tsconfig.base.json",
+	"tsconfig.json",
+]);
+const CODE_FILE_PATTERN = /\.(?:[cm]?[jt]sx?)$/i;
+const TEST_FILE_PATTERN = /(?:^|\/)(?:test|tests|__tests__)(?:\/|$)|\.(?:test|spec)\.[cm]?[jt]sx?$/i;
+const PACKAGE_CONFIG_PATTERN =
+	/(?:^|\/)(?:package\.json|vitest\.config\.[cm]?[jt]s|vite\.config\.[cm]?[jt]s|tsconfig(?:\.[^.]+)?\.json)$/i;
+const RUNTIME_CONTRACT_PATTERN = /(?:^|\/)plugin\.json$|^packages\/plugins\/.+\/ability\.json$/i;
+const QUALITY_GATES_TEST = "scripts/quality/quality-gates.test.mjs";
+const PLUGIN_MANIFESTS_TEST = "scripts/quality/plugin-manifests.test.mjs";
+const CLIENT_PROFILE_TEST = "scripts/quality/client-build-profile-workflows.test.mjs";
+const DESKTOP_RELEASE_WORKFLOW_TEST = "scripts/quality/desktop-release-workflow.test.mjs";
+const DESKTOP_MAC_PACKAGING_TEST = "scripts/quality/desktop-mac-packaging.test.mjs";
+const DESKTOP_PACKAGED_RESOURCES_TEST = "scripts/quality/desktop-packaged-resources.test.mjs";
+const REPOSITORY_CONTRACT_TESTS = new Map([
+	// Packaging tests use node:test and are not included in Desktop's source-only Vitest config.
+	...[
+		"desktop-build-environment.mjs",
+		"desktop-build-environment.test.mjs",
+		"mac-packaging-contract.mjs",
+		"mac-signing-config.mjs",
+		"prepare-pack.js",
+		"run-electron-builder.js",
+		"run-electron-builder.node-test.mjs",
+		"verify-mac-adhoc-dmg.mjs",
+		"verify-mac-adhoc-dmg.node-test.mjs",
+	].map((script) => [`apps/desktop/scripts/${script}`, [DESKTOP_MAC_PACKAGING_TEST]]),
+	...[
+		"after-pack.mjs",
+		"build-resource-filters.mjs",
+		"build-resource-filters.node-test.mjs",
+		"packaged-resource-contract.mjs",
+		"packaged-resource-contract.node-test.mjs",
+	].map((script) => [`apps/desktop/scripts/${script}`, [DESKTOP_PACKAGED_RESOURCES_TEST]]),
+	...["verify-packaging-contract.mjs", "verify-packaging-contract.test.mjs"].map((script) => [
+		`apps/desktop/scripts/${script}`,
+		["apps/desktop/scripts/verify-packaging-contract.test.mjs"],
+	]),
+	[
+		".github/workflows/desktop-packaged.yml",
+		[CLIENT_PROFILE_TEST, "scripts/quality/desktop-packaging-scope.test.mjs", DESKTOP_RELEASE_WORKFLOW_TEST],
+	],
+	[".github/workflows/desktop-release.yml", [DESKTOP_RELEASE_WORKFLOW_TEST]],
+	[".github/workflows/desktop-promote.yml", [DESKTOP_RELEASE_WORKFLOW_TEST]],
+	[".github/workflows/desktop-upgrade-e2e.yml", [CLIENT_PROFILE_TEST, DESKTOP_RELEASE_WORKFLOW_TEST]],
+	[
+		".github/actions/install-bun-dependencies/action.yml",
+		["scripts/quality/ci-dependency-install.test.mjs", QUALITY_GATES_TEST],
+	],
+	[".github/workflows/kotlin.yml", [CLIENT_PROFILE_TEST, QUALITY_GATES_TEST]],
+	[".github/workflows/mobile-apple.yml", [CLIENT_PROFILE_TEST, QUALITY_GATES_TEST]],
+	[".github/workflows/remote-relay.yml", ["scripts/quality/ci-dependency-install.test.mjs", QUALITY_GATES_TEST]],
+	["scripts/quality/install-ci-dependencies.mjs", ["scripts/quality/ci-dependency-install.test.mjs"]],
+	["mise.toml", ["scripts/quality/mise-toolchain.test.mjs"]],
+	["scripts/quality/resolve-client-check-matrix.mjs", [CLIENT_PROFILE_TEST]],
+	[
+		"scripts/release/client-build-profile.mjs",
+		[CLIENT_PROFILE_TEST, DESKTOP_RELEASE_WORKFLOW_TEST, "scripts/release/resolve-desktop-release-config.test.mjs"],
+	],
+	[
+		"scripts/release/desktop-release-targets.mjs",
+		[DESKTOP_RELEASE_WORKFLOW_TEST, "scripts/release/resolve-desktop-release-config.test.mjs"],
+	],
+	[
+		"scripts/release/resolve-desktop-release-scope.mjs",
+		[DESKTOP_RELEASE_WORKFLOW_TEST, "scripts/release/resolve-desktop-release-scope.test.mjs"],
+	],
+	// 插件工作台下线（ADR-0173）后重命名的文档静态图与示例外置插件，无独立包级 Vitest 入口，走清单/门禁契约验证。
+	["apps/docs-site/public/images/product/plugin-workbench.webp", [QUALITY_GATES_TEST]],
+]);
+
+/**
+ * Quality tests that import a workspace's `src/**` directly. Those sources resolve
+ * their own workspace dependencies through package exports (`dist/**`), so the
+ * dependencies must be built first; a clean CI checkout has no `dist`.
+ */
+const QUALITY_TEST_SOURCE_WORKSPACES = new Map([[PLUGIN_MANIFESTS_TEST, ["plugin-sdk"]]]);
+
+/**
+ * Keep narrowly reviewed source-to-test mappings here when Vitest's dependency
+ * graph is unavailable or substantially broader than the component contract.
+ * Mapped tests must exercise the source through its production contract or public
+ * host path. Unmapped sources and public exports retain dependency-based selection.
+ */
+const MODEL_SELECTOR_VIEW_TEST = "src/renderer/domains/conversation/components/ModelSelectorView.test.tsx";
+const TEAM_MODEL_SELECTOR_TEST = "src/renderer/domains/conversation/connectors/team/TeamModelSelector.test.tsx";
+const desktopTests = (...tests) => ({ workspaceKey: "desktop", tests });
+const goalTests = {
+	workspaceKey: "coding-agent",
+	tests: [
+		"test/composition/continuation-orchestration.test.ts",
+		"test/composition/goal-execution.test.ts",
+		"test/features/goal/goal-session-extension.test.ts",
+	],
+};
+const PROJECTS_PANEL_TEST = "src/renderer/domains/project/components/sidebar/projects/panel/ProjectsPanel.test.tsx";
+const GIT_SSH_TRANSPORT_TEST = "src/main/ssh/git-ssh-transport.test.ts";
+const SSH_PROMPT_BROKER_TEST = "src/main/ssh/ssh-prompt-broker.test.ts";
+const SSH_PROMPT_DIALOG_TEST = "src/renderer/shared/components/SshPromptDialog.test.tsx";
+const SSH_SETTINGS_TEST = "src/renderer/domains/settings/components/useSshHostsSettingsModel.test.tsx";
+const EXPLICIT_SOURCE_TESTS = new Map([
+	// The native launcher and its JS entry are spawned by the integration test, not imported by Vitest.
+	...["main.go", "run_unix.go", "run_windows.go", "go.mod", "client.cjs", "testdata/fake-ssh/main.go"].map(
+		(source) => [`apps/desktop/native/git-ssh/${source}`, desktopTests(GIT_SSH_TRANSPORT_TEST)],
+	),
+	["apps/desktop/scripts/build-git-ssh.mjs", desktopTests(GIT_SSH_TRANSPORT_TEST)],
+	[
+		"apps/desktop/src/preload/api-types/ssh.ts",
+		desktopTests(SSH_PROMPT_DIALOG_TEST, SSH_SETTINGS_TEST, "src/main/ipc/ssh.test.ts"),
+	],
+	["apps/desktop/src/preload/apis/ssh.ts", desktopTests("src/main/ipc/ssh.test.ts")],
+	[
+		"apps/desktop/src/shared/ssh-prompt-ipc.ts",
+		desktopTests(SSH_PROMPT_BROKER_TEST, SSH_PROMPT_DIALOG_TEST, "src/main/ipc/ssh.test.ts"),
+	],
+	[
+		"apps/desktop/src/main/ipc/plugin-execution.ts",
+		desktopTests("src/main/plugins/plugin-command-permissions.test.ts"),
+	],
+	// Executed through Vite in a subprocess; the old build-time download is replaced by this offline build.
+	...[
+		"vite.ocr-runner.config.ts",
+		"src/renderer-ocr/main.ts",
+		"src/renderer-ocr/index.html",
+		"src/preload/ocr.ts",
+		"scripts/fetch-ocr-models.js",
+		"scripts/build-dev-processes.mjs",
+	].map((source) => [`apps/desktop/${source}`, desktopTests("src/main/ocr/ocr-runner-build.test.ts")]),
+	[
+		"apps/desktop/src/main/speech-input/model-installer.ts",
+		desktopTests("src/main/speech-input/model-manager.test.ts", "src/main/asset-packs/pack-installer.test.ts"),
+	],
+	[
+		"apps/desktop/src/preload/api-types/ocr-engine.ts",
+		desktopTests(
+			"src/main/ipc/ocr-engine.test.ts",
+			"src/renderer/domains/settings/components/OcrEngineSettings.test.tsx",
+		),
+	],
+	// Chromium builds the fixture and its real styles with Vite, outside Vitest's dependency graph.
+	...[
+		"apps/desktop/scripts/markdown-link-icon.fixture.tsx",
+		"apps/desktop/scripts/markdown-link-icon.node-test.mjs",
+		"packages/theme-ui/src/styles.css",
+		"packages/theme-ui/src/chat/AskUserQuestionView.tsx",
+		"packages/theme-ui/src/chat/AssistantMessageView.tsx",
+		"packages/theme-ui/src/chat/EditDiffView.tsx",
+		"packages/theme-ui/src/chat/KnowledgeToolViews.tsx",
+		"packages/theme-ui/src/chat/MessageBlockSegmentsView.tsx",
+		"packages/theme-ui/src/chat/UserMessageView.tsx",
+	].map((source) => [
+		source,
+		desktopTests("src/renderer/domains/conversation/components/blocks/MarkdownLinkBadge.layout.test.ts"),
+	]),
+	// 侧栏项目区与对话区的视图由桌面侧栏面板测试以真实组件渲染并交互。
+	...[
+		"packages/theme-ui/src/project/SidebarProjectDisclosure.tsx",
+		"packages/theme-ui/src/project/DefaultConversationSectionView.tsx",
+		"packages/theme-ui/src/sidebar/AddProjectMenuTriggerView.tsx",
+		"packages/theme-ui/src/sidebar/SidebarSectionActionButton.tsx",
+	].map((source) => [source, desktopTests(PROJECTS_PANEL_TEST)]),
+	[
+		"packages/theme-ui/src/project/DefaultSessionRowView.tsx",
+		desktopTests(
+			PROJECTS_PANEL_TEST,
+			"src/renderer/domains/project/components/sidebar/projects/panel/DefaultSessionRowView.test.tsx",
+		),
+	],
+	// Real Electron geometry covers the shared shell together with desktop's macOS background rules.
+	...[
+		"packages/theme-ui/src/layout/AppFrame.tsx",
+		"apps/desktop/src/renderer/styles.css",
+		"apps/desktop/e2e/fixtures/app-frame-layout.tsx",
+		"apps/desktop/scripts/app-frame-layout.node-test.mjs",
+	].map((source) => [source, desktopTests("src/renderer/root-layout/AppFrame.layout.test.ts")]),
+	// The width fixture and its real Electron runner are loaded only in a subprocess.
+	...[
+		"apps/desktop/e2e/fixtures/conversation-content-width.tsx",
+		"apps/desktop/scripts/conversation-content-width.node-test.mjs",
+	].map((source) => [
+		source,
+		desktopTests("src/renderer/domains/conversation/components/chat-view/ChatContentBand.layout.test.ts"),
+	]),
+	["apps/desktop/src/renderer/remote-desktop-host.ts", desktopTests("src/renderer/remote-desktop-host.test.ts")],
+	// 编译脚本由子进程执行，声明只参与类型检查；两者均由 CLI 构建合同测试验收。
+	...[
+		"apps/cli-host/scripts/compile-standalone.mjs",
+		"apps/cli-host/scripts/compile-standalone-entry.mjs",
+		"apps/cli-host/scripts/compile-standalone-entry.d.mts",
+	].map((source) => [
+		source,
+		{
+			workspaceKey: "cli-host",
+			tests: ["test/compile-standalone-entry.test.ts", "test/node-runtime-bundle.test.ts"],
+		},
+	]),
+	// contracts.ts 只导出类型，Vitest 依赖图选不出关联测试；会话历史摘要由 Node 会话目录生产，
+	// 用其合同测试兜底，避免这类纯类型合同变更没有任何测试可跑。
+	[
+		"packages/runtime-core/src/contracts.ts",
+		{ workspaceKey: "runtime-node", tests: ["test/conversation/file-conversation-session-services.test.ts"] },
+	],
+	// 宿主向插件转发的导出清单是手写字符串：漏列会让插件在 load-definition 阶段整份失败
+	// （0.6.9 的 Git 面板即如此），由契约测试比对清单与真实导出的全集。
+	[
+		"apps/desktop/src/main/plugins/plugin-protocol.ts",
+		desktopTests("src/main/plugins/plugin-protocol-contract.test.ts"),
+	],
+	// `edit` 的锚点模式由内容定位取代（ADR-0157）：这两个源文件与其测试已删除，行为由新测试覆盖。
+	...[
+		"packages/runtime-node/src/coding/shared/anchors.ts",
+		"packages/runtime-node/test/coding-suite/shared/anchors.test.ts",
+	].map((source) => [
+		source,
+		{ workspaceKey: "runtime-node", tests: ["test/coding-suite/shared/numbered-lines.test.ts"] },
+	]),
+	...[
+		"packages/runtime-node/src/coding/tools/edit/anchor-edit.ts",
+		"packages/runtime-node/test/coding-suite/edit/edit-anchors.test.ts",
+	].map((source) => [
+		source,
+		{
+			workspaceKey: "runtime-node",
+			tests: ["test/coding-suite/edit/edit-block.test.ts", "test/coding-suite/edit/edit-runtime-contract.test.ts"],
+		},
+	]),
+	[
+		"packages/ai/src/providers/google-stream/request.ts",
+		{ workspaceKey: "ai", tests: ["test/google-native-adapters.test.ts"] },
+	],
+	["packages/coding-agent/src/features/goal/goal-feature.ts", goalTests],
+	["packages/coding-agent/src/features/goal/goal-runtime.ts", goalTests],
+	["packages/coding-agent/src/features/goal/goal-session-extension.ts", goalTests],
+	[
+		"apps/desktop/src/renderer/domains/conversation/connectors/team/TeamModelSelector.tsx",
+		desktopTests(TEAM_MODEL_SELECTOR_TEST),
+	],
+	[
+		"packages/theme-ui/src/chat/ModelSelectorTrigger.tsx",
+		desktopTests(MODEL_SELECTOR_VIEW_TEST, TEAM_MODEL_SELECTOR_TEST),
+	],
+	["packages/ui/src/dropdown-menu.tsx", desktopTests(MODEL_SELECTOR_VIEW_TEST)],
+	["packages/theme-ui/src/chat/ModelSelectorView.tsx", desktopTests(MODEL_SELECTOR_VIEW_TEST)],
+	["packages/theme-ui/src/chat/index.ts", desktopTests(MODEL_SELECTOR_VIEW_TEST)],
+	[
+		"packages/theme-ui/src/overlays/UpdateCheckerView.tsx",
+		desktopTests("src/renderer/shared/components/UpdateChecker.test.tsx"),
+	],
+	[
+		"packages/theme-ui/src/settings/GeneralSettingsView.tsx",
+		desktopTests("src/renderer/domains/settings/components/GeneralSettings.test.tsx"),
+	],
+	[
+		"packages/theme-ui/src/overlays/UpdateRestartDialogView.tsx",
+		desktopTests(
+			"src/renderer/shared/components/UpdateRestartDialog.test.tsx",
+			"src/renderer/shared/components/UpdateChecker.test.tsx",
+		),
+	],
+	[
+		"packages/theme-ui/src/overlays/DiagnosticsExportDialogView.tsx",
+		desktopTests(
+			"src/renderer/shared/components/UpdateRestartDialog.test.tsx",
+			"src/renderer/shared/components/useDiagnosticsExportDialogModel.test.tsx",
+		),
+	],
+	[
+		"packages/theme-ui/src/settings/ModelsFetchedModelsDrawerView.tsx",
+		desktopTests("src/renderer/domains/settings/components/ModelsFetchedModelsDrawer.test.tsx"),
+	],
+	// 设置包 barrel 新增的导出由这个桌面测试从 `@tengen-agent/theme-ui/settings` 消费。
+	[
+		"packages/theme-ui/src/settings/index.ts",
+		desktopTests("src/renderer/domains/settings/components/ModelsFetchedModelsDrawer.test.tsx"),
+	],
+	// 模型配置共享视图由桌面端对应组件测试以真实渲染与交互覆盖。
+	[
+		"packages/theme-ui/src/settings/AddAiServiceDialogView.tsx",
+		desktopTests("src/renderer/domains/settings/components/ModelsAiServicesSection.test.tsx"),
+	],
+	[
+		"packages/theme-ui/src/settings/ModelsProviderFormView.tsx",
+		desktopTests("src/renderer/domains/settings/components/ModelsProviderDialog.test.tsx"),
+	],
+	[
+		"packages/theme-ui/src/settings/ModelsProvidersSectionView.tsx",
+		desktopTests(
+			"src/renderer/domains/settings/components/ModelsAiServicesSection.test.tsx",
+			"src/renderer/domains/settings/components/ModelsFetchedModelsDrawer.test.tsx",
+		),
+	],
+	[
+		"packages/theme-ui/src/settings/PresetProviderModelsListView.tsx",
+		desktopTests("src/renderer/domains/settings/components/PresetProviderModelsList.test.tsx"),
+	],
+	[
+		"packages/theme-ui/src/settings/PresetProviderRowView.tsx",
+		desktopTests(
+			"src/renderer/domains/settings/components/PresetProviderRow.test.tsx",
+			"src/renderer/domains/settings/components/ModelsAiServicesSection.test.tsx",
+		),
+	],
+	[
+		"packages/theme-ui/src/settings/SettingsFormFields.tsx",
+		desktopTests(
+			"src/renderer/domains/settings/components/ModelsProviderDialog.test.tsx",
+			"src/renderer/domains/settings/components/ModelsModelDialog.test.tsx",
+		),
+	],
+	// 独立「自定义图片服务」已移除并统一收口至模型配置（ADR-0151 修订），旧管理器与测试已删除。
+	...[
+		"apps/desktop/src/main/media-generation/custom-image-provider-manager.ts",
+		"apps/desktop/src/main/media-generation/custom-image-provider-manager.test.ts",
+	].map((source) => [
+		source,
+		desktopTests(
+			"src/main/media-generation/migrate-custom-image-providers.test.ts",
+			"src/main/media-generation/model-config-image-provider-bridge.test.ts",
+			"src/renderer/domains/settings/components/useImageGenerationSettingsModel.test.tsx",
+		),
+	]),
+	// 模型配置预设服务商分区已并入「添加 AI 服务」弹窗与已配置服务商列表，原组件已删除。
+	...[
+		"apps/desktop/src/renderer/domains/settings/components/PresetProvidersSection.tsx",
+		"apps/desktop/src/renderer/domains/settings/components/PresetProvidersSectionView.tsx",
+	].map((source) => [
+		source,
+		desktopTests(
+			"src/renderer/domains/settings/components/ModelsAiServicesSection.test.tsx",
+			"src/renderer/domains/settings/components/ModelsSettingsView.test.tsx",
+			"src/renderer/domains/settings/components/usePresetProvidersSectionModel.test.tsx",
+		),
+	]),
+	// 轮次审阅已从内置 Git 插件迁出为桌面端原生能力（ADR-0166），旧插件源码与测试已删除。
+	...[
+		"packages/plugins/presets/git/src/components/GitTurnCard.tsx",
+		"packages/plugins/presets/git/src/components/ReviewAnnotations.tsx",
+		"packages/plugins/presets/git/src/components/TurnFileRow.tsx",
+		"packages/plugins/presets/git/src/components/TurnReviewView.tsx",
+		"packages/plugins/presets/git/src/components/useTurnFileActions.tsx",
+		"packages/plugins/presets/git/src/components/useTurnReview.ts",
+		"packages/plugins/presets/git/src/git/reviewPrompt.ts",
+		"packages/plugins/presets/git/src/git/turnReview.ts",
+		"packages/plugins/presets/git/src/git/turnReviewStore.ts",
+		"packages/plugins/presets/git/src/git/turnSnapshot.ts",
+		"packages/plugins/presets/git/test/reviewPrompt.test.ts",
+		"packages/plugins/presets/git/test/turnReview.test.ts",
+		"packages/plugins/presets/git/test/turnReviewUi.test.tsx",
+	].map((source) => [
+		source,
+		desktopTests(
+			"src/main/turn-changes/turn-changes-service.test.ts",
+			"src/renderer/domains/turn-review/components/TurnReview.test.tsx",
+			"src/renderer/domains/turn-review/services/turn-review-services.test.ts",
+		),
+	]),
+	// 设置侧栏与侧边栏导航共享视图/纯类型合同由桌面端组件测试经公开导出渲染覆盖（ADR-0167）。
+	[
+		"packages/theme-ui/src/settings/SettingsSidebarView.tsx",
+		desktopTests("src/renderer/domains/settings/components/SettingsSidebar.test.tsx"),
+	],
+	[
+		"packages/theme-ui/src/sidebar/SidebarNavMorePanel.tsx",
+		desktopTests("src/renderer/domains/project/components/sidebar/SidebarNavMorePanel.test.tsx"),
+	],
+	...[
+		"packages/theme-sdk/src/sidebar/types.ts",
+		"packages/theme-ui/src/sidebar/SidebarNavigation.tsx",
+		"packages/theme-ui/src/sidebar/DefaultSidebar.tsx",
+	].map((source) => [
+		source,
+		desktopTests(
+			"src/renderer/domains/project/components/sidebar/SidebarNavMorePanel.test.tsx",
+			"src/renderer/domains/project/components/sidebar/SidebarNavigationIndicator.test.tsx",
+		),
+	]),
+	// 设置内「更多选项」已迁出至主界面侧边栏「更多 → 插件配置」并统一走整页工作区路由（ADR-0167）。
+	...[
+		"apps/desktop/src/renderer/domains/settings/components/ExtensionsSettings.tsx",
+		"apps/desktop/src/renderer/domains/settings/components/ExtensionsSettingsView.tsx",
+		"apps/desktop/src/renderer/domains/settings/components/ExtensionsSettingsView.test.tsx",
+		"apps/desktop/src/renderer/domains/settings/components/useExtensionsSettingsModel.ts",
+	].map((source) => [
+		source,
+		desktopTests(
+			"src/renderer/domains/project/components/sidebar/SidebarNavMorePanel.test.tsx",
+			"src/renderer/domains/settings/registry.test.ts",
+			"src/renderer/initialize-hosted-routes.test.ts",
+		),
+	]),
+	// `plugin-sdk/src/ui.ts` 是纯类型与 JSDoc 合同，presets 入口文件由同包静态权限/配置测试验证。
+	[
+		"packages/plugins/plugin-sdk/src/ui.ts",
+		{
+			workspaceKey: "plugin-sdk",
+			tests: ["test/public-api.test.ts", "test/manual-coverage.test.ts"],
+		},
+	],
+	[
+		"packages/plugins/presets/browser/src/index.tsx",
+		{
+			workspaceKey: "presets/browser",
+			tests: ["test/manifest-permissions.test.ts", "test/browser-console.test.tsx"],
+		},
+	],
+	[
+		"packages/plugins/presets/git/src/index.tsx",
+		{
+			workspaceKey: "presets/git",
+			tests: ["test/gitSettings.test.tsx", "test/tabVisibility.test.ts"],
+		},
+	],
+	// plugin-sdk/src/command.ts 是纯类型合同，其运行时行为由桌面端命令执行器合同测试覆盖。
+	[
+		"packages/plugins/plugin-sdk/src/command.ts",
+		desktopTests("src/main/plugins/command-runner.test.ts", "src/main/plugins/remote-command-runner.test.ts"),
+	],
+	// Git 插件提交正文改用宿主 Markdown 渲染器，旧 CommitMessage.tsx 已删除。
+	[
+		"packages/plugins/presets/git/src/components/graph/CommitMessage.tsx",
+		{
+			workspaceKey: "presets/git",
+			tests: ["test/commitDetail.test.tsx"],
+		},
+	],
+	// 设置侧栏分组/彩色图标与外观主题颜色合同由桌面端组件测试以公开入口覆盖。
+	[
+		"packages/theme-ui/src/settings/SettingsSidebarView.tsx",
+		desktopTests("src/renderer/domains/settings/components/SettingsSidebar.test.tsx"),
+	],
+	[
+		"packages/theme-sdk/src/appearance/types.ts",
+		desktopTests("src/renderer/domains/settings/components/AppearanceSettingsView.test.tsx"),
+	],
+	// `updater.e2e.ts` 由 packaged Electron WDIO 流水线执行，不在 Desktop Vitest 依赖图内；
+	// 在 `quality` 门禁下映射到其依赖的设置弹窗、关于页与更新检查器组件测试。
+	[
+		"apps/desktop/e2e/updater.e2e.ts",
+		desktopTests(
+			"src/renderer/domains/settings/components/AboutSettings.test.tsx",
+			"src/renderer/domains/settings/components/SettingsModal.test.tsx",
+			"src/renderer/shared/components/UpdateChecker.test.tsx",
+		),
+	],
+	// 自动压缩改由后台控制器统一管理（ADR-0169），旧预触发缓存及其测试已删除。
+	...[
+		"packages/coding-agent/src/compaction/runtime/compaction-prefire-cache.ts",
+		"packages/coding-agent/test/runtime-core/context-runtime/compaction-prefire-cache.test.ts",
+	].map((source) => [
+		source,
+		{
+			workspaceKey: "coding-agent",
+			tests: ["test/runtime-core/context-runtime/background-compaction.test.ts"],
+		},
+	]),
+	// MCP 渐进披露已并入通用工具按需披露阶段（ADR-0172），旧 MCP 专用延迟控制器与测试已删除。
+	...[
+		"packages/runtime-mcp/src/deferred-tool-controller.ts",
+		"packages/runtime-mcp/src/deferred-tool-search.ts",
+		"packages/runtime-mcp/test/deferred-tool-contract.test.ts",
+	].map((source) => [
+		source,
+		{
+			workspaceKey: "coding-agent",
+			tests: [
+				"test/features/tool-disclosure/tool-disclosure-partition.test.ts",
+				"test/features/tool-disclosure/tool-search.test.ts",
+			],
+		},
+	]),
+	// 四个旧文档工具已由 read 原生读 PDF 与模型输入 OCR 投影取代（ADR-0171），旧源码与测试已删除。
+	...[
+		"packages/runtime-node/src/coding/host/doc-to-pdf-operations.ts",
+		"packages/runtime-node/src/coding/host/specialized-tool-registrations.ts",
+		"packages/runtime-node/src/coding/tools/doc-to-pdf/description.ts",
+		"packages/runtime-node/src/coding/tools/doc-to-pdf/doc-to-pdf-tool.ts",
+		"packages/runtime-node/src/coding/tools/doc-to-pdf/index.ts",
+		"packages/runtime-node/src/coding/tools/doc-to-pdf/registration.ts",
+		"packages/runtime-node/src/coding/tools/extract-text-from-image/description.ts",
+		"packages/runtime-node/src/coding/tools/extract-text-from-image/extract-text-from-image-tool.ts",
+		"packages/runtime-node/src/coding/tools/extract-text-from-image/index.ts",
+		"packages/runtime-node/src/coding/tools/extract-text-from-image/registration.ts",
+		"packages/runtime-node/src/coding/tools/extract-text-from-pdf/description.ts",
+		"packages/runtime-node/src/coding/tools/extract-text-from-pdf/extract-text-from-pdf-tool.ts",
+		"packages/runtime-node/src/coding/tools/extract-text-from-pdf/index.ts",
+		"packages/runtime-node/src/coding/tools/extract-text-from-pdf/registration.ts",
+		"packages/runtime-node/src/coding/tools/render-pdf-page/description.ts",
+		"packages/runtime-node/src/coding/tools/render-pdf-page/index.ts",
+		"packages/runtime-node/src/coding/tools/render-pdf-page/registration.ts",
+		"packages/runtime-node/src/coding/tools/render-pdf-page/render-pdf-page-tool.ts",
+		"packages/runtime-node/test/coding-suite/doc-to-pdf-operations.test.ts",
+		"packages/runtime-node/test/coding-suite/specialized-tools-runtime-contract.test.ts",
+	].map((source) => [
+		source,
+		{
+			workspaceKey: "runtime-node",
+			tests: ["test/coding-suite/read/read-pdf.test.ts", "test/coding-suite/node-tool-environment.test.ts"],
+		},
+	]),
+	// 远程专用文档工具桥接随四个旧文档工具一并移除，远端 PDF 读取改由 read 复用 SSH 读流覆盖。
+	...[
+		"packages/runtime-ssh/src/remote-file-tool-bridge.ts",
+		"packages/runtime-ssh/src/remote-file-tool-bridge.test.ts",
+	].map((source) => [
+		source,
+		{
+			workspaceKey: "runtime-ssh",
+			tests: ["src/ssh-tool-environment.test.ts"],
+		},
+	]),
+	// 团队模型选择器已复用单智能体 ModelSelectorView，旧独立面板组件与测试已删除。
+	...[
+		"packages/theme-ui/src/chat/InlineModelPicker.tsx",
+		"packages/theme-ui/src/chat/InlineModelPicker.test.tsx",
+		"packages/theme-ui/src/chat/ModelConfiguration.tsx",
+		"packages/theme-ui/src/chat/ReasoningStepSlider.tsx",
+	].map((source) => [source, desktopTests(TEAM_MODEL_SELECTOR_TEST, MODEL_SELECTOR_VIEW_TEST)]),
+]);
+
+function workspaceForFile(file) {
+	return [...WORKSPACE_PACKAGES]
+		.sort((left, right) => right.dir.length - left.dir.length)
+		.find((pkg) => file === pkg.dir || file.startsWith(`${pkg.dir}/`));
+}
+
+function parseBunCommand(command) {
+	const match = command.trim().match(/^bun\s+(.+)$/u);
+	return match ? match[1].trim().split(/\s+/u).filter(Boolean) : null;
+}
+
+function staticVitestArgs(command) {
+	const normalized = command.replaceAll("\\", "/");
+	const match = normalized.match(/^bun\s+\S*scripts\/quality\/run-vitest\.mjs(?:\s+(.*))?$/);
+	if (!match) return null;
+	return (match[1] ?? "")
+		.trim()
+		.split(/\s+/)
+		.filter(Boolean)
+		.filter((arg) => arg !== "--run");
+}
+
+function targetedTestConfiguration(testScript) {
+	if (typeof testScript !== "string") return null;
+	const commands = testScript.split(/\s*&&\s*/u);
+	const vitestArgs = staticVitestArgs(commands.at(-1) ?? "");
+	if (!vitestArgs) return null;
+	const prerequisites = commands.slice(0, -1).map(parseBunCommand);
+	if (prerequisites.some((command) => !command)) return null;
+	return { prerequisites, vitestArgs };
+}
+
+function targetForWorkspace(grouped, workspace, selectionErrors) {
+	let target = grouped.get(workspace.key);
+	if (target) return target;
+	const configuration = targetedTestConfiguration(workspace.scripts.test);
+	if (!configuration) {
+		selectionErrors.push(`${workspace.key} has no targeted Vitest entry point`);
+		return null;
+	}
+	target = {
+		key: workspace.key,
+		dir: workspace.dir,
+		packageName: workspace.name,
+		prerequisites: configuration.prerequisites,
+		vitestArgs: configuration.vitestArgs,
+		directTests: [],
+		relatedSources: [],
+	};
+	grouped.set(workspace.key, target);
+	return target;
+}
+
+export function parseImpactArgs(args, root = repoRoot) {
+	const dryRun = args.includes("--dry-run");
+	const selection = parseFileSelectionArgs(
+		args.filter((arg) => arg !== "--dry-run"),
+		"origin/dev",
+		root,
+	);
+	return { ...selection, dryRun };
+}
+
+function addTargetFile(grouped, workspace, relativeFile, selectionErrors) {
+	if (!workspace.scripts.test) {
+		selectionErrors.push(`${workspace.key} has no targeted test entry point for ${workspace.dir}/${relativeFile}`);
+		return;
+	}
+	const target = targetForWorkspace(grouped, workspace, selectionErrors);
+	if (!target) return;
+	if (TEST_FILE_PATTERN.test(relativeFile)) target.directTests.push(relativeFile);
+	else target.relatedSources.push(relativeFile);
+}
+
+function importedSpecifiers(file) {
+	try {
+		return ts.preProcessFile(readFileSync(file, "utf8"), true, true).importedFiles.map(({ fileName }) => fileName);
+	} catch {
+		return [];
+	}
+}
+
+function dependencyImporterFiles(workspace, dependencies) {
+	const packageRoot = join(repoRoot, workspace.dir);
+	return walkFiles(packageRoot)
+		.map((absolute) => ({
+			absolute,
+			relative: relative(packageRoot, absolute).replaceAll("\\", "/"),
+		}))
+		.filter(({ relative: relativeFile }) => /^(?:src|app|components|lib|test|tests|scripts)\//u.test(relativeFile))
+		.filter(({ absolute }) =>
+			importedSpecifiers(absolute).some((specifier) =>
+				dependencies.some((dependency) => specifier === dependency || specifier.startsWith(`${dependency}/`)),
+			),
+		)
+		.map(({ relative: relativeFile }) => relativeFile)
+		.sort();
+}
+
+function companionTest(file, pathExists) {
+	if (TEST_FILE_PATTERN.test(file)) return file;
+	const extension = file.match(/\.[^./]+$/u)?.[0];
+	if (!extension) return null;
+	const candidate = `${file.slice(0, -extension.length)}.test${extension}`;
+	return pathExists(candidate) ? candidate : null;
+}
+
+function qualityTestsForFiles(files, pathExists) {
+	const tests = [];
+	for (const file of files) {
+		if (RUNTIME_CONTRACT_PATTERN.test(file)) {
+			tests.push(PLUGIN_MANIFESTS_TEST);
+			continue;
+		}
+		const contracts = REPOSITORY_CONTRACT_TESTS.get(file);
+		if (contracts) {
+			tests.push(...contracts);
+			continue;
+		}
+		if (file.startsWith(".github/workflows/")) {
+			tests.push(QUALITY_GATES_TEST);
+			continue;
+		}
+		if (file.startsWith("scripts/")) {
+			tests.push(companionTest(file, pathExists) ?? QUALITY_GATES_TEST);
+			continue;
+		}
+		if (file === "package.json" || file === "turbo.json") tests.push(QUALITY_GATES_TEST);
+	}
+	return [...new Set(tests)].sort();
+}
+
+function workspaceDeclaredDependencies(workspace) {
+	try {
+		const pkg = JSON.parse(readFileSync(join(repoRoot, workspace.dir, "package.json"), "utf8"));
+		return new Set([
+			...Object.keys(pkg.dependencies ?? {}),
+			...Object.keys(pkg.devDependencies ?? {}),
+			...Object.keys(pkg.optionalDependencies ?? {}),
+			...Object.keys(pkg.peerDependencies ?? {}),
+		]);
+	} catch {
+		return new Set();
+	}
+}
+
+export function createImpactTestPlan(
+	files,
+	pathExists = (file) => existsSync(join(repoRoot, file)),
+	{ lockfileImpacts = [] } = {},
+) {
+	const normalizedFiles = [...new Set(files.map((file) => file.replaceAll("\\", "/")))].sort();
+	const qualityTests = qualityTestsForFiles(normalizedFiles, pathExists);
+	const runQuality = qualityTests.length > 0;
+	const selectionErrors = [];
+
+	const grouped = new Map();
+	for (const file of normalizedFiles) {
+		if (file.startsWith("scripts/") || ROOT_GLOBAL_TEST_FILES.has(file) || REPOSITORY_CONTRACT_TESTS.has(file))
+			continue;
+		const workspace = workspaceForFile(file);
+		if (!workspace) continue;
+		const relativeFile = file.slice(workspace.dir.length + 1);
+		const mapped = EXPLICIT_SOURCE_TESTS.get(file);
+		if (mapped) {
+			const testWorkspace = WORKSPACE_PACKAGES.find((candidate) => candidate.key === mapped.workspaceKey);
+			const missingTests = mapped.tests.filter((test) => !pathExists(`${testWorkspace?.dir ?? ""}/${test}`));
+			if (!testWorkspace?.scripts.test || missingTests.length > 0) {
+				selectionErrors.push(`${file} has an invalid explicit test mapping`);
+				continue;
+			}
+			const target = targetForWorkspace(grouped, testWorkspace, selectionErrors);
+			target?.directTests.push(...mapped.tests);
+			continue;
+		}
+		if (!pathExists(file)) {
+			selectionErrors.push(`${file} was deleted; add an explicit regression test or mapping`);
+			continue;
+		}
+		if (RUNTIME_CONTRACT_PATTERN.test(file)) {
+			continue;
+		}
+		if (PACKAGE_CONFIG_PATTERN.test(relativeFile)) {
+			continue;
+		}
+		if (!CODE_FILE_PATTERN.test(relativeFile)) continue;
+		addTargetFile(grouped, workspace, relativeFile, selectionErrors);
+	}
+	for (const impact of lockfileImpacts) {
+		const workspace = WORKSPACE_PACKAGES.find((candidate) => candidate.key === impact.key);
+		if (!workspace) {
+			selectionErrors.push(`bun.lock changed unknown workspace ${impact.key}`);
+			continue;
+		}
+		if (impact.dependencies.length === 0) {
+			selectionErrors.push(`bun.lock changed ${impact.key} without an identifiable direct dependency`);
+			continue;
+		}
+		const importers = dependencyImporterFiles(workspace, impact.dependencies);
+		if (importers.length === 0) {
+			const declared = workspaceDeclaredDependencies(workspace);
+			const allRemoved = impact.dependencies.every((dep) => !declared.has(dep));
+			if (allRemoved && grouped.has(workspace.key)) continue;
+			selectionErrors.push(
+				`bun.lock changed ${impact.key} dependencies ${impact.dependencies.join(", ")} without importing source files`,
+			);
+			continue;
+		}
+		for (const relativeFile of importers) addTargetFile(grouped, workspace, relativeFile, selectionErrors);
+	}
+
+	const targets = [...grouped.values()]
+		.map((target) => ({
+			...target,
+			directTests: [...new Set(target.directTests)].sort(),
+			relatedSources: [...new Set(target.relatedSources)].sort(),
+		}))
+		.sort((left, right) => left.key.localeCompare(right.key));
+	const buildSourceKeys = new Set([
+		...qualityTests.flatMap((test) => QUALITY_TEST_SOURCE_WORKSPACES.get(test) ?? []),
+		...targets.map((target) => target.key),
+	]);
+
+	return {
+		buildDependencies: buildableTestDependencies([...buildSourceKeys]),
+		files: normalizedFiles,
+		lockfileImpacts,
+		qualityTests,
+		runQuality,
+		selectionErrors: [...new Set(selectionErrors)].sort(),
+		targets,
+	};
+}
+
+function runCapturedBun(args, cwd) {
+	const result = spawnSync("bun", args, {
+		cwd,
+		encoding: "utf8",
+		env: process.env,
+		maxBuffer: 64 * 1024 * 1024,
+		shell: false,
+	});
+	if (result.stdout) process.stdout.write(result.stdout);
+	if (result.stderr) process.stderr.write(result.stderr);
+	if (result.error) console.error(result.error.message);
+	return {
+		code: result.status ?? 1,
+		output: `${result.stdout ?? ""}\n${result.stderr ?? ""}`,
+	};
+}
+
+export function runTargetedTests(
+	target,
+	{ runBunCommand = runBun, runCapturedBunCommand = runCapturedBun, logOk = ok, logError = console.error } = {},
+) {
+	const cwd = join(repoRoot, target.dir);
+	const runner = join(repoRoot, "scripts/quality/run-vitest.mjs");
+	for (const prerequisite of target.prerequisites) {
+		logOk(`[test:impact] ${target.key}: prerequisite bun ${prerequisite.join(" ")}`);
+		const prerequisiteCode = runBunCommand(prerequisite, { cwd });
+		if (prerequisiteCode !== 0) return prerequisiteCode;
+	}
+	if (target.directTests.length > 0) {
+		logOk(`[test:impact] ${target.key}: direct tests ${target.directTests.join(", ")}`);
+		const directCode = runBunCommand([runner, "--run", ...target.vitestArgs, ...target.directTests], { cwd });
+		if (directCode !== 0) return directCode;
+	}
+	if (target.relatedSources.length === 0) return 0;
+
+	logOk(`[test:impact] ${target.key}: tests related to ${target.relatedSources.join(", ")}`);
+	const relatedBaseArgs = [
+		runner,
+		"related",
+		...target.relatedSources,
+		"--run",
+		"--passWithNoTests=false",
+		...target.vitestArgs,
+	];
+	const related = runCapturedBunCommand(
+		[...relatedBaseArgs, ...target.directTests.map((test) => `--exclude=${test}`)],
+		cwd,
+	);
+	if (related.code === 0) return 0;
+	if (!/No test files found|No test suite found/i.test(related.output)) return related.code;
+
+	// 当变更源码的唯一关联测试恰好已在同批次 directTests 中运行并被 --exclude 排除时，
+	// 用不带 --exclude 的 vitest related 复核依赖图；若仍找不到关联测试则继续失败。
+	if (target.directTests.length > 0) {
+		const verifyDirectCoverage = runCapturedBunCommand(relatedBaseArgs, cwd);
+		if (verifyDirectCoverage.code === 0) return 0;
+		if (!/No test files found|No test suite found/i.test(verifyDirectCoverage.output)) {
+			return verifyDirectCoverage.code;
+		}
+	}
+
+	logError(`[test:impact] ${target.key}: no related tests found; add a regression test or explicit test mapping`);
+	return 1;
+}
+
+function printPlan(plan, selection) {
+	console.log(
+		selection.files.length > 0
+			? `[test:impact] scope=explicit files=${selection.files.length}`
+			: `[test:impact] scope=git base=${selection.base}`,
+	);
+	console.log(`[test:impact] changed files: ${plan.files.length}`);
+	if (plan.runQuality) console.log(`[test:impact] quality tests: ${plan.qualityTests.join(", ")}`);
+	if (plan.buildDependencies.length > 0) {
+		console.log(`[test:impact] build dependencies: ${plan.buildDependencies.join(", ")}`);
+	}
+	for (const target of plan.targets) {
+		const mode = `direct=${target.directTests.length}, related=${target.relatedSources.length}`;
+		console.log(`[test:impact] ${target.key}: ${mode}`);
+	}
+	if (plan.selectionErrors.length > 0) {
+		console.log(`[test:impact] selection errors: ${plan.selectionErrors.join("; ")}`);
+	}
+}
+
+export function runImpactTestPlan(plan, { runBunCommand = runBun, logOk = ok } = {}) {
+	if (plan.selectionErrors.length > 0) return 1;
+
+	// Build before quality tests too: they may import workspace sources whose dependencies resolve to `dist/**`.
+	if (plan.buildDependencies.length > 0) {
+		logOk(`[test:impact] building workspace dependencies: ${plan.buildDependencies.join(", ")}`);
+		const buildCode = runBunCommand([
+			"x",
+			"turbo",
+			"run",
+			"build",
+			"--summarize",
+			...plan.buildDependencies.map((packageName) => `--filter=${packageName}`),
+		]);
+		if (buildCode !== 0) return buildCode;
+	}
+
+	if (plan.runQuality) {
+		const qualityCode = runBunCommand([
+			join(repoRoot, "scripts/quality/run-vitest.mjs"),
+			"--run",
+			...plan.qualityTests,
+		]);
+		if (qualityCode !== 0) return qualityCode;
+	}
+	if (plan.targets.length === 0) {
+		logOk("[test:impact] no affected testable code; skip");
+		return 0;
+	}
+
+	for (const target of plan.targets) {
+		const code = runTargetedTests(target, { runBunCommand, logOk });
+		if (code !== 0) return code;
+	}
+	return 0;
+}
+
+export function main(args = process.argv.slice(2)) {
+	try {
+		const selection = parseImpactArgs(args);
+		const files = selection.files.length > 0 ? selection.files : changedFiles(selection.base);
+		if (files.some((file) => file.replaceAll("\\", "/") === "bun.lock")) {
+			return runBun([
+				"run",
+				"test:changed",
+				...(selection.dryRun ? ["--dry-run"] : []),
+				"--base",
+				selection.base,
+				"--",
+				...files,
+			]);
+		}
+		const plan = createImpactTestPlan(files);
+		printPlan(plan, selection);
+		if (files.length === 0 || selection.dryRun) return 0;
+		return runImpactTestPlan(plan);
+	} catch (error) {
+		console.error(`[test:impact] ${error instanceof Error ? error.message : String(error)}`);
+		return 1;
+	}
+}
+
+if (isDirectRun(import.meta.url)) process.exit(main());

@@ -1,0 +1,44 @@
+{
+	"name": "@tengen/cli-host",
+	"version": "0.1.0",
+	"type": "module",
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"bin": {
+		"tengen": "dist/cli.js",
+		"tengen-agent": "dist/agent-cli.js",
+		"tengen-cli-app": "dist/cli.js",
+		"tengen-agent-rpc": "dist/agent-rpc-cli.js"
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"clean": "rm -rf dist",
+		"build": "tsgo -p tsconfig.build.json",
+		"typecheck": "tsgo --noEmit -p tsconfig.json",
+		"test": "bun ../../scripts/quality/run-vitest.mjs --run",
+		"verify:artifact:installed": "bun ../../scripts/quality/run-vitest.mjs --run test/installed-artifact-runtime.test.ts",
+		"verify:runtime-contract": "bun ../../scripts/quality/run-vitest.mjs --run --maxWorkers=4 contract.test.ts test/runtime-host.test.ts test/agent-runtime-selection.test.ts test/rpc-session-adapter.test.ts test/session-resource-close.test.ts test/agent-runtime-initialization-failure.test.ts test/agent-print-mode.test.ts"
+	},
+	"dependencies": {
+		"@tengen/ai": "workspace:*",
+		"@tengen/action-rpc": "workspace:*",
+		"@tengen/coding-agent": "workspace:*",
+		"@tengen/ecosystem-adapter": "workspace:*",
+		"@tengen/runtime-core": "workspace:*",
+		"@tengen/runtime-mcp": "workspace:*",
+		"@tengen/runtime-node": "workspace:*",
+		"@tengen/runtime-storage": "workspace:*",
+		"@tengen/runtime-subagents": "workspace:*",
+		"chalk": "^5.5.0",
+		"zod": "^4.4.3"
+	},
+	"optionalDependencies": {
+		"@mariozechner/clipboard": "^0.3.2"
+	},
+	"devDependencies": {
+		"typescript": "^5.9.2",
+		"@types/node": "^22.10.5"
+	}
+}
