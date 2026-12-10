@@ -270,8 +270,13 @@ export function validateReleaseNotes(text, { version, previousTag } = {}) {
 			"文末缺一行 `**Full Changelog**: https://github.com/tengen-agent/tengen/compare/v<上一版>...v<版本>`：这是维护者查看全部改动的入口",
 		);
 	} else {
-		if (version && !parsed.footerUrl.endsWith(`...v${version}`)) {
-			problems.push(`Full Changelog 的终点应是 v${version}，现在是 ${parsed.footerUrl}`);
+		if (version) {
+			const matchesEnd = previousTag
+				? parsed.footerUrl.endsWith(`...v${version}`)
+				: parsed.footerUrl.endsWith(`...v${version}`) || parsed.footerUrl.endsWith(`/commits/v${version}`);
+			if (!matchesEnd) {
+				problems.push(`Full Changelog 的终点应是 v${version}，现在是 ${parsed.footerUrl}`);
+			}
 		}
 		if (previousTag && !parsed.footerUrl.includes(`/${previousTag}...`)) {
 			problems.push(`Full Changelog 的起点应是上一版 ${previousTag}，现在是 ${parsed.footerUrl}`);

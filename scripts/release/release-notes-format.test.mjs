@@ -107,6 +107,21 @@ describe("validateReleaseNotes", () => {
 		expect(validate(wrongEnd).problems.join()).toMatch(/终点应是 v0\.6\.14/);
 	});
 
+	it("首个版本没有上一版时，接受 commits/v<版本> 的 Full Changelog", () => {
+		const initialFooter = "**Full Changelog**: https://github.com/tengen-agent/tengen/commits/v0.1.0";
+		const initial = note().replace("# Tengen 0.6.14", "# Tengen 0.1.0").replace(FOOTER, initialFooter);
+		expect(validateReleaseNotes(initial, { version: "0.1.0", previousTag: null })).toEqual({
+			problems: [],
+			warnings: [],
+			stats: { en: 1, zh: 1 },
+		});
+
+		const wrongInitialEnd = initial.replace("/commits/v0.1.0", "/commits/v0.1.1");
+		expect(validateReleaseNotes(wrongInitialEnd, { version: "0.1.0", previousTag: null }).problems.join()).toMatch(
+			/终点应是 v0\.1\.0/,
+		);
+	});
+
 	it("拒绝未知小节，条目必须落在小节里", () => {
 		const unknownSection = note().replace("### 新增", "### 变化");
 		expect(validate(unknownSection).problems.join()).toMatch(/不是允许的小节/);
