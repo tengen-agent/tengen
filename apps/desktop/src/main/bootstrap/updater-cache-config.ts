@@ -1,9 +1,13 @@
 import { existsSync, readFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { join, posix, win32 } from "node:path";
 import type { App } from "electron";
 import electronUpdater, { type AppUpdater } from "electron-updater";
 
 export const DEFAULT_UPDATER_CACHE_DIR_NAME = "tengen-updater";
+
+function pathModuleFor(targetPath: string): typeof posix | typeof win32 {
+	return /^[A-Za-z]:[\\/]|^\\\\/.test(targetPath) || targetPath.includes("\\") ? win32 : posix;
+}
 
 /**
  * electron-updater 通过 `path.join(app.baseCachePath, updaterCacheDirName)` 计算实际下载缓存目录。
@@ -15,8 +19,9 @@ export function resolveElectronUpdaterBaseCachePath(
 	updaterCacheDirName: string = DEFAULT_UPDATER_CACHE_DIR_NAME,
 ): string {
 	const cleaned = targetCacheDir.replace(/[\\/]+$/, "");
-	if (basename(cleaned).toLowerCase() === updaterCacheDirName.toLowerCase()) {
-		return dirname(cleaned);
+	const pathImpl = pathModuleFor(cleaned);
+	if (pathImpl.basename(cleaned).toLowerCase() === updaterCacheDirName.toLowerCase()) {
+		return pathImpl.dirname(cleaned);
 	}
 	return cleaned;
 }

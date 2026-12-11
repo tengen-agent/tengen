@@ -1122,9 +1122,12 @@ describe("CI unit test coverage", () => {
 		expect(linkedDependencies.filter((name) => !mapsToRelayModules(name))).toEqual([]);
 	});
 
-	it("limits path-filtered app checks to branch pushes", () => {
-		for (const appWorkflow of [imGatewayWorkflow, kotlinWorkflow, appleWorkflow, remoteRelayWorkflow]) {
-			expect(appWorkflow).toMatch(/push:\r?\n {4}branches:\r?\n {6}- "\*\*"\r?\n {4}paths:/);
+	it("limits check workflow pushes to dev so main stays release-only", () => {
+		for (const checkWorkflow of [workflow, desktopPackagedWorkflow]) {
+			expect(checkWorkflow).toMatch(/push:\r?\n {4}branches:\r?\n {6}- dev\r?\n {2}pull_request:/);
+		}
+		for (const appWorkflow of [docsWorkflow, imGatewayWorkflow, kotlinWorkflow, appleWorkflow, remoteRelayWorkflow]) {
+			expect(appWorkflow).toMatch(/push:\r?\n {4}branches:\r?\n {6}- dev\r?\n {4}paths:/);
 		}
 	});
 });

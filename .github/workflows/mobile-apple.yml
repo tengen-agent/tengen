@@ -3,7 +3,7 @@ name: mobile-apple
 on:
   push:
     branches:
-      - "**"
+      - dev
     paths:
       - "apps/mobile/client-apple/**"
       - "packages/remote-control/**"

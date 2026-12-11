@@ -147,5 +147,8 @@ describe("Phase 3 legacy userData migration & bootstrap helpers", () => {
 		expect(resolveEffectiveElectronUpdaterCacheDir("D:\\TengenData\\updates\\cache")).toBe(
 			join("D:\\TengenData\\updates\\cache", "tengen-updater"),
 		);
+		expect(resolveElectronUpdaterBaseCachePath("/home/a/.tengen/updates/tengen-updater")).toBe(
+			"/home/a/.tengen/updates",
+		);
 	});
 });
