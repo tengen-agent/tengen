@@ -1,12 +1,17 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { stringify } from "yaml";
-import { verifyWindowsLayoutBranding } from "./windows-executable-branding.mjs";
+import { verifyWindowsExecutableBranding, verifyWindowsLayoutBranding } from "./windows-executable-branding.mjs";
+import {
+	brandInstallerExecutable,
+	buildWindowsInstallerShell,
+	packInstallerWithOverlay,
+} from "./windows-installer-shell.mjs";
 import { windowsAppUpdateConfigPath } from "./windows-version-layout.mjs";
 
 const require = createRequire(import.meta.url);
@@ -127,8 +132,12 @@ async function main() {
 	await writeInnoVerificationManifest(join(sourceDir, "versions", version), verificationManifestPath, version);
 
 	const compiler = resolveInnoCompiler();
-	const compilerWorkDir = await mkdtemp(join(tmpdir(), "vi-"));
+	const compilerWorkDir = await mkdtemp(join(tmpdir(), "tengen-inno-"));
 	const shortSourceDir = join(compilerWorkDir, "src");
+	const innoOutputDir = join(compilerWorkDir, "inno");
+	const shellStubPath = join(compilerWorkDir, `tengen-shell-${arch}.exe`);
+	const installerPath = join(releaseDir, fileName);
+	await mkdir(innoOutputDir, { recursive: true });
 	await symlink(sourceDir, shortSourceDir, "junction");
 	try {
 		execFileSync(
@@ -137,17 +146,38 @@ async function main() {
 				"/Qp",
 				`/DAppVersion=${version}`,
 				`/DSourceDir=${shortSourceDir}`,
-				`/DOutputDir=${releaseDir}`,
+				`/DOutputDir=${innoOutputDir}`,
 				`/DArch=${arch}`,
 				installerScript,
 			],
 			{ stdio: "inherit" },
 		);
+
+		const innerInstallerPath = join(innoOutputDir, fileName);
+		if (!existsSync(innerInstallerPath)) {
+			throw new Error(`[build-inno] inner Inno installer not found: ${innerInstallerPath}`);
+		}
+
+		buildWindowsInstallerShell({
+			arch,
+			version,
+			outputPath: shellStubPath,
+		});
+		await brandInstallerExecutable({
+			executablePath: shellStubPath,
+			version,
+			arch,
+		});
+		await verifyWindowsExecutableBranding(shellStubPath);
+		await packInstallerWithOverlay({
+			stubPath: shellStubPath,
+			payloadPath: innerInstallerPath,
+			outputPath: installerPath,
+		});
 	} finally {
 		await rm(compilerWorkDir, { recursive: true, force: true });
 	}
 
-	const installerPath = join(releaseDir, fileName);
 	if (!existsSync(installerPath)) throw new Error(`[build-inno] installer not found: ${installerPath}`);
 	const blockmapPath = `${installerPath}.blockmap`;
 	const blockmapOutput = execFileSync(

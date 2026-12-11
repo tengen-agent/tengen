@@ -43,6 +43,7 @@ const PLUGIN_MANIFESTS_TEST = "scripts/quality/plugin-manifests.test.mjs";
 const CLIENT_PROFILE_TEST = "scripts/quality/client-build-profile-workflows.test.mjs";
 const DESKTOP_RELEASE_WORKFLOW_TEST = "scripts/quality/desktop-release-workflow.test.mjs";
 const DESKTOP_MAC_PACKAGING_TEST = "scripts/quality/desktop-mac-packaging.test.mjs";
+const DESKTOP_WINDOWS_PACKAGING_TEST = "scripts/quality/desktop-windows-packaging.test.mjs";
 const DESKTOP_PACKAGED_RESOURCES_TEST = "scripts/quality/desktop-packaged-resources.test.mjs";
 const REPOSITORY_CONTRACT_TESTS = new Map([
 	// Packaging tests use node:test and are not included in Desktop's source-only Vitest config.
@@ -57,6 +58,14 @@ const REPOSITORY_CONTRACT_TESTS = new Map([
 		"verify-mac-adhoc-dmg.mjs",
 		"verify-mac-adhoc-dmg.node-test.mjs",
 	].map((script) => [`apps/desktop/scripts/${script}`, [DESKTOP_MAC_PACKAGING_TEST]]),
+	...[
+		"build-inno-installer.mjs",
+		"build-inno-installer.node-test.mjs",
+		"windows-executable-branding.mjs",
+		"windows-executable-branding.node-test.mjs",
+		"windows-installer-shell.mjs",
+	].map((script) => [`apps/desktop/scripts/${script}`, [DESKTOP_WINDOWS_PACKAGING_TEST]]),
+	["apps/desktop/build/installer.iss", [DESKTOP_WINDOWS_PACKAGING_TEST]],
 	...[
 		"after-pack.mjs",
 		"build-resource-filters.mjs",

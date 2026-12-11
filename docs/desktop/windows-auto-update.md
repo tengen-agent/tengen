@@ -7,7 +7,7 @@
 Windows 当前采用以下组合：
 
 - `electron-updater`：检查 `latest.yml`、版本比较、SHA-512 校验、blockmap 差分下载和下载缓存。
-- Inno Setup：首次安装、手动修复安装，以及后台把新版本展开到独立版本目录。
+- Go + WebView2 自定义安装外壳 + Inno Setup 内核：单个 EXE 产物（PE overlay 未压缩追加 Inno 安装包，保留 blockmap 差分复用与 Authenticode 签名兼容）。首次/手动安装呈现自定义 WebView2 界面（缺少 WebView2 Runtime 时自动回退到 Inno 原生向导）；后台更新（`/TENGENUPDATE=true`）与静默参数直接零 UI 透传给内嵌 Inno 展开到独立版本目录。
 - 稳定启动器：从版本指针选择当前版本，并在新版本首次启动失败时回退。
 - R2 + Cloudflare 自定义域名：官方版本的静态更新源。
 - GitHub Releases：开源版本可选更新源。
@@ -716,7 +716,9 @@ install failed
 | `apps/desktop/src/main/updater-engine.ts` | electron-updater 适配、进度映射、差分缓存基线提升 |
 | `apps/desktop/src/main/inno-windows-update.ts` | Inno 后台安装、物理文件校验、激活指针、健康确认和旧版本清理 |
 | `apps/desktop/native/windows-launcher/main.go` | 稳定入口、版本选择和 pending 回退 |
-| `apps/desktop/build/installer.iss` | Inno 普通/后台模式、版本目录写入、进度文件和首次缓存播种 |
+| `apps/desktop/native/windows-installer/` | Go + WebView2 自定义安装外壳、PE overlay 提取校验、后台静默更新透传与无 WebView2 降级回退 |
+| `apps/desktop/build/installer.iss` | Inno 普通/后台模式、Tengen 专属 AppId、版本目录写入、进度文件和外层 EXE 缓存播种 |
+| `apps/desktop/scripts/windows-installer-shell.mjs` | 编译、注入图标/版本信息并封装 WebView2 外壳与 Inno PE overlay |
 | `apps/desktop/scripts/windows-version-layout.mjs` | 把 electron-builder 目录转换为稳定启动器 + 版本目录布局 |
 | `apps/desktop/scripts/windows-executable-branding.mjs` | 校验启动器与主程序的产品名和图标 |
 | `apps/desktop/src/main/windows-taskbar-identity.ts` | 任务栏身份、固定项指向启动器、修正旧快捷方式 |

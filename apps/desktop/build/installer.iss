@@ -17,7 +17,9 @@
 #define AppUserModelId "com.tengen.desktop"
 
 [Setup]
-AppId={{A2B92798-AB76-4F6B-A9B9-C252DBCB617C}
+; Tengen-exclusive Inno Setup AppId (kept in sync with
+; native/windows-installer/version.go and build-inno-installer.mjs).
+AppId={{3C18E870-2D54-4C2B-A7A6-3E4BD15F37EB}
 AppName=Tengen
 AppVerName=Tengen {#AppVersion}
 AppVersion={#AppVersion}
@@ -138,7 +140,9 @@ begin
   CacheDirectory := ExpandConstant('{localappdata}\tengen-updater');
   CachedBlockmapPath := AddBackslash(CacheDirectory) + 'current.blockmap';
   CachedInstallerPath := AddBackslash(CacheDirectory) + 'installer.exe';
-  SourceInstallerPath := ExpandConstant('{srcexe}');
+  SourceInstallerPath := Trim(ExpandConstant('{param:TENGENOUTEREXE|}'));
+  if (SourceInstallerPath = '') or not FileExists(SourceInstallerPath) then
+    SourceInstallerPath := ExpandConstant('{srcexe}');
   TemporaryInstallerPath := AddBackslash(CacheDirectory) + 'installer.exe.installing';
 
   if not ForceDirectories(CacheDirectory) then
@@ -185,9 +189,6 @@ var
   CurrentProgress: Integer;
   ProgressFilePath: String;
 begin
-  if not IsBackgroundUpdate() then
-    exit;
-
   ProgressFilePath := ExpandConstant('{param:TENGENPROGRESS}');
   if (ProgressFilePath = '') or (MaxProgress <= 0) then
     exit;
