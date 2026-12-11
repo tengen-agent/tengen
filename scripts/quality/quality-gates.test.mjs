@@ -22,6 +22,7 @@ import {
 	changedFiles,
 	expandTestablePackages,
 	formatElapsedTime,
+	git,
 	packagesFromPaths,
 	parseBaseArgs,
 	parseFileSelectionArgs,
@@ -401,6 +402,44 @@ describe("affected package selection", () => {
 		);
 		expect(uncovered.selectionErrors).toContain(
 			"bun.lock changed presets/git dependencies react-markdown, remark-gfm without importing source files",
+		);
+	});
+
+	it("routes desktop WDIO E2E runner lockfile updates to the desktop E2E contract tests without weakening unmapped dependency checks", () => {
+		const wdioOnly = createChangedTestPlan(
+			["bun.lock", "package.json"],
+			[{ key: "desktop", dependencies: ["@wdio/electron-service", "@wdio/native-utils"] }],
+		);
+		expect(wdioOnly.selectionErrors).toEqual([]);
+		expect(wdioOnly.runQuality).toBe(true);
+		expect(wdioOnly.qualityTests).toEqual(
+			expect.arrayContaining([
+				"scripts/quality/desktop-e2e-contract.test.mjs",
+				"scripts/quality/desktop-packaging-scope.test.mjs",
+			]),
+		);
+		expect(wdioOnly.targets).toEqual([]);
+
+		const mixed = createChangedTestPlan(
+			["bun.lock"],
+			[{ key: "desktop", dependencies: ["@wdio/native-utils", "electron-updater"] }],
+		);
+		expect(mixed.selectionErrors).toEqual([]);
+		expect(mixed.qualityTests).toContain("scripts/quality/desktop-e2e-contract.test.mjs");
+		expect(mixed.targets).toMatchObject([
+			{
+				key: "desktop",
+				relatedSources: expect.arrayContaining(["src/main/bootstrap/updater-cache-config.ts"]),
+			},
+		]);
+
+		const missingContract = createChangedTestPlan(
+			["bun.lock"],
+			[{ key: "desktop", dependencies: ["@wdio/native-utils"] }],
+			() => false,
+		);
+		expect(missingContract.selectionErrors).toContain(
+			"bun.lock dependency desktop:@wdio/native-utils has an invalid explicit test mapping",
 		);
 	});
 
@@ -1089,6 +1128,7 @@ describe("CI unit test coverage", () => {
 		expect(appleWorkflow).toContain("swift test --no-parallel");
 		expect(appleWorkflow).toContain("scripts/interop.sh");
 		expect(appleWorkflow).toContain("xcodebuild build");
+		expect(git(["ls-files", "--stage", "--", "apps/mobile/client-apple/scripts/interop.sh"])).toMatch(/^100755\s/);
 	});
 
 	it("verifies the standalone remote relay Worker without coupling root workspaces to workerd", () => {

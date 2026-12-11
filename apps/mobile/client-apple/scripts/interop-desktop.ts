@@ -18,7 +18,7 @@ const root = resolve(import.meta.dir, "../../../..");
 Bun.plugin({
 	name: "stub-desktop-logger",
 	setup(build) {
-		build.onLoad({ filter: /apps\/desktop\/src\/main\/logger\.ts$/ }, () => ({
+		build.onLoad({ filter: /[\\/]apps[\\/]desktop[\\/]src[\\/]main[\\/]logger\.ts$/ }, () => ({
 			contents: "export const getAppLogger = () => ({ debug() {}, info() {}, warn() {}, error() {} });",
 			loader: "js",
 		}));

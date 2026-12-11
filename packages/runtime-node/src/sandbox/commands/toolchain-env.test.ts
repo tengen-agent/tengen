@@ -38,11 +38,16 @@ describe("Sandbox toolchain environment (mise / npm / pnpm)", () => {
 		const root = await mkdtemp(join(tmpdir(), "tengen-toolchain-stage-"));
 		tempDirs.push(root);
 		const hostHome = join(root, "host-home");
+		const hostPlatform = process.platform === "win32" ? "win32" : "linux";
 		const miseConfigDir = join(hostHome, ".config", "mise");
 		const miseConfD = join(miseConfigDir, "conf.d");
 		const miseTrustedDir = join(hostHome, ".local", "state", "mise", "trusted-configs");
-		const miseInstallsDir = join(hostHome, "AppData", "Local", "mise", "installs");
-		const miseShimsDir = join(hostHome, "AppData", "Local", "mise", "shims");
+		const miseDataDir =
+			hostPlatform === "win32"
+				? join(hostHome, "AppData", "Local", "mise")
+				: join(hostHome, ".local", "share", "mise");
+		const miseInstallsDir = join(miseDataDir, "installs");
+		const miseShimsDir = join(miseDataDir, "shims");
 		const tempRoot = join(root, "sandbox-temp");
 		await Promise.all([
 			mkdir(miseConfD, { recursive: true }),
@@ -60,13 +65,20 @@ describe("Sandbox toolchain environment (mise / npm / pnpm)", () => {
 		await writeFile(hostGitConfig, "[user]\n\tname = Sandbox Tester\n", "utf8");
 
 		const toolchain = resolveHostToolchain({
-			platform: "win32",
+			platform: hostPlatform,
 			homeDir: hostHome,
-			env: {
-				USERPROFILE: hostHome,
-				LOCALAPPDATA: join(hostHome, "AppData", "Local"),
-				PATH: miseShimsDir,
-			},
+			env:
+				hostPlatform === "win32"
+					? {
+							USERPROFILE: hostHome,
+							LOCALAPPDATA: join(hostHome, "AppData", "Local"),
+							PATH: miseShimsDir,
+						}
+					: {
+							HOME: hostHome,
+							XDG_DATA_HOME: join(hostHome, ".local", "share"),
+							PATH: miseShimsDir,
+						},
 		});
 
 		const prepared = await prepareSandboxToolchainState({
@@ -112,7 +124,7 @@ describe("Sandbox toolchain environment (mise / npm / pnpm)", () => {
 		expect(envMap.APPDATA).toBe(join(tempRoot, "appdata", "roaming"));
 		expect(envMap.LOCALAPPDATA).toBe(join(tempRoot, "appdata", "local"));
 		expect(envMap.MISE_CONFIG_DIR).toBe(join(tempRoot, "mise-config"));
-		expect(envMap.MISE_DATA_DIR).toBe(join(hostHome, "AppData", "Local", "mise"));
+		expect(envMap.MISE_DATA_DIR).toBe(miseDataDir);
 		expect(envMap.MISE_INSTALLS_DIR).toBe(miseInstallsDir);
 		expect(envMap.MISE_SHIMS_DIR).toBe(miseShimsDir);
 		expect(envMap.MISE_TRUSTED_CONFIG_PATHS).toContain(join(tempRoot, "mise-config"));

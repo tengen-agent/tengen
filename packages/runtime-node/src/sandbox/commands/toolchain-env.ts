@@ -1,7 +1,7 @@
 import { type Dirent, existsSync, readFileSync, realpathSync } from "node:fs";
 import { copyFile, mkdir, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { posix, win32 } from "node:path";
+import { basename, join, posix, win32 } from "node:path";
 import type { NodeSandboxEnvironment, NodeSandboxPlatform } from "./contracts.js";
 
 const MAX_CONFIG_FILE_BYTES = 1024 * 1024;
@@ -570,12 +570,10 @@ async function copyRegularTomlTree(sourceDir: string, targetDir: string, depth =
 	await mkdir(targetDir, { recursive: true });
 	for (const entry of entries) {
 		if (entry.isSymbolicLink()) continue;
-		const sourcePath = win32.isAbsolute(sourceDir)
-			? win32.join(sourceDir, entry.name)
-			: posix.join(sourceDir, entry.name);
-		const targetPath = win32.isAbsolute(targetDir)
-			? win32.join(targetDir, entry.name)
-			: posix.join(targetDir, entry.name);
+		// 真实文件系统遍历与复制必须使用当前宿主路径分隔符：Node 中 win32.isAbsolute("/...") 为 true，
+		// 若按 win32.isAbsolute 判断会在 Linux/macOS 上把 POSIX 路径拼成反斜杠导致 ENOENT。
+		const sourcePath = join(sourceDir, entry.name);
+		const targetPath = join(targetDir, entry.name);
 		if (entry.isDirectory()) {
 			if (entry.name.toLowerCase() === "conf.d" || depth > 0) {
 				const nestedCopied = await copyRegularTomlTree(sourcePath, targetPath, depth + 1);
@@ -611,12 +609,8 @@ async function copyTrustedConfigMarkers(sourceDir: string, targetDir: string): P
 		entries
 			.filter((entry) => entry.isFile() && !entry.isSymbolicLink())
 			.map(async (entry) => {
-				const src = win32.isAbsolute(sourceDir)
-					? win32.join(sourceDir, entry.name)
-					: posix.join(sourceDir, entry.name);
-				const dst = win32.isAbsolute(targetDir)
-					? win32.join(targetDir, entry.name)
-					: posix.join(targetDir, entry.name);
+				const src = join(sourceDir, entry.name);
+				const dst = join(targetDir, entry.name);
 				try {
 					await copyFile(src, dst);
 				} catch {
@@ -642,24 +636,21 @@ export async function prepareSandboxToolchainState(options: {
 	readonly snapshotMiseConfig?: boolean;
 	readonly snapshotGitConfig?: boolean;
 }): Promise<PreparedSandboxToolchain> {
-	const pathApi = pathApiFor(options.platform);
-	const npmCacheDir = pathApi.join(options.tempRoot, "npm-cache");
+	// prepareSandboxToolchainState 对 tempRoot 执行真实文件系统操作，统一使用当前宿主路径拼接。
+	const npmCacheDir = join(options.tempRoot, "npm-cache");
 	const dirsToCreate = [
-		pathApi.join(options.tempRoot, "home"),
-		pathApi.join(options.tempRoot, "xdg", "config"),
-		pathApi.join(options.tempRoot, "xdg", "data"),
-		pathApi.join(options.tempRoot, "xdg", "cache"),
-		pathApi.join(options.tempRoot, "xdg", "state"),
+		join(options.tempRoot, "home"),
+		join(options.tempRoot, "xdg", "config"),
+		join(options.tempRoot, "xdg", "data"),
+		join(options.tempRoot, "xdg", "cache"),
+		join(options.tempRoot, "xdg", "state"),
 		npmCacheDir,
 	];
 	if (options.platform === "win32") {
-		dirsToCreate.push(
-			pathApi.join(options.tempRoot, "appdata", "roaming"),
-			pathApi.join(options.tempRoot, "appdata", "local"),
-		);
+		dirsToCreate.push(join(options.tempRoot, "appdata", "roaming"), join(options.tempRoot, "appdata", "local"));
 	}
-	const miseCacheDir = options.toolchain.mise ? pathApi.join(options.tempRoot, "mise-cache") : undefined;
-	const miseStateDir = options.toolchain.mise ? pathApi.join(options.tempRoot, "mise-state") : undefined;
+	const miseCacheDir = options.toolchain.mise ? join(options.tempRoot, "mise-cache") : undefined;
+	const miseStateDir = options.toolchain.mise ? join(options.tempRoot, "mise-state") : undefined;
 	if (miseCacheDir) dirsToCreate.push(miseCacheDir);
 	if (miseStateDir) dirsToCreate.push(miseStateDir);
 
@@ -671,15 +662,15 @@ export async function prepareSandboxToolchainState(options: {
 		if (options.toolchain.mise.trustedConfigsDir && miseStateDir) {
 			await copyTrustedConfigMarkers(
 				options.toolchain.mise.trustedConfigsDir,
-				pathApi.join(miseStateDir, "trusted-configs"),
+				join(miseStateDir, "trusted-configs"),
 			);
 		}
 		if (options.snapshotMiseConfig) {
-			const snapshotDir = pathApi.join(options.tempRoot, "mise-config");
+			const snapshotDir = join(options.tempRoot, "mise-config");
 			const copied = await copyRegularTomlTree(options.toolchain.mise.configDir, snapshotDir);
 			const hostGlobalFile = options.toolchain.mise.globalConfigFile;
 			if (hostGlobalFile && existsSync(hostGlobalFile)) {
-				const targetGlobalFile = pathApi.join(snapshotDir, pathApi.basename(hostGlobalFile));
+				const targetGlobalFile = join(snapshotDir, basename(hostGlobalFile));
 				try {
 					await mkdir(snapshotDir, { recursive: true });
 					await copyFile(hostGlobalFile, targetGlobalFile);
@@ -697,8 +688,8 @@ export async function prepareSandboxToolchainState(options: {
 
 	let gitGlobalConfigFile: string | undefined;
 	if (options.snapshotGitConfig && options.gitGlobalConfigSource && existsSync(options.gitGlobalConfigSource)) {
-		const gitDir = pathApi.join(options.tempRoot, "git");
-		const targetGitConfig = pathApi.join(gitDir, "config");
+		const gitDir = join(options.tempRoot, "git");
+		const targetGitConfig = join(gitDir, "config");
 		try {
 			await mkdir(gitDir, { recursive: true });
 			await copyFile(options.gitGlobalConfigSource, targetGitConfig);
