@@ -8,7 +8,7 @@ import { stopAllOpenMarketplaceMcpRuntimes } from "./abilities/open-marketplace/
 import { ActionApprovalBroker } from "./app-actions/approval-broker.js";
 import { createAppActionSystem } from "./app-actions/index.js";
 import { createActionRpcRuntime } from "./app-actions/rpc.js";
-import { APP_ASSET_PROTOCOL_PRIVILEGE, registerAppAssetProtocol } from "./app-asset-protocol.js";
+import { registerAppAssetProtocol } from "./app-asset-protocol.js";
 import { createAppDebugRuntime } from "./app-debug/index.js";
 import { createDebugRpcRuntime } from "./app-debug/rpc.js";
 import { configureRendererCdp } from "./app-debug/ui/renderer-cdp.js";
@@ -18,6 +18,7 @@ import { installApplicationMenu } from "./app-menu.js";
 import { initializeAppMonitor, shutdownAppMonitor } from "./app-monitor/app-monitor-service.js";
 import { shutdownBatchTaskExecutor } from "./batch-tasks/batch-task-executor.js";
 import { initializeDesktopBatchTaskService } from "./batch-tasks/batch-task-service.js";
+import { registerDesktopPrivilegedSchemes } from "./bootstrap/privileged-schemes.js";
 import { shutdownBrowserAutomationService } from "./browser-automation/index.js";
 import { disposeBuiltinBrowserHost, peekBuiltinBrowserHost } from "./builtin-browser/index.js";
 import { parseActionCliCommand, runActionCliCommand } from "./cli/action-command.js";
@@ -32,7 +33,7 @@ import {
 	installMainDiagnostics,
 	registerLocalNetworkAccess,
 } from "./diagnostics.js";
-import { FILE_PROTOCOL_PRIVILEGE, registerFileProtocolHandler } from "./file-protocol.js";
+import { registerFileProtocolHandler } from "./file-protocol.js";
 import { fixPath } from "./fix-path.js";
 import { initAppLanguage } from "./i18n/index.js";
 import { getImHost } from "./im-host/index.js";
@@ -54,7 +55,7 @@ import { reloadKnowledgePoller, shutdownKnowledgePoller } from "./knowledge/poll
 import { getLocalRpcServerEndpointFilePath } from "./local-rpc/endpoint-file.js";
 import { type DesktopLocalRpcServerHandle, startDesktopLocalRpcServer } from "./local-rpc/server.js";
 import { getAppLogger } from "./logger.js";
-import { MEDIA_PROTOCOL_PRIVILEGE, registerMediaProtocolHandler } from "./media-protocol.js";
+import { registerMediaProtocolHandler } from "./media-protocol.js";
 import { applyModelHttp3Preference } from "./network/model-http3.js";
 import { openExternalUrl } from "./open-external.js";
 import { startPetIdleGuard } from "./pet/pet-idle-guard.js";
@@ -66,7 +67,7 @@ import { startConfiguredPluginDevWatches } from "./plugins/plugin-dev-bootstrap.
 import { stopAllPluginDevWatches } from "./plugins/plugin-dev-watch.js";
 import { migrateLegacyPluginSettings } from "./plugins/plugin-legacy-settings-migration.js";
 import { createDesktopPluginPackageOpenService } from "./plugins/plugin-package-open.js";
-import { PLUGIN_PROTOCOL_PRIVILEGES, registerPluginProtocols } from "./plugins/plugin-protocol.js";
+import { registerPluginProtocols } from "./plugins/plugin-protocol.js";
 import { refreshDesktopProxy } from "./proxy/proxy-host.js";
 import { isQuitCleanupStarted, runQuitCleanup, setQuitCleanup } from "./quit-cleanup.js";
 import {
@@ -85,7 +86,7 @@ import { initializeSandboxCapability } from "./sandbox/capability.js";
 import { createDesktopSchedulerDependencies } from "./scheduler/desktop-scheduler-wiring.js";
 import { initScheduler, shutdownScheduler } from "./scheduler/scheduler.js";
 import { initializeDesktopSchedulerService } from "./scheduler/scheduler-service.js";
-import { registerThemeProtocol, THEME_PROTOCOL_PRIVILEGE } from "./themes/theme-protocol.js";
+import { registerThemeProtocol } from "./themes/theme-protocol.js";
 import {
 	createTray,
 	getHideToTrayOnClose,
@@ -115,14 +116,8 @@ fixPath();
 
 const PROTOCOL = "tengen";
 // registerSchemesAsPrivileged 整个进程只能调用一次且须在 ready 前：
-// 所有自定义 scheme（插件、主题、应用资源、媒体流）的特权声明在此合并注册。
-protocol.registerSchemesAsPrivileged([
-	...PLUGIN_PROTOCOL_PRIVILEGES,
-	THEME_PROTOCOL_PRIVILEGE,
-	MEDIA_PROTOCOL_PRIVILEGE,
-	FILE_PROTOCOL_PRIVILEGE,
-	APP_ASSET_PROTOCOL_PRIVILEGE,
-]);
+// 正常启动已由 entry.ts 在首个 await 前同步注册；此处幂等兜底直接启动 main.ts 的场景。
+registerDesktopPrivilegedSchemes(protocol);
 const isMac = process.platform === "darwin";
 const appRoot = app.isPackaged ? app.getAppPath() : process.cwd();
 const devMainEntryPath = join(appRoot, "dist/main/index.js");
