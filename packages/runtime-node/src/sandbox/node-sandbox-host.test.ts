@@ -125,6 +125,7 @@ describe("Node sandbox host", () => {
 			scoopMiseRoot,
 		]);
 
+		const appData = "C:\\Users\\xiao\\AppData\\Roaming";
 		const policy = buildWindowsSandboxPolicy({
 			cwd,
 			tempRoot,
@@ -133,7 +134,7 @@ describe("Node sandbox host", () => {
 			env: {
 				SystemRoot: resolve("C:/Windows"),
 				USERPROFILE: homeDir,
-				APPDATA: "C:\\Users\\xiao\\AppData\\Roaming",
+				APPDATA: appData,
 				LOCALAPPDATA: "C:\\Users\\xiao\\AppData\\Local",
 				MISE_INSTALLS_DIR: miseInstalls,
 				Path: `${scoopShims};${miseShims}`,
@@ -158,7 +159,7 @@ describe("Node sandbox host", () => {
 		expect(policy.allowWriteRoots).not.toContain(resolve(scoopShims));
 		expect(policy.allowWriteRoots).not.toContain(resolve(scoopApps));
 		expect(policy.allowWriteRoots).not.toContain(resolve(scoopMiseRoot));
-		expect(policy.denyReadRoots).toContain(resolve("C:/Users/xiao/AppData/Roaming/Tengen"));
+		expect(policy.denyReadRoots).toContain(resolve(join(appData, "Tengen")));
 
 		// 即使未安装 mise，仅配置 Scoop 时也应只读放行 scoop/shims 与 scoop/apps。
 		const scoopOnlyPolicy = buildWindowsSandboxPolicy({
