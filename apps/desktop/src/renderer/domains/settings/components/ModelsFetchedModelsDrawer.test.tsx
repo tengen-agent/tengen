@@ -127,9 +127,11 @@ describe("ModelsFetchedModelsDrawer", () => {
 				},
 			},
 		});
-		// 添加完抽屉自动关闭（jsdom 不跑退场动画，内容仍在 DOM 里，看的是抽屉状态）。
-		const drawer = document.querySelector('[data-slot="drawer-content"]');
-		await waitFor(() => expect(drawer?.getAttribute("data-state")).toBe("closed"));
+		// 添加完抽屉自动关闭（未卸载时 data-state 为 closed，卸载后节点不再存在于 DOM）。
+		await waitFor(() => {
+			const drawer = document.querySelector('[data-slot="drawer-content"]');
+			expect(drawer === null || drawer.getAttribute("data-state") === "closed").toBe(true);
+		});
 	});
 
 	it("keeps selections that the search filter hides when deselecting all", async () => {
