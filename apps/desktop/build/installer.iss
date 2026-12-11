@@ -137,7 +137,9 @@ var
   SourceInstallerPath: String;
   TemporaryInstallerPath: String;
 begin
-  CacheDirectory := ExpandConstant('{localappdata}\tengen-updater');
+  CacheDirectory := Trim(ExpandConstant('{param:TENGENUPDATECACHEDIR|}'));
+  if CacheDirectory = '' then
+    CacheDirectory := ExpandConstant('{localappdata}\tengen-updater');
   CachedBlockmapPath := AddBackslash(CacheDirectory) + 'current.blockmap';
   CachedInstallerPath := AddBackslash(CacheDirectory) + 'installer.exe';
   SourceInstallerPath := Trim(ExpandConstant('{param:TENGENOUTEREXE|}'));
@@ -205,6 +207,55 @@ begin
   end;
 end;
 
+function EscapeJsonString(const Value: String): String;
+var
+  OutStr: String;
+begin
+  OutStr := Value;
+  StringChangeEx(OutStr, '\', '\\', True);
+  StringChangeEx(OutStr, '"', '\"', True);
+  Result := OutStr;
+end;
+
+procedure WriteBootstrapPointerIfRequested();
+var
+  DataDir: String;
+  PointerDir: String;
+  PointerPath: String;
+  UpdateCacheDir: String;
+  UpdateStoreRoot: String;
+  JsonBody: String;
+begin
+  DataDir := Trim(ExpandConstant('{param:TENGENDATADIR|}'));
+  if DataDir = '' then
+    exit;
+  while (Length(DataDir) > 3) and ((DataDir[Length(DataDir)] = '\') or (DataDir[Length(DataDir)] = '/')) do
+    Delete(DataDir, Length(DataDir), 1);
+
+  PointerDir := ExpandConstant('{userappdata}\Tengen');
+  PointerPath := AddBackslash(PointerDir) + 'home-pointer.json';
+  UpdateCacheDir := AddBackslash(DataDir) + 'updates\cache';
+  UpdateStoreRoot := AddBackslash(DataDir) + 'updates\store';
+
+  if not ForceDirectories(PointerDir) then
+  begin
+    Log('Unable to create bootstrap pointer directory: ' + PointerDir);
+    exit;
+  end;
+
+  JsonBody :=
+    '{' + #13#10 +
+    '  "schemaVersion": 1,' + #13#10 +
+    '  "tengenHome": "' + EscapeJsonString(DataDir) + '",' + #13#10 +
+    '  "updateDirsFollowHome": true,' + #13#10 +
+    '  "updateCacheDir": "' + EscapeJsonString(UpdateCacheDir) + '",' + #13#10 +
+    '  "updateStoreRoot": "' + EscapeJsonString(UpdateStoreRoot) + '",' + #13#10 +
+    '  "updatedAt": "' + GetDateTimeString('yyyy-mm-dd"T"hh:nn:ss"Z"', '-', ':') + '"' + #13#10 +
+    '}' + #13#10;
+  SaveStringToFile(PointerPath, JsonBody, False);
+  DeleteFile(AddBackslash(UpdateStoreRoot) + 'current.json');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
@@ -221,6 +272,7 @@ begin
     else
     begin
       SeedUpdaterDifferentialCache();
+      WriteBootstrapPointerIfRequested();
       DeleteFile(ExpandConstant('{localappdata}\Tengen\current.json'));
     end;
   end;

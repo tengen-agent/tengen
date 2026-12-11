@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { getTengenHomePath } from "@tengen/action-rpc";
+import { fromPortableTengenPath, getTengenHomePath, toPortableTengenPath } from "@tengen/action-rpc";
 import { atomicWriteJSON } from "@tengen/toolkit/atomic-write";
 import {
 	type ConversationTagsSnapshot,
@@ -32,10 +32,22 @@ let cache: ConversationTagsSnapshot | null = null;
 let cachePath = DEFAULT_PATH;
 const listeners = new Set<(snapshot: ConversationTagsSnapshot) => void>();
 
+function transformAssignments(
+	snapshotData: ConversationTagsSnapshot,
+	transform: (path: string) => string,
+): ConversationTagsSnapshot {
+	const assignments: Record<string, readonly string[]> = {};
+	for (const [sessionPath, tagIds] of Object.entries(snapshotData.assignments)) {
+		assignments[transform(sessionPath)] = tagIds;
+	}
+	return { tags: snapshotData.tags, assignments };
+}
+
 function read(filePath: string): ConversationTagsSnapshot {
 	if (!existsSync(filePath)) return emptyConversationTags();
 	try {
-		return parseConversationTagsFile(JSON.parse(readFileSync(filePath, "utf-8")) as unknown);
+		const parsed = parseConversationTagsFile(JSON.parse(readFileSync(filePath, "utf-8")) as unknown);
+		return transformAssignments(parsed, (path) => fromPortableTengenPath(path));
 	} catch {
 		return emptyConversationTags();
 	}
@@ -54,7 +66,10 @@ function commit(filePath: string, next: ConversationTagsSnapshot): ConversationT
 	if (next === current) return current;
 	cache = next;
 	try {
-		atomicWriteJSON(filePath, serializeConversationTags(next));
+		atomicWriteJSON(
+			filePath,
+			serializeConversationTags(transformAssignments(next, (path) => toPortableTengenPath(path))),
+		);
 	} catch {
 		// 落盘失败时保留内存态，避免界面回滚到旧值；下一次变更会重试写入。
 	}

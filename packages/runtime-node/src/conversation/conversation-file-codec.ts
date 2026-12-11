@@ -1,3 +1,4 @@
+import { fromPortableTengenPath } from "@tengen/action-rpc";
 import {
 	applyConversationDocumentCommand,
 	applyStoredEventToConversationDocument,
@@ -255,8 +256,10 @@ export function documentFromFile(sessionId: string, file: ParsedConversationFile
 		...(file.header.schemaVersion === CONVERSATION_SCHEMA_VERSION
 			? {
 					agentId: file.header.agentId,
-					cwd: file.header.cwd,
-					parentSessionPath: file.header.parentSessionPath,
+					cwd: file.header.cwd ? fromPortableTengenPath(file.header.cwd) : undefined,
+					parentSessionPath: file.header.parentSessionPath
+						? fromPortableTengenPath(file.header.parentSessionPath)
+						: undefined,
 					parentEntryId: file.header.parentEntryId,
 				}
 			: {}),

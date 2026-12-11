@@ -1754,7 +1754,52 @@
     "assistAction": "开始对话",
     "assistNoModel": "需要先配置模型，Tengen 才能帮你清理。",
     "assistSetupModel": "配置模型",
-    "assistMessage": "@skill:tengen-storage-cleanup 帮我看看 Tengen 占用了多少空间，列出可以清理的内容"
+    "assistMessage": "@skill:tengen-storage-cleanup 帮我看看 Tengen 占用了多少空间，列出可以清理的内容",
+    "location": {
+      "title": "存储位置",
+      "dataDir": "数据目录",
+      "updateCacheDir": "更新缓存目录",
+      "followHome": "跟随数据目录",
+      "open": "打开",
+      "change": "更改",
+      "envOverride": "当前由环境变量 {{env}} 指定，无法在界面中修改。",
+      "legacyTitle": "迁移残留旧目录（确认新目录正常后可清理）",
+      "legacyClean": "清理",
+      "legacyDismiss": "忽略",
+      "dismissReport": "知道了",
+      "legacyKind": {
+        "tengen-home": "旧数据目录",
+        "legacy-user-data": "旧应用缓存目录",
+        "update-cache": "旧更新缓存",
+        "update-store": "旧更新版本库"
+      },
+      "migrateConfirmTitle": "迁移数据目录并重启？",
+      "migrateConfirmMessage": "将把数据复制到「{{target}}」（约 {{size}}）并切换存储位置。迁移不会删除原目录；重启确认一切正常后，可在设置页手动清理旧目录。",
+      "switchExistingTitle": "切换到已有数据目录？",
+      "switchExistingMessage": "检测到「{{target}}」已存在 Tengen 数据，将直接切换到该目录并重启，不会覆盖目录内文件，也不会删除原目录。",
+      "migrateConfirmAction": "重启并迁移",
+      "switchConfirmAction": "重启并切换",
+      "legacyCleanTitle": "清理旧目录（{{size}}）？",
+      "legacyCleanMessage": "将永久删除「{{path}}」中的旧残留数据以释放磁盘空间（不会影响当前正在使用的数据目录）。此操作不可恢复。",
+      "legacyCleanConfirm": "永久删除",
+      "legacyCleaned": "已释放 {{freed}}。",
+      "legacyCleanFailed": "未能完全清理旧目录：{{error}}",
+      "reportSuccess": "已成功将数据目录迁移至「{{target}}」。原目录已保留，确认无误后可在下方按需清理。",
+      "reportFailed": "数据目录迁移失败（原目录未受影响）：{{error}}",
+      "warningPythonVenv": "检测到 {{count}} 个 Python 虚拟环境（如 {{sample}}），搬移后如需继续使用建议重新创建。",
+      "warningMcp": "检测到 MCP 配置（{{servers}}）中含旧路径引用，请按需更新。",
+      "preflightError": {
+        "env-override": "当前由环境变量强制指定目录，无法迁移。",
+        "invalid-path": "请选择有效的本地绝对路径。",
+        "drive-root": "不能直接选择磁盘根目录，请选择子文件夹。",
+        "same-path": "目标目录与当前数据目录相同。",
+        "nested-path": "目标目录与当前数据目录不能相互包含。",
+        "overlaps-install-dir": "数据目录不能与程序安装目录重叠。",
+        "not-writable": "目标目录没有写入权限，请换一个位置。",
+        "insufficient-space": "目标磁盘可用空间不足（需要约 {{required}}，当前可用 {{available}}）。",
+        "target-not-empty": "目标文件夹非空且不是已有 Tengen 数据目录，请选择空文件夹。"
+      }
+    }
   },
   "aiAssist": {
     "cta": "让Tengen帮您配置",

@@ -97,7 +97,10 @@ func applyDefaults(cfg *Config) error {
 		cfg.Logging.Level = "info"
 	}
 
-	tengenDir := filepath.Join(home, ".tengen")
+	tengenDir, err := resolveTengenHome()
+	if err != nil {
+		return err
+	}
 	gatewayDir := filepath.Join(tengenDir, "im-gateway")
 	if cfg.Paths.ConversationCwd == "" {
 		cfg.Paths.ConversationCwd = filepath.Join(gatewayDir, "conversation")

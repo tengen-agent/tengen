@@ -26,7 +26,7 @@ var errWebViewUnavailable = errors.New("Microsoft Edge WebView2 Runtime is unava
 
 const (
 	windowWidthDIP  = 520
-	windowHeightDIP = 386
+	windowHeightDIP = 478
 
 	wsPopup       = 0x80000000
 	wsMinimizeBox = 0x00020000
@@ -140,18 +140,20 @@ type dwmMargins struct {
 type uiIncomingMessage struct {
 	Type              string `json:"type"`
 	Dir               string `json:"dir,omitempty"`
+	DataDir           string `json:"dataDir,omitempty"`
 	CreateDesktopIcon bool   `json:"createDesktopIcon,omitempty"`
 }
 
 type installerUIApp struct {
-	outerExePath string
-	preview      bool
-	hwnd         uintptr
-	chromium     *edge.Chromium
-	locale       string
-	theme        string
-	defaultDir   string
-	isUpgrade    bool
+	outerExePath   string
+	preview        bool
+	hwnd           uintptr
+	chromium       *edge.Chromium
+	locale         string
+	theme          string
+	defaultDir     string
+	defaultDataDir string
+	isUpgrade      bool
 
 	mu             sync.Mutex
 	queue          []func()
@@ -270,9 +272,29 @@ func localizeValidationError(err error, locale string) string {
 		return "不能直接安装到磁盘根目录，请选择子文件夹"
 	case strings.Contains(msg, "invalid path characters"):
 		return "路径包含非法字符"
+	case strings.Contains(msg, "overlap"):
+		return "数据存储目录不能与程序安装位置重叠"
 	default:
 		return "请输入有效的 Windows 本地绝对路径（例如 D:\\Programs\\Tengen）"
 	}
+}
+
+func resolveDefaultDataDir() string {
+	if configDir, err := os.UserConfigDir(); err == nil && strings.TrimSpace(configDir) != "" {
+		if raw, readErr := os.ReadFile(filepath.Join(configDir, "Tengen", "home-pointer.json")); readErr == nil {
+			var parsed struct {
+				SchemaVersion int    `json:"schemaVersion"`
+				TengenHome    string `json:"tengenHome"`
+			}
+			if json.Unmarshal(raw, &parsed) == nil && parsed.SchemaVersion == 1 && strings.TrimSpace(parsed.TengenHome) != "" {
+				return strings.TrimRight(strings.TrimSpace(parsed.TengenHome), `\/`)
+			}
+		}
+	}
+	if homeDir, err := os.UserHomeDir(); err == nil && strings.TrimSpace(homeDir) != "" {
+		return filepath.Join(homeDir, ".tengen")
+	}
+	return `C:\TengenData`
 }
 
 func (a *installerUIApp) postUI(fn func()) {
@@ -320,14 +342,17 @@ func (a *installerUIApp) handleMessage(raw string) {
 	switch msg.Type {
 	case "ready":
 		a.callJS("init", map[string]any{
-			"version":        appVersion,
-			"arch":           appArch,
-			"locale":         a.locale,
-			"theme":          a.theme,
-			"defaultDir":     a.defaultDir,
-			"isUpgrade":      a.isUpgrade,
-			"freeSpaceBytes": queryDriveFreeBytes(a.defaultDir),
-			"preview":        a.preview,
+			"version":            appVersion,
+			"arch":               appArch,
+			"locale":             a.locale,
+			"theme":              a.theme,
+			"defaultDir":         a.defaultDir,
+			"defaultDataDir":     a.defaultDataDir,
+			"isUpgrade":          a.isUpgrade,
+			"freeSpaceBytes":     queryDriveFreeBytes(a.defaultDir),
+			"dataFreeSpaceBytes": queryDriveFreeBytes(a.defaultDataDir),
+			"hasExistingData":    HasExistingTengenData(a.defaultDataDir),
+			"preview":            a.preview,
 		})
 
 	case "drag":
@@ -353,15 +378,28 @@ func (a *installerUIApp) handleMessage(raw string) {
 
 	case "validateDir":
 		err := ValidateWindowsInstallDir(msg.Dir)
+		dataErr := ValidateWindowsDataDir(msg.DataDir, msg.Dir)
 		a.callJS("setValidation", map[string]any{
-			"freeSpaceBytes": queryDriveFreeBytes(msg.Dir),
-			"error":          localizeValidationError(err, a.locale),
+			"freeSpaceBytes":     queryDriveFreeBytes(msg.Dir),
+			"error":              localizeValidationError(err, a.locale),
+			"dataFreeSpaceBytes": queryDriveFreeBytes(msg.DataDir),
+			"dataError":          localizeValidationError(dataErr, a.locale),
+			"hasExistingData":    HasExistingTengenData(msg.DataDir),
+		})
+
+	case "validateDataDir":
+		dataErr := ValidateWindowsDataDir(msg.DataDir, msg.Dir)
+		a.callJS("setDataValidation", map[string]any{
+			"dataFreeSpaceBytes": queryDriveFreeBytes(msg.DataDir),
+			"dataError":          localizeValidationError(dataErr, a.locale),
+			"hasExistingData":    HasExistingTengenData(msg.DataDir),
 		})
 
 	case "browse":
 		// Defer opening the modal IFileOpenDialog out of WebView2's COM message
 		// callback so the message pump never re-enters WebView2.
 		currentDir := msg.Dir
+		currentDataDir := msg.DataDir
 		a.postUI(func() {
 			selected, ok := pickFolderDialog(a.hwnd, currentDir, a.locale)
 			if !ok {
@@ -369,15 +407,40 @@ func (a *installerUIApp) handleMessage(raw string) {
 			}
 			normalized := NormalizePickedDir(selected)
 			err := ValidateWindowsInstallDir(normalized)
+			dataErr := ValidateWindowsDataDir(currentDataDir, normalized)
 			a.callJS("setDirectory", map[string]any{
-				"dir":            normalized,
-				"freeSpaceBytes": queryDriveFreeBytes(normalized),
-				"error":          localizeValidationError(err, a.locale),
+				"dir":                normalized,
+				"freeSpaceBytes":     queryDriveFreeBytes(normalized),
+				"error":              localizeValidationError(err, a.locale),
+				"dataFreeSpaceBytes": queryDriveFreeBytes(currentDataDir),
+				"dataError":          localizeValidationError(dataErr, a.locale),
+				"hasExistingData":    HasExistingTengenData(currentDataDir),
+			})
+		})
+
+	case "browseDataDir":
+		currentDir := msg.Dir
+		currentDataDir := msg.DataDir
+		a.postUI(func() {
+			selected, ok := pickFolderDialog(a.hwnd, currentDataDir, a.locale)
+			if !ok {
+				return
+			}
+			normalized := strings.TrimRight(strings.TrimSpace(selected), `\/`)
+			if !HasExistingTengenData(normalized) {
+				normalized = NormalizePickedDataDir(normalized)
+			}
+			dataErr := ValidateWindowsDataDir(normalized, currentDir)
+			a.callJS("setDataDirectory", map[string]any{
+				"dataDir":            normalized,
+				"dataFreeSpaceBytes": queryDriveFreeBytes(normalized),
+				"dataError":          localizeValidationError(dataErr, a.locale),
+				"hasExistingData":    HasExistingTengenData(normalized),
 			})
 		})
 
 	case "install":
-		a.startInstall(msg.Dir, msg.CreateDesktopIcon)
+		a.startInstall(msg.Dir, msg.DataDir, msg.CreateDesktopIcon)
 
 	case "launch":
 		a.mu.Lock()
@@ -409,7 +472,7 @@ func (a *installerUIApp) handleMessage(raw string) {
 	}
 }
 
-func (a *installerUIApp) startInstall(targetDir string, createDesktopIcon bool) {
+func (a *installerUIApp) startInstall(targetDir string, targetDataDir string, createDesktopIcon bool) {
 	cleanedDir := strings.TrimRight(strings.TrimSpace(targetDir), `\/`)
 	if err := ValidateWindowsInstallDir(cleanedDir); err != nil {
 		a.callJS("setValidation", map[string]any{
@@ -417,6 +480,31 @@ func (a *installerUIApp) startInstall(targetDir string, createDesktopIcon bool) 
 			"error":          localizeValidationError(err, a.locale),
 		})
 		return
+	}
+
+	cleanedDataDir := strings.TrimRight(strings.TrimSpace(targetDataDir), `\/`)
+	if !a.isUpgrade {
+		if cleanedDataDir == "" {
+			cleanedDataDir = a.defaultDataDir
+		}
+		if err := ValidateWindowsDataDir(cleanedDataDir, cleanedDir); err != nil {
+			a.callJS("setDataValidation", map[string]any{
+				"dataFreeSpaceBytes": queryDriveFreeBytes(cleanedDataDir),
+				"dataError":          localizeValidationError(err, a.locale),
+				"hasExistingData":    HasExistingTengenData(cleanedDataDir),
+			})
+			return
+		}
+	}
+
+	homeDir, _ := os.UserHomeDir()
+	defaultSystemHome := filepath.Join(homeDir, ".tengen")
+	customDataDir := !a.isUpgrade && cleanedDataDir != "" && !strings.EqualFold(cleanedDataDir, defaultSystemHome)
+	innoDataDir := ""
+	innoUpdateCacheDir := ""
+	if customDataDir {
+		innoDataDir = cleanedDataDir
+		innoUpdateCacheDir = filepath.Join(cleanedDataDir, "updates", "cache", "tengen-updater")
 	}
 
 	a.mu.Lock()
@@ -479,6 +567,8 @@ func (a *installerUIApp) startInstall(targetDir string, createDesktopIcon bool) 
 
 		innoArgs := BuildWebViewInstallArgs(InstallOptions{
 			InstallDir:        cleanedDir,
+			DataDir:           innoDataDir,
+			UpdateCacheDir:    innoUpdateCacheDir,
 			CreateDesktopIcon: createDesktopIcon,
 			ProgressFilePath:  progressPath,
 			LogFilePath:       logPath,
@@ -545,6 +635,11 @@ func (a *installerUIApp) startInstall(targetDir string, createDesktopIcon bool) 
 		}
 
 		_ = os.RemoveAll(workDir)
+		if customDataDir {
+			if cfgBase, cfgErr := os.UserConfigDir(); cfgErr == nil && strings.TrimSpace(cfgBase) != "" {
+				_ = WriteBootstrapPointer(cfgBase, cleanedDataDir)
+			}
+		}
 		a.callJS("setProgress", map[string]any{
 			"percent": 100,
 			"stage":   "finalize",
@@ -720,12 +815,13 @@ func runInstallerUI(outerExePath string, preview bool) error {
 
 	defaultDir, isUpgrade := resolveInitialInstallDir()
 	app := &installerUIApp{
-		outerExePath: outerExePath,
-		preview:      preview,
-		locale:       detectSystemLocale(),
-		theme:        detectSystemTheme(),
-		defaultDir:   defaultDir,
-		isUpgrade:    isUpgrade,
+		outerExePath:   outerExePath,
+		preview:        preview,
+		locale:         detectSystemLocale(),
+		theme:          detectSystemTheme(),
+		defaultDir:     defaultDir,
+		defaultDataDir: resolveDefaultDataDir(),
+		isUpgrade:      isUpgrade,
 	}
 	activeApp = app
 	defer func() { activeApp = nil }()

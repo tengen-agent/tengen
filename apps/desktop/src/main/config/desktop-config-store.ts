@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { getTengenHomePath } from "@tengen/action-rpc";
+import { fromPortableTengenPath, getTengenHomePath, toPortableTengenPath } from "@tengen/action-rpc";
 import type { SshHost } from "@tengen/ssh-transport";
 import { atomicWriteJSON, atomicWriteJSONAsync } from "@tengen/toolkit/atomic-write";
 import { type AppIconId, isAppIconId } from "../../shared/app-icon.js";
@@ -198,9 +198,27 @@ const DEFAULT_CONFIG: DesktopConfig = {
 function migrateProjectEntries(entries: unknown): ProjectEntry[] {
 	if (!Array.isArray(entries) || entries.length === 0) return [];
 	if (typeof entries[0] === "string") {
-		return (entries as string[]).map((path) => ({ path }));
+		return (entries as string[]).map((path) => ({ path: fromPortableTengenPath(path) }));
 	}
-	return entries as ProjectEntry[];
+	return (entries as ProjectEntry[]).map((entry) => ({
+		...entry,
+		path: fromPortableTengenPath(entry.path),
+	}));
+}
+
+function encodeProjectEntriesForDisk(entries: readonly ProjectEntry[]): ProjectEntry[] {
+	return entries.map((entry) => ({
+		...entry,
+		path: toPortableTengenPath(entry.path),
+	}));
+}
+
+function encodeWorkspacePathForDisk(workspacePath: string): string | undefined {
+	const defaultWorkspace = join(getTengenHomePath(), "workspace");
+	if (toPortableTengenPath(workspacePath) === toPortableTengenPath(defaultWorkspace)) {
+		return undefined;
+	}
+	return toPortableTengenPath(workspacePath);
 }
 
 export type LinkOpenTarget = "builtin" | "system";
@@ -338,8 +356,8 @@ function parseDesktopConfig(parsed: Record<string, unknown>): DesktopConfig {
 		archivedProjects: migrateProjectEntries(parsed.archivedProjects),
 		workspacePath:
 			typeof parsed.workspacePath === "string"
-				? expandTildePath(parsed.workspacePath)
-				: DEFAULT_CONFIG.workspacePath,
+				? fromPortableTengenPath(expandTildePath(parsed.workspacePath))
+				: join(getTengenHomePath(), "workspace"),
 		defaultExecutionMode: normalizeExecutionMode(parsed.defaultExecutionMode),
 		// 兼容 0.x 的旧字段名 agentMode（当时语义是全局工作模式），老用户配置不丢。
 		defaultAgentMode: normalizeAgentMode(parsed.defaultAgentMode ?? parsed.agentMode),
@@ -544,6 +562,9 @@ export function updateDesktopConfig(update: DesktopConfigUpdater): Promise<Deskt
 		await atomicWriteJSONAsync(CONFIG_PATH, {
 			...raw,
 			...next,
+			projects: encodeProjectEntriesForDisk(next.projects),
+			archivedProjects: encodeProjectEntriesForDisk(next.archivedProjects),
+			workspacePath: encodeWorkspacePathForDisk(next.workspacePath),
 			notificationPreferences,
 			sshHosts: undefined,
 		});

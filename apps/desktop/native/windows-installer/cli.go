@@ -1,10 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type ExecutionMode int
@@ -72,6 +76,8 @@ func BuildPassthroughArgs(args []string, outerExePath string) []string {
 // InstallOptions holds user selections gathered in the WebView2 UI.
 type InstallOptions struct {
 	InstallDir        string
+	DataDir           string
+	UpdateCacheDir    string
 	CreateDesktopIcon bool
 	ProgressFilePath  string
 	LogFilePath       string
@@ -94,6 +100,12 @@ func BuildWebViewInstallArgs(opts InstallOptions) []string {
 		"/SP-",
 		"/DIR=" + opts.InstallDir,
 		tasksArg,
+	}
+	if opts.DataDir != "" {
+		args = append(args, "/TENGENDATADIR="+opts.DataDir)
+	}
+	if opts.UpdateCacheDir != "" {
+		args = append(args, "/TENGENUPDATECACHEDIR="+opts.UpdateCacheDir)
 	}
 	if opts.ProgressFilePath != "" {
 		args = append(args, "/TENGENPROGRESS="+opts.ProgressFilePath)
@@ -171,6 +183,118 @@ func ValidateWindowsInstallDir(dir string) error {
 	}
 	if strings.ContainsAny(rest, `<>:"|?*`) {
 		return errors.New("install directory contains invalid path characters")
+	}
+	return nil
+}
+
+// NormalizePickedDataDir appends "\TengenData" when the user picks a generic
+// container folder (such as "D:\") unless it is already named ".tengen" or
+// "TengenData".
+func NormalizePickedDataDir(selected string) string {
+	trimmed := strings.TrimSpace(selected)
+	if trimmed == "" {
+		return ""
+	}
+	cleaned := strings.TrimRight(trimmed, `\/`)
+	if len(cleaned) == 2 && cleaned[1] == ':' {
+		return cleaned + `\TengenData`
+	}
+	slashNormalized := strings.ReplaceAll(cleaned, `\`, "/")
+	base := path.Base(slashNormalized)
+	if strings.EqualFold(base, ".tengen") || strings.EqualFold(base, "TengenData") {
+		return cleaned
+	}
+	return cleaned + `\TengenData`
+}
+
+func normalizeWindowsPathForOverlap(p string) string {
+	slash := strings.ReplaceAll(strings.TrimSpace(p), "/", `\`)
+	cleaned := strings.TrimRight(slash, `\`)
+	return strings.ToLower(cleaned)
+}
+
+func windowsPathsOverlap(left string, right string) bool {
+	a := normalizeWindowsPathForOverlap(left)
+	b := normalizeWindowsPathForOverlap(right)
+	if a == "" || b == "" {
+		return false
+	}
+	return a == b || strings.HasPrefix(a, b+`\`) || strings.HasPrefix(b, a+`\`)
+}
+
+// ValidateWindowsDataDir validates a user-chosen TENGEN_HOME directory and
+// prevents overlapping the application installation directory.
+func ValidateWindowsDataDir(dataDir string, installDir string) error {
+	if err := ValidateWindowsInstallDir(dataDir); err != nil {
+		return err
+	}
+	if strings.TrimSpace(installDir) != "" && windowsPathsOverlap(dataDir, installDir) {
+		return errors.New("data directory cannot overlap with install directory")
+	}
+	return nil
+}
+
+// HasExistingTengenData checks whether dir already looks like a Tengen home
+// directory so the installer can inform the user that existing data will be reused.
+func HasExistingTengenData(dir string) bool {
+	cleaned := strings.TrimSpace(dir)
+	if cleaned == "" {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(cleaned, "desktop-config.json")); err == nil {
+		return true
+	}
+	if info, err := os.Stat(filepath.Join(cleaned, "agent")); err == nil && info.IsDir() {
+		return true
+	}
+	return false
+}
+
+type bootstrapPointerFile struct {
+	SchemaVersion        int    `json:"schemaVersion"`
+	TengenHome           string `json:"tengenHome"`
+	UpdateDirsFollowHome bool   `json:"updateDirsFollowHome"`
+	UpdateCacheDir       string `json:"updateCacheDir"`
+	UpdateStoreRoot      string `json:"updateStoreRoot"`
+	UpdatedAt            string `json:"updatedAt"`
+}
+
+// WriteBootstrapPointer writes <configBaseDir>\Tengen\home-pointer.json
+// atomically so Desktop, CLI launcher, and windows-launcher resolve the chosen
+// TENGEN_HOME and update directories immediately on first launch.
+func WriteBootstrapPointer(configBaseDir string, dataDir string) error {
+	cleanedDataDir := strings.TrimRight(strings.TrimSpace(dataDir), `\/`)
+	if cleanedDataDir == "" || strings.TrimSpace(configBaseDir) == "" {
+		return errors.New("bootstrap pointer directory and data directory are required")
+	}
+	pointerDir := filepath.Join(configBaseDir, "Tengen")
+	if err := os.MkdirAll(pointerDir, 0o755); err != nil {
+		return err
+	}
+	payload := bootstrapPointerFile{
+		SchemaVersion:        1,
+		TengenHome:           cleanedDataDir,
+		UpdateDirsFollowHome: true,
+		UpdateCacheDir:       filepath.Join(cleanedDataDir, "updates", "cache"),
+		UpdateStoreRoot:      filepath.Join(cleanedDataDir, "updates", "store"),
+		UpdatedAt:            time.Now().UTC().Format(time.RFC3339),
+	}
+	encoded, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return err
+	}
+	encoded = append(encoded, '\n')
+	targetPath := filepath.Join(pointerDir, "home-pointer.json")
+	tmpPath := targetPath + ".tmp"
+	if err := os.WriteFile(tmpPath, encoded, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, targetPath); err != nil {
+		_ = os.Remove(targetPath)
+		if retryErr := os.Rename(tmpPath, targetPath); retryErr != nil {
+			_ = os.Remove(tmpPath)
+			return retryErr
+		}
 	}
 	return nil
 }

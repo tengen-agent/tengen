@@ -44,7 +44,13 @@ export class PluginRegistryStore {
 
 	write(registry: PluginRegistry): void {
 		mkdirSync(dirname(this.path), { recursive: true });
-		writeFileSync(this.path, JSON.stringify(registry, null, 2), "utf-8");
+		// rootPath 每次 read() 均由 pluginsBaseDir 实时派生，落盘时移除以避免残留旧绝对路径。
+		const sanitized: Record<string, Omit<InstalledPlugin, "rootPath">> = {};
+		for (const [id, plugin] of Object.entries(registry)) {
+			const { rootPath: _ignored, ...rest } = plugin;
+			sanitized[id] = rest;
+		}
+		writeFileSync(this.path, JSON.stringify(sanitized, null, 2), "utf-8");
 	}
 }
 

@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { getTengenHomePath } from "@tengen/action-rpc";
+import { fromPortableTengenPath, getTengenHomePath, toPortableTengenPath } from "@tengen/action-rpc";
 import type { AutomationSessionLink, ScheduledTask, TaskExecutionRecord } from "../../shared/automation.js";
 import { type LegacyMigrationContext, type LegacyScheduledTask, migrateLegacyTask } from "./automation-migration.js";
 
@@ -74,6 +74,44 @@ function ensureMigrated(): Promise<void> {
 	return migrationPromise;
 }
 
+function decodeTaskPaths(task: ScheduledTask): ScheduledTask {
+	const runTarget =
+		task.runTarget.mode === "same-session"
+			? {
+					...task.runTarget,
+					projectCwd: fromPortableTengenPath(task.runTarget.projectCwd),
+					sessionPath: task.runTarget.sessionPath ? fromPortableTengenPath(task.runTarget.sessionPath) : null,
+				}
+			: {
+					...task.runTarget,
+					projectCwd: fromPortableTengenPath(task.runTarget.projectCwd),
+				};
+	return { ...task, runTarget };
+}
+
+function encodeTaskPaths(task: ScheduledTask): ScheduledTask {
+	const runTarget =
+		task.runTarget.mode === "same-session"
+			? {
+					...task.runTarget,
+					projectCwd: toPortableTengenPath(task.runTarget.projectCwd),
+					sessionPath: task.runTarget.sessionPath ? toPortableTengenPath(task.runTarget.sessionPath) : null,
+				}
+			: {
+					...task.runTarget,
+					projectCwd: toPortableTengenPath(task.runTarget.projectCwd),
+				};
+	return { ...task, runTarget };
+}
+
+function decodeRecordPaths(record: TaskExecutionRecord): TaskExecutionRecord {
+	return record.sessionPath ? { ...record, sessionPath: fromPortableTengenPath(record.sessionPath) } : record;
+}
+
+function encodeRecordPaths(record: TaskExecutionRecord): TaskExecutionRecord {
+	return record.sessionPath ? { ...record, sessionPath: toPortableTengenPath(record.sessionPath) } : record;
+}
+
 export async function loadTasks(): Promise<ScheduledTask[]> {
 	await ensureDirectories().catch(() => {});
 	await ensureMigrated();
@@ -85,7 +123,7 @@ export async function loadTasks(): Promise<ScheduledTask[]> {
 	}
 	try {
 		const parsed = JSON.parse(data) as AutomationStoreFile;
-		return Array.isArray(parsed.tasks) ? parsed.tasks : [];
+		return Array.isArray(parsed.tasks) ? parsed.tasks.map(decodeTaskPaths) : [];
 	} catch {
 		// 实在无法解析：备份损坏文件后返回空，至少不让原始数据被后续写入覆盖。
 		await rename(TASKS_FILE, `${TASKS_FILE}.corrupt-${Date.now()}`).catch(() => {});
@@ -98,7 +136,10 @@ let mutationChain: Promise<void> = Promise.resolve();
 
 async function saveTasks(tasks: readonly ScheduledTask[]): Promise<void> {
 	await ensureDirectories();
-	await writeAtomic(TASKS_FILE, JSON.stringify({ version: STORE_VERSION, tasks }, null, 2));
+	await writeAtomic(
+		TASKS_FILE,
+		JSON.stringify({ version: STORE_VERSION, tasks: tasks.map(encodeTaskPaths) }, null, 2),
+	);
 }
 
 export async function mutateTasks<T>(mutate: (tasks: ScheduledTask[]) => T | Promise<T>): Promise<T> {
@@ -154,7 +195,9 @@ async function loadStoredRecords(taskId: string): Promise<StoredRecord[]> {
 			const filePath = join(taskDir, file);
 			try {
 				const firstLine = (await readFile(filePath, "utf-8")).split("\n", 1)[0];
-				if (firstLine) stored.push({ record: JSON.parse(firstLine) as TaskExecutionRecord, file: filePath });
+				if (firstLine) {
+					stored.push({ record: decodeRecordPaths(JSON.parse(firstLine) as TaskExecutionRecord), file: filePath });
+				}
 			} catch {
 				// skip malformed files
 			}
@@ -172,7 +215,7 @@ export async function loadRecords(taskId: string): Promise<TaskExecutionRecord[]
 /** 新建或覆盖一条记录（按 record.id 定位文件）。 */
 export async function writeRecord(record: TaskExecutionRecord): Promise<void> {
 	await mkdir(getTaskRecordsDir(record.taskId), { recursive: true });
-	await writeAtomic(getRecordFilePath(record), `${JSON.stringify(record)}\n`);
+	await writeAtomic(getRecordFilePath(record), `${JSON.stringify(encodeRecordPaths(record))}\n`);
 }
 
 export async function deleteTaskRecords(taskId: string): Promise<void> {

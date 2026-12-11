@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { getTengenHomePath } from "@tengen/action-rpc";
+import { fromPortableTengenPath, getTengenHomePath, toPortableTengenPath } from "@tengen/action-rpc";
 import { atomicWriteJSON } from "@tengen/toolkit/atomic-write";
 import {
 	reorderSessionPins as applySessionPinsReorder,
@@ -27,10 +27,28 @@ let cache: SessionPins | null = null;
 let cachePath = DEFAULT_PATH;
 const listeners = new Set<(pins: SessionPins) => void>();
 
+function decodePinsFromDisk(pins: Map<string, number>): Map<string, number> {
+	const decoded = new Map<string, number>();
+	for (const [path, pinnedAt] of pins) {
+		const resolved = fromPortableTengenPath(path);
+		const existing = decoded.get(resolved) ?? 0;
+		if (pinnedAt >= existing) decoded.set(resolved, pinnedAt);
+	}
+	return decoded;
+}
+
+function encodePinsForDisk(pins: SessionPins): SessionPins {
+	const encoded = new Map<string, number>();
+	for (const [path, pinnedAt] of pins) {
+		encoded.set(toPortableTengenPath(path), pinnedAt);
+	}
+	return encoded;
+}
+
 function read(filePath: string): SessionPins {
 	if (!existsSync(filePath)) return emptySessionPins();
 	try {
-		return parseSessionPins(JSON.parse(readFileSync(filePath, "utf-8")) as unknown);
+		return decodePinsFromDisk(parseSessionPins(JSON.parse(readFileSync(filePath, "utf-8")) as unknown));
 	} catch {
 		return emptySessionPins();
 	}
@@ -49,7 +67,7 @@ function commit(filePath: string, next: SessionPins): SessionPins {
 	if (next === current) return current;
 	cache = next;
 	try {
-		atomicWriteJSON(filePath, serializeSessionPins(next));
+		atomicWriteJSON(filePath, serializeSessionPins(encodePinsForDisk(next)));
 	} catch {
 		// 落盘失败时保留内存态，避免界面回滚到旧值；下一次变更会重试写入。
 	}

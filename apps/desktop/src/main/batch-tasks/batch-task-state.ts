@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fromPortableTengenPath, toPortableTengenPath } from "@tengen/action-rpc";
 import type { SessionExecutionMode } from "@tengen/runtime-core";
 import { getAppLogger } from "../logger.js";
 import { discoverBatchProjects } from "./batch-task-storage";
@@ -35,10 +36,15 @@ export async function loadProjectTaskStates(projectDir: string): Promise<Project
 	const cached = cachedStates.get(projectDir);
 	if (cached) return cached;
 
-	let states: ProjectTaskStates = {};
+	const states: ProjectTaskStates = {};
 	try {
 		const data = await readFile(statesPath(projectDir), "utf-8");
-		states = JSON.parse(data) as ProjectTaskStates;
+		const parsed = JSON.parse(data) as ProjectTaskStates;
+		for (const [taskId, state] of Object.entries(parsed)) {
+			states[taskId] = state.sessionPath
+				? { ...state, sessionPath: fromPortableTengenPath(state.sessionPath) }
+				: state;
+		}
 	} catch {
 		// file doesn't exist yet
 	}
@@ -49,7 +55,11 @@ export async function loadProjectTaskStates(projectDir: string): Promise<Project
 async function saveProjectTaskStates(projectDir: string, states: ProjectTaskStates): Promise<void> {
 	const dir = join(projectDir, ".tengen");
 	await mkdir(dir, { recursive: true });
-	await writeFile(statesPath(projectDir), JSON.stringify(states, null, 2), "utf-8");
+	const encoded: ProjectTaskStates = {};
+	for (const [taskId, state] of Object.entries(states)) {
+		encoded[taskId] = state.sessionPath ? { ...state, sessionPath: toPortableTengenPath(state.sessionPath) } : state;
+	}
+	await writeFile(statesPath(projectDir), JSON.stringify(encoded, null, 2), "utf-8");
 }
 
 function scheduleFlush(projectDir: string): void {

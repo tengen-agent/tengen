@@ -3,9 +3,9 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getTengenHomePath } from "@tengen/action-rpc";
+import { getTengenHomePath, resolveUpdateCacheDir } from "@tengen/action-rpc";
 import { app, autoUpdater as nativeAutoUpdater, powerMonitor } from "electron";
-import electronUpdater from "electron-updater";
+import { createConfiguredElectronUpdater } from "./bootstrap/updater-cache-config.js";
 
 import { getAppLanguage, mainT } from "./i18n/index.js";
 import {
@@ -28,9 +28,11 @@ export function getAppVersion(): string {
 		: (JSON.parse(readFileSync(join(__dirname, "../../package.json"), "utf-8")).version as string);
 }
 
-// electron-updater 是 CommonJS 包；主进程产物为 ESM 且将它 externalize，
-// 因此必须从默认导出解构，不能保留 ESM 命名导入。
-const { autoUpdater } = electronUpdater;
+// 使用可配置缓存目录的 electron-updater 实例，使更新下载与差分缓存可随 TENGEN_HOME 或自定义目录迁移。
+const autoUpdater = createConfiguredElectronUpdater({
+	electronApp: app,
+	targetCacheDir: resolveUpdateCacheDir(getTengenHomePath()),
+});
 const isManualAdhocMac =
 	app.isPackaged && process.platform === "darwin" && process.env.TENGEN_MAC_SIGNING_MODE === "adhoc";
 

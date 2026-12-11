@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -116,6 +119,57 @@ func TestNormalizePickedDirAndValidate(t *testing.T) {
 		if err := ValidateWindowsInstallDir(invalid); err == nil {
 			t.Fatalf("expected error for invalid path %q", invalid)
 		}
+	}
+}
+
+func TestNormalizeAndValidateDataDirAndBootstrapPointer(t *testing.T) {
+	if got := NormalizePickedDataDir(`D:\`); got != `D:\TengenData` {
+		t.Fatalf("got %q, want D:\\TengenData", got)
+	}
+	if got := NormalizePickedDataDir(`D:\Data`); got != `D:\Data\TengenData` {
+		t.Fatalf("got %q, want D:\\Data\\TengenData", got)
+	}
+	if got := NormalizePickedDataDir(`D:\Data\.tengen`); got != `D:\Data\.tengen` {
+		t.Fatalf("got %q, want D:\\Data\\.tengen", got)
+	}
+
+	if err := ValidateWindowsDataDir(`D:\TengenData`, `D:\Programs\Tengen`); err != nil {
+		t.Fatalf("expected disjoint data dir to be valid, got %v", err)
+	}
+	for _, overlap := range []string{`D:\Programs\Tengen`, `D:\Programs\Tengen\data`, `D:\Programs`} {
+		if err := ValidateWindowsDataDir(overlap, `D:\Programs\Tengen`); err == nil {
+			t.Fatalf("expected overlap error for %q", overlap)
+		}
+	}
+
+	args := BuildWebViewInstallArgs(InstallOptions{
+		InstallDir:     `D:\Programs\Tengen`,
+		DataDir:        `D:\TengenData`,
+		UpdateCacheDir: `D:\TengenData\updates\cache\tengen-updater`,
+	})
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, `/TENGENDATADIR=D:\TengenData`) {
+		t.Fatalf("missing /TENGENDATADIR in %v", args)
+	}
+	if !strings.Contains(joined, `/TENGENUPDATECACHEDIR=D:\TengenData\updates\cache\tengen-updater`) {
+		t.Fatalf("missing /TENGENUPDATECACHEDIR in %v", args)
+	}
+
+	cfgBase := t.TempDir()
+	dataDir := filepath.Join(t.TempDir(), "TengenData")
+	if err := WriteBootstrapPointer(cfgBase, dataDir); err != nil {
+		t.Fatalf("WriteBootstrapPointer failed: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(cfgBase, "Tengen", "home-pointer.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed bootstrapPointerFile
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed.SchemaVersion != 1 || parsed.TengenHome != dataDir || !parsed.UpdateDirsFollowHome {
+		t.Fatalf("unexpected pointer content: %#v", parsed)
 	}
 }
 

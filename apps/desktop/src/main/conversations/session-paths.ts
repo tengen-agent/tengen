@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { type FileHandle, mkdir, open } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { fromPortableTengenPath } from "@tengen/action-rpc";
 import { isSshProjectUri } from "@tengen/ssh-transport";
 import {
 	DEFAULT_CONVERSATION_CWD,
@@ -86,17 +87,16 @@ export async function readDesktopSessionHeader(sessionPath: string): Promise<Des
 			cwd?: unknown;
 		};
 		const supportedHeader = header.type === "session" || header.recordType === "conversation.header";
-		// 远程会话的 cwd 是 `ssh://…`，同样是完整标识；按本地绝对路径判会把这些会话
-		// 整条丢掉，表现为远程项目的历史会话列不出来。
+		const resolvedCwd = typeof header.cwd === "string" ? fromPortableTengenPath(header.cwd) : "";
+		// 远程会话的 cwd 是 `ssh://…`，同样是完整标识；便携路径 `$TENGEN_HOME/...` 先展开再判绝对路径。
 		if (
 			!supportedHeader ||
-			typeof header.cwd !== "string" ||
-			header.cwd.trim().length === 0 ||
-			!(isAbsolute(header.cwd) || isSshProjectUri(header.cwd))
+			resolvedCwd.trim().length === 0 ||
+			!(isAbsolute(resolvedCwd) || isSshProjectUri(resolvedCwd))
 		) {
 			return undefined;
 		}
-		return { type: "session", cwd: header.cwd };
+		return { type: "session", cwd: resolvedCwd };
 	} catch {
 		return undefined;
 	} finally {

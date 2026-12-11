@@ -535,6 +535,21 @@
 
             <div class="divider"></div>
 
+            <div>
+              <div class="field-header">
+                <label class="field-label" for="dataDirInput" id="dataDirLabel">数据存储目录</label>
+                <span class="space-hint" id="dataSpaceHint"></span>
+              </div>
+              <div class="path-row">
+                <input class="path-input" id="dataDirInput" type="text" spellcheck="false" autocomplete="off" />
+                <button class="btn btn-outline" id="browseDataBtn" type="button">浏览...</button>
+              </div>
+              <div class="validation-msg" id="dataValidationMsg"></div>
+              <div class="space-hint" id="dataReuseHint" style="margin-top: 4px; display: none;"></div>
+            </div>
+
+            <div class="divider"></div>
+
             <label class="checkbox-row">
               <input type="checkbox" id="desktopIconCheckbox" />
               <span id="desktopIconLabel">创建桌面快捷方式</span>
@@ -627,6 +642,9 @@
         installSubtitle: "选择安装位置后即可开始",
         upgradeSubtitle: "检测到已安装版本，将保留配置并更新",
         dirLabel: "安装位置",
+        dataDirLabel: "数据存储目录",
+        dataDirUpgradeHint: "更新安装沿用现有数据目录；可在应用「设置 → 存储」中迁移。",
+        dataDirExistingHint: "检测到已有 Tengen 数据，安装后将直接沿用。",
         browse: "浏览...",
         desktopIcon: "创建桌面快捷方式",
         installBtn: "立即安装",
@@ -654,6 +672,9 @@
         installSubtitle: "Choose an installation folder to begin",
         upgradeSubtitle: "Existing installation detected; settings will be preserved",
         dirLabel: "Install location",
+        dataDirLabel: "Data directory",
+        dataDirUpgradeHint: "Updates keep your current data directory; migrate anytime in Settings → Storage.",
+        dataDirExistingHint: "Existing Tengen data detected and will be reused.",
         browse: "Browse...",
         desktopIcon: "Create desktop shortcut",
         installBtn: "Install",
@@ -683,6 +704,7 @@
       installing: false,
       preview: false,
       dirValid: true,
+      dataDirValid: true,
       hasLog: false,
       currentView: "ready",
     };
@@ -705,7 +727,9 @@
       $("readyTitle").textContent = state.isUpgrade ? m.upgradeTitle : m.installTitle;
       $("readySubtitle").textContent = state.isUpgrade ? m.upgradeSubtitle : m.installSubtitle;
       $("dirLabel").textContent = m.dirLabel;
+      $("dataDirLabel").textContent = m.dataDirLabel;
       $("browseBtn").textContent = m.browse;
+      $("browseDataBtn").textContent = m.browse;
       $("desktopIconLabel").textContent = m.desktopIcon;
       $("installBtn").textContent = state.isUpgrade ? m.upgradeBtn : m.installBtn;
       $("installingTitle").textContent = state.isUpgrade ? m.upgradingTitle : m.installingTitle;
@@ -729,13 +753,17 @@
       $("closeBtn").disabled = name === "installing";
     }
 
-    function updateSpace(freeBytes) {
+    function updateSpace(freeBytes, targetId = "spaceHint") {
       if (typeof freeBytes === "number" && freeBytes > 0) {
         const gb = (freeBytes / (1024 * 1024 * 1024)).toFixed(1);
-        $("spaceHint").textContent = t().freeSpace(gb);
+        $(targetId).textContent = t().freeSpace(gb);
       } else {
-        $("spaceHint").textContent = "";
+        $(targetId).textContent = "";
       }
+    }
+
+    function updateInstallButtonState() {
+      $("installBtn").disabled = !(state.dirValid && state.dataDirValid);
     }
 
     function setValidation(errorMsg) {
@@ -746,14 +774,48 @@
         input.classList.add("invalid");
         msg.textContent = errorMsg;
         msg.classList.add("visible");
-        $("installBtn").disabled = true;
       } else {
         state.dirValid = true;
         input.classList.remove("invalid");
         msg.textContent = "";
         msg.classList.remove("visible");
-        $("installBtn").disabled = false;
       }
+      updateInstallButtonState();
+    }
+
+    function setDataValidation(errorMsg, hasExistingData) {
+      const input = $("dataDirInput");
+      const msg = $("dataValidationMsg");
+      const hint = $("dataReuseHint");
+      if (state.isUpgrade) {
+        state.dataDirValid = true;
+        input.classList.remove("invalid");
+        msg.textContent = "";
+        msg.classList.remove("visible");
+        hint.textContent = t().dataDirUpgradeHint;
+        hint.style.display = "block";
+        updateInstallButtonState();
+        return;
+      }
+      if (errorMsg) {
+        state.dataDirValid = false;
+        input.classList.add("invalid");
+        msg.textContent = errorMsg;
+        msg.classList.add("visible");
+        hint.style.display = "none";
+      } else {
+        state.dataDirValid = true;
+        input.classList.remove("invalid");
+        msg.textContent = "";
+        msg.classList.remove("visible");
+        if (hasExistingData) {
+          hint.textContent = t().dataDirExistingHint;
+          hint.style.display = "block";
+        } else {
+          hint.style.display = "none";
+        }
+      }
+      updateInstallButtonState();
     }
 
     window.__tengenInstaller = {
@@ -765,8 +827,13 @@
         const archSuffix = data.arch ? ` · ${data.arch}` : "";
         $("versionChip").textContent = `v${data.version || "0.0.0"}${archSuffix}`;
         $("dirInput").value = data.defaultDir || "";
+        $("dataDirInput").value = data.defaultDataDir || "";
+        $("dataDirInput").disabled = state.isUpgrade;
+        $("browseDataBtn").disabled = state.isUpgrade;
         applyLocale();
-        updateSpace(data.freeSpaceBytes);
+        updateSpace(data.freeSpaceBytes, "spaceHint");
+        updateSpace(data.dataFreeSpaceBytes, "dataSpaceHint");
+        setDataValidation("", Boolean(data.hasExistingData));
         if (state.preview) {
           $("readySubtitle").textContent = t().previewNotice;
         }
@@ -777,13 +844,34 @@
         if (typeof data.dir === "string") {
           $("dirInput").value = data.dir;
         }
-        updateSpace(data.freeSpaceBytes);
+        updateSpace(data.freeSpaceBytes, "spaceHint");
         setValidation(data.error || "");
+        if ("dataError" in data) {
+          updateSpace(data.dataFreeSpaceBytes, "dataSpaceHint");
+          setDataValidation(data.dataError || "", Boolean(data.hasExistingData));
+        }
+      },
+
+      setDataDirectory(data) {
+        if (typeof data.dataDir === "string") {
+          $("dataDirInput").value = data.dataDir;
+        }
+        updateSpace(data.dataFreeSpaceBytes, "dataSpaceHint");
+        setDataValidation(data.dataError || "", Boolean(data.hasExistingData));
       },
 
       setValidation(data) {
-        updateSpace(data.freeSpaceBytes);
+        updateSpace(data.freeSpaceBytes, "spaceHint");
         setValidation(data.error || "");
+        if ("dataError" in data) {
+          updateSpace(data.dataFreeSpaceBytes, "dataSpaceHint");
+          setDataValidation(data.dataError || "", Boolean(data.hasExistingData));
+        }
+      },
+
+      setDataValidation(data) {
+        updateSpace(data.dataFreeSpaceBytes, "dataSpaceHint");
+        setDataValidation(data.dataError || "", Boolean(data.hasExistingData));
       },
 
       setProgress(data) {
@@ -834,18 +922,27 @@
       if (!state.installing) send("close");
     });
 
-    $("browseBtn").addEventListener("click", () => send("browse", { dir: $("dirInput").value }));
+    $("browseBtn").addEventListener("click", () => send("browse", { dir: $("dirInput").value, dataDir: $("dataDirInput").value }));
+    $("browseDataBtn").addEventListener("click", () => send("browseDataDir", { dir: $("dirInput").value, dataDir: $("dataDirInput").value }));
 
     let validateTimer = 0;
     $("dirInput").addEventListener("input", () => {
       clearTimeout(validateTimer);
       validateTimer = setTimeout(() => {
-        send("validateDir", { dir: $("dirInput").value });
+        send("validateDir", { dir: $("dirInput").value, dataDir: $("dataDirInput").value });
+      }, 160);
+    });
+
+    let validateDataTimer = 0;
+    $("dataDirInput").addEventListener("input", () => {
+      clearTimeout(validateDataTimer);
+      validateDataTimer = setTimeout(() => {
+        send("validateDataDir", { dir: $("dirInput").value, dataDir: $("dataDirInput").value });
       }, 160);
     });
 
     function startInstall() {
-      if (!state.dirValid || state.installing) return;
+      if (!state.dirValid || !state.dataDirValid || state.installing) return;
       if (state.preview) {
         // Let developers preview the progress & done flow without a payload
         showView("installing");
@@ -867,6 +964,7 @@
       }
       send("install", {
         dir: $("dirInput").value,
+        dataDir: $("dataDirInput").value,
         createDesktopIcon: $("desktopIconCheckbox").checked,
       });
     }

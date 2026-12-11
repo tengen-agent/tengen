@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { fromPortableTengenPath, toPortableTengenPath } from "@tengen/action-rpc";
 import type { SessionExecutionMode } from "@tengen/runtime-core";
 import { type ExecutionModeOverride, normalizeExecutionModeOverride } from "../execution-mode.js";
 import { type DesktopConfig, type ProjectEntry, readDesktopConfig, updateDesktopConfig } from "../ipc/fs.js";
@@ -92,7 +93,15 @@ async function readProjectMeta(projectDir: string): Promise<BatchProjectMeta | n
 		if ("pausedAt" in parsed) {
 			delete parsed.pausedAt;
 		}
-		return parsed;
+		return {
+			...parsed,
+			items: Array.isArray(parsed.items)
+				? parsed.items.map((item) => ({
+						...item,
+						sourcePath: item.sourcePath ? fromPortableTengenPath(item.sourcePath) : item.sourcePath,
+					}))
+				: [],
+		};
 	} catch {
 		return null;
 	}
@@ -101,7 +110,14 @@ async function readProjectMeta(projectDir: string): Promise<BatchProjectMeta | n
 async function writeProjectMeta(projectDir: string, meta: BatchProjectMeta): Promise<void> {
 	const dir = join(projectDir, ".tengen");
 	await mkdir(dir, { recursive: true });
-	await writeFile(metaPath(projectDir), JSON.stringify(meta, null, 2), "utf-8");
+	const encoded: BatchProjectMeta = {
+		...meta,
+		items: meta.items.map((item) => ({
+			...item,
+			sourcePath: item.sourcePath ? toPortableTengenPath(item.sourcePath) : item.sourcePath,
+		})),
+	};
+	await writeFile(metaPath(projectDir), JSON.stringify(encoded, null, 2), "utf-8");
 }
 
 async function uniqueItemName(projectDir: string, baseName: string): Promise<string> {

@@ -137,11 +137,11 @@ func describeSources(keychain, file, env bool) string {
 }
 
 func defaultCredentialsPath() (string, error) {
-	home, err := os.UserHomeDir()
+	tengenDir, err := resolveTengenHome()
 	if err != nil {
-		return "", fmt.Errorf("resolve home dir: %w", err)
+		return "", err
 	}
-	return filepath.Join(home, ".tengen", "im-gateway", credentialsFilename), nil
+	return filepath.Join(tengenDir, "im-gateway", credentialsFilename), nil
 }
 
 // loadCredentialsFile returns (file, true, nil) when the file exists and was

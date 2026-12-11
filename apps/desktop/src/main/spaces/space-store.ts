@@ -1,3 +1,4 @@
+import { fromPortableTengenPath, toPortableTengenPath } from "@tengen/action-rpc";
 import {
 	type SharedSpaceData,
 	type SpaceStoreSnapshot,
@@ -114,6 +115,21 @@ export function mergeSharedSpaceData(base: SharedSpaceData, incoming: SharedSpac
 	});
 }
 
+function transformSpaceKeys(data: SharedSpaceData, transform: (key: string) => string): SharedSpaceData {
+	const mapRecord = (entries: Readonly<Record<string, string>>): Record<string, string> => {
+		const out: Record<string, string> = {};
+		for (const [key, spaceId] of Object.entries(entries)) {
+			defineEntry(out, transform(key), spaceId);
+		}
+		return out;
+	};
+	return {
+		spaces: data.spaces,
+		projects: mapRecord(data.projects),
+		conversations: mapRecord(data.conversations),
+	};
+}
+
 function parseDocument(raw: string): LoadedState | "corrupt" {
 	let parsed: unknown;
 	try {
@@ -132,7 +148,7 @@ function parseDocument(raw: string): LoadedState | "corrupt" {
 		document: {
 			schemaVersion: SPACE_STORE_SCHEMA_VERSION,
 			revision: typeof parsed.revision === "number" && Number.isFinite(parsed.revision) ? parsed.revision : 0,
-			data: sanitizeSharedSpaceData(parsed.data),
+			data: transformSpaceKeys(sanitizeSharedSpaceData(parsed.data), (key) => fromPortableTengenPath(key)),
 			importedSources: [...new Set(sources)],
 		},
 	};
@@ -220,7 +236,11 @@ export class SpaceStore {
 			data,
 			importedSources: sources,
 		};
-		await this.options.io.write(`${JSON.stringify(document, null, "\t")}\n`);
+		const diskDocument: StoreDocument = {
+			...document,
+			data: transformSpaceKeys(data, (key) => toPortableTengenPath(key)),
+		};
+		await this.options.io.write(`${JSON.stringify(diskDocument, null, "\t")}\n`);
 		this.state = { kind: "ready", document };
 		const snapshot = snapshotOf(document);
 		if (!current || sharedSpaceDataKey(current.data) !== sharedSpaceDataKey(data)) this.notify(snapshot);

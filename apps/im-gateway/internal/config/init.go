@@ -11,11 +11,11 @@ import (
 // regardless of whether the file exists yet. Used by `im-gateway init`
 // and `im-gateway start` (when no path is given on the command line).
 func DefaultConfigPath() (string, error) {
-	home, err := os.UserHomeDir()
+	tengenDir, err := resolveTengenHome()
 	if err != nil {
-		return "", fmt.Errorf("resolve home dir: %w", err)
+		return "", err
 	}
-	return filepath.Join(home, ".tengen", "im-gateway", "config.yaml"), nil
+	return filepath.Join(tengenDir, "im-gateway", "config.yaml"), nil
 }
 
 // GenerateTemplate writes a starter config.yaml + an empty credentials.yaml
