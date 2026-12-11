@@ -140,4 +140,32 @@ describe("EmbeddedToolCallBlockView details", () => {
 		expect(screen.getByText("bash")).toBeTruthy();
 		expect(screen.queryByText("输入参数")).toBeNull();
 	});
+
+	it("labels run_in_background bash calls as starting a background task in both row and embedded detail views", () => {
+		const block: ToolCallBlock = {
+			type: "tool_call",
+			toolCallId: "bash-bg-call",
+			toolName: "bash",
+			args: {
+				description: "运行后台回归测试",
+				command: "go test ./server/...",
+				run_in_background: true,
+			},
+			status: "success",
+			result: "Command running in background with task ID: b1",
+		};
+
+		render(
+			<>
+				<ToolCallBlockView block={block} aliased />
+				<EmbeddedToolCallBlockView block={block} aliased />
+			</>,
+			{ wrapper: Wrapper },
+		);
+
+		expect(screen.getAllByText("启动后台任务")).toHaveLength(2);
+		expect(screen.queryByText("执行命令")).toBeNull();
+		expect(screen.getByText("bash")).toBeTruthy();
+		expect(screen.getByText("启动后台任务：go test ./server/...")).toBeTruthy();
+	});
 });

@@ -18,6 +18,7 @@ import type {
 	InputBarTodoModel,
 } from "./types";
 import { useInputBarAttachmentModel } from "./useInputBarAttachmentModel";
+import { useInputBarBackgroundTasksModel } from "./useInputBarBackgroundTasksModel";
 import { useInputBarContextMenuModel } from "./useInputBarContextMenuModel";
 import {
 	useInputBarDraftSource,
@@ -44,6 +45,8 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 	const draft = useInputBarDraftSource();
 	const captures = useAtomValue(browserCapturesAtom);
 	const runtimeId = session.activeSession?.runtimeId;
+	const runtimeIds = useMemo(() => (runtimeId ? [runtimeId] : []), [runtimeId]);
+	const activityWorkspaceId = props.activityWorkspaceId ?? session.activeSession?.cwd ?? runtimeId;
 	const interactions = useInputBarInteractionSource(runtimeId);
 	const inlineSuggestion = useInlinePromptSuggestion({
 		runtimeId,
@@ -87,6 +90,7 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 	const dropZone = useSessionDropZoneModel(session.effectiveCwd || undefined);
 	const trigger = useInputBarTriggerModel({
 		activeSession: session.activeSession,
+		activityWorkspaceId,
 		canSend: canSend,
 		firstSuggestion: firstSuggestion,
 		focusInputRequest: session.focusInputRequest,
@@ -141,6 +145,7 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 	}, [props.onSendQueued, session.activeSession, queue.items.length, queue.paused, interactions.sandboxPermission, t]);
 	const bottomPanelPills = useBottomPanelPills(props.workSurface ?? null);
 	const todo = useMemo<InputBarTodoModel | null>(() => todoItems.length > 0 ? { items: todoItems, onOpenPanel: trigger.openTodoPanel } : null, [todoItems, trigger.openTodoPanel]);
+	const backgroundTasks = useInputBarBackgroundTasksModel(runtimeIds, activityWorkspaceId);
 	const goal = useMemo<InputBarGoalModel | null>(
 		() =>
 			goalVisible && goalMode.state
@@ -225,6 +230,7 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 		drawerItems,
 		drawerActiveTab: trigger.drawerActiveTab,
 		todo,
+		backgroundTasks,
 		goal,
 		bottomPanelPills,
 		speechInput: speechInput,

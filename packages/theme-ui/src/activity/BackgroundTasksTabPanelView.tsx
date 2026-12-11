@@ -1,6 +1,6 @@
 import { Button } from "@tengen-agent/ui/button";
 import type { JSX, ReactNode } from "react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnsiTerminalText } from "../chat/AnsiTerminalText";
 
 export type BackgroundTaskStatus = "running" | "completed" | "failed" | "killed";
@@ -71,22 +71,47 @@ export interface BackgroundTasksTabPanelViewProps {
 	stopLabel: string;
 	/** Bash: task id; Subagent: child id / path. */
 	onStop: (id: string, kind: "bash" | "subagent" | "mcp") => void;
+	/** Optional item key (`${kind}:${id}`) requested to scroll into view and highlight. */
+	focusedItemKey?: string | null;
+	/** Monotonic token so clicking the same task again re-triggers focus. */
+	focusNonce?: number;
 }
+
+const FOCUS_HIGHLIGHT_MS = 1800;
 
 /**
  * Shared card shell: a bordered surface so rows stay separable on a wide panel,
  * plus a status-tinted left rail that carries the state without extra chrome.
  */
-function WorkCard({ active, children }: { active: boolean; children: ReactNode }): JSX.Element {
+function WorkCard({
+	active,
+	highlighted = false,
+	itemKey,
+	registerRef,
+	children,
+}: {
+	active: boolean;
+	highlighted?: boolean;
+	itemKey?: string;
+	registerRef?: (el: HTMLDivElement | null) => void;
+	children: ReactNode;
+}): JSX.Element {
 	return (
 		<div
+			ref={registerRef}
+			data-background-task-key={itemKey}
+			data-highlighted={highlighted ? "true" : undefined}
 			className={`relative min-w-0 overflow-hidden rounded-xl border bg-card/50 pl-3.5 pr-3 py-2.5 transition-colors duration-200 hover:bg-card ${
-				active ? "border-primary/25 hover:border-primary/40" : "border-border/50 hover:border-border"
+				highlighted
+					? "border-primary/40 bg-primary/5 ring-1 ring-inset ring-primary/40"
+					: active
+						? "border-primary/25 hover:border-primary/40"
+						: "border-border/50 hover:border-border"
 			}`}
 		>
 			<span
 				aria-hidden
-				className={`absolute inset-y-0 left-0 w-[3px] ${active ? "bg-primary/50" : "bg-border/60"}`}
+				className={`absolute inset-y-0 left-0 w-[3px] ${active || highlighted ? "bg-primary/50" : "bg-border/60"}`}
 			/>
 			{children}
 		</div>
@@ -195,10 +220,14 @@ function BashTaskCard({
 	task,
 	stopLabel,
 	onStop,
+	highlighted,
+	registerRef,
 }: {
 	task: BackgroundTaskViewItem;
 	stopLabel: string;
 	onStop: (taskId: string) => void;
+	highlighted?: boolean;
+	registerRef?: (el: HTMLDivElement | null) => void;
 }): JSX.Element {
 	const tailRef = useRef<HTMLPreElement>(null);
 
@@ -210,7 +239,7 @@ function BashTaskCard({
 	const running = task.status === "running";
 
 	return (
-		<WorkCard active={running}>
+		<WorkCard active={running} highlighted={highlighted} itemKey={`bash:${task.id}`} registerRef={registerRef}>
 			<WorkCardHeader
 				statusIcon={task.statusIcon}
 				statusClassName={task.statusClassName}
@@ -259,14 +288,18 @@ function SubagentCard({
 	item,
 	stopLabel,
 	onStop,
+	highlighted,
+	registerRef,
 }: {
 	item: SubagentWorkViewItem;
 	stopLabel: string;
 	onStop: (id: string) => void;
+	highlighted?: boolean;
+	registerRef?: (el: HTMLDivElement | null) => void;
 }): JSX.Element {
 	const active = item.status === "queued" || item.status === "pending" || item.status === "running";
 	return (
-		<WorkCard active={active}>
+		<WorkCard active={active} highlighted={highlighted} itemKey={`subagent:${item.id}`} registerRef={registerRef}>
 			<WorkCardHeader
 				statusIcon={item.statusIcon}
 				statusClassName={item.statusClassName}
@@ -305,14 +338,18 @@ function McpTaskCard({
 	item,
 	stopLabel,
 	onStop,
+	highlighted,
+	registerRef,
 }: {
 	item: McpTaskWorkViewItem;
 	stopLabel: string;
 	onStop: (id: string) => void;
+	highlighted?: boolean;
+	registerRef?: (el: HTMLDivElement | null) => void;
 }): JSX.Element {
 	const active = item.status === "working" || item.status === "input_required";
 	return (
-		<WorkCard active={active}>
+		<WorkCard active={active} highlighted={highlighted} itemKey={`mcp:${item.id}`} registerRef={registerRef}>
 			<WorkCardHeader
 				statusIcon={item.statusIcon}
 				statusClassName={item.statusClassName}
@@ -342,7 +379,29 @@ export function BackgroundTasksTabPanelView({
 	onClearFinished,
 	stopLabel,
 	onStop,
+	focusedItemKey,
+	focusNonce,
 }: BackgroundTasksTabPanelViewProps): JSX.Element {
+	const cardRefs = useRef(new Map<string, HTMLDivElement>());
+	const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
+
+	useEffect(() => {
+		if (!focusedItemKey) return;
+		const el = cardRefs.current.get(focusedItemKey);
+		if (!el) return;
+		el.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+		setHighlightedKey(focusedItemKey);
+		const timer = window.setTimeout(() => {
+			setHighlightedKey((current) => (current === focusedItemKey ? null : current));
+		}, FOCUS_HIGHLIGHT_MS);
+		return () => window.clearTimeout(timer);
+	}, [focusedItemKey, focusNonce, items.length]);
+
+	const registerCardRef = (key: string) => (el: HTMLDivElement | null) => {
+		if (el) cardRefs.current.set(key, el);
+		else cardRefs.current.delete(key);
+	};
+
 	if (items.length === 0) {
 		return (
 			<div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-[12px] text-muted-foreground">
@@ -369,30 +428,45 @@ export function BackgroundTasksTabPanelView({
 				</div>
 			)}
 			<div className="min-w-0 flex-1 space-y-2 overflow-y-auto overflow-x-hidden p-2.5">
-				{items.map((item) =>
-					item.kind === "subagent" ? (
-						<SubagentCard
-							key={`subagent:${item.id}`}
-							item={item}
-							stopLabel={stopLabel}
-							onStop={(id) => onStop(id, "subagent")}
-						/>
-					) : item.kind === "mcp" ? (
-						<McpTaskCard
-							key={`mcp:${item.id}`}
-							item={item}
-							stopLabel={stopLabel}
-							onStop={(id) => onStop(id, "mcp")}
-						/>
-					) : (
+				{items.map((item) => {
+					if (item.kind === "subagent") {
+						const key = `subagent:${item.id}`;
+						return (
+							<SubagentCard
+								key={key}
+								item={item}
+								stopLabel={stopLabel}
+								highlighted={highlightedKey === key}
+								registerRef={registerCardRef(key)}
+								onStop={(id) => onStop(id, "subagent")}
+							/>
+						);
+					}
+					if (item.kind === "mcp") {
+						const key = `mcp:${item.id}`;
+						return (
+							<McpTaskCard
+								key={key}
+								item={item}
+								stopLabel={stopLabel}
+								highlighted={highlightedKey === key}
+								registerRef={registerCardRef(key)}
+								onStop={(id) => onStop(id, "mcp")}
+							/>
+						);
+					}
+					const key = `bash:${item.id}`;
+					return (
 						<BashTaskCard
-							key={`bash:${item.id}`}
+							key={key}
 							task={item}
 							stopLabel={stopLabel}
+							highlighted={highlightedKey === key}
+							registerRef={registerCardRef(key)}
 							onStop={(id) => onStop(id, "bash")}
 						/>
-					),
-				)}
+					);
+				})}
 			</div>
 		</div>
 	);

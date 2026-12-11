@@ -363,14 +363,16 @@
 		"noResults": "No matches found",
 		"searchResults": "{{count}} results"
 	},
-	"backgroundTasksBadge": {
-		"runningTasksTooltip": "{{count}} background tasks running"
-	},
 	"bashHeader": {
 		"statusCancelled": "Cancelled: {{short}}",
 		"statusError": "Command failed: {{short}}",
 		"statusPending": "Running: {{short}}",
-		"statusSuccess": "Ran command: {{short}}"
+		"statusSuccess": "Ran command: {{short}}",
+		"backgroundCancelled": "Background task cancelled: {{short}}",
+		"backgroundError": "Background task failed to start: {{short}}",
+		"backgroundPending": "Starting background task: {{short}}",
+		"backgroundSuccess": "Started background task: {{short}}",
+		"backgroundPromoted": "Background task: {{short}}"
 	},
 	"bashTerminalCard": {
 		"copyCommand": "Copy command",
@@ -735,6 +737,19 @@
 			"statusDone": "Done",
 			"statusInProgress": "In progress",
 			"statusPending": "Pending"
+		},
+		"backgroundTasks": {
+			"trigger": "Background tasks",
+			"summaryRunning": "Background · {{count}} running",
+			"summaryFinished": "Background · {{count}}",
+			"summaryFailed": "Background · {{count}} failed",
+			"tooltipRunning": "{{active}} background task(s) running ({{total}} total)",
+			"tooltipFinished": "{{total}} background task(s), click to inspect",
+			"panelTitle": "Background tasks",
+			"panelSummaryRunning": "{{active}} running · {{total}} total",
+			"panelSummaryAll": "{{total}} total",
+			"clearFinished": "Clear finished",
+			"stop": "Stop"
 		}
 	},
 	"knowledgeTools": {
@@ -1297,8 +1312,8 @@
 			"send_message": "Send message",
 			"shell": "Run command",
 			"spawn_agent": "Spawn agent",
-			"task_output": "Task output",
-			"task_stop": "Stop task",
+			"task_output": "Background output",
+			"task_stop": "Stop background task",
 			"todo": "Todo",
 			"tool_search": "Load tools",
 			"tree": "Directory tree",
@@ -1309,6 +1324,10 @@
 			"filterByTags": "Knowledge · Filter by tags",
 			"listTags": "Knowledge · List tags",
 			"writePage": "Knowledge · Write page"
+		},
+		"shell": {
+			"startBackground": "Start background task",
+			"promotedBackground": "Background task"
 		}
 	},
 	"mcpApp": {

@@ -11,7 +11,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useOpenTerminal } from "@domains/bottom-panel/hooks/useOpenTerminal";
 import { useBottomPanelToggle } from "@domains/bottom-panel/hooks/useBottomPanelToggle";
-import { BackgroundTasksBadge } from "../../components/BackgroundTasksBadge";
 import { SandboxGrantsBadge } from "../../components/SandboxGrantsBadge";
 import { useWindowPinAction } from "../../hooks/useWindowPinAction";
 import type { WorkSurfaceScope } from "@shared/workspace/work-surface";
@@ -55,7 +54,6 @@ export function TeamChatPage({ createNewSession = false }: { readonly createNewS
 	const terminal = useOpenTerminal(workSurface);
 	const bottomPanel = useBottomPanelToggle(workSurface);
 	const runtimeIds = model.workspace?.runtimeIds ?? [];
-	const activityWorkspaceId = model.workspace?.id ?? `agent-team:${teamId}`;
 	const isStreaming = isTeamChatStreaming(model);
 	const backToTeam = useCallback(() => {
 		if (!sessionId) return;
@@ -85,7 +83,6 @@ export function TeamChatPage({ createNewSession = false }: { readonly createNewS
 	const headerActions = useMemo(
 		() => (
 			<>
-				<BackgroundTasksBadge runtimeIds={runtimeIds} activityWorkspaceId={activityWorkspaceId} />
 				<SandboxGrantsBadge runtimeIds={runtimeIds} />
 				<ChatHeaderActions.Group>
 					<ChatHeaderActions.Export
@@ -134,7 +131,6 @@ export function TeamChatPage({ createNewSession = false }: { readonly createNewS
 		),
 		[
 			activityOpen,
-			activityWorkspaceId,
 			bottomPanel,
 			exporting,
 			isStreaming,

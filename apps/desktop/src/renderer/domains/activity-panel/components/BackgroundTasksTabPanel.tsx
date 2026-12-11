@@ -12,6 +12,8 @@ export function BackgroundTasksTabPanel(): JSX.Element {
 			onClearFinished={model.onClearFinished}
 			stopLabel={model.stopLabel}
 			onStop={model.onStop}
+			focusedItemKey={model.focusedItemKey}
+			focusNonce={model.focusNonce}
 		/>
 	);
 }

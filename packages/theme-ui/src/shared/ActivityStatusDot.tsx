@@ -8,7 +8,7 @@ import type { JSX } from "react";
  * 出现两个事实源——改一处闪法两边不一致。抽到这里后两者同源，只靠 tone 区分语义色。
  */
 
-export type ActivityStatusDotTone = "primary" | "emerald" | "muted";
+export type ActivityStatusDotTone = "primary" | "emerald" | "destructive" | "muted";
 
 export interface ActivityStatusDotProps {
 	/** true = 呼吸脉冲（运行中 / 未完成）；false = 静止点（空闲 / 已完成）。 */
@@ -21,12 +21,14 @@ export interface ActivityStatusDotProps {
 const TONE_BACKGROUND: Record<ActivityStatusDotTone, string> = {
 	primary: "bg-primary",
 	emerald: "bg-emerald-500",
+	destructive: "bg-destructive",
 	muted: "bg-muted-foreground/60",
 };
 
 const TONE_COLOR: Record<ActivityStatusDotTone, string> = {
 	primary: "var(--primary)",
 	emerald: "var(--color-emerald-500)",
+	destructive: "var(--destructive)",
 	muted: "var(--muted-foreground)",
 };
 

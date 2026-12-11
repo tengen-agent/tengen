@@ -4,7 +4,7 @@ import { useAtomValue } from "jotai";
 import { useTranslation } from "react-i18next";
 import { CopyIconButton } from "./shared/CopyIconButton";
 import { formatDurationPrecise, formatPhases, formatStartedAt } from "./shared/format";
-import { bashHeaderLabel } from "./shared/parse-tool";
+import { BACKGROUND_HANDOFF_RE, bashHeaderLabel, type ShellExecutionKind } from "./shared/parse-tool";
 
 /** Local shapes — avoid @shared/store so inventory is not dataHeavy. */
 type ToolStatus = "pending" | "success" | "error" | "cancelled";
@@ -19,8 +19,8 @@ interface BgTask {
 	exitCode?: number;
 }
 
-const BACKGROUND_HANDOFF_RE =
-	/(?:^|\n)(?:Command running in background with task ID:|Command still running after \d+s; auto-promoted to background task )/;
+const isBackgroundHandoff = (result: string | undefined): boolean =>
+	Boolean(result && BACKGROUND_HANDOFF_RE.test(result));
 
 export function resolveBashOutputState({
 	result,
@@ -61,7 +61,7 @@ export function resolveBashOutputState({
 			backgroundTail: undefined,
 		};
 	}
-	const isHandoff = Boolean(result && BACKGROUND_HANDOFF_RE.test(result));
+	const isHandoff = isBackgroundHandoff(result);
 	const isActualBackgroundTask = backgroundTask.status === "running" || runInBackground || isHandoff;
 	if (!isActualBackgroundTask) {
 		// 同步等待期内已完成的普通命令，其完整输出已在 `result` 中，不再重复渲染后台任务尾日志与状态条。
@@ -171,6 +171,12 @@ export function BashTerminalCard({
 	});
 	const copyableOutput = outputState.liveStreamingOutput ?? outputState.displayResult;
 
+	const shellMode: ShellExecutionKind = runInBackground
+		? "background"
+		: outputState.showBackgroundStatus || isBackgroundHandoff(result)
+			? "promoted"
+			: "foreground";
+
 	return (
 		<BashTerminal.Root
 			command={command}
@@ -185,7 +191,7 @@ export function BashTerminalCard({
 			phasesLabel={
 				phases && phases.length > 0 && durationMs !== undefined ? formatPhases(phases, durationMs) : undefined
 			}
-			headerLabel={bashHeaderLabel(status, command)}
+			headerLabel={bashHeaderLabel(status, command, shellMode)}
 			autoCollapseLongOutput={autoCollapseLongCommandOutput}
 			labels={{
 				metaDescription: t("bashTerminalCard.metaDescription"),

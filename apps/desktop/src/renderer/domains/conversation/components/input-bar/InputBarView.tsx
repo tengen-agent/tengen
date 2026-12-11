@@ -16,6 +16,7 @@ import { PlanReviewPanel } from "../PlanReviewPanel";
 import { QuestionPanel } from "../QuestionPanel";
 import { InputBarBackground } from "./InputBarBackground";
 import { InputBarAttachmentPreview } from "./InputBarAttachmentPreview";
+import { InputBarBackgroundTasksStatus } from "./InputBarBackgroundTasksStatus";
 import { InputBarDrawer } from "./InputBarDrawer";
 import { InputBarFooter } from "./InputBarFooter";
 import { InputBarGoalStatus } from "./InputBarGoalStatus";
@@ -123,9 +124,23 @@ export function InputBarView({ model, className, classNames, children }: InputBa
 				/>
 
 				<InputBarFooter.Item>
-					{model.todo ? (
-						<div className="px-1 pb-1.5" data-input-bar-todo-row="">
-							<InputBarTodoStatus todo={model.todo} className="p-0" />
+					{model.todo || model.backgroundTasks ? (
+						<div className="flex min-w-0 items-center gap-2 px-1 pb-1.5" data-input-bar-top-status-row="">
+							{model.todo ? (
+								<div className="min-w-0 flex-1" data-input-bar-todo-row="">
+									<InputBarTodoStatus todo={model.todo} className="p-0" />
+								</div>
+							) : (
+								<div className="flex-1" />
+							)}
+							{model.backgroundTasks ? (
+								<div className="shrink-0" data-input-bar-background-tasks="">
+									<InputBarBackgroundTasksStatus
+										backgroundTasks={model.backgroundTasks}
+										className="p-0"
+									/>
+								</div>
+							) : null}
 						</div>
 					) : null}
 				</InputBarFooter.Item>

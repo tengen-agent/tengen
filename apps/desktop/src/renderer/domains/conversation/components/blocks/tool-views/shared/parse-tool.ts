@@ -38,10 +38,24 @@ export function parseMcpTool(name: string): { server: string; tool: string } | n
 	return match ? { server: match[1], tool: match[2] } : null;
 }
 
+/** 识别显式后台执行或前台超时自动提升为后台任务的交接输出。 */
+export const BACKGROUND_HANDOFF_RE =
+	/(?:^|\n)(?:Command running in background with task ID:|Command still running after \d+s; auto-promoted to background task )/;
+
+export type ShellExecutionKind = "foreground" | "background" | "promoted";
+
 export function getShellCommand(block: ToolCallBlock): string | null {
 	if (block.toolName !== "bash" && block.toolName !== "shell") return null;
 	const cmd = block.args.command;
 	return typeof cmd === "string" ? cmd : null;
+}
+
+/** 区分普通同步命令、显式 `run_in_background` 启动后台任务、以及前台超时自动转为后台任务。 */
+export function getShellExecutionKind(block: ToolCallBlock): ShellExecutionKind | null {
+	if (block.toolName !== "bash" && block.toolName !== "shell") return null;
+	if (block.args.run_in_background === true) return "background";
+	if (block.result && BACKGROUND_HANDOFF_RE.test(block.result)) return "promoted";
+	return "foreground";
 }
 
 export function getToolSkillName(block: ToolCallBlock): string | null {
@@ -129,7 +143,7 @@ export function toolAlias(name: string): string {
 }
 
 /** Get semantic icon for tool (Solar linear iconography per DESIGN.md §6, fallback to mdi wrench-outline). */
-export function toolIcon(name: string): string {
+export function toolIcon(name: string, options?: { readonly isBackground?: boolean }): string {
 	if (name.startsWith("mcp_")) return "icon-[solar--plug-circle-linear]";
 	if (name.startsWith("team_")) return "icon-[solar--users-group-rounded-linear]";
 	switch (name) {
@@ -143,8 +157,9 @@ export function toolIcon(name: string): string {
 			return "icon-[solar--pen-2-linear]";
 		case "bash":
 		case "shell":
+			return options?.isBackground ? "icon-[solar--server-square-cloud-linear]" : "icon-[solar--programming-linear]";
 		case "task_output":
-			return "icon-[solar--programming-linear]";
+			return "icon-[solar--monitor-linear]";
 		case "task_stop":
 		case "interrupt_agent":
 			return "icon-[solar--stop-circle-linear]";
@@ -255,9 +270,21 @@ export function toolLabel(block: ToolCallBlock, aliased = false, cwd?: string | 
 			detail += `:${block.uiDetails.firstChangedLine}`;
 		}
 	} else if (name === "bash" || name === "shell") {
+		const shellKind = getShellExecutionKind(block);
+		if (aliased && shellKind === "background") {
+			displayName = i18n.t("chat:toolLabel.shell.startBackground");
+		} else if (aliased && shellKind === "promoted") {
+			displayName = i18n.t("chat:toolLabel.shell.promotedBackground");
+		}
 		const cmd = args.command;
 		if (typeof cmd === "string") detail = `$ ${truncateFirstLine(cmd, 48)}`;
 		detailIsCode = true;
+	} else if (name === "task_output" || name === "task_stop") {
+		const taskId = getStringArg(args, "task_id")?.trim();
+		if (taskId) {
+			detail = taskId;
+			detailIsCode = true;
+		}
 	} else if (name === "grep") {
 		const pattern = args.pattern;
 		if (typeof pattern === "string") detail = `/${pattern}/`;
@@ -351,8 +378,20 @@ export function truncateFirstLine(cmd: string, maxLen = 40): string {
 	return first.length > maxLen ? `${first.slice(0, maxLen - 1)}…` : first;
 }
 
-export function bashHeaderLabel(status: ToolCallBlock["status"], cmd: string): string {
+export function bashHeaderLabel(
+	status: ToolCallBlock["status"],
+	cmd: string,
+	mode: ShellExecutionKind = "foreground",
+): string {
 	const short = truncateFirstLine(cmd);
+	if (mode !== "foreground") {
+		if (status === "pending") return i18n.t("chat:bashHeader.backgroundPending", { short });
+		if (status === "error") return i18n.t("chat:bashHeader.backgroundError", { short });
+		if (status === "cancelled") return i18n.t("chat:bashHeader.backgroundCancelled", { short });
+		return mode === "promoted"
+			? i18n.t("chat:bashHeader.backgroundPromoted", { short })
+			: i18n.t("chat:bashHeader.backgroundSuccess", { short });
+	}
 	if (status === "pending") return i18n.t("chat:bashHeader.statusPending", { short });
 	if (status === "error") return i18n.t("chat:bashHeader.statusError", { short });
 	if (status === "cancelled") return i18n.t("chat:bashHeader.statusCancelled", { short });

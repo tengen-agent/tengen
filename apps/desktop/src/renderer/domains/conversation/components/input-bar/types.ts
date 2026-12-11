@@ -6,7 +6,12 @@ import type { WorkSurfaceScope } from "@shared/workspace/work-surface";
 import type { CodingAgentPlanReviewRequest } from "@tengen/coding-agent/function-extensions";
 import type { CodingAgentGoalState } from "@tengen/coding-agent/session-extensions";
 import type { BottomPanelTabViewModel } from "@tengen-agent/theme-ui/bottom-panel";
-import type { InputBarContextMenuViewProps, SessionDropZoneViewProps } from "@tengen-agent/theme-ui/chat";
+import type {
+	BackgroundTasksStatusItem,
+	BackgroundTasksStatusItemKind,
+	InputBarContextMenuViewProps,
+	SessionDropZoneViewProps,
+} from "@tengen-agent/theme-ui/chat";
 import type { ComponentProps, MouseEvent, ReactNode } from "react";
 import type { ContextRingModel } from "../../hooks/useContextRingModel";
 import type { StartNewSessionGoal } from "../../services/goal-mode-entry";
@@ -32,6 +37,8 @@ export interface ConnectedInputBarProps {
 	cwdOverride?: string;
 	/** Bottom-panel state is scoped by the host surface, not inferred from the active Conversation. */
 	workSurface?: WorkSurfaceScope | null;
+	/** 活动面板工作空间键（与宿主 ActivityPanel 的 workspace.id 对齐）。 */
+	activityWorkspaceId?: string;
 	/**
 	 * 命令区展开 / 收起时回调。命令区向上生长，宿主可以据此腾出空间
 	 * （新会话页把整条输入栏下移，避免下方留白过大）。
@@ -118,6 +125,22 @@ export interface InputBarTodoModel {
 	items: readonly TodoItem[];
 	/** 打开活动面板的待办页。 */
 	onOpenPanel: () => void;
+}
+
+/** 输入卡片右上方的后台任务状态条；无后台任务时为 null。 */
+export interface InputBarBackgroundTasksModel {
+	readonly items: readonly BackgroundTasksStatusItem[];
+	readonly activeCount: number;
+	readonly failedCount: number;
+	readonly finishedCount: number;
+	/** 点击具体任务时打开侧边栏并定位到该任务。 */
+	readonly onSelectTask: (id: string, kind: BackgroundTasksStatusItemKind) => void;
+	/** 在简易列表中直接终止运行中的后台任务。 */
+	readonly onStopTask: (id: string, kind: BackgroundTasksStatusItemKind) => void;
+	/** 清除已结束任务记录。 */
+	readonly onClearFinished: () => void;
+	/** 弹层开关变化回调，用于仅在展开期间刷新运行中耗时。 */
+	readonly onOpenChange?: (open: boolean) => void;
 }
 
 /** 输入框下沿的目标摘要；目标真相仍由 Runtime 持有。 */
@@ -218,8 +241,10 @@ export interface InputBarModel {
 	commands?: InputBarCommandModel;
 	drawerItems: InputBarDrawerItem[];
 	drawerActiveTab: string | null;
-	/** 输入卡片外部上方的待办条。 */
+	/** 输入卡片外部左上方的待办条。 */
 	todo: InputBarTodoModel | null;
+	/** 输入卡片外部右上方的后台任务条；点击展开简易列表，点击具体任务才打开侧边栏。 */
+	backgroundTasks: InputBarBackgroundTasksModel | null;
 	/** 输入卡片外部下方的当前目标摘要；点击后就地展开详情 Popover。 */
 	goal: InputBarGoalModel | null;
 	/**

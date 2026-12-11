@@ -14,6 +14,7 @@ declare module "@tengen-agent/theme-sdk" {
 		readonly "app.windowControls"?: ThemeSurfaceConfig;
 		readonly "chat.atPanel"?: ThemeSurfaceConfig;
 		readonly "chat.assistantMessage"?: ThemeSurfaceConfig;
+		readonly "chat.backgroundTasksPanel"?: ThemeSurfaceConfig;
 		readonly "chat.executionModeMenu"?: ThemeSurfaceConfig;
 		readonly "chat.inputActionBar"?: ThemeSurfaceConfig;
 		readonly "chat.inputBar"?: ThemeSurfaceConfig;
