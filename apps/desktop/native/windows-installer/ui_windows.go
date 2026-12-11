@@ -26,7 +26,7 @@ var errWebViewUnavailable = errors.New("Microsoft Edge WebView2 Runtime is unava
 
 const (
 	windowWidthDIP  = 520
-	windowHeightDIP = 478
+	windowHeightDIP = 532
 
 	wsPopup       = 0x80000000
 	wsMinimizeBox = 0x00020000
@@ -142,24 +142,30 @@ type uiIncomingMessage struct {
 	Dir               string `json:"dir,omitempty"`
 	DataDir           string `json:"dataDir,omitempty"`
 	CreateDesktopIcon bool   `json:"createDesktopIcon,omitempty"`
+	MigrateInstallDir bool   `json:"migrateInstallDir,omitempty"`
+	ForceClose        bool   `json:"forceClose,omitempty"`
 }
 
 type installerUIApp struct {
-	outerExePath   string
-	preview        bool
-	hwnd           uintptr
-	chromium       *edge.Chromium
-	locale         string
-	theme          string
-	defaultDir     string
-	defaultDataDir string
-	isUpgrade      bool
+	outerExePath       string
+	preview            bool
+	hwnd               uintptr
+	chromium           *edge.Chromium
+	locale             string
+	theme              string
+	defaultDir         string
+	defaultDataDir     string
+	installedVersion   string
+	isUpgrade          bool
+	hasDesktopShortcut bool
 
-	mu             sync.Mutex
-	queue          []func()
-	installing     bool
-	installedDir   string
-	lastInstallLog string
+	mu                sync.Mutex
+	queue             []func()
+	installing        bool
+	waitingForceClose bool
+	forceCloseCh      chan bool
+	installedDir      string
+	lastInstallLog    string
 }
 
 var activeApp *installerUIApp
@@ -210,34 +216,8 @@ func detectSystemTheme() string {
 }
 
 func resolveInitialInstallDir() (dir string, isUpgrade bool) {
-	uninstallKey := `Software\Microsoft\Windows\CurrentVersion\Uninstall\` + appID + `_is1`
-	if key, err := registry.OpenKey(registry.CURRENT_USER, uninstallKey, registry.QUERY_VALUE); err == nil {
-		defer key.Close()
-		for _, valueName := range []string{"Inno Setup: App Path", "InstallLocation"} {
-			if existing, _, err := key.GetStringValue(valueName); err == nil {
-				cleaned := strings.TrimRight(strings.TrimSpace(existing), `\`)
-				if cleaned != "" {
-					return cleaned, true
-				}
-			}
-		}
-	}
-
-	localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
-	if localAppData == "" {
-		if cacheDir, err := os.UserCacheDir(); err == nil {
-			localAppData = cacheDir
-		}
-	}
-	if localAppData == "" {
-		if homeDir, err := os.UserHomeDir(); err == nil && homeDir != "" {
-			localAppData = filepath.Join(homeDir, "AppData", "Local")
-		}
-	}
-	if localAppData == "" {
-		return `C:\Tengen`, false
-	}
-	return filepath.Join(localAppData, "Programs", "Tengen"), false
+	detected := detectExistingInstallation()
+	return detected.Dir, detected.IsUpgrade
 }
 
 func queryDriveFreeBytes(dir string) uint64 {
@@ -272,6 +252,10 @@ func localizeValidationError(err error, locale string) string {
 		return "不能直接安装到磁盘根目录，请选择子文件夹"
 	case strings.Contains(msg, "invalid path characters"):
 		return "路径包含非法字符"
+	case strings.Contains(msg, "must be different from current"):
+		return "请选择与当前安装位置不同的新目录"
+	case strings.Contains(msg, "cannot overlap with current"):
+		return "迁移目标目录不能与当前安装位置重叠"
 	case strings.Contains(msg, "overlap"):
 		return "数据存储目录不能与程序安装位置重叠"
 	default:
@@ -341,14 +325,21 @@ func (a *installerUIApp) handleMessage(raw string) {
 
 	switch msg.Type {
 	case "ready":
+		existingDir := ""
+		if a.isUpgrade {
+			existingDir = a.defaultDir
+		}
 		a.callJS("init", map[string]any{
 			"version":            appVersion,
 			"arch":               appArch,
 			"locale":             a.locale,
 			"theme":              a.theme,
 			"defaultDir":         a.defaultDir,
+			"existingDir":        existingDir,
+			"installedVersion":   a.installedVersion,
 			"defaultDataDir":     a.defaultDataDir,
 			"isUpgrade":          a.isUpgrade,
+			"hasDesktopShortcut": a.hasDesktopShortcut,
 			"freeSpaceBytes":     queryDriveFreeBytes(a.defaultDir),
 			"dataFreeSpaceBytes": queryDriveFreeBytes(a.defaultDataDir),
 			"hasExistingData":    HasExistingTengenData(a.defaultDataDir),
@@ -369,16 +360,43 @@ func (a *installerUIApp) handleMessage(raw string) {
 	case "close":
 		a.postUI(func() {
 			a.mu.Lock()
-			busy := a.installing
+			busy := a.installing && !a.waitingForceClose
+			ch := a.forceCloseCh
+			if a.waitingForceClose {
+				a.waitingForceClose = false
+				a.forceCloseCh = nil
+			}
 			a.mu.Unlock()
+			if ch != nil {
+				select {
+				case ch <- false:
+				default:
+				}
+			}
 			if !busy {
 				_, _, _ = procDestroyWindow.Call(a.hwnd)
 			}
 		})
 
 	case "validateDir":
-		err := ValidateWindowsInstallDir(msg.Dir)
-		dataErr := ValidateWindowsDataDir(msg.DataDir, msg.Dir)
+		if a.isUpgrade && !msg.MigrateInstallDir {
+			a.callJS("setValidation", map[string]any{
+				"freeSpaceBytes":     queryDriveFreeBytes(a.defaultDir),
+				"error":              "",
+				"dataFreeSpaceBytes": queryDriveFreeBytes(a.defaultDataDir),
+				"dataError":          "",
+				"hasExistingData":    HasExistingTengenData(a.defaultDataDir),
+			})
+			return
+		}
+		var err error
+		var dataErr error
+		if a.isUpgrade && msg.MigrateInstallDir {
+			err = ValidateWindowsMigrateDir(msg.Dir, a.defaultDir, a.defaultDataDir)
+		} else {
+			err = ValidateWindowsInstallDir(msg.Dir)
+			dataErr = ValidateWindowsDataDir(msg.DataDir, msg.Dir)
+		}
 		a.callJS("setValidation", map[string]any{
 			"freeSpaceBytes":     queryDriveFreeBytes(msg.Dir),
 			"error":              localizeValidationError(err, a.locale),
@@ -388,6 +406,9 @@ func (a *installerUIApp) handleMessage(raw string) {
 		})
 
 	case "validateDataDir":
+		if a.isUpgrade {
+			return
+		}
 		dataErr := ValidateWindowsDataDir(msg.DataDir, msg.Dir)
 		a.callJS("setDataValidation", map[string]any{
 			"dataFreeSpaceBytes": queryDriveFreeBytes(msg.DataDir),
@@ -396,18 +417,28 @@ func (a *installerUIApp) handleMessage(raw string) {
 		})
 
 	case "browse":
+		if a.isUpgrade && !msg.MigrateInstallDir {
+			return
+		}
 		// Defer opening the modal IFileOpenDialog out of WebView2's COM message
 		// callback so the message pump never re-enters WebView2.
 		currentDir := msg.Dir
 		currentDataDir := msg.DataDir
+		migrate := msg.MigrateInstallDir
 		a.postUI(func() {
 			selected, ok := pickFolderDialog(a.hwnd, currentDir, a.locale)
 			if !ok {
 				return
 			}
 			normalized := NormalizePickedDir(selected)
-			err := ValidateWindowsInstallDir(normalized)
-			dataErr := ValidateWindowsDataDir(currentDataDir, normalized)
+			var err error
+			var dataErr error
+			if a.isUpgrade && migrate {
+				err = ValidateWindowsMigrateDir(normalized, a.defaultDir, a.defaultDataDir)
+			} else {
+				err = ValidateWindowsInstallDir(normalized)
+				dataErr = ValidateWindowsDataDir(currentDataDir, normalized)
+			}
 			a.callJS("setDirectory", map[string]any{
 				"dir":                normalized,
 				"freeSpaceBytes":     queryDriveFreeBytes(normalized),
@@ -419,6 +450,9 @@ func (a *installerUIApp) handleMessage(raw string) {
 		})
 
 	case "browseDataDir":
+		if a.isUpgrade {
+			return
+		}
 		currentDir := msg.Dir
 		currentDataDir := msg.DataDir
 		a.postUI(func() {
@@ -440,7 +474,20 @@ func (a *installerUIApp) handleMessage(raw string) {
 		})
 
 	case "install":
-		a.startInstall(msg.Dir, msg.DataDir, msg.CreateDesktopIcon)
+		a.startInstall(msg.Dir, msg.DataDir, msg.CreateDesktopIcon, msg.MigrateInstallDir)
+
+	case "confirmForceClose":
+		a.mu.Lock()
+		ch := a.forceCloseCh
+		a.forceCloseCh = nil
+		a.waitingForceClose = false
+		a.mu.Unlock()
+		if ch != nil {
+			select {
+			case ch <- msg.ForceClose:
+			default:
+			}
+		}
 
 	case "launch":
 		a.mu.Lock()
@@ -472,9 +519,70 @@ func (a *installerUIApp) handleMessage(raw string) {
 	}
 }
 
-func (a *installerUIApp) startInstall(targetDir string, targetDataDir string, createDesktopIcon bool) {
-	cleanedDir := strings.TrimRight(strings.TrimSpace(targetDir), `\/`)
-	if err := ValidateWindowsInstallDir(cleanedDir); err != nil {
+func (a *installerUIApp) waitForForceCloseDecision(processCount int) bool {
+	ch := make(chan bool, 1)
+	a.mu.Lock()
+	a.forceCloseCh = ch
+	a.waitingForceClose = true
+	a.mu.Unlock()
+
+	a.callJS("promptForceClose", map[string]any{
+		"processCount": processCount,
+	})
+
+	decision := <-ch
+	a.mu.Lock()
+	if a.forceCloseCh == ch {
+		a.forceCloseCh = nil
+	}
+	a.waitingForceClose = false
+	a.mu.Unlock()
+	return decision
+}
+
+func formatCleanupWarning(oldDir string, remainingOld []string, failedShortcuts []string, locale string) string {
+	if len(remainingOld) == 0 && len(failedShortcuts) == 0 {
+		return ""
+	}
+	if locale == "zh" {
+		if len(remainingOld) > 0 && len(failedShortcuts) > 0 {
+			return fmt.Sprintf("已更新并迁移到新位置，但旧目录 %s 中仍有部分文件被占用，且部分快捷方式未能自动更新，请稍后手动清理。", oldDir)
+		}
+		if len(remainingOld) > 0 {
+			return fmt.Sprintf("已更新并迁移到新位置，但旧目录 %s 中仍有部分文件被占用未能完全删除，请稍后手动清理。", oldDir)
+		}
+		return "已更新并迁移到新位置，但有部分快捷方式未能自动更新，请重新固定或更新快捷方式。"
+	}
+	if len(remainingOld) > 0 && len(failedShortcuts) > 0 {
+		return fmt.Sprintf("Updated and moved to the new location, but some files in %s were still in use and some shortcuts could not be updated automatically.", oldDir)
+	}
+	if len(remainingOld) > 0 {
+		return fmt.Sprintf("Updated and moved to the new location, but some files in %s could not be removed because they were in use. You can delete them manually later.", oldDir)
+	}
+	return "Updated and moved to the new location, but some shortcuts could not be updated automatically."
+}
+
+func (a *installerUIApp) startInstall(targetDir string, targetDataDir string, createDesktopIcon bool, migrateInstallDir bool) {
+	migrate := a.isUpgrade && migrateInstallDir
+	oldDir := a.defaultDir
+
+	var cleanedDir string
+	if a.isUpgrade && !migrate {
+		// Enforce in-place update on the Go side regardless of frontend payload.
+		cleanedDir = oldDir
+	} else {
+		cleanedDir = strings.TrimRight(strings.TrimSpace(targetDir), `\/`)
+	}
+
+	if migrate {
+		if err := ValidateWindowsMigrateDir(cleanedDir, oldDir, a.defaultDataDir); err != nil {
+			a.callJS("setValidation", map[string]any{
+				"freeSpaceBytes": queryDriveFreeBytes(cleanedDir),
+				"error":          localizeValidationError(err, a.locale),
+			})
+			return
+		}
+	} else if err := ValidateWindowsInstallDir(cleanedDir); err != nil {
 		a.callJS("setValidation", map[string]any{
 			"freeSpaceBytes": queryDriveFreeBytes(cleanedDir),
 			"error":          localizeValidationError(err, a.locale),
@@ -517,13 +625,51 @@ func (a *installerUIApp) startInstall(targetDir string, targetDataDir string, cr
 	a.lastInstallLog = ""
 	a.mu.Unlock()
 
-	a.callJS("setProgress", map[string]any{
-		"percent": 1,
-		"stage":   "extract",
-		"dir":     cleanedDir,
-	})
-
 	go func() {
+		storeRoots := currentUpdateStoreRoots()
+		if a.isUpgrade {
+			if running := findRunningTengenProcesses(oldDir, storeRoots); len(running) > 0 {
+				a.callJS("setProgress", map[string]any{
+					"percent": 1,
+					"stage":   "closing",
+					"dir":     cleanedDir,
+				})
+				remaining := requestGracefulCloseAndWait(oldDir, storeRoots, 4*time.Second)
+				if len(remaining) > 0 {
+					if !a.waitForForceCloseDecision(len(remaining)) {
+						a.mu.Lock()
+						a.installing = false
+						a.mu.Unlock()
+						a.callJS("cancelInstall", map[string]any{})
+						return
+					}
+					a.callJS("setProgress", map[string]any{
+						"percent": 1,
+						"stage":   "closing",
+						"dir":     cleanedDir,
+					})
+					stillRunning, termErr := terminateRunningProcesses(oldDir, storeRoots, 3*time.Second)
+					if len(stillRunning) > 0 {
+						msg := "Unable to close the running Tengen process. Please exit Tengen manually and retry."
+						if a.locale == "zh" {
+							msg = "无法自动关闭正在运行的 Tengen 进程，请手动完全退出 Tengen 后重试。"
+						}
+						if termErr != nil {
+							msg = fmt.Sprintf("%s (%v)", msg, termErr)
+						}
+						a.finishWithError(msg, "")
+						return
+					}
+				}
+			}
+		}
+
+		a.callJS("setProgress", map[string]any{
+			"percent": 1,
+			"stage":   "extract",
+			"dir":     cleanedDir,
+		})
+
 		workDir, err := os.MkdirTemp("", "tengen-setup-run-*")
 		if err != nil {
 			msg := fmt.Sprintf("Failed to create temporary directory: %v", err)
@@ -598,11 +744,11 @@ func (a *installerUIApp) startInstall(targetDir string, targetDataDir string, cr
 						continue
 					}
 					if innoPct, ok := ParseProgressFile(string(raw)); ok {
-						overall := MapOverallProgress(innoPct)
+						overall := MapOverallProgressForMode(innoPct, migrate)
 						if overall > reported {
 							reported = overall
 							stage := "install"
-							if overall >= 92 {
+							if !migrate && overall >= 92 {
 								stage = "finalize"
 							}
 							a.callJS("setProgress", map[string]any{
@@ -640,6 +786,30 @@ func (a *installerUIApp) startInstall(targetDir string, targetDataDir string, cr
 				_ = WriteBootstrapPointer(cfgBase, cleanedDataDir)
 			}
 		}
+		ClearUpdateStorePointers(currentUpdateStoreRoots())
+
+		cleanupWarning := ""
+		if migrate {
+			a.callJS("setProgress", map[string]any{
+				"percent": 92,
+				"stage":   "migrate",
+				"dir":     cleanedDir,
+			})
+			failedShortcuts := repairMigratedShortcuts(oldDir, cleanedDir)
+
+			a.callJS("setProgress", map[string]any{
+				"percent": 96,
+				"stage":   "migrate",
+				"dir":     cleanedDir,
+			})
+			remainingOld, cleanupErr := CleanupOldInstallDirWithRetry(oldDir, 5, 300*time.Millisecond)
+			if cleanupErr != nil && len(remainingOld) == 0 {
+				remainingOld = []string{oldDir}
+			}
+			cleanupWarning = formatCleanupWarning(oldDir, remainingOld, failedShortcuts, a.locale)
+			a.defaultDir = cleanedDir
+		}
+
 		a.callJS("setProgress", map[string]any{
 			"percent": 100,
 			"stage":   "finalize",
@@ -649,7 +819,10 @@ func (a *installerUIApp) startInstall(targetDir string, targetDataDir string, cr
 		a.installing = false
 		a.mu.Unlock()
 		a.callJS("setDone", map[string]any{
-			"dir": cleanedDir,
+			"dir":            cleanedDir,
+			"migrated":       migrate,
+			"oldDir":         oldDir,
+			"cleanupWarning": cleanupWarning,
 		})
 	}()
 }
@@ -695,8 +868,19 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	case wmClose:
 		if app != nil {
 			app.mu.Lock()
-			busy := app.installing
+			busy := app.installing && !app.waitingForceClose
+			ch := app.forceCloseCh
+			if app.waitingForceClose {
+				app.waitingForceClose = false
+				app.forceCloseCh = nil
+			}
 			app.mu.Unlock()
+			if ch != nil {
+				select {
+				case ch <- false:
+				default:
+				}
+			}
 			if busy {
 				return 0
 			}
@@ -813,15 +997,21 @@ func runInstallerUI(outerExePath string, preview bool) error {
 		}
 	}()
 
-	defaultDir, isUpgrade := resolveInitialInstallDir()
+	detected := detectExistingInstallation()
+	hasDesktopShortcut := false
+	if detected.IsUpgrade {
+		hasDesktopShortcut = hasDesktopShortcutForDir(detected.Dir)
+	}
 	app := &installerUIApp{
-		outerExePath:   outerExePath,
-		preview:        preview,
-		locale:         detectSystemLocale(),
-		theme:          detectSystemTheme(),
-		defaultDir:     defaultDir,
-		defaultDataDir: resolveDefaultDataDir(),
-		isUpgrade:      isUpgrade,
+		outerExePath:       outerExePath,
+		preview:            preview,
+		locale:             detectSystemLocale(),
+		theme:              detectSystemTheme(),
+		defaultDir:         detected.Dir,
+		defaultDataDir:     resolveDefaultDataDir(),
+		installedVersion:   detected.DisplayVersion,
+		isUpgrade:          detected.IsUpgrade,
+		hasDesktopShortcut: hasDesktopShortcut,
 	}
 	activeApp = app
 	defer func() { activeApp = nil }()

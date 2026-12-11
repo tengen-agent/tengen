@@ -105,6 +105,7 @@ test("disables Inno Setup RedirectionGuard for per-user installs so child Scoop 
 	const installerScript = await readFile(join(import.meta.dirname, "..", "build", "installer.iss"), "utf8");
 	assert.match(installerScript, /^PrivilegesRequired=lowest\r?$/m);
 	assert.match(installerScript, /^RedirectionGuard=no\r?$/m);
+	assert.match(installerScript, /^DisableDirPage=auto\r?$/m);
 });
 
 test("uses a Tengen-exclusive Inno AppId synced across installer.iss, Go shell, and packager", async () => {

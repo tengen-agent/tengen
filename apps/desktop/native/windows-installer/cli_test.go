@@ -184,4 +184,210 @@ func TestRenderInstallerHTML_InlinesIcon(t *testing.T) {
 	if !strings.Contains(html, "data:image/png;base64,") {
 		t.Fatalf("expected inlined PNG data URI")
 	}
+	for _, id := range []string{`id="migrateCheckbox"`, `id="forceCloseModal"`, `id="doneWarning"`} {
+		if !strings.Contains(html, id) {
+			t.Fatalf("expected installer HTML to contain %s", id)
+		}
+	}
+}
+
+func TestValidateWindowsMigrateDir(t *testing.T) {
+	oldDir := `D:\Coding\Agent\Tengen`
+	dataDir := `D:\Coding\Agent\.tengen`
+
+	if err := ValidateWindowsMigrateDir(`E:\Apps\Tengen`, oldDir, dataDir); err != nil {
+		t.Fatalf("expected valid disjoint target, got %v", err)
+	}
+
+	cases := []struct {
+		name    string
+		target  string
+		wantSub string
+	}{
+		{"identical path", `D:\Coding\Agent\Tengen`, "must be different"},
+		{"case and trailing slash identical", `d:/coding/agent/tengen\`, "must be different"},
+		{"child of old dir", `D:\Coding\Agent\Tengen\New`, "cannot overlap with current"},
+		{"parent of old dir", `D:\Coding\Agent`, "cannot overlap with current"},
+		{"same as data dir", `D:\Coding\Agent\.tengen`, "data directory cannot overlap"},
+		{"inside data dir", `D:\Coding\Agent\.tengen\app`, "data directory cannot overlap"},
+		{"drive root", `E:\`, "drive root"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateWindowsMigrateDir(tc.target, oldDir, dataDir)
+			if err == nil {
+				t.Fatalf("expected error containing %q for %q, got nil", tc.wantSub, tc.target)
+			}
+			if !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("got error %q, want substring %q", err.Error(), tc.wantSub)
+			}
+		})
+	}
+}
+
+func TestIsTengenExecutableUnderDirAndStore(t *testing.T) {
+	installDir := `D:\Coding\Agent\Tengen`
+	if !IsTengenExecutableUnderDir(`d:\coding\agent\tengen\Tengen.exe`, installDir) {
+		t.Fatalf("expected stable launcher under install dir to match")
+	}
+	if !IsTengenExecutableUnderDir(`D:\Coding\Agent\Tengen\versions\0.1.2\Tengen.exe`, installDir) {
+		t.Fatalf("expected versioned executable under install dir to match")
+	}
+	for _, nonMatch := range []string{
+		`D:\Coding\Agent\Tengen2\Tengen.exe`,
+		`D:\Coding\Agent\Tengen\Other.exe`,
+		`D:\Coding\Agent\Tengen\versions\0.1.2\nested\Tengen.exe`,
+		`C:\Windows\notepad.exe`,
+	} {
+		if IsTengenExecutableUnderDir(nonMatch, installDir) {
+			t.Fatalf("did not expect %q to match %q", nonMatch, installDir)
+		}
+	}
+
+	storeRoot := `D:\TengenData\updates\store`
+	if !IsVersionedTengenExecutableUnderStore(`D:\TengenData\updates\store\versions\0.2.0\Tengen.exe`, storeRoot) {
+		t.Fatalf("expected versioned store executable to match")
+	}
+	if IsVersionedTengenExecutableUnderStore(`D:\TengenData\updates\store\Tengen.exe`, storeRoot) {
+		t.Fatalf("root store exe should not match versioned store pattern")
+	}
+}
+
+func TestIsInstalledDirValid(t *testing.T) {
+	if IsInstalledDirValid(filepath.Join(t.TempDir(), "missing")) {
+		t.Fatalf("missing directory must not be treated as valid installation")
+	}
+
+	emptyDir := t.TempDir()
+	if IsInstalledDirValid(emptyDir) {
+		t.Fatalf("empty directory must not be treated as valid installation")
+	}
+
+	unrelatedDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(unrelatedDir, "readme.txt"), []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if IsInstalledDirValid(unrelatedDir) {
+		t.Fatalf("directory with only unrelated files must not be treated as valid installation")
+	}
+
+	withExe := t.TempDir()
+	if err := os.WriteFile(filepath.Join(withExe, "Tengen.exe"), []byte("bin"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !IsInstalledDirValid(withExe) {
+		t.Fatalf("directory with Tengen.exe should be valid")
+	}
+
+	withUnins := t.TempDir()
+	if err := os.WriteFile(filepath.Join(withUnins, "unins000.exe"), []byte("bin"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !IsInstalledDirValid(withUnins) {
+		t.Fatalf("directory with unins000.exe should be valid")
+	}
+}
+
+func TestCleanupOldInstallDir_WhitelistedAndPreservesUserFiles(t *testing.T) {
+	// Case 1: clean install folder should be completely removed along with its root.
+	cleanDir := filepath.Join(t.TempDir(), "Tengen")
+	versionDir := filepath.Join(cleanDir, "versions", "0.1.1")
+	if err := os.MkdirAll(versionDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{
+		"Tengen.exe",
+		"current.json",
+		"unins000.exe",
+		"unins000.dat",
+		"unins000.msg",
+		filepath.Join("versions", "0.1.1", "Tengen.exe"),
+	} {
+		if err := os.WriteFile(filepath.Join(cleanDir, rel), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remaining, err := CleanupOldInstallDir(cleanDir)
+	if err != nil || len(remaining) != 0 {
+		t.Fatalf("expected clean removal, got remaining=%v err=%v", remaining, err)
+	}
+	if _, statErr := os.Stat(cleanDir); !os.IsNotExist(statErr) {
+		t.Fatalf("expected empty oldDir to be removed, statErr=%v", statErr)
+	}
+
+	// Case 2: folder with user files must keep unrelated content untouched.
+	mixedDir := filepath.Join(t.TempDir(), "TengenMixed")
+	if err := os.MkdirAll(filepath.Join(mixedDir, "versions", "0.1.1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(mixedDir, "user-scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{
+		"Tengen.exe",
+		"current.json",
+		"unins000.exe",
+		filepath.Join("versions", "0.1.1", "Tengen.exe"),
+		"notes.txt",
+		filepath.Join("user-scripts", "custom.ps1"),
+	} {
+		if err := os.WriteFile(filepath.Join(mixedDir, rel), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remaining, err = CleanupOldInstallDir(mixedDir)
+	if err != nil || len(remaining) != 0 {
+		t.Fatalf("expected clean whitelisted removal, got remaining=%v err=%v", remaining, err)
+	}
+	for _, removed := range []string{"Tengen.exe", "current.json", "unins000.exe", "versions"} {
+		if _, statErr := os.Stat(filepath.Join(mixedDir, removed)); !os.IsNotExist(statErr) {
+			t.Fatalf("expected %s to be deleted", removed)
+		}
+	}
+	for _, preserved := range []string{"notes.txt", filepath.Join("user-scripts", "custom.ps1")} {
+		if _, statErr := os.Stat(filepath.Join(mixedDir, preserved)); statErr != nil {
+			t.Fatalf("expected user file %s to be preserved, got %v", preserved, statErr)
+		}
+	}
+}
+
+func TestResolveUpdateStoreRootsAndClearPointers(t *testing.T) {
+	cfgBase := t.TempDir()
+	dataDir := filepath.Join(t.TempDir(), "TengenData")
+	localAppData := filepath.Join(t.TempDir(), "LocalAppData")
+	if err := WriteBootstrapPointer(cfgBase, dataDir); err != nil {
+		t.Fatal(err)
+	}
+
+	roots := ResolveUpdateStoreRoots(cfgBase, localAppData)
+	wantCustom := filepath.Join(dataDir, "updates", "store")
+	wantLocal := filepath.Join(localAppData, "Tengen")
+	if len(roots) != 2 || !SameWindowsPath(roots[0], wantCustom) || !SameWindowsPath(roots[1], wantLocal) {
+		t.Fatalf("unexpected store roots: %v", roots)
+	}
+
+	for _, root := range roots {
+		if err := os.MkdirAll(root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "current.json"), []byte(`{"version":"0.1.1"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ClearUpdateStorePointers(roots)
+	for _, root := range roots {
+		if _, err := os.Stat(filepath.Join(root, "current.json")); !os.IsNotExist(err) {
+			t.Fatalf("expected current.json under %s to be removed", root)
+		}
+	}
+}
+
+func TestMapOverallProgressForMode(t *testing.T) {
+	if got := MapOverallProgressForMode(100, false); got != 98 {
+		t.Fatalf("in-place 100%% = %d, want 98", got)
+	}
+	if got := MapOverallProgressForMode(100, true); got != 90 {
+		t.Fatalf("migrate 100%% = %d, want 90", got)
+	}
 }
