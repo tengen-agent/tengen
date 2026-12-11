@@ -67,7 +67,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Upper layers must not import IM platform SDKs
-        run: ./scripts/check-interface-discipline.sh
+        run: bash ./scripts/check-interface-discipline.sh
 
   golangci-lint:
     name: golangci-lint
