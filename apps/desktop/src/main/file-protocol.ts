@@ -3,8 +3,11 @@ import { stat } from "node:fs/promises";
 import { extname } from "node:path";
 import { Readable } from "node:stream";
 import { isSshProjectUri } from "@tengen/ssh-transport";
-import { type CustomScheme, protocol } from "electron";
+import { protocol } from "electron";
 import { FILE_PROTOCOL_SCHEME } from "../shared/file-protocol.js";
+
+export { FILE_PROTOCOL_PRIVILEGE } from "./bootstrap/privileged-schemes.js";
+
 import { openRemoteMediaSource } from "./filesystem/remote-filesystem.js";
 import { assertPathReadableForPreview } from "./ipc/fs.js";
 
@@ -46,12 +49,6 @@ const FILE_MIME: Record<string, string> = {
 	mp3: "audio/mpeg",
 	wav: "audio/wav",
 	ogg: "audio/ogg",
-};
-
-/** 特权声明须在 app ready 之前随其他自定义 scheme 由 main.ts 合并注册。 */
-export const FILE_PROTOCOL_PRIVILEGE: CustomScheme = {
-	scheme: FILE_PROTOCOL_SCHEME,
-	privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true },
 };
 
 /** 协议处理的主体，与 Electron 的注册解耦以便测试。 */

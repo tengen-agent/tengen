@@ -4,7 +4,11 @@ import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { getTengenHomePath } from "@tengen/action-rpc";
 import { isSshProjectUri } from "@tengen/ssh-transport";
-import { type CustomScheme, protocol } from "electron";
+import { protocol } from "electron";
+import { MEDIA_PROTOCOL_SCHEME } from "./bootstrap/privileged-schemes.js";
+
+export { MEDIA_PROTOCOL_PRIVILEGE, MEDIA_PROTOCOL_SCHEME } from "./bootstrap/privileged-schemes.js";
+
 import { assertPathReadableForPreview } from "./filesystem/filesystem-service.js";
 import { openRemoteMediaSource } from "./filesystem/remote-filesystem.js";
 import { createEphemeralMediaToken, resolveEphemeralMediaToken } from "./media-token-store.js";
@@ -17,7 +21,6 @@ import { createEphemeralMediaToken, resolveEphemeralMediaToken } from "./media-t
  * URL 形态：既有媒体使用 `?path=`；需要跨越不可信插件边界的临时输入使用
  * `?token=`。令牌只在主进程内映射到路径并短时过期，避免把绝对路径暴露给插件。
  */
-export const MEDIA_PROTOCOL_SCHEME = "tengen-media";
 
 /** Creates a short-lived opaque media URL for a host-controlled file. */
 export function createEphemeralMediaUrl(path: string, mimeType: string, ttlMs = 10 * 60_000): string {
@@ -61,17 +64,6 @@ function isPluginDataPath(path: string): boolean {
 	const relation = relative(PLUGIN_DATA_ROOT, resolve(path));
 	return relation === "" || (!relation.startsWith("..") && !isAbsolute(relation));
 }
-
-/**
- * 特权声明须在 app ready 之前随其他自定义 scheme 由 main.ts 合并注册
- * （registerSchemesAsPrivileged 只能调用一次）。stream 标记是媒体播放的关键；
- * corsEnabled + 响应上的 ACAO 头让 Web Audio AnalyserNode（频谱可视化）
- * 能读到真实采样而非零数据。
- */
-export const MEDIA_PROTOCOL_PRIVILEGE: CustomScheme = {
-	scheme: MEDIA_PROTOCOL_SCHEME,
-	privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true },
-};
 
 /** 解析 "bytes=start-end" / "bytes=start-"。多段 Range 不支持，返回 null 走整文件。 */
 function parseRange(header: string | null, size: number): { start: number; end: number } | null {

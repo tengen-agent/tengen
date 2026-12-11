@@ -1,7 +1,9 @@
 import { readFile, stat } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
-import { app, type CustomScheme, protocol } from "electron";
+import { app, protocol } from "electron";
 import { APP_ASSET_PROTOCOL_SCHEME, type AppAssetScope, isAppAssetScope } from "../shared/app-asset-protocol.js";
+
+export { APP_ASSET_PROTOCOL_PRIVILEGE } from "./bootstrap/privileged-schemes.js";
 
 const CONTENT_TYPES: Record<string, string> = {
 	avif: "image/avif",
@@ -43,16 +45,6 @@ function resolveAssetPath(scope: AppAssetScope, relativePath: string): string {
 function contentType(filePath: string): string {
 	return CONTENT_TYPES[extname(filePath).slice(1).toLowerCase()] ?? "application/octet-stream";
 }
-
-export const APP_ASSET_PROTOCOL_PRIVILEGE: CustomScheme = {
-	scheme: APP_ASSET_PROTOCOL_SCHEME,
-	privileges: {
-		standard: true,
-		secure: true,
-		supportFetchAPI: true,
-		corsEnabled: true,
-	},
-};
 
 export function registerAppAssetProtocol(): void {
 	protocol.handle(APP_ASSET_PROTOCOL_SCHEME, async (request) => {

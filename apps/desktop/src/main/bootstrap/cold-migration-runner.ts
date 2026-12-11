@@ -1,6 +1,6 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readPendingHomeMigration } from "@tengen/action-rpc";
+import { type PendingHomeMigration, readPendingHomeMigration } from "@tengen/action-rpc";
 import { app, BrowserWindow } from "electron";
 import { executeColdHomeMigration, type MigrationProgressEvent } from "../storage/home-migration-service.js";
 
@@ -70,15 +70,10 @@ function formatProgressLabel(event: MigrationProgressEvent, isZh: boolean): { pe
 }
 
 /**
- * 启动早期冷迁移执行器：仅当引导目录存在 `pending-migration.json` 时运行。
- * 使用临时 userData 启动最小进度窗，确保源目录与目标目录均无 Chromium 文件锁。
- * 返回 `true` 表示本次启动已被冷迁移接管并触发重启，调用方无需再导入主进程。
+ * 执行已解析的挂起冷迁移任务，并在完成后触发重启退出。
+ * 调用方（entry.ts）应在首次 await 之前已同步切换临时 `userData`，避免 Chromium 锁住源/目标目录。
  */
-export async function runPendingColdMigrationIfNeeded(): Promise<boolean> {
-	const plan = readPendingHomeMigration();
-	if (!plan) return false;
-
-	app.setPath("userData", join(tmpdir(), `tengen-cold-migration-${process.pid}`));
+export async function runPendingColdMigration(plan: PendingHomeMigration): Promise<void> {
 	await app.whenReady();
 
 	const isZh = app.getLocale().toLowerCase().startsWith("zh");
@@ -119,5 +114,18 @@ export async function runPendingColdMigrationIfNeeded(): Promise<boolean> {
 
 	app.relaunch({ args: process.argv.slice(1) });
 	app.exit(0);
+}
+
+/**
+ * 启动早期冷迁移执行器：仅当引导目录存在 `pending-migration.json` 时运行。
+ * 使用临时 userData 启动最小进度窗，确保源目录与目标目录均无 Chromium 文件锁。
+ * 返回 `true` 表示本次启动已被冷迁移接管并触发重启，调用方无需再导入主进程。
+ */
+export async function runPendingColdMigrationIfNeeded(): Promise<boolean> {
+	const plan = readPendingHomeMigration();
+	if (!plan) return false;
+
+	app.setPath("userData", join(tmpdir(), `tengen-cold-migration-${process.pid}`));
+	await runPendingColdMigration(plan);
 	return true;
 }

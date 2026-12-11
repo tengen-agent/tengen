@@ -1,8 +1,11 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
-import { type CustomScheme, protocol } from "electron";
+import { protocol } from "electron";
 import type { DesktopThemePackageSource } from "../../preload/api-types/themes.js";
+
+export { THEME_PROTOCOL_PRIVILEGE } from "../bootstrap/privileged-schemes.js";
+
 import { resolveThemeFilePath } from "./theme-store.js";
 
 function contentType(path: string): string {
@@ -25,16 +28,6 @@ function contentType(path: string): string {
 			return "application/octet-stream";
 	}
 }
-
-export const THEME_PROTOCOL_PRIVILEGE: CustomScheme = {
-	scheme: "tengen-theme",
-	privileges: {
-		standard: true,
-		secure: true,
-		supportFetchAPI: true,
-		corsEnabled: true,
-	},
-};
 
 export function registerThemeProtocol(): void {
 	protocol.handle("tengen-theme", async (request) => {
