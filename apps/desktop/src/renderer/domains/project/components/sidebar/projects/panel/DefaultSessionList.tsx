@@ -21,6 +21,7 @@ import type { SidebarConversationOrigin } from "../../../../services/sidebar-fla
  * 三个箭头函数每次渲染都换引用，下游 DefaultSessionRowView 的 memo 会全部落空。
  */
 const DefaultSessionRow = memo(function DefaultSessionRow({
+	draftLabel,
 	dragHandlers,
 	dragging,
 	dropPosition,
@@ -33,6 +34,7 @@ const DefaultSessionRow = memo(function DefaultSessionRow({
 	onSelect,
 	onToggleGroup,
 }: {
+	draftLabel: string;
 	dragHandlers?: VerticalDragHandlers;
 	dragging: boolean;
 	dropPosition: VerticalDropPosition | null;
@@ -73,9 +75,11 @@ const DefaultSessionRow = memo(function DefaultSessionRow({
 		<DefaultSessionRowView
 			active={item.active}
 			contextMenuEnabled={contextMenuEnabled && !groupTaskId}
+			draftLabel={draftLabel}
 			drag={drag}
 			groupCount={item.groupCount}
 			groupExpanded={item.groupExpanded}
+			hasDraft={item.hasDraft}
 			nested={item.nested}
 			iconClassName={item.iconClassName}
 			label={item.label}
@@ -141,6 +145,7 @@ export const DefaultSessionList = memo(function DefaultSessionList(
 			renderSession={(item) => (
 				<DefaultSessionRow
 					key={item.key}
+					draftLabel={model.labels.draft}
 					dragHandlers={sessionDrag.handlers}
 					dragging={sessionDrag.draggingKey === item.key}
 					dropPosition={sessionDrag.getDropPosition(item.key)}

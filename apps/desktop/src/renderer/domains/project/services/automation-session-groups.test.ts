@@ -83,4 +83,21 @@ describe("automation session groups", () => {
 			["conversation:bound", false, false],
 		]);
 	});
+
+	it("surfaces member draft status on a collapsed group header and delegates it to nested rows when expanded", () => {
+		const { sessions: collapsedSessions, groupsByHeadPath } = collapseAutomationSessions(sessions, links, new Map());
+		const toDraftView = (item: SidebarConversationInfo) => ({
+			...toView(item),
+			hasDraft: item.path === "run-3",
+		});
+		const placeholders = collapsedSessions.map(toDraftView);
+
+		const collapsedRows = expandAutomationGroupRows(placeholders, groupsByHeadPath, new Set(), toDraftView);
+		expect(collapsedRows.find((row) => row.key === "automation-group:daily")?.hasDraft).toBe(true);
+
+		const expandedRows = expandAutomationGroupRows(placeholders, groupsByHeadPath, new Set(["daily"]), toDraftView);
+		expect(expandedRows.find((row) => row.key === "automation-group:daily")?.hasDraft).toBe(false);
+		expect(expandedRows.find((row) => row.key === "conversation:run-3")?.hasDraft).toBe(true);
+		expect(expandedRows.find((row) => row.key === "conversation:run-2")?.hasDraft).toBe(false);
+	});
 });

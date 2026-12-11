@@ -16,6 +16,7 @@ import type { SidebarConversationInfo } from "../../../services/sidebar-conversa
 
 /** 每行一个 memo 组件，per-row 回调在这里固定引用（理由同 DefaultSessionRow）。 */
 const ProjectSessionRow = memo(function ProjectSessionRow({
+	draftLabel,
 	dragHandlers,
 	dragging,
 	dropPosition,
@@ -26,6 +27,7 @@ const ProjectSessionRow = memo(function ProjectSessionRow({
 	onSelect,
 	onToggleGroup,
 }: {
+	draftLabel: string;
 	dragHandlers?: VerticalDragHandlers;
 	dragging: boolean;
 	dropPosition: VerticalDropPosition | null;
@@ -63,9 +65,11 @@ const ProjectSessionRow = memo(function ProjectSessionRow({
 	return (
 		<SessionRowView
 			active={item.active}
+			draftLabel={draftLabel}
 			drag={drag}
 			groupCount={item.groupCount}
 			groupExpanded={item.groupExpanded}
+			hasDraft={item.hasDraft}
 			nested={item.nested}
 			iconClassName={item.iconClassName}
 			label={item.label}
@@ -164,6 +168,7 @@ export const ProjectGroup = memo(function ProjectGroup(props: ProjectGroupProps)
 				renderSession: (session) => (
 					<ProjectSessionRow
 						key={session.key}
+						draftLabel={model.draftLabel}
 						dragHandlers={sessionDrag.handlers}
 						dragging={sessionDrag.draggingKey === session.key}
 						dropPosition={sessionDrag.getDropPosition(session.key)}

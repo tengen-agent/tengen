@@ -3,6 +3,7 @@ import { pathBasename } from "@shared/lib/utils";
 import type { Project, ProjectType } from "@shared/store/atoms";
 import {
 	automationSessionLinksAtom,
+	draftSessionKeysAtom,
 	pinnedSessionPathsAtom,
 	projectContextMenuAtom,
 	renamingSessionPathAtom,
@@ -44,6 +45,7 @@ export interface ProjectGroupSessionView extends AutomationGroupRowFields {
 	waiting: boolean;
 	scheduled: boolean;
 	pinned: boolean;
+	hasDraft: boolean;
 	iconClassName?: string;
 	trailingAvatarUrls?: readonly string[];
 	titleExtra?: string;
@@ -91,6 +93,7 @@ export function useProjectGroupModel({
 	const pendingInteractionPaths = useAtomValue(pendingInteractionPathsAtom);
 	const pinnedSessionPaths = useAtomValue(pinnedSessionPathsAtom);
 	const scheduledSessionPaths = useAtomValue(scheduledSessionPathsAtom);
+	const draftSessionKeys = useAtomValue(draftSessionKeysAtom);
 	const scheduledBasenames = useMemo(() => {
 		const basenames = new Set<string>();
 		for (const path of scheduledSessionPaths) basenames.add(path.slice(path.lastIndexOf("/") + 1));
@@ -213,6 +216,7 @@ export function useProjectGroupModel({
 				label: identity.label,
 				active: isSessionActive,
 				pinned: pinnedSessionPaths.has(session.path),
+				hasDraft: !isSessionActive && draftSessionKeys.has(identity.key),
 				renaming: identity.mutable && renamingSessionPath === session.path,
 				running: isRunning,
 				waiting: isWaiting,
@@ -235,6 +239,7 @@ export function useProjectGroupModel({
 		activeSessionPath,
 		activeTeamSessionId,
 		collapsed.groupsByHeadPath,
+		draftSessionKeys,
 		expandedTaskIds,
 		i18n.language,
 		renamingSessionPath,
@@ -303,6 +308,7 @@ export function useProjectGroupModel({
 
 	return {
 		displayName,
+		draftLabel: t("sidebar.session.draftTooltip"),
 		expanded: isExpanded,
 		hasMoreSessions: ordering.hasMore,
 		hasRunning: projectHasRunning,

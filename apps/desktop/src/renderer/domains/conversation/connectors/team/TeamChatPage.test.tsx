@@ -17,6 +17,7 @@ const captured = vi.hoisted(() => ({
 	} | null,
 	title: null as string | null,
 	navigate: vi.fn(),
+	persistCurrentSessionInputDraft: vi.fn(),
 	openTerminal: vi.fn(),
 	toggleBottomPanel: vi.fn(),
 	togglePin: vi.fn(async () => {}),
@@ -29,6 +30,7 @@ vi.mock("@shared/store/atoms", () => ({
 	activityPanelOpenAtom: "activity",
 	pageHeaderRightSlotAtom: "right",
 	pageHeaderTitleAtom: "title",
+	persistCurrentSessionInputDraft: () => captured.persistCurrentSessionInputDraft(),
 }));
 vi.mock("jotai", () => ({
 	useAtom: () => [false, vi.fn()],

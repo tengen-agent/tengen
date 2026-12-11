@@ -2,12 +2,19 @@
 import { getDefaultStore } from "jotai";
 import { describe, expect, it } from "vitest";
 import { appshotAttachmentAtom, inputValueAtom } from "./chat-atoms";
-import { clearCurrentSessionInputDraft, switchSessionInputDraftScope } from "./session-input-draft";
+import {
+	clearCurrentSessionInputDraft,
+	draftSessionKeysAtom,
+	switchSessionInputDraftScope,
+	teamSessionDraftMapAtom,
+} from "./session-input-draft";
 import {
 	appendInputHistoryEntry,
+	collectDraftSessionKeys,
 	INPUT_HISTORY_MAX,
 	isSessionInputDraftEmpty,
 	newSessionInputDraftKey,
+	sameStringSet,
 } from "./session-input-draft-logic";
 
 describe("appendInputHistoryEntry", () => {
@@ -83,4 +90,69 @@ it("restores text and the pending appshot independently across workspaces with t
 		clearCurrentSessionInputDraft();
 		switchSessionInputDraftScope(null);
 	}
+});
+
+describe("collectDraftSessionKeys & draftSessionKeysAtom", () => {
+	it("collects non-empty conversation and team drafts while excluding new-session and blank drafts", () => {
+		const keys = collectDraftSessionKeys(
+			{
+				"/proj/a.jsonl": { text: "WIP note", appshot: null },
+				"/proj/whitespace.jsonl": { text: "   \n", appshot: null },
+				"/proj/capture.jsonl": { text: "", appshot: null, captures: [{ id: "c1" }] },
+				"new:/proj": { text: "unsent new session", appshot: null },
+				"new-space:work:/proj": { text: "unsent space new session", appshot: null },
+			},
+			{
+				"team-1": "ask reviewer",
+				"team-blank": "  ",
+			},
+		);
+
+		expect([...keys].sort()).toEqual([
+			"agent-team:team-1",
+			"conversation:/proj/a.jsonl",
+			"conversation:/proj/capture.jsonl",
+		]);
+		expect(sameStringSet(keys, new Set(keys))).toBe(true);
+		expect(sameStringSet(keys, new Set(["agent-team:team-1"]))).toBe(false);
+	});
+
+	it("updates draftSessionKeysAtom on scope switch/clear and preserves set identity during consecutive team edits", () => {
+		const store = getDefaultStore();
+		const sessionA = "/workspace/session-a.jsonl";
+		const sessionB = "/workspace/session-b.jsonl";
+		try {
+			switchSessionInputDraftScope(sessionA);
+			store.set(inputValueAtom, "Draft for A");
+			expect(store.get(draftSessionKeysAtom).has(`conversation:${sessionA}`)).toBe(false);
+
+			// 切到会话 B 后，A 的草稿落盘进入集合。
+			switchSessionInputDraftScope(sessionB);
+			expect(store.get(draftSessionKeysAtom).has(`conversation:${sessionA}`)).toBe(true);
+			expect(store.get(draftSessionKeysAtom).has(`conversation:${sessionB}`)).toBe(false);
+
+			// 切回 A 清空再离开，A 从集合移除。
+			switchSessionInputDraftScope(sessionA);
+			clearCurrentSessionInputDraft();
+			switchSessionInputDraftScope(sessionB);
+			expect(store.get(draftSessionKeysAtom).has(`conversation:${sessionA}`)).toBe(false);
+
+			// 团队会话连续敲字时，集合键未变应保持同一引用避免侧栏重复渲染。
+			store.set(teamSessionDraftMapAtom, { "team-s1": "h" });
+			const firstSet = store.get(draftSessionKeysAtom);
+			expect(firstSet.has("agent-team:team-s1")).toBe(true);
+			store.set(teamSessionDraftMapAtom, { "team-s1": "hello" });
+			expect(store.get(draftSessionKeysAtom)).toBe(firstSet);
+
+			store.set(teamSessionDraftMapAtom, { "team-s1": "   " });
+			expect(store.get(draftSessionKeysAtom).has("agent-team:team-s1")).toBe(false);
+		} finally {
+			store.set(teamSessionDraftMapAtom, {});
+			switchSessionInputDraftScope(sessionA);
+			clearCurrentSessionInputDraft();
+			switchSessionInputDraftScope(sessionB);
+			clearCurrentSessionInputDraft();
+			switchSessionInputDraftScope(null);
+		}
+	});
 });

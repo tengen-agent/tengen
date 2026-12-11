@@ -4,6 +4,7 @@ import { AvatarStackView } from "../shared/AvatarStackView";
 import { SessionStatusIcon } from "../sidebar/SessionStatusIcon";
 import { ConversationTagDotsView } from "./ConversationTagDotsView";
 import { IMMEDIATE_SESSION_SELECTION_STYLE } from "./session-row-transition";
+import { SessionDraftIndicator } from "./SessionDraftIndicator";
 import { SessionRenameInputView } from "./SessionRenameInputView";
 import {
 	SESSION_ROW_CONTENT_FADE_CLASS,
@@ -35,6 +36,10 @@ export interface DefaultSessionRowViewProps {
 	tagColors?: readonly string[];
 	/** Accessible name for the hover "more" trigger. */
 	moreLabel?: string;
+	/** Session has unsent composer draft content (rendered only while inactive). */
+	hasDraft?: boolean;
+	/** Localized tooltip / accessible label for the draft indicator. */
+	draftLabel?: string;
 	onOpenContextMenu: (event: React.MouseEvent) => void;
 	onRename: (name: string) => void;
 	onRenameDone: () => void;
@@ -65,6 +70,8 @@ export const DefaultSessionRowView = memo(function DefaultSessionRowView({
 	secondaryLabel,
 	forked,
 	moreLabel,
+	hasDraft = false,
+	draftLabel,
 	onOpenContextMenu,
 	onRename,
 	onRenameDone,
@@ -79,7 +86,9 @@ export const DefaultSessionRowView = memo(function DefaultSessionRowView({
 	nested = false,
 	tagColors,
 }: DefaultSessionRowViewProps): JSX.Element {
-	const title = renaming ? undefined : titleExtra ? `${label}\n${titleExtra}` : label;
+	const showDraft = hasDraft && !active;
+	const tooltipExtra = [titleExtra, showDraft ? draftLabel : undefined].filter(Boolean).join("\n");
+	const title = renaming ? undefined : tooltipExtra ? `${label}\n${tooltipExtra}` : label;
 	// 标签色点让位于「等你处理 / 正在运行 / 已排期」这类瞬时状态——它们是需要立刻读到的信号，
 	// 标签则是长期归属，挤掉钉住/分叉图标即可。
 	const showTagDots = !waiting && !running && !scheduled && tagColors !== undefined && tagColors.length > 0;
@@ -175,6 +184,7 @@ export const DefaultSessionRowView = memo(function DefaultSessionRowView({
 						{trailingAvatarUrls && trailingAvatarUrls.length > 0 ? (
 							<AvatarStackView avatarUrls={trailingAvatarUrls} />
 						) : null}
+						{showDraft ? <SessionDraftIndicator label={draftLabel} /> : null}
 						{groupCount !== undefined ? (
 							<>
 								<span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/60">{groupCount}</span>

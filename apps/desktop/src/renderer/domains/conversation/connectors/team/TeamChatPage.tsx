@@ -2,6 +2,7 @@ import {
 	activityPanelOpenAtom,
 	pageHeaderRightSlotAtom,
 	pageHeaderTitleAtom,
+	persistCurrentSessionInputDraft,
 } from "@shared/store/atoms";
 import { ChatHeaderActions } from "@tengen-agent/theme-ui/chat";
 import { useNavigate, useParams } from "@tanstack/react-router";
@@ -66,6 +67,11 @@ export function TeamChatPage({ createNewSession = false }: { readonly createNewS
 	const openTeamSettings = useCallback(() => {
 		void navigate({ to: "/agent-teams/$teamId/settings", params: { teamId } });
 	}, [navigate, teamId]);
+
+	useEffect(() => {
+		// 从普通会话切到团队会话（包括命令面板 / 智能体中心入口）时，先落盘上一会话草稿。
+		persistCurrentSessionInputDraft();
+	}, []);
 
 	useEffect(() => {
 		if (sessionId || !model.activeSessionId) return;

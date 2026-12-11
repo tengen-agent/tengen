@@ -38,6 +38,7 @@ import {
 	pendingMessageEditAtom,
 	pendingSessionCreationAtom,
 	pendingSessionOpenAtom,
+	persistCurrentSessionInputDraft,
 	projectsAtom,
 	retryProgressAtom,
 	type SessionExecutionMode,
@@ -215,6 +216,8 @@ export function useSessionOpener(): SessionOpenerController {
 	);
 
 	const detachSession = useCallback(() => {
+		// 离开当前会话（如切到项目详情或切换工作空间）前落盘当前输入草稿，侧边栏才能立刻显示草稿提示。
+		persistCurrentSessionInputDraft();
 		// 递增调用令牌以作废仍在飞的 openSession（如 getState 尚未返回），
 		// 并立即断开流归属与活跃引用，阻止旧会话后台事件继续回写全局 atom。
 		bumpOpenSessionToken();
