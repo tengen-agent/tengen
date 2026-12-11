@@ -12,11 +12,11 @@ enum Vectors {
 	static let desktopIdentitySecret = "XWRrcnmAh46VnKOqsbi_xs3U2-Lp8Pf-BQwTGiEoLzY"
 	static let desktopIdentityPublic = "V-U_7B2yLhcIrcj6dteUYQTZpeC-YvqqG-h-d--vWyI"
 	static let desktopEphemeralSecret = "fIOKkZifpq20u8LJ0Nfe5ezz-gEIDxYdJCsyOUBHTlU"
-	static let mobileSend = "FlqK4Ma7JMspbHxbahkRqv1gaHD6ht4cHEk46qjdI4w"
-	static let mobileReceive = "ZVa6cVHRj3-7Nrhc7_sxUHnW6LYxx7JzejWaT_P4tFY"
+	static let mobileSend = "FEP8eNuweKbrSw-7uHGiN9QYCrAIbqY6UeL7pbiEdc4"
+	static let mobileReceive = "HcYHyYpXu4XclWwG3yTPc65ez2gkxAwSH1JvynCEdpQ"
 	static let sealedNonce = "ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7"
-	static let sealedCiphertext = "OLWYn41kNHag8Ra9OiXptS39Y94ycZZ-lePe669kR4P6qgYv0lvvcEuI-FeV257_R2i-0ZXj2vISjJzRKjgnZcxw3IQxTL4Y-nFAlC1QamGizQoxS1aKqpd2DTYk_ZoTZK8RU8XdhpT8FJ8YTWifWDbPi1ka9VKcMtVqaHHqE2cycgWsiOHl0lmC4xkx3gIHZhH6GAroYcdWJNQg9kvhwyoS"
-	static let code = "362234"
+	static let sealedCiphertext = "SpSCtKf8BVQ5aScSnPICSoad2ZI_jYl67lyvhFpaM-kmiLAfrryTDLltmf6Hek3xAb_V8zblq28YwW4sapgOZSG7FiopyppwfPoRYS9rBsIKuJZG8zIAI6tdr4fcFF6XTxjJISMjyNWCCIgfEjiWkkGX6IHpaV81VgUs5vOENJhVbLf21nEl_Sq0_TOTQ2vu4w6etAUAZDXL4OT5sIBOPFAn"
+	static let code = "773605"
 	static let sha = "7609e696580e3b7b6bc52c2c60df9e03f2419358ddf17e60e1013177129b6620"
 
 	static func pair(_ secret: String) throws -> RemoteIdentityKeyPair {

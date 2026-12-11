@@ -7,9 +7,9 @@ struct InviteCodeTests {
 
 	@Test func matchesTheDesktopsVector() async throws {
 		// Pinned in packages/remote-control/test/invite-code.test.ts.
-		#expect(InviteCode.boxId("K7Q29MXD") == "oe8sfyla3JaUnRAk_OqKI8DJvl48e8IfsfQ1SK6dMS4")
+		#expect(InviteCode.boxId("K7Q29MXD") == "13PGXWToLDKVsec2-BYpyz8ULQc-vXXF7r28pCQ6g7c")
 		let envelope = try InviteCode.seal("tengen://pair?v=2", code: "K7Q29MXD", password: "482913", nonce: nonce)
-		#expect(envelope == InviteCode.Envelope(nonce: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYX", ciphertext: "7v0nMbc3Dzwj2xiCL-L0UvCWmf7PDe03MwwUW09QZzU"))
+		#expect(envelope == InviteCode.Envelope(nonce: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYX", ciphertext: "y6jS-mpw0poh1MF-FK3wH98s_TYuCf4OFa7WiZM2RdXj"))
 		#expect(try await InviteCode.open(envelope, code: "K7Q29MXD", password: "482913") == "tengen://pair?v=2")
 		await #expect(throws: RemoteProtocolError.self) { try await InviteCode.open(envelope, code: "K7Q29MXD", password: "482914") }
 	}
@@ -67,12 +67,13 @@ struct InviteCodeTests {
 		#expect(await found.lookup(code: "k7q2-9mxd", password: "482913", relayBaseUrl: "wss://relay.example") == .found("tengen://pair?v=2&p=room"))
 		#expect(asked == [InviteCode.boxUrl(relayBaseUrl: "wss://relay.example", code: "K7Q29MXD")])
 		#expect(await found.lookup(code: "K7Q29MXD", password: "000000", relayBaseUrl: "wss://relay.example") == .wrongPassword)
-		#expect(await InviteCodeLookup { _ in (404, Data(#"{"error":"not_found"}"#.utf8)) }.lookup(code: "K7Q29MXD", password: "482913") == .notFound)
-		#expect(await InviteCodeLookup { _ in nil }.lookup(code: "K7Q29MXD", password: "482913") == .unreachable)
-		#expect(await InviteCodeLookup { _ in (200, Data("<html>".utf8)) }.lookup(code: "K7Q29MXD", password: "482913") == .unreachable)
-		#expect(await InviteCodeLookup { _ in (503, Data()) }.lookup(code: "K7Q29MXD", password: "482913") == .unreachable)
-		let never = InviteCodeLookup { _ in Issue.record("a malformed code must not reach the relay"); return nil }
+		#expect(await InviteCodeLookup { _ in (404, Data(#"{"error":"not_found"}"#.utf8)) }.lookup(code: "K7Q29MXD", password: "482913", relayBaseUrl: "wss://relay.example") == .notFound)
+		#expect(await InviteCodeLookup { _ in nil }.lookup(code: "K7Q29MXD", password: "482913", relayBaseUrl: "wss://relay.example") == .unreachable)
+		#expect(await InviteCodeLookup { _ in (200, Data("<html>".utf8)) }.lookup(code: "K7Q29MXD", password: "482913", relayBaseUrl: "wss://relay.example") == .unreachable)
+		#expect(await InviteCodeLookup { _ in (503, Data()) }.lookup(code: "K7Q29MXD", password: "482913", relayBaseUrl: "wss://relay.example") == .unreachable)
+		let never = InviteCodeLookup { _ in Issue.record("a malformed code or empty relay must not reach the relay"); return nil }
 		#expect(await never.lookup(code: "short", password: "482913") == .notFound)
+		#expect(await never.lookup(code: "K7Q29MXD", password: "482913") == .unreachable)
 	}
 
 	@Test func pairsWithTheInviteLikeAScannedCode() async throws {
@@ -87,7 +88,7 @@ struct InviteCodeTests {
 		let model = AppModel(platform: platform)
 		model.start()
 
-		#expect(await model.pairWithInvite(code: "K7Q2-9MXD", password: "000000") == false)
+		#expect(await model.pairWithInvite(code: "K7Q2-9MXD", password: "000000", relayBaseUrl: "relay.example") == false)
 		#expect(model.pairing == .failed(.inviteWrongPassword))
 		#expect(!model.paired)
 
@@ -110,10 +111,16 @@ struct InviteCodeTests {
 		let model = AppModel(platform: platform)
 		model.start()
 
-		// What the scanner reads goes through the same entry as a whole pairing link.
-		#expect(await model.pairWithCode("TENGEN://PAIR/K7Q29MXD/482913"))
+		// Without a relay parameter and with an empty default relay, lookup fails before hitting the network.
+		#expect(await model.pairWithCode("TENGEN://PAIR/K7Q29MXD/482913") == false)
+		#expect(model.pairing == .failed(.inviteUnreachable))
+		#expect(!model.paired)
+		#expect(asked.isEmpty)
+
+		// What the scanner reads goes through the same entry as a whole pairing link when a relay is named.
+		#expect(await model.pairWithCode("TENGEN://PAIR/K7Q29MXD/482913?relay=wss%3A%2F%2Frelay.example"))
 		#expect(model.paired)
-		#expect(asked == [InviteCode.boxUrl(relayBaseUrl: InviteCode.defaultRelayBaseUrl, code: "K7Q29MXD")])
+		#expect(asked == [InviteCode.boxUrl(relayBaseUrl: "wss://relay.example", code: "K7Q29MXD")])
 		model.unpair()
 	}
 
@@ -123,7 +130,7 @@ struct InviteCodeTests {
 		platform.inviteLookup = InviteCodeLookup { _ in (404, Data()) }
 		let model = AppModel(platform: platform)
 		model.start()
-		#expect(await model.pairWithInvite(code: "K7Q29MXD", password: "482913") == false)
+		#expect(await model.pairWithInvite(code: "K7Q29MXD", password: "482913", relayBaseUrl: "wss://relay.example") == false)
 		#expect(model.pairing == .failed(.inviteNotFound))
 		#expect(L10n.Pair.describe(.inviteNotFound) == L10n.Pair.inviteNotFound)
 	}

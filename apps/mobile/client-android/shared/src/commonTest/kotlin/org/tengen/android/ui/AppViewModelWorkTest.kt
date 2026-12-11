@@ -17,6 +17,7 @@ import org.tengen.android.domain.remote.protocol.InviteCode
 import org.tengen.android.resources.Res
 import org.tengen.android.resources.invalid_pairing_invite
 import org.tengen.android.resources.pair_invite_not_found
+import org.tengen.android.resources.pair_invite_unreachable
 import org.tengen.android.resources.pair_failed_rejected
 import org.tengen.android.ui.i18n.UiText
 import org.tengen.android.ui.navigation.HomePage
@@ -196,15 +197,17 @@ class AppViewModelWorkTest {
             val vm = AppViewModel(AppContainer(preferences = AppPreferences(MapSettings()), mirror = unpairedMirror()), InviteCodeLookup { url -> asked += url; 404 to "" })
             advanceUntilIdle()
 
+            // Without a relay parameter and with an empty default relay, lookup fails before hitting the network.
             vm.connectDesktop("TENGEN://PAIR/K7Q29MXD/482913")
             advanceUntilIdle()
-            assertEquals(listOf(InviteCode.boxUrl(InviteCode.DEFAULT_RELAY_BASE_URL, "K7Q29MXD")), asked)
-            assertEquals(UiText.Resource(Res.string.pair_invite_not_found), vm.state.value.pairingError?.message)
+            assertEquals(emptyList<String>(), asked)
+            assertEquals(UiText.Resource(Res.string.pair_invite_unreachable), vm.state.value.pairingError?.message)
 
             // Opened from the camera: the link is checked, then looked up on the desktop's own relay.
             vm.handlePairingInvite("TENGEN://PAIR/K7Q29MXD/482913?relay=wss%3A%2F%2Frelay.mine.test")
             advanceUntilIdle()
-            assertEquals(InviteCode.boxUrl("wss://relay.mine.test", "K7Q29MXD"), asked.last())
+            assertEquals(listOf(InviteCode.boxUrl("wss://relay.mine.test", "K7Q29MXD")), asked)
+            assertEquals(UiText.Resource(Res.string.pair_invite_not_found), vm.state.value.pairingError?.message)
         }
 
     @Test

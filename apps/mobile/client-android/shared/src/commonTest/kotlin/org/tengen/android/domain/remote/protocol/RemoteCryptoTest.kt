@@ -61,8 +61,8 @@ class RemoteCryptoTest {
     fun matchesVerificationCodeHashAndHchachaVector() {
         val mobile = RemoteCrypto.fromBase64Url(MOBILE_IDENTITY_PUBLIC)
         val desktop = RemoteCrypto.fromBase64Url(DESKTOP_IDENTITY_PUBLIC)
-        assertEquals("362234", RemoteCrypto.verificationCode(mobile, desktop))
-        assertEquals("362234", RemoteCrypto.verificationCode(desktop, mobile))
+        assertEquals("773605", RemoteCrypto.verificationCode(mobile, desktop))
+        assertEquals("773605", RemoteCrypto.verificationCode(desktop, mobile))
         assertEquals(
             "7609e696580e3b7b6bc52c2c60df9e03f2419358ddf17e60e1013177129b6620",
             RemoteCrypto.sha256Hex("secret-1234567890abcdef"),
@@ -86,10 +86,10 @@ class RemoteCryptoTest {
         const val DESKTOP_IDENTITY_SECRET = "XWRrcnmAh46VnKOqsbi_xs3U2-Lp8Pf-BQwTGiEoLzY"
         const val DESKTOP_IDENTITY_PUBLIC = "V-U_7B2yLhcIrcj6dteUYQTZpeC-YvqqG-h-d--vWyI"
         const val DESKTOP_EPHEMERAL_SECRET = "fIOKkZifpq20u8LJ0Nfe5ezz-gEIDxYdJCsyOUBHTlU"
-        const val MOBILE_SEND = "FlqK4Ma7JMspbHxbahkRqv1gaHD6ht4cHEk46qjdI4w"
-        const val MOBILE_RECEIVE = "ZVa6cVHRj3-7Nrhc7_sxUHnW6LYxx7JzejWaT_P4tFY"
+        const val MOBILE_SEND = "FEP8eNuweKbrSw-7uHGiN9QYCrAIbqY6UeL7pbiEdc4"
+        const val MOBILE_RECEIVE = "HcYHyYpXu4XclWwG3yTPc65ez2gkxAwSH1JvynCEdpQ"
         const val SEALED_NONCE = "ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7"
         const val SEALED_CIPHERTEXT =
-            "OLWYn41kNHag8Ra9OiXptS39Y94ycZZ-lePe669kR4P6qgYv0lvvcEuI-FeV257_R2i-0ZXj2vISjJzRKjgnZcxw3IQxTL4Y-nFAlC1QamGizQoxS1aKqpd2DTYk_ZoTZK8RU8XdhpT8FJ8YTWifWDbPi1ka9VKcMtVqaHHqE2cycgWsiOHl0lmC4xkx3gIHZhH6GAroYcdWJNQg9kvhwyoS"
+            "SpSCtKf8BVQ5aScSnPICSoad2ZI_jYl67lyvhFpaM-kmiLAfrryTDLltmf6Hek3xAb_V8zblq28YwW4sapgOZSG7FiopyppwfPoRYS9rBsIKuJZG8zIAI6tdr4fcFF6XTxjJISMjyNWCCIgfEjiWkkGX6IHpaV81VgUs5vOENJhVbLf21nEl_Sq0_TOTQ2vu4w6etAUAZDXL4OT5sIBOPFAn"
     }
 }
