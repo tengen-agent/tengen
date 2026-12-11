@@ -2,12 +2,24 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, resolve as resolvePath } from "node:path";
+import { dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ForegroundCommandOperations } from "@tengen/runtime-tools";
 import { getNodeShellCommandPrefix, prependCommandPrefixes } from "../../coding/host/node-shell.js";
 import { getSandboxShellGrant } from "../sandbox-permissions.js";
 import type { NodeSandboxEnvironment } from "./contracts.js";
+import { resolveGitGlobalConfig } from "./git-config.js";
+import {
+	appendPathEntryIfMissing,
+	buildSandboxToolchainEnv,
+	type PreparedSandboxToolchain,
+	prepareSandboxToolchainState,
+	type ResolvedHostToolchain,
+	readSandboxEnv,
+	readSandboxEnvEntry,
+	resolveHostToolchain,
+	SANDBOX_PACKAGE_MANAGER_ENV_KEYS,
+} from "./toolchain-env.js";
 import { buildWindowsSandboxPolicy } from "./windows-policy.js";
 
 const WINDOWS_SANDBOX_HOST_FILENAME = "tengen-windows-sandbox-host.exe";
@@ -22,33 +34,10 @@ const ENV_WHITELIST = [
 	"PATHEXT",
 	"SystemRoot",
 	"COMSPEC",
-	"USERPROFILE",
-	"HOME",
-	"LOCALAPPDATA",
-	"APPDATA",
 	"ProgramFiles",
 	"ProgramFiles(x86)",
 	"ProgramData",
-	"XDG_CONFIG_HOME",
-	"XDG_DATA_HOME",
-	"XDG_CACHE_HOME",
-	"npm_config_registry",
-	"npm_config_prefix",
-	"npm_config_cache",
-	"npm_config_userconfig",
-	"NPM_CONFIG_REGISTRY",
-	"NPM_CONFIG_PREFIX",
-	"NPM_CONFIG_CACHE",
-	"NPM_CONFIG_USERCONFIG",
-	"PIP_INDEX_URL",
-	"PIP_TRUSTED_HOST",
-	"PIP_CONFIG_FILE",
-	"PIP_CACHE_DIR",
-	"MISE_INSTALLS_DIR",
-	"MISE_DATA_DIR",
-	"MISE_CONFIG_DIR",
-	"MISE_SHIMS_DIR",
-	"MISE_GLOBAL_CONFIG_FILE",
+	...SANDBOX_PACKAGE_MANAGER_ENV_KEYS,
 	"SCOOP",
 	"SCOOP_GLOBAL",
 	"TENGEN_MANAGED_PYTHON_SITE_PACKAGES",
@@ -59,15 +48,18 @@ const ENV_WHITELIST = [
 	"TENGEN_CLI_APP_PATH",
 ] as const;
 
-const MISE_ENV_KEYS = [
-	"MISE_INSTALLS_DIR",
-	"MISE_DATA_DIR",
-	"MISE_CONFIG_DIR",
-	"MISE_SHIMS_DIR",
-	"MISE_GLOBAL_CONFIG_FILE",
-] as const;
-
 type WindowsSandboxBackend = "auto" | "elevated" | "unelevated";
+
+export interface BuildWindowsSandboxEnvOptions {
+	readonly cwd?: string;
+	readonly homeDir?: string;
+	readonly allowNetwork?: boolean;
+	readonly toolchain?: ResolvedHostToolchain;
+	readonly prepared?: PreparedSandboxToolchain;
+	readonly fileExists?: (path: string) => boolean;
+	readonly realpath?: (path: string) => string;
+	readonly readTextFile?: (path: string) => string;
+}
 
 export function resolveWindowsSandboxHostPath(explicitPath?: string): string {
 	const moduleDir = dirname(fileURLToPath(import.meta.url));
@@ -117,58 +109,96 @@ async function createTengenCliShim(
 	return shimDir;
 }
 
-function readEnvIgnoreCase(env: NodeSandboxEnvironment, key: string): string | undefined {
-	const target = key.toLowerCase();
-	for (const [entryKey, value] of Object.entries(env)) {
-		if (entryKey.toLowerCase() === target && typeof value === "string" && value.length > 0) {
-			return value;
-		}
-	}
-	return undefined;
-}
-
-function hasMiseEnvironment(env: NodeSandboxEnvironment): boolean {
-	for (const key of MISE_ENV_KEYS) {
-		if (readEnvIgnoreCase(env, key)) return true;
-	}
-	const pathValue = readEnvIgnoreCase(env, "PATH") ?? "";
-	return pathValue.split(";").some((entry) => {
-		const normalized = entry
-			.trim()
-			.replace(/^"(.*)"$/, "$1")
-			.replaceAll("/", "\\")
-			.toLowerCase();
-		return normalized.includes("\\mise\\") || normalized.endsWith("\\mise");
-	});
+function setCaseInsensitiveEnv(
+	entries: Map<string, { readonly key: string; readonly value: string }>,
+	key: string,
+	value: string | undefined,
+): void {
+	if (typeof value !== "string" || value.length === 0) return;
+	entries.set(key.toLowerCase(), { key, value });
 }
 
 export function buildWindowsSandboxEnvArgs(
 	sourceEnv: NodeSandboxEnvironment | undefined,
 	tempRoot: string,
 	tengenShimDir: string | undefined,
+	options?: BuildWindowsSandboxEnvOptions,
 ): string[] {
 	const baseEnv = sourceEnv ?? process.env;
-	const args: string[] = ["--clear-env"];
+	const toolchain =
+		options?.toolchain ??
+		resolveHostToolchain({
+			platform: "win32",
+			env: baseEnv,
+			cwd: options?.cwd,
+			homeDir: options?.homeDir,
+			fileExists: options?.fileExists,
+			realpath: options?.realpath,
+			readTextFile: options?.readTextFile,
+		});
+
+	const envEntries = new Map<string, { readonly key: string; readonly value: string }>();
 	for (const key of ENV_WHITELIST) {
-		const rawValue = readEnvIgnoreCase(baseEnv, key);
-		const value =
-			key === "PATH" && tengenShimDir
-				? [tengenShimDir, rawValue].filter((item): item is string => Boolean(item)).join(delimiter)
-				: key === "TENGEN_CLI_APP_PATH"
-					? resolveTengenCliAppPath(sourceEnv)
-					: rawValue;
-		if (typeof value === "string" && value.length > 0) args.push("--env", `${key}=${value}`);
+		if (envEntries.has(key.toLowerCase())) continue;
+		const matched = readSandboxEnvEntry(baseEnv, key);
+		const rawValue = matched?.value;
+		let value: string | undefined;
+		if (key === "PATH") {
+			const withTengen = tengenShimDir
+				? [tengenShimDir, rawValue].filter((item): item is string => Boolean(item)).join(";")
+				: rawValue;
+			value = toolchain.mise?.shimsDirExists
+				? appendPathEntryIfMissing(withTengen, toolchain.mise.shimsDir, "win32")
+				: withTengen;
+		} else if (key === "TENGEN_CLI_APP_PATH") {
+			value = resolveTengenCliAppPath(sourceEnv);
+		} else {
+			value = rawValue;
+		}
+		// PATH 使用规范键名，其余白名单键保留宿主原始大小写，避免 npm_config_* 与 NPM_CONFIG_* 互相覆盖。
+		const outputKey = key === "PATH" ? "PATH" : (matched?.key ?? key);
+		setCaseInsensitiveEnv(envEntries, outputKey, value);
 	}
-	if (hasMiseEnvironment(baseEnv)) {
-		// 沙箱内将 mise 缓存与状态目录重定向到 tempRoot，避免尝试写宿主目录失败。
-		args.push(
-			"--env",
-			`MISE_CACHE_DIR=${join(tempRoot, "mise-cache")}`,
-			"--env",
-			`MISE_STATE_DIR=${join(tempRoot, "mise-state")}`,
-		);
+
+	// 将用户目录与 AppData/XDG 隔离到本次沙盒 tempRoot，避免 npm/pnpm/CLI 读写宿主 AppData 触发 EPERM。
+	const sandboxHome = join(tempRoot, "home");
+	setCaseInsensitiveEnv(envEntries, "USERPROFILE", sandboxHome);
+	setCaseInsensitiveEnv(envEntries, "HOME", sandboxHome);
+	setCaseInsensitiveEnv(envEntries, "APPDATA", join(tempRoot, "appdata", "roaming"));
+	setCaseInsensitiveEnv(envEntries, "LOCALAPPDATA", join(tempRoot, "appdata", "local"));
+	setCaseInsensitiveEnv(envEntries, "XDG_CONFIG_HOME", join(tempRoot, "xdg", "config"));
+	setCaseInsensitiveEnv(envEntries, "XDG_DATA_HOME", join(tempRoot, "xdg", "data"));
+	setCaseInsensitiveEnv(envEntries, "XDG_CACHE_HOME", join(tempRoot, "xdg", "cache"));
+	setCaseInsensitiveEnv(envEntries, "XDG_STATE_HOME", join(tempRoot, "xdg", "state"));
+
+	const toolchainEnv = buildSandboxToolchainEnv({
+		platform: "win32",
+		baseEnv,
+		toolchain,
+		allowNetwork: options?.allowNetwork ?? false,
+		npmCacheDir: options?.prepared?.npmCacheDir ?? join(tempRoot, "npm-cache"),
+		miseCacheDir: options?.prepared?.miseCacheDir ?? join(tempRoot, "mise-cache"),
+		miseStateDir: options?.prepared?.miseStateDir ?? join(tempRoot, "mise-state"),
+		miseConfigDirOverride: options?.prepared?.miseConfigDir,
+		miseGlobalConfigFileOverride: options?.prepared?.miseGlobalConfigFile,
+		miseTrustedConfigPathsOverride: options?.prepared?.miseTrustedConfigPaths,
+	});
+	for (const [key, value] of Object.entries(toolchainEnv)) {
+		setCaseInsensitiveEnv(envEntries, key, value);
 	}
-	args.push("--env", `TEMP=${tempRoot}`, "--env", `TMP=${tempRoot}`, "--env", "TENGEN_WINDOWS_SANDBOX=1");
+
+	if (options?.prepared?.gitGlobalConfigFile && !readSandboxEnv(baseEnv, "GIT_CONFIG_GLOBAL")) {
+		setCaseInsensitiveEnv(envEntries, "GIT_CONFIG_GLOBAL", options.prepared.gitGlobalConfigFile);
+	}
+
+	setCaseInsensitiveEnv(envEntries, "TEMP", tempRoot);
+	setCaseInsensitiveEnv(envEntries, "TMP", tempRoot);
+	setCaseInsensitiveEnv(envEntries, "TENGEN_WINDOWS_SANDBOX", "1");
+
+	const args: string[] = ["--clear-env"];
+	for (const { key, value } of envEntries.values()) {
+		args.push("--env", `${key}=${value}`);
+	}
 	return args;
 }
 
@@ -210,12 +240,18 @@ export function createWindowsSandboxCommandOperations(sandboxHostPath?: string):
 			new Promise<{ exitCode: number | null }>((resolve, reject) => {
 				void (async () => {
 					const tempRoot = await mkdtemp(join(tmpdir(), "tengen-windows-sandbox-"));
-					await Promise.all([
-						mkdir(join(tempRoot, "home"), { recursive: true }),
-						mkdir(join(tempRoot, "mise-cache"), { recursive: true }),
-						mkdir(join(tempRoot, "mise-state"), { recursive: true }),
+					const toolchain = resolveHostToolchain({ platform: "win32", env, cwd });
+					const [prepared, tengenShimDir] = await Promise.all([
+						prepareSandboxToolchainState({
+							platform: "win32",
+							tempRoot,
+							toolchain,
+							gitGlobalConfigSource: resolveGitGlobalConfig(),
+							snapshotMiseConfig: true,
+							snapshotGitConfig: true,
+						}),
+						createTengenCliShim(tempRoot, env),
 					]);
-					const tengenShimDir = await createTengenCliShim(tempRoot, env);
 					const shellCommand = resolveWindowsShellCommand();
 					const policy = buildWindowsSandboxPolicy({
 						cwd,
@@ -223,6 +259,7 @@ export function createWindowsSandboxCommandOperations(sandboxHostPath?: string):
 						tempRoot,
 						grant: getSandboxShellGrant(cwd),
 						env,
+						toolchain,
 					});
 					const args = [
 						"--backend",
@@ -237,7 +274,12 @@ export function createWindowsSandboxCommandOperations(sandboxHostPath?: string):
 						policy.tempRoot,
 						"--network",
 						policy.allowNetwork ? "default" : "none",
-						...buildWindowsSandboxEnvArgs(env, policy.tempRoot, tengenShimDir),
+						...buildWindowsSandboxEnvArgs(env, policy.tempRoot, tengenShimDir, {
+							cwd,
+							allowNetwork: policy.allowNetwork,
+							toolchain,
+							prepared,
+						}),
 					];
 					for (const root of policy.allowReadRoots) args.push("--read-root", root);
 					for (const root of policy.allowWriteRoots) args.push("--write-root", root);
