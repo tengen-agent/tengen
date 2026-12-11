@@ -64,3 +64,36 @@ func TestResolveLaunchTargetFallsBackToBundledVersion(t *testing.T) {
 		t.Fatalf("expected %s, got %s", bundledTarget, target)
 	}
 }
+
+func TestResolveLaunchTargetPrefersConfiguredStoreRootFromBootstrapPointer(t *testing.T) {
+	installRoot := t.TempDir()
+	localRoot := t.TempDir()
+	customHome := t.TempDir()
+	configBase := t.TempDir()
+
+	customStoreRoot := filepath.Join(customHome, "updates", "store")
+	writeExecutable(t, installRoot, "1.0.0")
+	writeExecutable(t, localRoot, "1.1.0")
+	customTarget := writeExecutable(t, customStoreRoot, "1.2.0")
+
+	writePointer(filepath.Join(installRoot, "current.json"), versionPointer{Version: "1.0.0"})
+	writePointer(filepath.Join(localRoot, "current.json"), versionPointer{Version: "1.1.0"})
+	writePointer(filepath.Join(customStoreRoot, "current.json"), versionPointer{Version: "1.2.0"})
+
+	pointerDir := filepath.Join(configBase, "Tengen")
+	if err := os.MkdirAll(pointerDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pointerJSON := `{"schemaVersion":1,"tengenHome":` + `"` + filepath.ToSlash(customHome) + `"` + `,"updateDirsFollowHome":true}`
+	if err := os.WriteFile(filepath.Join(pointerDir, "home-pointer.json"), []byte(pointerJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	resolvedStore := resolveStoreRootFromBootstrapDir(pointerDir)
+	if filepath.Clean(resolvedStore) != filepath.Clean(customStoreRoot) {
+		t.Fatalf("expected store root %s, got %s", customStoreRoot, resolvedStore)
+	}
+	if target := resolveLaunchTarget(installRoot, localRoot, resolvedStore); target != customTarget {
+		t.Fatalf("expected %s, got %s", customTarget, target)
+	}
+}

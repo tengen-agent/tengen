@@ -56,6 +56,48 @@ export interface StorageSettingsViewLabels extends StorageExplorerLabels {
 	readonly sections: { readonly overview: string; readonly clean: string; readonly largest: string };
 }
 
+export interface StorageLegacyCleanupItemView {
+	readonly id: string;
+	readonly kindLabel: string;
+	readonly path: string;
+	readonly bytes: number;
+	readonly busy: boolean;
+}
+
+export interface StorageMigrationReportView {
+	readonly status: "success" | "failed";
+	readonly summary: string;
+	readonly warnings: readonly string[];
+}
+
+export interface StorageLocationSectionView {
+	readonly title: string;
+	readonly dataDirLabel: string;
+	readonly dataDirPath: string;
+	readonly envOverrideNotice: string | null;
+	readonly openLabel: string;
+	readonly changeLabel: string;
+	readonly changing: boolean;
+	readonly updateCacheLabel: string;
+	readonly updateCachePath: string;
+	readonly followHomeLabel: string;
+	readonly followHome: boolean;
+	readonly legacyTitle: string;
+	readonly legacyCleanLabel: string;
+	readonly legacyDismissLabel: string;
+	readonly legacyItems: readonly StorageLegacyCleanupItemView[];
+	readonly migrationReport: StorageMigrationReportView | null;
+	readonly dismissReportLabel: string;
+	readonly onOpenDataDir: () => void;
+	readonly onChangeDataDir: () => void;
+	readonly onToggleUpdateFollowHome: (follow: boolean) => void;
+	readonly onChangeUpdateCacheDir: () => void;
+	readonly onOpenLegacyItem: (path: string) => void;
+	readonly onCleanLegacyItem: (id: string) => void;
+	readonly onDismissLegacyItem: (id: string) => void;
+	readonly onDismissMigrationReport: () => void;
+}
+
 export interface StorageSettingsViewProps {
 	readonly labels: StorageSettingsViewLabels;
 	readonly tab: StorageTabView;
@@ -84,6 +126,8 @@ export interface StorageSettingsViewProps {
 	readonly onAssist: () => void;
 	/** path 相对数据目录。 */
 	readonly onReveal: (path: string) => void;
+	/** 数据存储目录、更新缓存与迁移残留旧目录管理（可选）。 */
+	readonly location?: StorageLocationSectionView;
 }
 
 /** 你的内容每类一个色相，可以清理单独一个暖色。 */
@@ -173,10 +217,11 @@ export function StorageSettingsView(props: StorageSettingsViewProps): JSX.Elemen
 }
 
 function OverviewTab(props: StorageSettingsViewProps): JSX.Element {
-	const { labels } = props;
+	const { labels, location } = props;
 	return (
 		<>
 			<StorageOverview {...props} />
+			{location && <StorageLocationSection location={location} />}
 			<CleanSection {...props} />
 
 			<section className="mt-10 flex items-center gap-8">
@@ -191,6 +236,138 @@ function OverviewTab(props: StorageSettingsViewProps): JSX.Element {
 				</Button>
 			</section>
 		</>
+	);
+}
+
+function StorageLocationSection({ location }: { readonly location: StorageLocationSectionView }): JSX.Element {
+	return (
+		<section aria-label={location.title} className="mt-8 space-y-3">
+			<h2 className="text-[15px] font-semibold text-foreground">{location.title}</h2>
+
+			{location.migrationReport && (
+				<div
+					role={location.migrationReport.status === "failed" ? "alert" : "status"}
+					className={cn(
+						"rounded-xl border p-3.5 text-[12px]",
+						location.migrationReport.status === "failed"
+							? "border-destructive/40 bg-destructive/10 text-destructive"
+							: "border-border/50 bg-card/40 text-foreground",
+					)}
+				>
+					<div className="flex items-start justify-between gap-3">
+						<div className="min-w-0 space-y-1">
+							<p className="font-medium">{location.migrationReport.summary}</p>
+							{location.migrationReport.warnings.map((warning) => (
+								<p key={warning} className="text-muted-foreground">
+									{warning}
+								</p>
+							))}
+						</div>
+						<Button variant="ghost" size="sm" onClick={location.onDismissMigrationReport}>
+							{location.dismissReportLabel}
+						</Button>
+					</div>
+				</div>
+			)}
+
+			<div className="divide-y divide-border/50 rounded-xl border border-border/50 bg-card/40">
+				<div className="flex items-center justify-between gap-4 px-4 py-3">
+					<div className="min-w-0 flex-1">
+						<div className="text-[13px] font-medium text-foreground">{location.dataDirLabel}</div>
+						<div className="mt-0.5 truncate font-mono text-[12px] text-muted-foreground" title={location.dataDirPath}>
+							{location.dataDirPath}
+						</div>
+						{location.envOverrideNotice && (
+							<div className="mt-1 text-[11px] text-muted-foreground">{location.envOverrideNotice}</div>
+						)}
+					</div>
+					<div className="flex shrink-0 items-center gap-2">
+						<Button variant="ghost" size="sm" onClick={location.onOpenDataDir}>
+							{location.openLabel}
+						</Button>
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={Boolean(location.envOverrideNotice) || location.changing}
+							onClick={location.onChangeDataDir}
+						>
+							{location.changeLabel}
+						</Button>
+					</div>
+				</div>
+
+				<div className="flex items-center justify-between gap-4 px-4 py-3">
+					<div className="min-w-0 flex-1">
+						<div className="text-[13px] font-medium text-foreground">{location.updateCacheLabel}</div>
+						<div className="mt-0.5 truncate font-mono text-[12px] text-muted-foreground" title={location.updateCachePath}>
+							{location.updateCachePath}
+						</div>
+						<label className="mt-1.5 inline-flex cursor-pointer items-center gap-2 text-[12px] text-muted-foreground">
+							<input
+								type="checkbox"
+								className="accent-primary"
+								checked={location.followHome}
+								disabled={location.changing}
+								onChange={(event) => location.onToggleUpdateFollowHome(event.target.checked)}
+							/>
+							<span>{location.followHomeLabel}</span>
+						</label>
+					</div>
+					<div className="flex shrink-0 items-center gap-2">
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={location.changing}
+							onClick={location.onChangeUpdateCacheDir}
+						>
+							{location.changeLabel}
+						</Button>
+					</div>
+				</div>
+			</div>
+
+			{location.legacyItems.length > 0 && (
+				<div className="rounded-xl border border-border/50 bg-card/40 p-4">
+					<div className="text-[13px] font-medium text-foreground">{location.legacyTitle}</div>
+					<ul className="mt-3 divide-y divide-border/40">
+						{location.legacyItems.map((item) => (
+							<li key={item.id} className="flex items-center justify-between gap-4 py-2.5 first:pt-0 last:pb-0">
+								<div className="min-w-0 flex-1">
+									<div className="flex items-center gap-2 text-[12px]">
+										<span className="font-medium text-foreground">{item.kindLabel}</span>
+										<span className="text-muted-foreground tabular-nums">{formatFileSize(item.bytes)}</span>
+									</div>
+									<div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground" title={item.path}>
+										{item.path}
+									</div>
+								</div>
+								<div className="flex shrink-0 items-center gap-1.5">
+									<Button variant="ghost" size="sm" disabled={item.busy} onClick={() => location.onOpenLegacyItem(item.path)}>
+										{location.openLabel}
+									</Button>
+									<Button
+										variant="ghost"
+										size="sm"
+										disabled={item.busy}
+										onClick={() => location.onDismissLegacyItem(item.id)}
+									>
+										{location.legacyDismissLabel}
+									</Button>
+									<Button
+										variant="destructive"
+										size="sm"
+										disabled={item.busy}
+										onClick={() => location.onCleanLegacyItem(item.id)}
+									>
+										{location.legacyCleanLabel}
+									</Button>
+								</div>
+							</li>
+						))}
+					</ul>
+				</div>
+			)}
+		</section>
 	);
 }
 

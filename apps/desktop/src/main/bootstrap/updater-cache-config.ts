@@ -1,0 +1,118 @@
+import { existsSync, readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import type { App } from "electron";
+import electronUpdater, { type AppUpdater } from "electron-updater";
+
+export const DEFAULT_UPDATER_CACHE_DIR_NAME = "tengen-updater";
+
+/**
+ * electron-updater 通过 `path.join(app.baseCachePath, updaterCacheDirName)` 计算实际下载缓存目录。
+ * 当目标路径末尾已是 `tengen-updater` 时取其父目录，避免出现 `tengen-updater/tengen-updater` 双层嵌套；
+ * 其他自定义路径直接作为 `baseCachePath`（最终缓存落在 `<targetCacheDir>/tengen-updater`）。
+ */
+export function resolveElectronUpdaterBaseCachePath(
+	targetCacheDir: string,
+	updaterCacheDirName: string = DEFAULT_UPDATER_CACHE_DIR_NAME,
+): string {
+	const cleaned = targetCacheDir.replace(/[\\/]+$/, "");
+	if (basename(cleaned).toLowerCase() === updaterCacheDirName.toLowerCase()) {
+		return dirname(cleaned);
+	}
+	return cleaned;
+}
+
+export function resolveEffectiveElectronUpdaterCacheDir(
+	targetCacheDir: string,
+	updaterCacheDirName: string = DEFAULT_UPDATER_CACHE_DIR_NAME,
+): string {
+	return join(resolveElectronUpdaterBaseCachePath(targetCacheDir, updaterCacheDirName), updaterCacheDirName);
+}
+
+interface CustomElectronAppAdapter {
+	readonly version: string;
+	readonly name: string;
+	readonly isPackaged: boolean;
+	readonly appUpdateConfigPath: string;
+	readonly userDataPath: string;
+	readonly baseCachePath: string;
+	whenReady(): Promise<void>;
+	quit(): void;
+	relaunch(): void;
+	onQuit(handler: (exitCode: number) => void): void;
+}
+
+function createElectronAppAdapter(electronApp: App, baseCachePath: string): CustomElectronAppAdapter {
+	return {
+		whenReady: () => electronApp.whenReady(),
+		get version() {
+			return electronApp.getVersion();
+		},
+		get name() {
+			return electronApp.getName();
+		},
+		get isPackaged() {
+			return electronApp.isPackaged === true;
+		},
+		get appUpdateConfigPath() {
+			return electronApp.isPackaged
+				? join(process.resourcesPath, "app-update.yml")
+				: join(electronApp.getAppPath(), "dev-app-update.yml");
+		},
+		get userDataPath() {
+			return electronApp.getPath("userData");
+		},
+		get baseCachePath() {
+			return baseCachePath;
+		},
+		quit: () => electronApp.quit(),
+		relaunch: () => electronApp.relaunch(),
+		onQuit: (handler: (exitCode: number) => void) => {
+			electronApp.once("quit", (_event, exitCode) => handler(exitCode));
+		},
+	};
+}
+
+export interface CreateConfiguredUpdaterOptions {
+	readonly electronApp: App;
+	readonly targetCacheDir: string;
+	readonly platform?: NodeJS.Platform;
+	readonly resourcesPath?: string;
+	readonly updaterCacheDirName?: string;
+}
+
+/**
+ * 构造绑定自定义缓存目录的 electron-updater 实例。
+ * 保持与 electron-updater 默认 `doLoadAutoUpdater()` 相同的平台分派逻辑。
+ */
+export function createConfiguredElectronUpdater(options: CreateConfiguredUpdaterOptions): AppUpdater {
+	const platform = options.platform ?? process.platform;
+	const baseCachePath = resolveElectronUpdaterBaseCachePath(
+		options.targetCacheDir,
+		options.updaterCacheDirName ?? DEFAULT_UPDATER_CACHE_DIR_NAME,
+	);
+	const adapter = createElectronAppAdapter(options.electronApp, baseCachePath);
+	const { NsisUpdater, MacUpdater, AppImageUpdater, DebUpdater, RpmUpdater, PacmanUpdater } = electronUpdater;
+
+	if (platform === "win32") {
+		return new NsisUpdater(undefined, adapter);
+	}
+	if (platform === "darwin") {
+		return new MacUpdater(undefined, adapter);
+	}
+
+	const resourcesPath = options.resourcesPath ?? process.resourcesPath;
+	if (resourcesPath) {
+		const identityPath = join(resourcesPath, "package-type");
+		if (existsSync(identityPath)) {
+			try {
+				const fileType = readFileSync(identityPath, "utf8").trim();
+				if (fileType === "deb") return new DebUpdater(undefined, adapter);
+				if (fileType === "rpm") return new RpmUpdater(undefined, adapter);
+				if (fileType === "pacman") return new PacmanUpdater(undefined, adapter);
+			} catch {
+				// 回退 AppImageUpdater，与 electron-updater 默认策略一致。
+			}
+		}
+	}
+	return new AppImageUpdater(undefined, adapter);
+}

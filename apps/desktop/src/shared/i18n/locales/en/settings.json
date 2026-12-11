@@ -1754,7 +1754,52 @@
     "assistAction": "Start chat",
     "assistNoModel": "Set up a model first so Tengen can help you clean up.",
     "assistSetupModel": "Set up a model",
-    "assistMessage": "@skill:tengen-storage-cleanup Check how much space Tengen is using and list what can be cleaned up"
+    "assistMessage": "@skill:tengen-storage-cleanup Check how much space Tengen is using and list what can be cleaned up",
+    "location": {
+      "title": "Storage locations",
+      "dataDir": "Data directory",
+      "updateCacheDir": "Update cache directory",
+      "followHome": "Follow data directory",
+      "open": "Open",
+      "change": "Change",
+      "envOverride": "Managed by environment variable {{env}}; cannot be changed here.",
+      "legacyTitle": "Previous folders left after migration (optional cleanup)",
+      "legacyClean": "Clean up",
+      "legacyDismiss": "Dismiss",
+      "dismissReport": "Dismiss",
+      "legacyKind": {
+        "tengen-home": "Previous data folder",
+        "legacy-user-data": "Previous app profile",
+        "update-cache": "Previous update cache",
+        "update-store": "Previous update store"
+      },
+      "migrateConfirmTitle": "Migrate data directory and restart?",
+      "migrateConfirmMessage": "Data (~{{size}}) will be copied to “{{target}}” and Tengen will restart. The original folder will NOT be deleted; you can clean it up later in Storage settings once everything looks good.",
+      "switchExistingTitle": "Switch to existing data directory?",
+      "switchExistingMessage": "Existing Tengen data was found in “{{target}}”. Tengen will switch to it and restart without overwriting files or deleting the previous folder.",
+      "migrateConfirmAction": "Restart & migrate",
+      "switchConfirmAction": "Restart & switch",
+      "legacyCleanTitle": "Delete old folder ({{size}})?",
+      "legacyCleanMessage": "This permanently deletes leftover data in “{{path}}” to free disk space. Your active data directory is unaffected. This cannot be undone.",
+      "legacyCleanConfirm": "Delete permanently",
+      "legacyCleaned": "Freed {{freed}}.",
+      "legacyCleanFailed": "Could not fully remove the old folder: {{error}}",
+      "reportSuccess": "Data directory migrated to “{{target}}”. Your previous folder was kept and can be cleaned up below whenever you are ready.",
+      "reportFailed": "Data directory migration failed (original folder untouched): {{error}}",
+      "warningPythonVenv": "Found {{count}} Python virtual environment(s) (e.g. {{sample}}) that may need to be recreated after moving.",
+      "warningMcp": "MCP server config ({{servers}}) still references the previous folder; review if needed.",
+      "preflightError": {
+        "env-override": "Managed by environment variable; cannot migrate.",
+        "invalid-path": "Please choose a valid absolute local folder.",
+        "drive-root": "Cannot use a drive root directly; pick a subfolder.",
+        "same-path": "The selected folder is already the active data directory.",
+        "nested-path": "The target folder cannot be inside or contain the current data directory.",
+        "overlaps-install-dir": "The data directory cannot overlap with the app installation folder.",
+        "not-writable": "No write permission for the selected folder.",
+        "insufficient-space": "Not enough free disk space (need ~{{required}}, available {{available}}).",
+        "target-not-empty": "The selected folder is not empty and does not contain existing Tengen data."
+      }
+    }
   },
   "aiAssist": {
     "cta": "Let Tengen configure for you",

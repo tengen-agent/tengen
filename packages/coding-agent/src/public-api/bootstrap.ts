@@ -35,7 +35,12 @@ export {
 	prepareCodingAgentPipedStdin,
 	prepareCodingAgentPrintInvocation,
 } from "../host/coding-agent-print-invocation.js";
-export { codingAgentSessionShardPath, resolveCodingAgentSessionDir } from "../host/coding-agent-session-storage.js";
+export {
+	codingAgentSessionShardPath,
+	legacyCodingAgentSessionShardPath,
+	portableCodingAgentSessionShardPath,
+	resolveCodingAgentSessionDir,
+} from "../host/coding-agent-session-storage.js";
 export {
 	CODING_AGENT_SDK_HOST_ERROR_CODES,
 	CodingAgentSdkHostError,

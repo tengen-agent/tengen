@@ -3,6 +3,7 @@ import { rm as rmPhysicalFallback, statSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { basename, dirname, join, win32 } from "node:path";
+import { getTengenHomePath, resolveWindowsUpdateStoreRoot } from "@tengen/action-rpc";
 import type { ProgressInfo, UpdateInfo } from "builder-util-runtime";
 import { CancellationError } from "builder-util-runtime";
 import type { ResolvedUpdateFileInfo } from "electron-updater";
@@ -300,9 +301,14 @@ export function isVersionedWindowsExecutable(executablePath: string, version: st
 	);
 }
 
-export function resolveInnoUpdateStoreRoot(localAppData = process.env.LOCALAPPDATA): string {
-	if (!localAppData) throw new Error("LOCALAPPDATA is unavailable");
-	return win32.resolve(localAppData, "Tengen");
+export function resolveInnoUpdateStoreRoot(localAppData?: string): string {
+	if (localAppData !== undefined) {
+		if (!localAppData) throw new Error("LOCALAPPDATA is unavailable");
+		return win32.resolve(localAppData, "Tengen");
+	}
+	const resolved = resolveWindowsUpdateStoreRoot(getTengenHomePath(), { platform: "win32" });
+	if (!resolved) throw new Error("LOCALAPPDATA is unavailable");
+	return win32.resolve(resolved);
 }
 
 export class InnoWindowsUpdateController {

@@ -22,16 +22,18 @@ const (
 	packageDirRelative = "coding-agent"
 	productName        = "Tengen"
 	defaultConfigDir   = ".tengen"
+	bootstrapFileName  = "home-pointer.json"
 )
 
 // host is everything the resolution reads from the machine; tests replace it.
 type host struct {
-	goos     string
-	self     string
-	getenv   func(string) string
-	homeDir  func() (string, error)
-	isFile   func(string) bool
-	readFile func(string) ([]byte, error)
+	goos          string
+	self          string
+	getenv        func(string) string
+	homeDir       func() (string, error)
+	userConfigDir func() (string, error)
+	isFile        func(string) bool
+	readFile      func(string) ([]byte, error)
 }
 
 type launchPlan struct {
@@ -63,24 +65,69 @@ func electronForResources(goos string, resources string) string {
 	}
 }
 
-func tengenHome(h host) string {
-	if explicit := h.getenv("TENGEN_HOME"); explicit != "" {
-		if explicit == "~" || strings.HasPrefix(explicit, "~/") || strings.HasPrefix(explicit, `~\`) {
-			if home, err := h.homeDir(); err == nil {
-				return filepath.Join(home, explicit[1:])
+type bootstrapPointer struct {
+	SchemaVersion int    `json:"schemaVersion"`
+	TengenHome    string `json:"tengenHome"`
+}
+
+func expandTilde(h host, value string) string {
+	if value == "~" || strings.HasPrefix(value, "~/") || strings.HasPrefix(value, `~\`) {
+		if home, err := h.homeDir(); err == nil {
+			if value == "~" {
+				return home
 			}
+			return filepath.Join(home, value[2:])
 		}
-		return explicit
+	}
+	return value
+}
+
+func readBootstrapPointerHome(h host) string {
+	var bootstrapDir string
+	if explicit := strings.TrimSpace(h.getenv("TENGEN_BOOTSTRAP_CONFIG_DIR")); explicit != "" {
+		bootstrapDir = expandTilde(h, explicit)
+	} else if h.userConfigDir != nil {
+		if baseDir, err := h.userConfigDir(); err == nil && strings.TrimSpace(baseDir) != "" {
+			bootstrapDir = filepath.Join(baseDir, productName)
+		}
+	}
+	if bootstrapDir == "" {
+		return ""
+	}
+	data, err := h.readFile(filepath.Join(bootstrapDir, bootstrapFileName))
+	if err != nil {
+		return ""
+	}
+	var pointer bootstrapPointer
+	if json.Unmarshal(data, &pointer) != nil || pointer.SchemaVersion != 1 {
+		return ""
+	}
+	trimmed := strings.TrimSpace(pointer.TengenHome)
+	if trimmed == "" {
+		return ""
+	}
+	return expandTilde(h, trimmed)
+}
+
+func tengenHome(h host) string {
+	if explicit := strings.TrimSpace(h.getenv("TENGEN_HOME")); explicit != "" {
+		return expandTilde(h, explicit)
+	}
+	if name := strings.TrimSpace(h.getenv("TENGEN_CONFIG_DIR")); name != "" {
+		home, err := h.homeDir()
+		if err != nil {
+			return ""
+		}
+		return filepath.Join(home, name)
+	}
+	if fromPointer := readBootstrapPointerHome(h); fromPointer != "" {
+		return fromPointer
 	}
 	home, err := h.homeDir()
 	if err != nil {
 		return ""
 	}
-	name := h.getenv("TENGEN_CONFIG_DIR")
-	if name == "" {
-		name = defaultConfigDir
-	}
-	return filepath.Join(home, name)
+	return filepath.Join(home, defaultConfigDir)
 }
 
 type desktopConfig struct {
@@ -175,10 +222,11 @@ func defaultHost(goos string) host {
 		}
 	}
 	return host{
-		goos:    goos,
-		self:    self,
-		getenv:  os.Getenv,
-		homeDir: os.UserHomeDir,
+		goos:          goos,
+		self:          self,
+		getenv:        os.Getenv,
+		homeDir:       os.UserHomeDir,
+		userConfigDir: os.UserConfigDir,
 		isFile: func(path string) bool {
 			info, statErr := os.Stat(path)
 			return statErr == nil && !info.IsDir()

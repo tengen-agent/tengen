@@ -42,6 +42,7 @@ describe("mise.toml 工具链版本", () => {
 			"apps/im-gateway/go.mod",
 			"apps/ssh-helper/go.mod",
 			"apps/desktop/native/cli-launcher/go.mod",
+			"apps/desktop/native/windows-installer/go.mod",
 		]) {
 			expect(/^go\s+(\S+)/m.exec(read(module))?.[1], module).toBe(tools.get("go"));
 		}

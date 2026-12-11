@@ -17,7 +17,9 @@
 #define AppUserModelId "com.tengen.desktop"
 
 [Setup]
-AppId={{A2B92798-AB76-4F6B-A9B9-C252DBCB617C}
+; Tengen-exclusive Inno Setup AppId (kept in sync with
+; native/windows-installer/version.go and build-inno-installer.mjs).
+AppId={{3C18E870-2D54-4C2B-A7A6-3E4BD15F37EB}
 AppName=Tengen
 AppVerName=Tengen {#AppVersion}
 AppVersion={#AppVersion}
@@ -135,10 +137,14 @@ var
   SourceInstallerPath: String;
   TemporaryInstallerPath: String;
 begin
-  CacheDirectory := ExpandConstant('{localappdata}\tengen-updater');
+  CacheDirectory := Trim(ExpandConstant('{param:TENGENUPDATECACHEDIR|}'));
+  if CacheDirectory = '' then
+    CacheDirectory := ExpandConstant('{localappdata}\tengen-updater');
   CachedBlockmapPath := AddBackslash(CacheDirectory) + 'current.blockmap';
   CachedInstallerPath := AddBackslash(CacheDirectory) + 'installer.exe';
-  SourceInstallerPath := ExpandConstant('{srcexe}');
+  SourceInstallerPath := Trim(ExpandConstant('{param:TENGENOUTEREXE|}'));
+  if (SourceInstallerPath = '') or not FileExists(SourceInstallerPath) then
+    SourceInstallerPath := ExpandConstant('{srcexe}');
   TemporaryInstallerPath := AddBackslash(CacheDirectory) + 'installer.exe.installing';
 
   if not ForceDirectories(CacheDirectory) then
@@ -185,9 +191,6 @@ var
   CurrentProgress: Integer;
   ProgressFilePath: String;
 begin
-  if not IsBackgroundUpdate() then
-    exit;
-
   ProgressFilePath := ExpandConstant('{param:TENGENPROGRESS}');
   if (ProgressFilePath = '') or (MaxProgress <= 0) then
     exit;
@@ -202,6 +205,55 @@ begin
       False
     );
   end;
+end;
+
+function EscapeJsonString(const Value: String): String;
+var
+  OutStr: String;
+begin
+  OutStr := Value;
+  StringChangeEx(OutStr, '\', '\\', True);
+  StringChangeEx(OutStr, '"', '\"', True);
+  Result := OutStr;
+end;
+
+procedure WriteBootstrapPointerIfRequested();
+var
+  DataDir: String;
+  PointerDir: String;
+  PointerPath: String;
+  UpdateCacheDir: String;
+  UpdateStoreRoot: String;
+  JsonBody: String;
+begin
+  DataDir := Trim(ExpandConstant('{param:TENGENDATADIR|}'));
+  if DataDir = '' then
+    exit;
+  while (Length(DataDir) > 3) and ((DataDir[Length(DataDir)] = '\') or (DataDir[Length(DataDir)] = '/')) do
+    Delete(DataDir, Length(DataDir), 1);
+
+  PointerDir := ExpandConstant('{userappdata}\Tengen');
+  PointerPath := AddBackslash(PointerDir) + 'home-pointer.json';
+  UpdateCacheDir := AddBackslash(DataDir) + 'updates\cache';
+  UpdateStoreRoot := AddBackslash(DataDir) + 'updates\store';
+
+  if not ForceDirectories(PointerDir) then
+  begin
+    Log('Unable to create bootstrap pointer directory: ' + PointerDir);
+    exit;
+  end;
+
+  JsonBody :=
+    '{' + #13#10 +
+    '  "schemaVersion": 1,' + #13#10 +
+    '  "tengenHome": "' + EscapeJsonString(DataDir) + '",' + #13#10 +
+    '  "updateDirsFollowHome": true,' + #13#10 +
+    '  "updateCacheDir": "' + EscapeJsonString(UpdateCacheDir) + '",' + #13#10 +
+    '  "updateStoreRoot": "' + EscapeJsonString(UpdateStoreRoot) + '",' + #13#10 +
+    '  "updatedAt": "' + GetDateTimeString('yyyy-mm-dd"T"hh:nn:ss"Z"', '-', ':') + '"' + #13#10 +
+    '}' + #13#10;
+  SaveStringToFile(PointerPath, JsonBody, False);
+  DeleteFile(AddBackslash(UpdateStoreRoot) + 'current.json');
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -220,6 +272,7 @@ begin
     else
     begin
       SeedUpdaterDifferentialCache();
+      WriteBootstrapPointerIfRequested();
       DeleteFile(ExpandConstant('{localappdata}\Tengen\current.json'));
     end;
   end;

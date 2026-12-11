@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { getTengenHomePath } from "@tengen/action-rpc";
+import { fromPortableTengenPath, getTengenHomePath, toPortableTengenPath } from "@tengen/action-rpc";
 import { atomicWriteJSON } from "@tengen/toolkit/atomic-write";
 import { type ImTransportSelector, isImTransportSelector } from "./channels.js";
 import type { DeliveryChatEvent, SessionStateEntry } from "./host-protocol.js";
@@ -60,7 +60,12 @@ export function loadImState(filePath = DEFAULT_PATH): ImStateFile {
 		}
 		return {
 			version: STATE_VERSION,
-			sessions: Array.isArray(parsed.sessions) ? (parsed.sessions as SessionStateEntry[]) : [],
+			sessions: Array.isArray(parsed.sessions)
+				? (parsed.sessions as SessionStateEntry[]).map((entry) => ({
+						...entry,
+						sessionPath: entry.sessionPath ? fromPortableTengenPath(entry.sessionPath) : entry.sessionPath,
+					}))
+				: [],
 			deliveryChats: parseDeliveryChats(parsed.deliveryChats),
 		};
 	} catch {
@@ -69,7 +74,13 @@ export function loadImState(filePath = DEFAULT_PATH): ImStateFile {
 }
 
 export function saveImState(state: ImStateFile, filePath = DEFAULT_PATH): void {
-	atomicWriteJSON(filePath, state);
+	atomicWriteJSON(filePath, {
+		...state,
+		sessions: state.sessions.map((entry) => ({
+			...entry,
+			sessionPath: entry.sessionPath ? toPortableTengenPath(entry.sessionPath) : entry.sessionPath,
+		})),
+	});
 }
 
 /**

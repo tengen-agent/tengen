@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { getTengenHomePath } from "@tengen/action-rpc";
+import { fromPortableTengenPath, getTengenHomePath, toPortableTengenPath } from "@tengen/action-rpc";
 import type { TeamSessionWorkspaceKind } from "@tengen/agent-team";
 import { atomicWriteJSONAsync } from "@tengen/toolkit/atomic-write";
 
@@ -60,7 +60,7 @@ export class ConversationOwnershipCatalog implements ConversationOwnershipCatalo
 				}
 				await atomicWriteJSONAsync(this.path, {
 					schemaVersion: 1,
-					records: [...byPath.values()],
+					records: [...byPath.values()].map(encodeRecordForDisk),
 				} satisfies ConversationOwnershipDocument);
 			});
 		this.mutationTail = operation;
@@ -78,7 +78,7 @@ export class ConversationOwnershipCatalog implements ConversationOwnershipCatalo
 				if (records.length === current.records.length) return;
 				await atomicWriteJSONAsync(this.path, {
 					schemaVersion: 1,
-					records,
+					records: records.map(encodeRecordForDisk),
 				} satisfies ConversationOwnershipDocument);
 			});
 		this.mutationTail = operation;
@@ -145,8 +145,21 @@ function parseDocument(value: unknown): ConversationOwnershipDocument {
 			) {
 				throw new Error("Invalid Conversation ownership record");
 			}
-			return record as unknown as ConversationOwnershipRecord;
+			const typed = record as unknown as ConversationOwnershipRecord;
+			return {
+				...typed,
+				sessionPath: fromPortableTengenPath(typed.sessionPath),
+				...(typed.cwd !== undefined ? { cwd: fromPortableTengenPath(typed.cwd) } : {}),
+			};
 		}),
+	};
+}
+
+function encodeRecordForDisk(record: ConversationOwnershipRecord): ConversationOwnershipRecord {
+	return {
+		...record,
+		sessionPath: toPortableTengenPath(record.sessionPath),
+		...(record.cwd !== undefined ? { cwd: toPortableTengenPath(record.cwd) } : {}),
 	};
 }
 

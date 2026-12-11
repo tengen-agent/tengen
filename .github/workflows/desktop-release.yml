@@ -204,6 +204,11 @@ jobs:
         working-directory: apps/desktop/native/cli-launcher
         run: go test ./...
 
+      # Windows WebView2 安装外壳的跨平台核心逻辑（PE overlay、参数透传、进度解析）。
+      - name: Test Windows installer shell
+        working-directory: apps/desktop/native/windows-installer
+        run: go test ./...
+
       # 发布说明就是 GitHub Release 的正文。放在这里失败，而不是等四个平台
       # 签名公证跑完两小时后才发现没有正文可发。
       - name: Verify release notes exist

@@ -104,3 +104,76 @@ export interface StorageCleanResult {
 
 /** 设置页直接清理的对话依赖至少要闲置这么久。 */
 export const STORAGE_IDLE_DAYS = 14;
+
+export type StorageLegacyCleanupKind = "tengen-home" | "legacy-user-data" | "update-cache" | "update-store";
+
+export interface StorageLegacyCleanupItem {
+	readonly id: string;
+	readonly kind: StorageLegacyCleanupKind;
+	readonly path: string;
+	readonly bytes: number;
+	readonly migratedAt: string;
+}
+
+export interface HomeMigrationReport {
+	readonly status: "success" | "failed";
+	readonly fromHome: string;
+	readonly toHome: string;
+	readonly mode: "copy-and-switch" | "switch-existing";
+	readonly completedAt: string;
+	readonly copiedBytes: number;
+	readonly copiedFiles: number;
+	readonly error?: string;
+	/** 迁移后检测到可能需要重建的 Python venv 相对路径。 */
+	readonly pythonVenvWarnings: readonly string[];
+	/** 迁移后检测到仍引用旧路径的 MCP 服务名。 */
+	readonly mcpConfigWarnings: readonly string[];
+}
+
+export interface StorageLocationOverview {
+	readonly tengenHome: string;
+	readonly envOverride?: "TENGEN_HOME" | "TENGEN_CONFIG_DIR";
+	readonly userDataDir: string;
+	readonly updateCacheDir: string;
+	readonly updateStoreRoot?: string;
+	readonly updateDirsFollowHome: boolean;
+	readonly legacyCleanupItems: readonly StorageLegacyCleanupItem[];
+	readonly lastMigrationReport: HomeMigrationReport | null;
+}
+
+export type HomeMigrationPreflightReason =
+	| "env-override"
+	| "invalid-path"
+	| "drive-root"
+	| "same-path"
+	| "nested-path"
+	| "overlaps-install-dir"
+	| "not-writable"
+	| "insufficient-space"
+	| "target-not-empty";
+
+export interface HomeMigrationPreflight {
+	readonly ok: boolean;
+	readonly targetPath: string;
+	readonly requiredBytes: number;
+	readonly availableBytes: number;
+	readonly hasExistingTengenData: boolean;
+	readonly reason?: HomeMigrationPreflightReason;
+}
+
+export interface HomeMigrationStartRequest {
+	readonly targetPath: string;
+	readonly mode: "copy-and-switch" | "switch-existing";
+}
+
+export interface UpdateCacheDirConfigRequest {
+	readonly followHome: boolean;
+	readonly customDir?: string;
+}
+
+export interface LegacyCleanupExecutionResult {
+	readonly ok: boolean;
+	readonly id: string;
+	readonly freedBytes: number;
+	readonly error?: string;
+}

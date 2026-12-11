@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { type BootstrapResolveOptions, readTengenBootstrapPointer } from "./home-pointer.js";
 import type { ActionRpcEndpoint } from "./types.js";
 
 export const ACTION_RPC_ENDPOINT_FILE_ENV = "TENGEN_ACTION_RPC_ENDPOINT_FILE";
@@ -14,28 +15,49 @@ export const TENGEN_CONFIG_DIR_ENV = "TENGEN_CONFIG_DIR";
  */
 export const DEFAULT_CONFIG_DIR_NAME = ".tengen";
 
-function expandTilde(p: string): string {
-	if (p === "~") return homedir();
-	if (p.startsWith("~/")) return join(homedir(), p.slice(2));
+function expandTilde(p: string, home = homedir()): string {
+	if (p === "~") return home;
+	if (p.startsWith("~/") || p.startsWith("~\\")) return join(home, p.slice(2));
 	return p;
+}
+
+/** 当前是否由外部环境变量强制指定了数据目录（优先级高于引导指针）。 */
+export function getTengenHomeEnvOverride(
+	env: NodeJS.ProcessEnv = process.env,
+): "TENGEN_HOME" | "TENGEN_CONFIG_DIR" | undefined {
+	if (env[TENGEN_HOME_ENV]?.trim()) return "TENGEN_HOME";
+	if (env[TENGEN_CONFIG_DIR_ENV]?.trim()) return "TENGEN_CONFIG_DIR";
+	return undefined;
 }
 
 /**
  * 配置目录名。TENGEN_CONFIG_DIR 覆盖，否则用默认品牌名。
  * 用户主目录根与项目内目录都从它派生，保证两者始终一致。
  */
-export function getTengenConfigDirName(): string {
-	return process.env[TENGEN_CONFIG_DIR_ENV] || DEFAULT_CONFIG_DIR_NAME;
+export function getTengenConfigDirName(env: NodeJS.ProcessEnv = process.env): string {
+	return env[TENGEN_CONFIG_DIR_ENV]?.trim() || DEFAULT_CONFIG_DIR_NAME;
 }
 
 /**
- * 用户主目录下的数据根。TENGEN_HOME（绝对路径，支持 ~ 展开）作为逃生口优先，
- * 否则为 ~/<configDirName>。
+ * 用户主目录下的数据根解析优先级：
+ * 1. TENGEN_HOME（绝对路径，支持 ~ 展开）
+ * 2. TENGEN_CONFIG_DIR（开发/E2E 隔离态，显式跳过正式版引导指针）
+ * 3. home-pointer.json 中的 tengenHome
+ * 4. ~/<DEFAULT_CONFIG_DIR_NAME>
  */
-export function getTengenHomePath(): string {
-	const explicit = process.env[TENGEN_HOME_ENV];
-	if (explicit) return expandTilde(explicit);
-	return join(homedir(), getTengenConfigDirName());
+export function getTengenHomePath(options: BootstrapResolveOptions = {}): string {
+	const env = options.env ?? process.env;
+	const home = options.homeDir ?? homedir();
+	const explicit = env[TENGEN_HOME_ENV]?.trim();
+	if (explicit) return expandTilde(explicit, home);
+
+	const explicitConfigDir = env[TENGEN_CONFIG_DIR_ENV]?.trim();
+	if (explicitConfigDir) return join(home, explicitConfigDir);
+
+	const pointer = readTengenBootstrapPointer(options);
+	if (pointer?.tengenHome) return expandTilde(pointer.tengenHome, home);
+
+	return join(home, DEFAULT_CONFIG_DIR_NAME);
 }
 
 export function getActionRpcEndpointFilePath(): string {

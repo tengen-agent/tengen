@@ -10,9 +10,10 @@ import (
 )
 
 type fakeMachine struct {
-	files map[string]string
-	env   map[string]string
-	home  string
+	files      map[string]string
+	env        map[string]string
+	home       string
+	userConfig string
 }
 
 func (m fakeMachine) host(goos string, self string) host {
@@ -25,6 +26,12 @@ func (m fakeMachine) host(goos string, self string) host {
 				return "", errors.New("no home")
 			}
 			return m.home, nil
+		},
+		userConfigDir: func() (string, error) {
+			if m.userConfig == "" {
+				return "", errors.New("no user config")
+			}
+			return m.userConfig, nil
 		},
 		isFile: func(path string) bool {
 			_, ok := m.files[filepath.Clean(path)]
@@ -121,6 +128,35 @@ func TestHonoursTengenHomeAndConfigDirOverrides(t *testing.T) {
 		if _, err := resolveLaunchPlan(machine.host("linux", p("/tmp", "sandbox-bin", "tengen"))); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+
+	// Bootstrap pointer is honoured when neither TENGEN_HOME nor TENGEN_CONFIG_DIR is set.
+	pointerFiles := map[string]string{
+		p(root, "resources", "coding-agent", "dist", "tengen-cli.mjs"):  "",
+		p(root, "Tengen"):                                               "",
+		p("/cfg", "Tengen", "home-pointer.json"):                        `{"schemaVersion":1,"tengenHome":` + jsonString(p("/data", "tengen")) + `}`,
+		p("/data", "tengen", "desktop-config.json"):                     `{"tengenCliAppPath":` + jsonString(original) + `}`,
+	}
+	pointerMachine := fakeMachine{files: pointerFiles, home: p("/home", "me"), userConfig: p("/cfg")}
+	if _, err := resolveLaunchPlan(pointerMachine.host("linux", p("/tmp", "sandbox-bin", "tengen"))); err != nil {
+		t.Errorf("home-pointer.json: %v", err)
+	}
+
+	// TENGEN_CONFIG_DIR intentionally bypasses home-pointer.json for dev/E2E isolation.
+	devFiles := map[string]string{
+		p(root, "resources", "coding-agent", "dist", "tengen-cli.mjs"):  "",
+		p(root, "Tengen"):                                               "",
+		p("/cfg", "Tengen", "home-pointer.json"):                        `{"schemaVersion":1,"tengenHome":` + jsonString(p("/data", "tengen")) + `}`,
+		p("/home", "me", ".tengen-dev", "desktop-config.json"):          `{"tengenCliAppPath":` + jsonString(original) + `}`,
+	}
+	devMachine := fakeMachine{
+		files:      devFiles,
+		env:        map[string]string{"TENGEN_CONFIG_DIR": ".tengen-dev"},
+		home:       p("/home", "me"),
+		userConfig: p("/cfg"),
+	}
+	if _, err := resolveLaunchPlan(devMachine.host("linux", p("/tmp", "sandbox-bin", "tengen"))); err != nil {
+		t.Errorf("TENGEN_CONFIG_DIR bypass: %v", err)
 	}
 }
 

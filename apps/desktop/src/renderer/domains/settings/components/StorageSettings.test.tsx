@@ -216,4 +216,75 @@ describe("存储空间设置页", () => {
 		await user.click(screen.getByRole("button", { name: "storage.assistSetupModel" }));
 		expect(store.get(settingsModalAtom)).toMatchObject({ open: true, tab: "models" });
 	});
+
+	it("存储位置：支持发起冷迁移确认，并在迁移后按需清理旧目录残留", async () => {
+		const user = userEvent.setup();
+		const startedMigrations: unknown[] = [];
+		const cleanedLegacyIds: string[] = [];
+		let legacyItems = [
+			{
+				id: "legacy-home-1",
+				kind: "tengen-home" as const,
+				path: "C:\\Users\\demo\\.tengen",
+				bytes: 2 * GB,
+				migratedAt: "2026-12-11T10:00:00.000Z",
+			},
+		];
+
+		Object.assign(window.tengen.storage, {
+			getLocationOverview: async () => ({
+				tengenHome: "D:\\TengenData",
+				userDataDir: "D:\\TengenData\\electron-user-data",
+				updateCacheDir: "D:\\TengenData\\updates\\cache",
+				updateDirsFollowHome: true,
+				legacyCleanupItems: legacyItems,
+				lastMigrationReport: null,
+			}),
+			preflightMigration: async (targetPath: string) => ({
+				ok: true,
+				targetPath,
+				requiredBytes: 1 * GB,
+				availableBytes: 50 * GB,
+				hasExistingTengenData: false,
+			}),
+			startMigration: async (request: unknown) => {
+				startedMigrations.push(request);
+			},
+			cleanLegacyItem: async (id: string) => {
+				cleanedLegacyIds.push(id);
+				legacyItems = [];
+				return { ok: true, id, freedBytes: 2 * GB };
+			},
+			dismissLegacyItem: async () => {},
+			dismissMigrationReport: async () => {},
+			setUpdateCacheDir: async () => ({
+				tengenHome: "D:\\TengenData",
+				userDataDir: "D:\\TengenData\\electron-user-data",
+				updateCacheDir: "D:\\TengenData\\updates\\cache",
+				updateDirsFollowHome: true,
+				legacyCleanupItems: legacyItems,
+				lastMigrationReport: null,
+			}),
+		});
+		Object.assign(window.tengen, {
+			dialog: { selectFolder: async () => "E:\\TengenNext" },
+		});
+
+		render(<StorageSettings />);
+		expect(await screen.findByText("D:\\TengenData")).toBeTruthy();
+		expect(screen.getByText("C:\\Users\\demo\\.tengen")).toBeTruthy();
+
+		// 1. Trigger migration -> confirms -> calls startMigration
+		const changeButtons = screen.getAllByRole("button", { name: "storage.location.change" });
+		await user.click(changeButtons[0]!);
+		await waitFor(() => expect(store.get(confirmDialogAtom)?.title).toBe("storage.location.migrateConfirmTitle"));
+		await act(async () => store.get(confirmDialogAtom)?.onConfirm(false));
+		expect(startedMigrations).toEqual([{ targetPath: "E:\\TengenNext", mode: "copy-and-switch" }]);
+
+		// 2. Clean leftover legacy folder -> confirms -> calls cleanLegacyItem
+		await user.click(screen.getByRole("button", { name: "storage.location.legacyClean" }));
+		await waitFor(() => expect(store.get(confirmDialogAtom)?.variant).toBe("danger"));
+		await act(async () => store.get(confirmDialogAtom)?.onConfirm(false));
+		expect(cleanedLegacyIds).toEqual(["legacy-home-1"]);
+	});
 });
