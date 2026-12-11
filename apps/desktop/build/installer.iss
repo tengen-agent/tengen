@@ -37,6 +37,9 @@ PrivilegesRequired=lowest
 ; postinstall Tengen.exe process tree and blocks non-admin NTFS junctions such as
 ; Scoop's apps\<pkg>\current. Safe to disable here because setup runs unelevated.
 RedirectionGuard=no
+; Skip the directory page when upgrading via the classic Inno fallback wizard so
+; users cannot accidentally create a second install location without migration.
+DisableDirPage=auto
 DisableProgramGroupPage=yes
 AllowNoIcons=yes
 WizardStyle=modern

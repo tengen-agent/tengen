@@ -14,9 +14,9 @@ class InviteCodeTest {
     @Test
     fun matchesTheDesktopsVector() {
         // Pinned in packages/remote-control/test/invite-code.test.ts.
-        assertEquals("oe8sfyla3JaUnRAk_OqKI8DJvl48e8IfsfQ1SK6dMS4", InviteCode.boxId("K7Q29MXD"))
+        assertEquals("13PGXWToLDKVsec2-BYpyz8ULQc-vXXF7r28pCQ6g7c", InviteCode.boxId("K7Q29MXD"))
         val envelope = InviteCode.seal("tengen://pair?v=2", "K7Q29MXD", "482913", nonce)
-        assertEquals(InviteCode.Envelope("AAECAwQFBgcICQoLDA0ODxAREhMUFRYX", "7v0nMbc3Dzwj2xiCL-L0UvCWmf7PDe03MwwUW09QZzU"), envelope)
+        assertEquals(InviteCode.Envelope("AAECAwQFBgcICQoLDA0ODxAREhMUFRYX", "y6jS-mpw0poh1MF-FK3wH98s_TYuCf4OFa7WiZM2RdXj"), envelope)
         assertEquals("tengen://pair?v=2", InviteCode.open(envelope, "K7Q29MXD", "482913"))
         assertFailsWith<RemoteProtocolException> { InviteCode.open(envelope, "K7Q29MXD", "482914") }
     }
@@ -67,9 +67,10 @@ class InviteCodeTest {
             assertEquals(InviteLookup.Found("tengen://pair?v=2&p=room"), found.lookup("k7q2-9mxd", "482913", "wss://relay.example"))
             assertEquals(listOf(InviteCode.boxUrl("wss://relay.example", "K7Q29MXD")), asked)
             assertEquals(InviteLookup.WrongPassword, found.lookup("K7Q29MXD", "000000", "wss://relay.example"))
-            assertEquals(InviteLookup.NotFound, InviteCodeLookup { 404 to """{"error":"not_found"}""" }.lookup("K7Q29MXD", "482913"))
-            assertEquals(InviteLookup.Unreachable, InviteCodeLookup { null }.lookup("K7Q29MXD", "482913"))
-            assertEquals(InviteLookup.Unreachable, InviteCodeLookup { 200 to "<html>" }.lookup("K7Q29MXD", "482913"))
+            assertEquals(InviteLookup.NotFound, InviteCodeLookup { 404 to """{"error":"not_found"}""" }.lookup("K7Q29MXD", "482913", "wss://relay.example"))
+            assertEquals(InviteLookup.Unreachable, InviteCodeLookup { null }.lookup("K7Q29MXD", "482913", "wss://relay.example"))
+            assertEquals(InviteLookup.Unreachable, InviteCodeLookup { 200 to "<html>" }.lookup("K7Q29MXD", "482913", "wss://relay.example"))
             assertEquals(InviteLookup.NotFound, InviteCodeLookup { error("never asked") }.lookup("short", "482913"))
+            assertEquals(InviteLookup.Unreachable, InviteCodeLookup { error("never asked") }.lookup("K7Q29MXD", "482913"))
         }
 }

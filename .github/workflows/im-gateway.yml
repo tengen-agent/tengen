@@ -11,7 +11,7 @@ name: im-gateway
 on:
   push:
     branches:
-      - "**"
+      - dev
     paths:
       - "apps/im-gateway/**"
       - "openspec/changes/add-im-gateway-feishu/**"

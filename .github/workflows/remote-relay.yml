@@ -10,7 +10,7 @@ name: remote-relay
 on:
   push:
     branches:
-      - "**"
+      - dev
     paths:
       - "apps/remote-relay/**"
       - "packages/remote-control/**"

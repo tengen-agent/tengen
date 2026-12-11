@@ -42,9 +42,26 @@ const QUALITY_GATES_TEST = "scripts/quality/quality-gates.test.mjs";
 const PLUGIN_MANIFESTS_TEST = "scripts/quality/plugin-manifests.test.mjs";
 const CLIENT_PROFILE_TEST = "scripts/quality/client-build-profile-workflows.test.mjs";
 const DESKTOP_RELEASE_WORKFLOW_TEST = "scripts/quality/desktop-release-workflow.test.mjs";
+const DESKTOP_E2E_CONTRACT_TEST = "scripts/quality/desktop-e2e-contract.test.mjs";
+const DESKTOP_PACKAGING_SCOPE_TEST = "scripts/quality/desktop-packaging-scope.test.mjs";
 const DESKTOP_MAC_PACKAGING_TEST = "scripts/quality/desktop-mac-packaging.test.mjs";
 const DESKTOP_WINDOWS_PACKAGING_TEST = "scripts/quality/desktop-windows-packaging.test.mjs";
 const DESKTOP_PACKAGED_RESOURCES_TEST = "scripts/quality/desktop-packaged-resources.test.mjs";
+const EXPLICIT_LOCKFILE_DEPENDENCY_TESTS = new Map([
+	// WDIO E2E 运行器与 Electron service 在打包 E2E 时由 wdio CLI 动态加载，
+	// 不被 apps/desktop 源码静态 import；改由 E2E 依赖/配置契约测试和打包范围守卫覆盖。
+	...[
+		"@wdio/cli",
+		"@wdio/electron-service",
+		"@wdio/globals",
+		"@wdio/local-runner",
+		"@wdio/mocha-framework",
+		"@wdio/native-utils",
+		"@wdio/spec-reporter",
+		"expect-webdriverio",
+		"webdriverio",
+	].map((dependency) => [`desktop:${dependency}`, [DESKTOP_E2E_CONTRACT_TEST, DESKTOP_PACKAGING_SCOPE_TEST]]),
+]);
 const REPOSITORY_CONTRACT_TESTS = new Map([
 	// Packaging tests use node:test and are not included in Desktop's source-only Vitest config.
 	...[
@@ -73,6 +90,13 @@ const REPOSITORY_CONTRACT_TESTS = new Map([
 		"packaged-resource-contract.mjs",
 		"packaged-resource-contract.node-test.mjs",
 	].map((script) => [`apps/desktop/scripts/${script}`, [DESKTOP_PACKAGED_RESOURCES_TEST]]),
+	...[
+		"electron-e2e-service-options.mjs",
+		"electron-e2e-service-options.node-test.mjs",
+		"packaged-e2e-binary.mjs",
+		"packaged-e2e-binary.node-test.mjs",
+	].map((script) => [`apps/desktop/scripts/${script}`, [DESKTOP_E2E_CONTRACT_TEST]]),
+	["apps/desktop/wdio.conf.ts", [DESKTOP_E2E_CONTRACT_TEST, DESKTOP_PACKAGING_SCOPE_TEST]],
 	...["verify-packaging-contract.mjs", "verify-packaging-contract.test.mjs"].map((script) => [
 		`apps/desktop/scripts/${script}`,
 		["apps/desktop/scripts/verify-packaging-contract.test.mjs"],
@@ -710,8 +734,7 @@ export function createImpactTestPlan(
 	{ lockfileImpacts = [] } = {},
 ) {
 	const normalizedFiles = [...new Set(files.map((file) => file.replaceAll("\\", "/")))].sort();
-	const qualityTests = qualityTestsForFiles(normalizedFiles, pathExists);
-	const runQuality = qualityTests.length > 0;
+	const qualityTestsSet = new Set(qualityTestsForFiles(normalizedFiles, pathExists));
 	const selectionErrors = [];
 
 	const grouped = new Map();
@@ -756,18 +779,38 @@ export function createImpactTestPlan(
 			selectionErrors.push(`bun.lock changed ${impact.key} without an identifiable direct dependency`);
 			continue;
 		}
-		const importers = dependencyImporterFiles(workspace, impact.dependencies);
+		const unmappedDependencies = [];
+		for (const dependency of impact.dependencies) {
+			const explicitTests = EXPLICIT_LOCKFILE_DEPENDENCY_TESTS.get(`${impact.key}:${dependency}`);
+			if (!explicitTests) {
+				unmappedDependencies.push(dependency);
+				continue;
+			}
+			const missingTests = explicitTests.filter((test) => !pathExists(test));
+			if (missingTests.length > 0) {
+				selectionErrors.push(
+					`bun.lock dependency ${impact.key}:${dependency} has an invalid explicit test mapping`,
+				);
+				continue;
+			}
+			for (const test of explicitTests) qualityTestsSet.add(test);
+		}
+		if (unmappedDependencies.length === 0) continue;
+		const importers = dependencyImporterFiles(workspace, unmappedDependencies);
 		if (importers.length === 0) {
 			const declared = workspaceDeclaredDependencies(workspace);
-			const allRemoved = impact.dependencies.every((dep) => !declared.has(dep));
+			const allRemoved = unmappedDependencies.every((dep) => !declared.has(dep));
 			if (allRemoved && grouped.has(workspace.key)) continue;
 			selectionErrors.push(
-				`bun.lock changed ${impact.key} dependencies ${impact.dependencies.join(", ")} without importing source files`,
+				`bun.lock changed ${impact.key} dependencies ${unmappedDependencies.join(", ")} without importing source files`,
 			);
 			continue;
 		}
 		for (const relativeFile of importers) addTargetFile(grouped, workspace, relativeFile, selectionErrors);
 	}
+
+	const qualityTests = [...qualityTestsSet].sort();
+	const runQuality = qualityTests.length > 0;
 
 	const targets = [...grouped.values()]
 		.map((target) => ({

@@ -23,6 +23,8 @@
       --secondary-hover: rgb(46, 50, 64);
       --success-bg: rgba(16, 185, 129, 0.14);
       --success-fg: rgb(52, 211, 153);
+      --warning-bg: rgba(245, 158, 11, 0.14);
+      --warning-fg: rgb(251, 191, 36);
       --danger-bg: rgba(255, 91, 91, 0.14);
       --danger-fg: rgb(255, 112, 112);
       --track: rgb(36, 39, 50);
@@ -48,6 +50,8 @@
       --secondary-hover: rgb(226, 232, 240);
       --success-bg: rgba(16, 185, 129, 0.12);
       --success-fg: rgb(5, 150, 105);
+      --warning-bg: rgba(245, 158, 11, 0.12);
+      --warning-fg: rgb(180, 83, 9);
       --danger-bg: rgba(229, 75, 79, 0.12);
       --danger-fg: rgb(220, 38, 38);
       --track: rgb(226, 232, 240);
@@ -266,6 +270,36 @@
       border-color: var(--danger-fg);
     }
 
+    .path-input:disabled {
+      opacity: 0.65;
+      cursor: not-allowed;
+    }
+
+    .migrate-row {
+      margin-top: 8px;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .migrate-row.visible {
+      display: flex;
+    }
+
+    .field-hint {
+      margin-top: 5px;
+      font-size: 11px;
+      color: var(--muted);
+      line-height: 1.45;
+      display: none;
+      word-break: break-all;
+    }
+
+    .field-hint.visible {
+      display: block;
+    }
+
     .validation-msg {
       margin-top: 6px;
       font-size: 11px;
@@ -473,6 +507,95 @@
       word-break: break-all;
     }
 
+    .result-warning {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--warning-bg);
+      color: var(--warning-fg);
+      padding: 10px 12px;
+      font-size: 12px;
+      line-height: 1.5;
+      word-break: break-word;
+      display: none;
+      user-select: text;
+    }
+
+    .result-warning.visible {
+      display: block;
+    }
+
+    /* Confirm modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.52);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      z-index: 50;
+    }
+
+    .modal-backdrop.active {
+      display: flex;
+    }
+
+    .modal-card {
+      width: 100%;
+      max-width: 420px;
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      background: var(--bg);
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+    }
+
+    .status-badge.warning {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--warning-bg);
+      color: var(--warning-fg);
+    }
+
+    .modal-head h3 {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--fg);
+      line-height: 1.35;
+    }
+
+    .modal-head p {
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    .btn-danger {
+      background: var(--danger-fg);
+      color: #ffffff;
+    }
+
+    .btn-danger:hover:not(:disabled) {
+      filter: brightness(1.06);
+    }
+
     .error-detail {
       border: 1px solid var(--border);
       border-radius: 10px;
@@ -531,6 +654,13 @@
                 <button class="btn btn-outline" id="browseBtn" type="button">浏览...</button>
               </div>
               <div class="validation-msg" id="validationMsg"></div>
+              <div class="migrate-row" id="migrateRow">
+                <label class="checkbox-row">
+                  <input type="checkbox" id="migrateCheckbox" />
+                  <span id="migrateLabel">迁移安装目录</span>
+                </label>
+              </div>
+              <div class="field-hint" id="dirUpgradeHint"></div>
             </div>
 
             <div class="divider"></div>
@@ -601,6 +731,7 @@
             </div>
           </div>
           <div class="result-path" id="donePath"></div>
+          <div class="result-warning" id="doneWarning"></div>
         </div>
 
         <div class="actions">
@@ -634,6 +765,27 @@
     </main>
   </div>
 
+  <!-- Force close running app modal -->
+  <div class="modal-backdrop" id="forceCloseModal" role="dialog" aria-modal="true" aria-labelledby="forceCloseTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="status-badge warning">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <path d="M12 8v5m0 3.5h.01M10.3 3.9L2.6 17.2A2 2 0 004.3 20h15.4a2 2 0 001.7-2.8L13.7 3.9a2 2 0 00-3.4 0z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div>
+          <h3 id="forceCloseTitle">Tengen 仍在运行</h3>
+          <p id="forceCloseDesc">已尝试关闭旧版本，但仍有进程未退出。是否强制关闭旧进程并继续安装？</p>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" id="forceCloseCancelBtn" type="button">取消</button>
+        <button class="btn btn-danger" id="forceCloseConfirmBtn" type="button">强制关闭并继续</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     const I18N = {
       zh: {
@@ -642,6 +794,9 @@
         installSubtitle: "选择安装位置后即可开始",
         upgradeSubtitle: "检测到已安装版本，将保留配置并更新",
         dirLabel: "安装位置",
+        migrateLabel: "迁移安装目录",
+        dirUpgradeLockedHint: "默认在原位置更新；如需变更安装位置，请勾选上方「迁移安装目录」。",
+        dirMigrateHint: (oldDir) => `将从 ${oldDir} 迁移至新目录，更新快捷方式并清理旧程序文件。`,
         dataDirLabel: "数据存储目录",
         dataDirUpgradeHint: "更新安装沿用现有数据目录；可在应用「设置 → 存储」中迁移。",
         dataDirExistingHint: "检测到已有 Tengen 数据，安装后将直接沿用。",
@@ -649,11 +804,15 @@
         desktopIcon: "创建桌面快捷方式",
         installBtn: "立即安装",
         upgradeBtn: "立即更新",
+        migrateBtn: "迁移并更新",
         installingTitle: "正在安装 Tengen",
         upgradingTitle: "正在更新 Tengen",
+        migratingTitle: "正在迁移并更新 Tengen",
         installingHint: "请稍候，安装过程中请勿关闭窗口",
+        stageClosing: "正在关闭正在运行的 Tengen...",
         stageExtract: "正在验证并解压安装文件...",
         stageInstall: "正在写入应用文件...",
+        stageMigrate: "正在更新快捷方式并清理旧安装目录...",
         stageFinalize: "正在完成快捷方式与配置...",
         doneTitle: "安装完成",
         doneSubtitle: "Tengen 已准备就绪",
@@ -663,6 +822,10 @@
         errorSubtitle: "请确认目标目录可写且 Tengen 已退出后重试",
         openLogBtn: "查看日志",
         retryBtn: "重试",
+        forceCloseTitle: "Tengen 仍在运行",
+        forceCloseDesc: "已尝试关闭旧版本，但仍有进程未退出（可能存在未保存的内容）。是否强制关闭旧进程并继续？",
+        forceCloseCancelBtn: "取消",
+        forceCloseConfirmBtn: "强制关闭并继续",
         freeSpace: (gb) => `可用空间 ${gb} GB`,
         previewNotice: "预览模式：未包含安装包载荷",
       },
@@ -672,6 +835,9 @@
         installSubtitle: "Choose an installation folder to begin",
         upgradeSubtitle: "Existing installation detected; settings will be preserved",
         dirLabel: "Install location",
+        migrateLabel: "Move install directory",
+        dirUpgradeLockedHint: "Updates in place by default; check above to move to a new folder.",
+        dirMigrateHint: (oldDir) => `Moves from ${oldDir}, updates shortcuts, and removes old app files.`,
         dataDirLabel: "Data directory",
         dataDirUpgradeHint: "Updates keep your current data directory; migrate anytime in Settings → Storage.",
         dataDirExistingHint: "Existing Tengen data detected and will be reused.",
@@ -679,11 +845,15 @@
         desktopIcon: "Create desktop shortcut",
         installBtn: "Install",
         upgradeBtn: "Update",
+        migrateBtn: "Move & Update",
         installingTitle: "Installing Tengen",
         upgradingTitle: "Updating Tengen",
+        migratingTitle: "Moving & Updating Tengen",
         installingHint: "Please wait while Tengen is being installed",
+        stageClosing: "Closing running Tengen...",
         stageExtract: "Verifying and preparing setup files...",
         stageInstall: "Writing application files...",
+        stageMigrate: "Updating shortcuts and cleaning up previous folder...",
         stageFinalize: "Finishing shortcuts and configuration...",
         doneTitle: "Installation complete",
         doneSubtitle: "Tengen is ready to use",
@@ -693,6 +863,10 @@
         errorSubtitle: "Make sure Tengen is closed and the folder is writable",
         openLogBtn: "View log",
         retryBtn: "Retry",
+        forceCloseTitle: "Tengen is still running",
+        forceCloseDesc: "Tried closing the existing app, but it is still running (there may be unsaved work). Force close it and continue?",
+        forceCloseCancelBtn: "Cancel",
+        forceCloseConfirmBtn: "Force Close & Continue",
         freeSpace: (gb) => `${gb} GB free`,
         previewNotice: "Preview mode: no installer payload embedded",
       },
@@ -701,6 +875,10 @@
     const state = {
       locale: "zh",
       isUpgrade: false,
+      existingDir: "",
+      existingFreeSpaceBytes: 0,
+      migrateInstallDir: false,
+      waitingForceClose: false,
       installing: false,
       preview: false,
       dirValid: true,
@@ -721,18 +899,53 @@
       }
     }
 
+    function updatePrimaryCopy() {
+      const m = t();
+      if (!state.isUpgrade) {
+        $("installBtn").textContent = m.installBtn;
+        $("installingTitle").textContent = m.installingTitle;
+      } else if (state.migrateInstallDir) {
+        $("installBtn").textContent = m.migrateBtn;
+        $("installingTitle").textContent = m.migratingTitle;
+      } else {
+        $("installBtn").textContent = m.upgradeBtn;
+        $("installingTitle").textContent = m.upgradingTitle;
+      }
+    }
+
+    function syncInstallDirControls() {
+      const m = t();
+      const locked = state.isUpgrade && !state.migrateInstallDir;
+      $("dirInput").disabled = locked;
+      $("browseBtn").disabled = locked;
+      $("migrateRow").classList.toggle("visible", state.isUpgrade);
+      $("migrateCheckbox").checked = state.migrateInstallDir;
+
+      const hint = $("dirUpgradeHint");
+      if (!state.isUpgrade) {
+        hint.textContent = "";
+        hint.classList.remove("visible");
+      } else if (state.migrateInstallDir) {
+        hint.textContent = m.dirMigrateHint(state.existingDir);
+        hint.classList.add("visible");
+      } else {
+        hint.textContent = m.dirUpgradeLockedHint;
+        hint.classList.add("visible");
+      }
+      updatePrimaryCopy();
+    }
+
     function applyLocale() {
       const m = t();
       document.documentElement.lang = state.locale === "zh" ? "zh-CN" : "en";
       $("readyTitle").textContent = state.isUpgrade ? m.upgradeTitle : m.installTitle;
       $("readySubtitle").textContent = state.isUpgrade ? m.upgradeSubtitle : m.installSubtitle;
       $("dirLabel").textContent = m.dirLabel;
+      $("migrateLabel").textContent = m.migrateLabel;
       $("dataDirLabel").textContent = m.dataDirLabel;
       $("browseBtn").textContent = m.browse;
       $("browseDataBtn").textContent = m.browse;
       $("desktopIconLabel").textContent = m.desktopIcon;
-      $("installBtn").textContent = state.isUpgrade ? m.upgradeBtn : m.installBtn;
-      $("installingTitle").textContent = state.isUpgrade ? m.upgradingTitle : m.installingTitle;
       $("installingHint").textContent = m.installingHint;
       $("doneTitle").textContent = m.doneTitle;
       $("doneSubtitle").textContent = m.doneSubtitle;
@@ -742,6 +955,11 @@
       $("errorSubtitle").textContent = m.errorSubtitle;
       $("openLogBtn").textContent = m.openLogBtn;
       $("retryBtn").textContent = m.retryBtn;
+      $("forceCloseTitle").textContent = m.forceCloseTitle;
+      $("forceCloseDesc").textContent = m.forceCloseDesc;
+      $("forceCloseCancelBtn").textContent = m.forceCloseCancelBtn;
+      $("forceCloseConfirmBtn").textContent = m.forceCloseConfirmBtn;
+      syncInstallDirControls();
     }
 
     function showView(name) {
@@ -750,7 +968,13 @@
       $("viewInstalling").classList.toggle("active", name === "installing");
       $("viewDone").classList.toggle("active", name === "done");
       $("viewError").classList.toggle("active", name === "error");
-      $("closeBtn").disabled = name === "installing";
+      $("closeBtn").disabled = name === "installing" && !state.waitingForceClose;
+    }
+
+    function setForceCloseModal(visible) {
+      state.waitingForceClose = Boolean(visible);
+      $("forceCloseModal").classList.toggle("active", state.waitingForceClose);
+      $("closeBtn").disabled = state.currentView === "installing" && !state.waitingForceClose;
     }
 
     function updateSpace(freeBytes, targetId = "spaceHint") {
@@ -822,6 +1046,9 @@
       init(data) {
         state.locale = data.locale === "zh" ? "zh" : "en";
         state.isUpgrade = Boolean(data.isUpgrade);
+        state.existingDir = data.existingDir || data.defaultDir || "";
+        state.existingFreeSpaceBytes = data.freeSpaceBytes || 0;
+        state.migrateInstallDir = false;
         state.preview = Boolean(data.preview);
         document.documentElement.dataset.theme = data.theme === "light" ? "light" : "dark";
         const archSuffix = data.arch ? ` · ${data.arch}` : "";
@@ -830,6 +1057,8 @@
         $("dataDirInput").value = data.defaultDataDir || "";
         $("dataDirInput").disabled = state.isUpgrade;
         $("browseDataBtn").disabled = state.isUpgrade;
+        $("desktopIconCheckbox").checked = Boolean(data.hasDesktopShortcut);
+        setValidation("");
         applyLocale();
         updateSpace(data.freeSpaceBytes, "spaceHint");
         updateSpace(data.dataFreeSpaceBytes, "dataSpaceHint");
@@ -837,6 +1066,7 @@
         if (state.preview) {
           $("readySubtitle").textContent = t().previewNotice;
         }
+        setForceCloseModal(false);
         showView("ready");
       },
 
@@ -876,6 +1106,7 @@
 
       setProgress(data) {
         state.installing = true;
+        setForceCloseModal(false);
         if (state.currentView !== "installing") {
           showView("installing");
         }
@@ -883,8 +1114,12 @@
         $("progressPct").textContent = `${pct}%`;
         $("progressFill").style.width = `${pct}%`;
         const m = t();
-        if (data.stage === "extract") {
+        if (data.stage === "closing") {
+          $("progressStage").textContent = m.stageClosing;
+        } else if (data.stage === "extract") {
           $("progressStage").textContent = m.stageExtract;
+        } else if (data.stage === "migrate") {
+          $("progressStage").textContent = m.stageMigrate;
         } else if (data.stage === "finalize") {
           $("progressStage").textContent = m.stageFinalize;
         } else {
@@ -895,14 +1130,34 @@
         }
       },
 
+      promptForceClose() {
+        setForceCloseModal(true);
+      },
+
+      cancelInstall() {
+        state.installing = false;
+        setForceCloseModal(false);
+        showView("ready");
+      },
+
       setDone(data) {
         state.installing = false;
+        setForceCloseModal(false);
         $("donePath").textContent = data.dir || $("dirInput").value;
+        const warning = $("doneWarning");
+        if (data.cleanupWarning) {
+          warning.textContent = data.cleanupWarning;
+          warning.classList.add("visible");
+        } else {
+          warning.textContent = "";
+          warning.classList.remove("visible");
+        }
         showView("done");
       },
 
       setError(data) {
         state.installing = false;
+        setForceCloseModal(false);
         state.hasLog = Boolean(data.hasLog);
         $("errorDetail").textContent = data.message || "Unknown error";
         $("openLogBtn").style.display = state.hasLog ? "inline-flex" : "none";
@@ -919,22 +1174,55 @@
 
     $("minBtn").addEventListener("click", () => send("minimize"));
     $("closeBtn").addEventListener("click", () => {
-      if (!state.installing) send("close");
+      if (!state.installing || state.waitingForceClose) send("close");
     });
 
-    $("browseBtn").addEventListener("click", () => send("browse", { dir: $("dirInput").value, dataDir: $("dataDirInput").value }));
-    $("browseDataBtn").addEventListener("click", () => send("browseDataDir", { dir: $("dirInput").value, dataDir: $("dataDirInput").value }));
+    $("browseBtn").addEventListener("click", () => {
+      if (state.isUpgrade && !state.migrateInstallDir) return;
+      send("browse", {
+        dir: $("dirInput").value,
+        dataDir: $("dataDirInput").value,
+        migrateInstallDir: state.migrateInstallDir,
+      });
+    });
+    $("browseDataBtn").addEventListener("click", () => {
+      if (state.isUpgrade) return;
+      send("browseDataDir", { dir: $("dirInput").value, dataDir: $("dataDirInput").value });
+    });
+
+    $("migrateCheckbox").addEventListener("change", () => {
+      if (!state.isUpgrade) return;
+      state.migrateInstallDir = $("migrateCheckbox").checked;
+      syncInstallDirControls();
+      if (!state.migrateInstallDir) {
+        $("dirInput").value = state.existingDir;
+        updateSpace(state.existingFreeSpaceBytes, "spaceHint");
+        setValidation("");
+      } else {
+        send("validateDir", {
+          dir: $("dirInput").value,
+          dataDir: $("dataDirInput").value,
+          migrateInstallDir: true,
+        });
+      }
+    });
 
     let validateTimer = 0;
     $("dirInput").addEventListener("input", () => {
+      if (state.isUpgrade && !state.migrateInstallDir) return;
       clearTimeout(validateTimer);
       validateTimer = setTimeout(() => {
-        send("validateDir", { dir: $("dirInput").value, dataDir: $("dataDirInput").value });
+        send("validateDir", {
+          dir: $("dirInput").value,
+          dataDir: $("dataDirInput").value,
+          migrateInstallDir: state.migrateInstallDir,
+        });
       }, 160);
     });
 
     let validateDataTimer = 0;
     $("dataDirInput").addEventListener("input", () => {
+      if (state.isUpgrade) return;
       clearTimeout(validateDataTimer);
       validateDataTimer = setTimeout(() => {
         send("validateDataDir", { dir: $("dirInput").value, dataDir: $("dataDirInput").value });
@@ -955,7 +1243,7 @@
           } else {
             window.__tengenInstaller.setProgress({
               percent: p,
-              stage: p < 20 ? "extract" : p > 88 ? "finalize" : "install",
+              stage: p < 20 ? "extract" : (state.migrateInstallDir && p >= 84 ? "migrate" : p > 88 ? "finalize" : "install"),
               dir: $("dirInput").value,
             });
           }
@@ -966,6 +1254,7 @@
         dir: $("dirInput").value,
         dataDir: $("dataDirInput").value,
         createDesktopIcon: $("desktopIconCheckbox").checked,
+        migrateInstallDir: state.migrateInstallDir,
       });
     }
 
@@ -975,7 +1264,19 @@
     $("openLogBtn").addEventListener("click", () => send("openLog"));
     $("retryBtn").addEventListener("click", () => {
       showView("ready");
-      send("validateDir", { dir: $("dirInput").value });
+      send("validateDir", {
+        dir: $("dirInput").value,
+        dataDir: $("dataDirInput").value,
+        migrateInstallDir: state.migrateInstallDir,
+      });
+    });
+    $("forceCloseCancelBtn").addEventListener("click", () => {
+      setForceCloseModal(false);
+      send("confirmForceClose", { forceClose: false });
+    });
+    $("forceCloseConfirmBtn").addEventListener("click", () => {
+      setForceCloseModal(false);
+      send("confirmForceClose", { forceClose: true });
     });
 
     document.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -984,8 +1285,15 @@
         e.preventDefault();
         return;
       }
+      if (state.waitingForceClose) {
+        if (e.key === "Escape") {
+          setForceCloseModal(false);
+          send("confirmForceClose", { forceClose: false });
+        }
+        return;
+      }
       if (e.key === "Enter" && document.activeElement !== $("dirInput")) {
-        if (state.currentView === "ready" && state.dirValid) startInstall();
+        if (state.currentView === "ready" && state.dirValid && state.dataDirValid) startInstall();
         else if (state.currentView === "done") send("launch");
       }
     });

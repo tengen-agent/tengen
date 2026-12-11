@@ -10,6 +10,7 @@ import {
 	shouldRedirectPackagedUserData,
 } from "./legacy-userdata-migration.js";
 import {
+	createConfiguredElectronUpdater,
 	resolveEffectiveElectronUpdaterCacheDir,
 	resolveElectronUpdaterBaseCachePath,
 } from "./updater-cache-config.js";
@@ -147,5 +148,41 @@ describe("Phase 3 legacy userData migration & bootstrap helpers", () => {
 		expect(resolveEffectiveElectronUpdaterCacheDir("D:\\TengenData\\updates\\cache")).toBe(
 			join("D:\\TengenData\\updates\\cache", "tengen-updater"),
 		);
+		expect(resolveElectronUpdaterBaseCachePath("/home/a/.tengen/updates/tengen-updater")).toBe(
+			"/home/a/.tengen/updates",
+		);
+	});
+
+	it("attaches a non-null httpExecutor when constructing a configured electron-updater instance", async () => {
+		const fakeApp = {
+			whenReady: () => Promise.resolve(),
+			getVersion: () => "0.1.3",
+			getName: () => "Tengen",
+			isPackaged: true,
+			getAppPath: () => "/app",
+			getPath: () => "/user-data",
+			quit: () => {},
+			relaunch: () => {},
+			once: () => {},
+		};
+		const updater = createConfiguredElectronUpdater({
+			electronApp: fakeApp as never,
+			targetCacheDir: "/tmp/tengen-data/updates/tengen-updater",
+			platform: "win32",
+		}) as unknown as {
+			httpExecutor: { request?: unknown; download?: unknown } | null;
+			app: { baseCachePath: string };
+			setFeedURL: (options: { provider: "generic"; url: string }) => void;
+			clientPromise: Promise<{ executor?: unknown }> | null;
+		};
+
+		expect(updater.app.baseCachePath).toBe("/tmp/tengen-data/updates");
+		expect(updater.httpExecutor).not.toBeNull();
+		expect(typeof updater.httpExecutor?.request).toBe("function");
+		expect(typeof updater.httpExecutor?.download).toBe("function");
+
+		updater.setFeedURL({ provider: "generic", url: "http://127.0.0.1:45678/" });
+		const provider = await updater.clientPromise;
+		expect(provider?.executor).toBe(updater.httpExecutor);
 	});
 });

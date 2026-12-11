@@ -125,6 +125,7 @@ describe("Node sandbox host", () => {
 			scoopMiseRoot,
 		]);
 
+		const appData = "C:\\Users\\xiao\\AppData\\Roaming";
 		const policy = buildWindowsSandboxPolicy({
 			cwd,
 			tempRoot,
@@ -133,7 +134,7 @@ describe("Node sandbox host", () => {
 			env: {
 				SystemRoot: resolve("C:/Windows"),
 				USERPROFILE: homeDir,
-				APPDATA: "C:\\Users\\xiao\\AppData\\Roaming",
+				APPDATA: appData,
 				LOCALAPPDATA: "C:\\Users\\xiao\\AppData\\Local",
 				MISE_INSTALLS_DIR: miseInstalls,
 				Path: `${scoopShims};${miseShims}`,
@@ -158,7 +159,7 @@ describe("Node sandbox host", () => {
 		expect(policy.allowWriteRoots).not.toContain(resolve(scoopShims));
 		expect(policy.allowWriteRoots).not.toContain(resolve(scoopApps));
 		expect(policy.allowWriteRoots).not.toContain(resolve(scoopMiseRoot));
-		expect(policy.denyReadRoots).toContain(resolve("C:/Users/xiao/AppData/Roaming/Tengen"));
+		expect(policy.denyReadRoots).toContain(resolve(join(appData, "Tengen")));
 
 		// 即使未安装 mise，仅配置 Scoop 时也应只读放行 scoop/shims 与 scoop/apps。
 		const scoopOnlyPolicy = buildWindowsSandboxPolicy({
@@ -178,7 +179,7 @@ describe("Node sandbox host", () => {
 		expect(scoopOnlyPolicy.allowWriteRoots).not.toContain(resolve("D:\\scoop\\apps"));
 	});
 
-	it("forwards Scoop/mise and Windows toolchain env vars while redirecting mise cache/state to sandbox tempRoot", () => {
+	it("isolates Windows user/AppData dirs into tempRoot while forwarding explicit Scoop/mise/npm toolchain env vars", () => {
 		const tempRoot = resolve("C:/temp/sandbox");
 		const miseEnvArgs = buildWindowsSandboxEnvArgs(
 			{
@@ -195,26 +196,34 @@ describe("Node sandbox host", () => {
 			},
 			tempRoot,
 			undefined,
+			{ fileExists: () => false },
 		);
 
 		expect(miseEnvArgs).toContain("PATHEXT=.COM;.EXE;.BAT;.CMD");
-		expect(miseEnvArgs).toContain("USERPROFILE=C:\\Users\\xiao");
-		expect(miseEnvArgs).toContain("LOCALAPPDATA=C:\\Users\\xiao\\AppData\\Local");
-		expect(miseEnvArgs).toContain("APPDATA=C:\\Users\\xiao\\AppData\\Roaming");
-		expect(miseEnvArgs).toContain("XDG_CONFIG_HOME=C:\\Users\\xiao\\.config");
+		expect(miseEnvArgs).toContain(`USERPROFILE=${join(tempRoot, "home")}`);
+		expect(miseEnvArgs).toContain(`HOME=${join(tempRoot, "home")}`);
+		expect(miseEnvArgs).toContain(`APPDATA=${join(tempRoot, "appdata", "roaming")}`);
+		expect(miseEnvArgs).toContain(`LOCALAPPDATA=${join(tempRoot, "appdata", "local")}`);
+		expect(miseEnvArgs).toContain(`XDG_CONFIG_HOME=${join(tempRoot, "xdg", "config")}`);
 		expect(miseEnvArgs).toContain("MISE_INSTALLS_DIR=C:\\mise");
 		expect(miseEnvArgs).toContain("MISE_CONFIG_DIR=C:\\Users\\xiao\\.config\\mise");
+		expect(miseEnvArgs).toContain("MISE_DATA_DIR=C:\\Users\\xiao\\AppData\\Local\\mise");
+		expect(miseEnvArgs).toContain("MISE_SHIMS_DIR=C:\\Users\\xiao\\AppData\\Local\\mise\\shims");
 		expect(miseEnvArgs).toContain("SCOOP=C:\\Users\\xiao\\scoop");
 		expect(miseEnvArgs).toContain(`MISE_CACHE_DIR=${join(tempRoot, "mise-cache")}`);
 		expect(miseEnvArgs).toContain(`MISE_STATE_DIR=${join(tempRoot, "mise-state")}`);
+		expect(miseEnvArgs).toContain(`npm_config_cache=${join(tempRoot, "npm-cache")}`);
 		expect(miseEnvArgs.some((arg) => arg.startsWith("PATH=C:\\Users\\xiao\\scoop\\apps\\mise\\current\\bin"))).toBe(
 			true,
 		);
 		expect(miseEnvArgs.some((arg) => arg.includes("SECRET_TOKEN"))).toBe(false);
 
-		const plainEnvArgs = buildWindowsSandboxEnvArgs({ PATH: "C:\\Windows\\System32" }, tempRoot, undefined);
+		const plainEnvArgs = buildWindowsSandboxEnvArgs({ PATH: "C:\\Windows\\System32" }, tempRoot, undefined, {
+			fileExists: () => false,
+		});
 		expect(plainEnvArgs.some((arg) => arg.startsWith("MISE_CACHE_DIR="))).toBe(false);
 		expect(plainEnvArgs.some((arg) => arg.startsWith("MISE_STATE_DIR="))).toBe(false);
+		expect(plainEnvArgs).toContain(`npm_config_cache=${join(tempRoot, "npm-cache")}`);
 	});
 });
 

@@ -11,8 +11,8 @@
 		"pair": "bun scripts/create-pairing.ts"
 	},
 	"dependencies": {
-		"@tengen/remote-control": "^0.1.0",
-		"@tengen/remote-desktop": "^0.1.0"
+		"@tengen/remote-control": "file:../../packages/remote-control",
+		"@tengen/remote-desktop": "file:../../packages/remote-desktop"
 	},
 	"devDependencies": {
 		"@cloudflare/vitest-pool-workers": "0.12.21",
