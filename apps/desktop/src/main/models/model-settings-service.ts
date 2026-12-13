@@ -90,7 +90,6 @@ export function getModelsConfigPath(): string {
 }
 
 export const MODELS_CONFIG_PATH = getModelsConfigPath();
-const DEFAULT_MODELS_CONFIG: ModelsConfig = { providers: {} };
 export const MASKED_MODEL_API_KEY = "***";
 
 function stripLegacyPeripheralFields(config: ModelsConfig): ModelsConfig {
@@ -107,27 +106,52 @@ export function readModelsConfigSync(): ModelsConfig {
 	return readModelsConfigFileSync() ?? { providers: {} };
 }
 
-/** 同 readModelsConfigSync，但文件存在却不是合法 JSON 时返回 null，供监听外部改动时跳过写到一半的文件。 */
+function record(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// The settings UI must be able to enumerate and edit providers even when runtime validation fails.
+// Keep unreadable structures out of credential migration, but preserve them when saving other providers.
+function canEditProvider(value: unknown): value is ProviderConfig {
+	if (!record(value)) return false;
+	for (const key of ["apiKey", "credentialRef", "baseUrl", "api", "displayName", "icon"]) {
+		if (value[key] !== undefined && typeof value[key] !== "string") return false;
+	}
+	if (value.modelOverrides !== undefined && !record(value.modelOverrides)) return false;
+	if (value.models === undefined) return true;
+	return (
+		Array.isArray(value.models) &&
+		value.models.every(
+			(model: unknown) =>
+				record(model) &&
+				typeof model.id === "string" &&
+				[model.input, model.reasoningLevels].every(
+					(list) => list === undefined || (Array.isArray(list) && list.every((item) => typeof item === "string")),
+				),
+		)
+	);
+}
+
+function readConfigParts(): { config: ModelsConfig; invalid: Record<string, unknown> } | null {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(readFileSync(getModelsConfigPath(), "utf8"));
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ENOENT" ? { config: { providers: {} }, invalid: {} } : null;
+	}
+	if (!record(parsed) || !record(parsed.providers)) return null;
+	const providers: Record<string, ProviderConfig> = Object.create(null);
+	const invalid: Record<string, unknown> = Object.create(null);
+	for (const [id, value] of Object.entries(parsed.providers)) {
+		if (canEditProvider(value)) providers[id] = value;
+		else invalid[id] = value;
+	}
+	return { config: stripLegacyPeripheralFields({ ...parsed, providers }), invalid };
+}
+
+/** A watcher can ignore incomplete files without hiding healthy providers in a valid document. */
 export function readModelsConfigFileSync(): ModelsConfig | null {
-	let raw: string;
-	try {
-		raw = readFileSync(getModelsConfigPath(), "utf8");
-	} catch {
-		return { providers: {} };
-	}
-	try {
-		const parsed = JSON.parse(raw) as Partial<ModelsConfig>;
-		return stripLegacyPeripheralFields({
-			...DEFAULT_MODELS_CONFIG,
-			...parsed,
-			providers:
-				typeof parsed.providers === "object" && parsed.providers !== null && !Array.isArray(parsed.providers)
-					? parsed.providers
-					: {},
-		});
-	} catch {
-		return null;
-	}
+	return readConfigParts()?.config ?? null;
 }
 
 export async function readModelsConfig(): Promise<ModelsConfig> {
@@ -135,7 +159,12 @@ export async function readModelsConfig(): Promise<ModelsConfig> {
 }
 
 export async function writeModelsConfig(config: ModelsConfig): Promise<void> {
-	atomicWriteJSON(getModelsConfigPath(), stripLegacyPeripheralFields(config));
+	const previous = readConfigParts();
+	if (!previous) throw new Error("Cannot overwrite an unreadable models.json");
+	atomicWriteJSON(getModelsConfigPath(), {
+		...stripLegacyPeripheralFields(config),
+		providers: { ...previous.invalid, ...config.providers },
+	});
 }
 
 function maskSecret(value: string | undefined): string | undefined {
