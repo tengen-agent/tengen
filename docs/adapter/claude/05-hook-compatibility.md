@@ -227,12 +227,12 @@ CDT 的 `Stop` 兼容尤其需要谨慎：Tengen 必须在 Hook 阻止停止后�
 
 ## Windows 运行边界
 
-本基线六个 Hook 脚本全部是 `.sh`，还依赖 Bash、`jq`、`grep`、`sed`、`stat` 和 `git`。Tengen 当前 Windows Hook runner 使用 `cmd.exe`，不能原样执行。
+本基线六个 Hook 脚本全部是 `.sh`，还依赖 Bash、`jq`、`grep`、`sed`、`stat` 和 `git`。Windows 上的 Claude Hook 执行器与本地命令共用 [Git Bash 探测](../../../packages/runtime-node/src/coding/host/git-bash-locator.ts)。`TENGEN_BASH`、`GIT_BASH` 可明确指定路径；自动探测包括 PATH、常用安装目录、Scoop 和从 `git.exe` 推导的目录。
 
 首期采用以下策略：
 
 1. 根据 shebang 和扩展名选择运行器，禁止把 `.sh` 交给 `cmd.exe`。
-2. 检测 Git Bash 或系统 Bash，并检测脚本声明或实际依赖的命令。
+2. 检测 Git Bash 或系统 Bash，并检测脚本声明或实际依赖的命令。跳过 WSL 的 `System32\bash.exe` 和 WindowsApps 启动器，避免在错误的文件系统中执行本地脚本。
 3. 缺少 Bash、`jq` 等运行条件时，插件仍可安装，但 Hook 标记为不可运行并显示原因。
 4. 不自动将 Bash 转译为 PowerShell。
 5. 后续若 Tengen 提供托管 POSIX runtime，仍通过同一 executor 接口接入。
