@@ -164,6 +164,10 @@ const SSH_PROMPT_BROKER_TEST = "src/main/ssh/ssh-prompt-broker.test.ts";
 const SSH_PROMPT_DIALOG_TEST = "src/renderer/shared/components/SshPromptDialog.test.tsx";
 const SSH_SETTINGS_TEST = "src/renderer/domains/settings/components/useSshHostsSettingsModel.test.tsx";
 const EXPLICIT_SOURCE_TESTS = new Map([
+	[
+		"packages/plugins/plugin-sdk/src/capture.ts",
+		desktopTests("src/main/plugins/offscreen-capture-pixel-ratio.test.ts"),
+	],
 	// The native launcher and its JS entry are spawned by the integration test, not imported by Vitest.
 	...["main.go", "run_unix.go", "run_windows.go", "go.mod", "client.cjs", "testdata/fake-ssh/main.go"].map(
 		(source) => [`apps/desktop/native/git-ssh/${source}`, desktopTests(GIT_SSH_TRANSPORT_TEST)],

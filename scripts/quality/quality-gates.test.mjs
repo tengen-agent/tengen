@@ -326,6 +326,9 @@ describe("affected package selection", () => {
 		expect(createChangedTestPlan(["apps/desktop/src/main/window-manager.ts"]).targets).toMatchObject([
 			{ key: "desktop", relatedSources: ["src/main/window-manager.ts"] },
 		]);
+		expect(createChangedTestPlan(["packages/plugins/plugin-sdk/src/capture.ts"]).targets).toMatchObject([
+			{ key: "desktop", directTests: ["src/main/plugins/offscreen-capture-pixel-ratio.test.ts"] },
+		]);
 		const pluginSdkPlan = createChangedTestPlan([
 			"packages/plugins/plugin-sdk/src/ai.ts",
 			"packages/plugins/plugin-sdk/src/model-picker.ts",
