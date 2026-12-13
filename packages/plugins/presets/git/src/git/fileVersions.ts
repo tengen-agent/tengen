@@ -1,3 +1,4 @@
+import { basename } from "./paths";
 import { getFsApi, getGitCommand } from "./runtime";
 import type { ChangeEntry, ChangeSection } from "./types";
 
@@ -15,10 +16,6 @@ export interface FileVersions {
 	name: string;
 	before: FileVersionSource | null;
 	after: FileVersionSource | null;
-}
-
-function basename(path: string): string {
-	return path.slice(path.lastIndexOf("/") + 1);
 }
 
 function fromBase64(text: string): Uint8Array {
