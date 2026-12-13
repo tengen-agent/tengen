@@ -81,6 +81,13 @@ export const CUSTOMIZABLE_SHORTCUT_ACTIONS = [
 		scope: "app",
 	},
 	{
+		id: "select-content",
+		labelKey: "shortcutSelectContentLabel",
+		descriptionKey: "shortcutSelectContentDesc",
+		defaultShortcut: "mod+a",
+		scope: "app",
+	},
+	{
 		id: "steer-message",
 		labelKey: "shortcutSteerMessageLabel",
 		descriptionKey: "shortcutSteerMessageDesc",

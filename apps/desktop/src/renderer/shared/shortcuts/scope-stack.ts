@@ -24,6 +24,8 @@ export interface ShortcutBinding {
 	when?: ShortcutBindingWhen;
 	preventDefault?: boolean;
 	stopPropagation?: boolean;
+	/** Let the focused component handle a native action first (e.g. selecting files). */
+	afterTarget?: boolean;
 }
 
 export interface ShortcutScopeRegistration {
@@ -65,6 +67,20 @@ export class ShortcutScopeStack {
 	private scopes: InternalScope[] = [];
 	private seq = 0;
 	private listening = false;
+	private readonly pending = new WeakMap<KeyboardEvent, { scope: InternalScope; binding: ShortcutBinding }>();
+
+	private readonly onBubble = (event: KeyboardEvent): void => {
+		const pending = this.pending.get(event);
+		if (!pending) return;
+		this.pending.delete(event);
+		if (!event.defaultPrevented && this.scopes.includes(pending.scope)) this.invoke(pending.binding, event);
+	};
+
+	private invoke(binding: ShortcutBinding, event: KeyboardEvent): void {
+		binding.run(event);
+		if (binding.preventDefault !== false) event.preventDefault();
+		if (binding.stopPropagation !== false) event.stopPropagation();
+	}
 
 	private readonly onKeyDown = (event: KeyboardEvent): void => {
 		if (event.defaultPrevented) return;
@@ -83,9 +99,8 @@ export class ShortcutScopeStack {
 				if (!matchesShortcut(event, binding.key)) continue;
 				if (!bindingApplies(binding, event)) continue;
 
-				binding.run(event);
-				if (binding.preventDefault !== false) event.preventDefault();
-				if (binding.stopPropagation !== false) event.stopPropagation();
+				if (binding.afterTarget) this.pending.set(event, { scope, binding });
+				else this.invoke(binding, event);
 				return;
 			}
 			if (scope.exclusive) return;
@@ -95,12 +110,14 @@ export class ShortcutScopeStack {
 	private ensureListening(): void {
 		if (this.listening || typeof document === "undefined") return;
 		document.addEventListener("keydown", this.onKeyDown, true);
+		document.addEventListener("keydown", this.onBubble);
 		this.listening = true;
 	}
 
 	private stopListeningIfEmpty(): void {
 		if (this.scopes.length > 0 || !this.listening || typeof document === "undefined") return;
 		document.removeEventListener("keydown", this.onKeyDown, true);
+		document.removeEventListener("keydown", this.onBubble);
 		this.listening = false;
 	}
 
@@ -138,10 +155,7 @@ export class ShortcutScopeStack {
 	resetForTests(): void {
 		this.scopes = [];
 		this.seq = 0;
-		if (this.listening && typeof document !== "undefined") {
-			document.removeEventListener("keydown", this.onKeyDown, true);
-		}
-		this.listening = false;
+		this.stopListeningIfEmpty();
 	}
 }
 

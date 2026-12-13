@@ -134,7 +134,7 @@ export function LiveThinkingView({
 					style={viewportStyle}
 				>
 					<div
-						className={`min-w-0 break-words leading-[1.6] ${PROCESS_TEXT_SIZE} ${PROCESS_TEXT_TONE.primary}${
+						className={`min-w-0 select-text break-words leading-[1.6] ${PROCESS_TEXT_SIZE} ${PROCESS_TEXT_TONE.primary}${
 							hasCustomContent ? "" : " whitespace-pre-wrap"
 						}`}
 					>
