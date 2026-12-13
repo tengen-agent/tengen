@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 
-import { render, waitFor } from "@testing-library/react";
+import { activeInputDraftKeyAtom, sessionInputDraftMapAtom } from "@shared/store/atoms";
+import { createStore, Provider } from "jotai";
+import { act, render, waitFor } from "@testing-library/react";
 import type { LexicalCommand } from "lexical";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -24,6 +26,7 @@ const mocks = vi.hoisted(() => ({
 	insertInputParts: vi.fn(),
 	recordInputImagesAdded: vi.fn(),
 	recordInputFilesAdded: vi.fn(),
+	persistPastedText: vi.fn(async (_text: string, _sessionId: string | null): Promise<string | null> => "C:/cache/draft/pasted-1.txt"),
 }));
 
 vi.mock("@lexical/react/LexicalComposerContext", () => ({
@@ -48,6 +51,10 @@ vi.mock("@shared/lib/app-monitor-events", () => ({
 	recordInputImagesAdded: mocks.recordInputImagesAdded,
 	recordInputFilesAdded: mocks.recordInputFilesAdded,
 }));
+vi.mock("@shared/lib/persist-pasted-text", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@shared/lib/persist-pasted-text")>()),
+	persistPastedText: mocks.persistPastedText,
+}));
 vi.mock("../inputEditorHandle", () => ({
 	$insertInputParts: vi.fn(),
 	insertInputParts: mocks.insertInputParts,
@@ -65,6 +72,7 @@ describe("PasteImagePlugin", () => {
 		mocks.recordInputImagesAdded.mockClear();
 		mocks.recordInputFilesAdded.mockClear();
 		mocks.insertInputParts.mockClear();
+		mocks.persistPastedText.mockClear();
 		mocks.pathForFile.mockReset();
 		mocks.pathForFile.mockReturnValue("");
 		Object.defineProperty(window, "tengen", {
@@ -200,5 +208,70 @@ describe("PasteImagePlugin", () => {
 				],
 			],
 		]);
+	});
+
+	const textPaste = (text: string, preventDefault: () => void = vi.fn()) =>
+		({
+			clipboardData: { items: [], getData: vi.fn((type: string) => (type === "text/plain" ? text : "")) },
+			preventDefault,
+		}) as unknown as ClipboardEvent;
+
+	it("keeps a late file in the originating draft without replacing the new draft", async () => {
+		const store = createStore();
+		store.set(activeInputDraftKeyAtom, "draft-a");
+		store.set(sessionInputDraftMapAtom, { "draft-a": { text: "before ", appshot: null } });
+		render(<Provider store={store}><PasteImagePlugin /></Provider>);
+		expect(mocks.handler?.(textPaste("x".repeat(25000)))).toBe(true);
+		act(() => store.set(activeInputDraftKeyAtom, "new:ssh://host/project"));
+		await waitFor(() => expect(store.get(sessionInputDraftMapAtom)["draft-a"]?.text).toContain("before @"));
+		expect(store.get(sessionInputDraftMapAtom)["draft-a"]?.text).toContain("pasted-1.txt");
+		expect(mocks.insertInputParts.mock.calls).toEqual([]);
+		expect(mocks.handler?.(textPaste("y".repeat(25000)))).toBe(false);
+	});
+
+	it("never inserts a pending paste into another session", async () => {
+		const { rerender } = render(<PasteImagePlugin runtimeId="a" />);
+		let finish!: (value: string) => void;
+		const pending = new Promise<string>((resolve) => { finish = resolve; });
+		mocks.persistPastedText.mockReturnValueOnce(pending);
+		expect(mocks.handler?.(textPaste("x".repeat(25000)))).toBe(true);
+		rerender(<PasteImagePlugin runtimeId="b" />);
+		finish("/home/a.txt");
+		await pending;
+		expect(mocks.insertInputParts.mock.calls).toEqual([]);
+	});
+
+	it("saves an oversized plain-text paste as a .txt and inserts it as a file token", async () => {
+		render(<PasteImagePlugin />);
+		let defaultPrevented = 0;
+		const json = JSON.stringify(Array.from({ length: 2000 }, (_, id) => ({ id, note: "some text" })));
+
+		expect(mocks.handler?.(textPaste(json, () => defaultPrevented++))).toBe(true);
+		expect(defaultPrevented).toBe(1);
+		await waitFor(() =>
+			expect(mocks.insertInputParts.mock.calls).toEqual([
+				[[{ kind: "file", path: "C:/cache/draft/pasted-1.txt", isDirectory: false }]],
+			]),
+		);
+		expect(mocks.persistPastedText.mock.calls).toEqual([[json, null]]);
+	});
+
+	it("leaves ordinary plain-text pastes to the editor", () => {
+		render(<PasteImagePlugin />);
+		let defaultPrevented = 0;
+
+		expect(mocks.handler?.(textPaste('{"a": 1}', () => defaultPrevented++))).toBe(false);
+		expect(defaultPrevented).toBe(0);
+		expect(mocks.persistPastedText.mock.calls).toEqual([]);
+		expect(mocks.insertInputParts.mock.calls).toEqual([]);
+	});
+
+	it("falls back to inserting the original text when saving it fails", async () => {
+		render(<PasteImagePlugin />);
+		mocks.persistPastedText.mockResolvedValueOnce(null);
+		const lines = Array.from({ length: 600 }, (_, index) => `line ${index}`).join("\n");
+
+		expect(mocks.handler?.(textPaste(lines))).toBe(true);
+		await waitFor(() => expect(mocks.insertInputParts.mock.calls).toEqual([[[{ kind: "text", text: lines }]]]));
 	});
 });

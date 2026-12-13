@@ -1,5 +1,6 @@
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve as resolvePath } from "node:path";
+import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { getTengenConfigDirName } from "@tengen/action-rpc";
 import type { SandboxShellGrant } from "@tengen/runtime-core/sandbox";
 import { type ResolvedHostToolchain, resolveHostToolchain } from "./toolchain-env.js";
@@ -64,6 +65,18 @@ export function getWindowsSensitiveDenyRoots(env: HostEnvironment | undefined = 
 	);
 }
 
+// Git for Windows 的入口在 bin，MSYS DLL 和命令在 usr/bin。绝不把任意自定义壳的父目录加入白名单。
+function gitBashRuntimeRoots({ shellCommandPath, fileExists = existsSync }: WindowsSandboxPolicyOptions): string[] {
+	if (basename(shellCommandPath).toLowerCase() !== "bash.exe") return [];
+	const bin = dirname(shellCommandPath);
+	if (basename(bin).toLowerCase() !== "bin") return [];
+	const parent = dirname(bin);
+	const root = basename(parent).toLowerCase() === "usr" ? dirname(parent) : parent;
+	const runtime = join(root, "usr", "bin");
+	if (dirname(root) === root || !fileExists(join(runtime, "msys-2.0.dll"))) return [];
+	return [runtime, join(root, "etc"), join(root, "mingw64", "bin"), join(root, "mingw64", "libexec", "git-core")];
+}
+
 export function buildWindowsSandboxPolicy(options: WindowsSandboxPolicyOptions): WindowsSandboxPolicy {
 	const systemRoot = optionalEnvPath(options.env, "SystemRoot");
 	const system32Root = systemRoot ? join(systemRoot, "System32") : undefined;
@@ -103,6 +116,7 @@ export function buildWindowsSandboxPolicy(options: WindowsSandboxPolicyOptions):
 		options.cwd,
 		options.tempRoot,
 		dirname(options.shellCommandPath),
+		...gitBashRuntimeRoots(options),
 		system32Root ?? "",
 		...packageManagerReadRoots,
 		...packageManagerWriteRoots,

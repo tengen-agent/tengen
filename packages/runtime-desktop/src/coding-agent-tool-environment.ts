@@ -24,8 +24,8 @@ import {
 	createNodePathBoundaryClassifier,
 	createNodeSandboxCodingToolEnvironment,
 	createNodeShellEnvironment,
-	getNodeShellCommandPrefix,
 	resolveNodeShell,
+	resolveNodeShellCommandPrefix,
 } from "@tengen/runtime-node/coding";
 import { NodeScopedTextStorage } from "@tengen/runtime-node/host";
 import { createSshCodingToolEnvironment, createSshPathPolicies } from "@tengen/runtime-ssh";
@@ -130,7 +130,7 @@ export const createDesktopCodingAgentSessionExecutionEnvironment: CodingAgentSes
 				createNodeSandboxCodingToolEnvironment({
 					...options,
 					cwd: context.cwd,
-					resolveShell: host.resolveShell,
+					resolveShell: () => host.resolveShell(true),
 					environment: command.commandEnvironment,
 					protectedDirectories: host.protectedCommandDirectories,
 					editPathPolicy: host.editPathPolicy,
@@ -171,9 +171,18 @@ function createDesktopNodeToolHost(cwd: string, configuredAgentDir?: string) {
 		isProtectedSkillPath: pathClassifier.isReadOnlyPath,
 		isKnowledgeWikiPath: pathClassifier.isManagedPath,
 	};
-	const resolveShell = () => {
-		const shell = resolveNodeShell({ customShellPath: settings.getShellPath(), settingsPath });
-		return { ...shell, commandPrefix: getNodeShellCommandPrefix(shell.executable) };
+	const resolveShell = (sandbox = false) => {
+		// Only user settings may add command text or select an executable inside the sandbox.
+		const global = settings.getGlobalSettings();
+		const shell = resolveNodeShell({
+			sandbox,
+			customShellPath: sandbox ? global.shellPath : settings.getShellPath(),
+			settingsPath,
+		});
+		return {
+			...shell,
+			commandPrefix: resolveNodeShellCommandPrefix(shell.executable, global.shellCommandPrefix),
+		};
 	};
 
 	return {

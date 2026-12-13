@@ -1,38 +1,24 @@
-import { useNarrowScreen } from "@shared/hooks/useNarrowScreen";
+import { activeSessionCwdAtom, useOpenFilePreview } from "./useOpenFilePreview";
+
+export { isImageFileName } from "./useOpenFilePreview";
+
 import { resolveLocalFilePath } from "@shared/lib/resolve-local-file-path";
-import { isSubPath, pathBasename } from "@shared/lib/utils";
 import type { RendererMarkdownModel } from "@shared/models/renderer-markdown-model";
 import {
-	activeSessionAtom,
-	activityPanelOpenAtom,
-	activityPanelTabByProjectAtom,
-	filePreviewAtom,
 	linkOpenTargetAtom,
-	openInlineFilePreviewAtom,
 	openUrlInActivityWorkspaceAtom,
 	resolvedThemeAtom,
 	resolveLinkOpenTarget,
 } from "@shared/store/atoms";
 import { showToast } from "@shared/store/toast-atoms";
 import { isSshProjectUri } from "@tengen/ssh-transport/project-uri";
-import { getExtension, IMAGE_EXTENSIONS } from "@tengen-agent/theme-ui/file-preview/types";
 import { getFileIcon } from "@tengen-agent/theme-ui/shared/fileIcons";
 import { atom, useAtomValue, useSetAtom } from "jotai";
-import { selectAtom } from "jotai/utils";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useMarkdownHost } from "./useMarkdownHost";
 import { useMarkdownLabels } from "./useMarkdownLabels";
 
-const EXTRA_LIGHTBOX_IMAGE_EXTENSIONS = new Set(["svg", "bmp", "avif"]);
-
-/** 判断文件名是否为图片生成物，点击时优先在全局放大浮窗中查看而非打开侧边栏文件列表。 */
-export function isImageFileName(name: string): boolean {
-	const ext = getExtension(name);
-	return IMAGE_EXTENSIONS.has(ext) || EXTRA_LIGHTBOX_IMAGE_EXTENSIONS.has(ext);
-}
-
-const activeCwdAtom = selectAtom(activeSessionAtom, (session) => session?.cwd ?? null);
 const noActiveCwdAtom = atom(null);
 
 /** Connects renderer state and file/url actions to the host-neutral markdown view. */
@@ -44,47 +30,14 @@ export function useRendererMarkdownModel(
 	const labels = useMarkdownLabels();
 	const { t } = useTranslation("chat");
 	const theme = useAtomValue(resolvedThemeAtom);
-	const activeCwd = useAtomValue(cwdOverride === undefined ? activeCwdAtom : noActiveCwdAtom);
-	const setFilePreview = useSetAtom(filePreviewAtom);
-	const openInlineFilePreview = useSetAtom(openInlineFilePreviewAtom);
-	const setActivityPanelOpen = useSetAtom(activityPanelOpenAtom);
-	const setActivityTabByProject = useSetAtom(activityPanelTabByProjectAtom);
+	const activeCwd = useAtomValue(cwdOverride === undefined ? activeSessionCwdAtom : noActiveCwdAtom);
 	const openUrlInWorkspace = useSetAtom(openUrlInActivityWorkspaceAtom);
 	const linkOpenTarget = useAtomValue(linkOpenTargetAtom);
-	const narrow = useNarrowScreen();
 	const cwd = cwdOverride === undefined ? activeCwd : cwdOverride;
 	const workspaceId = workspaceIdOverride ?? cwd;
 	const host = useMarkdownHost(cwd);
 
-	const onOpenFile = useCallback(
-		(path: string) => {
-			const resolved = resolveLocalFilePath(path, cwd);
-			const name = pathBasename(resolved);
-			if (isImageFileName(name)) {
-				setFilePreview({ name, path: resolved, kind: "image" });
-				return;
-			}
-			if (preferInlinePreview && !narrow && cwd && isSubPath(resolved, cwd)) {
-				setActivityPanelOpen(true);
-				if (workspaceId) {
-					setActivityTabByProject((previous) => new Map(previous).set(workspaceId, "file"));
-				}
-				openInlineFilePreview({ name, path: resolved });
-				return;
-			}
-			setFilePreview({ name, path: resolved });
-		},
-		[
-			preferInlinePreview,
-			narrow,
-			cwd,
-			workspaceId,
-			setFilePreview,
-			openInlineFilePreview,
-			setActivityPanelOpen,
-			setActivityTabByProject,
-		],
-	);
+	const onOpenFile = useOpenFilePreview(cwd, workspaceId ?? null, preferInlinePreview);
 	const revealFile = useCallback(
 		(path: string) => {
 			const resolved = resolveLocalFilePath(path, cwd);

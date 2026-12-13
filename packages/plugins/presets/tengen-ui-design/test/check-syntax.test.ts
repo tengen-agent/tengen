@@ -13,7 +13,26 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { blockingSyntaxIssues, SYNTAX_RULE } from "../src/vetd/check-syntax";
+import type { PluginContext } from "@tengen-agent/plugin-sdk";
+import { blockingSyntaxIssues, checkSyntax, SYNTAX_RULE } from "../src/vetd/check-syntax";
+
+it("同一画框等长改动后重新检查语法，不沿用上一次的错误", async () => {
+	const path = "frames/index.tsx";
+	let errors = [{ file: path, line: 1, message: "Unexpected token" }];
+	const ctx = {
+		command: {
+			run: async (_file: string, args: string[]) => ({
+				exitCode: 0,
+				stdout: args[0] === "-p" ? "/virtual/home" : JSON.stringify(errors),
+				stderr: "",
+			}),
+		},
+	} as unknown as PluginContext;
+	const check = (content: string) => checkSyntax(ctx, "/draft.vetd", [{ path, content }]);
+	expect(await check("const x = ;")).toEqual([expect.objectContaining({ file: path, rule: SYNTAX_RULE })]);
+	errors = [];
+	expect(await check("const x =1;")).toEqual([]);
+});
 
 const OK_FRAME = [
 	'export const frame = { width: 1440, height: 900, title: "概览" };',

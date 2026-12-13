@@ -1,7 +1,12 @@
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getTengenHomePath } from "@tengen/action-rpc";
-import type { PersistedImageResult, PersistImageFileInput, PersistImageInput } from "../../shared/image-cache.js";
+import type {
+	PersistedImageResult,
+	PersistedTextResult,
+	PersistImageFileInput,
+	PersistImageInput,
+} from "../../shared/image-cache.js";
 
 const EXTENSION_BY_MIME_TYPE: Readonly<Record<string, string>> = {
 	"image/bmp": "bmp",
@@ -216,6 +221,31 @@ export async function persistImageFileCache(
 		results.push(await writeCachedImage(directory, image.id, image.mimeType, bytes, dependencies));
 	}
 	return results;
+}
+
+/**
+ * 粘贴文本是用户输入，独立于可过期的图片缓存，随数据目录迁移。
+ * 输入框和消息气泡里只留文件引用，正文由 agent 按需用 read 工具读取。
+ */
+export async function persistPastedText(
+	sessionId: string,
+	id: string,
+	text: string,
+	dependencies: ImageCacheDependencies = {
+		...DEFAULT_DEPENDENCIES,
+		cacheRoot: join(getTengenHomePath(), "pasted-text"),
+	},
+): Promise<PersistedTextResult | null> {
+	if (typeof sessionId !== "string" || !sessionId || typeof id !== "string" || typeof text !== "string" || !text) {
+		return null;
+	}
+	const directory = join(dependencies.cacheRoot, sanitizeSegment(sessionId));
+	await dependencies.mkdir(directory, { recursive: true });
+	if (!/^pasted-[a-zA-Z0-9-]{1,100}$/.test(id)) return null;
+	const path = join(directory, `${id}.txt`);
+	const bytes = Buffer.from(text, "utf8");
+	await dependencies.writeFile(path, bytes, { flag: "wx", mode: 0o600 });
+	return { path, sizeBytes: bytes.byteLength };
 }
 
 export async function cleanupOldImageCaches(

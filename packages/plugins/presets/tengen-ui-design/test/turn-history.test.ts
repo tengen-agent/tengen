@@ -52,6 +52,15 @@ describe("commitTurn", () => {
 		expect(commitHistory).not.toHaveBeenCalled();
 	});
 
+	it("首次回合创建设计后即记录新文件，不复用回合开始前的空清单", async () => {
+		const ctx = makeCtx();
+		files = [];
+		await commitTurn(ctx, "/w", "上一轮");
+		files = designFiles("new.vetd");
+		await commitTurn(ctx, "/w", "创建新设计");
+		expect(commitHistory.mock.calls.map(([, path, title]) => [path, title])).toEqual([["/w/new.vetd", "创建新设计"]]);
+	});
+
 	it("没有变更时不产生版本", async () => {
 		commitHistory.mockResolvedValue(null);
 		await commitTurn(makeCtx(), "/w", "什么都没改");

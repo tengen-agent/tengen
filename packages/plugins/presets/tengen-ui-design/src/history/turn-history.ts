@@ -7,9 +7,8 @@
  */
 import type { Disposable, PluginContext } from "@tengen-agent/plugin-sdk";
 import { pickDesignPaths } from "../vetd/discover";
-import { commitHistory } from "./history-client";
+import { MANIFEST_FILE } from "../vetd/manifest-types";
 import { notifyHistoryChanged } from "./history-events";
-import { readPeekState } from "./peek";
 import { carryOverTitle, commitTitleFromPrompt } from "./turn-title";
 
 const SCOPE_USE = ["project", "conversation"] as const;
@@ -17,10 +16,10 @@ const SCOPE_USE = ["project", "conversation"] as const;
 /** 每个会话最近一次用户输入，作为该回合的版本标题。 */
 const lastPrompt = new Map<string, string>();
 
-/** 这个 cwd 下的设计包。空列表是常态（多数项目里没有设计），此时整条链路不做任何事。 */
+/** 回合内可能新增或移走设计，不能复用上次扫描的列表；只让宿主返回清单文件。 */
 async function designsUnder(ctx: PluginContext, cwd: string): Promise<string[]> {
 	try {
-		return pickDesignPaths(await ctx.fs.listFilesRecursive(cwd)).bundles;
+		return pickDesignPaths(await ctx.fs.listFilesRecursive(cwd, { names: [MANIFEST_FILE] })).bundles;
 	} catch {
 		return [];
 	}
@@ -31,7 +30,13 @@ async function designsUnder(ctx: PluginContext, cwd: string): Promise<string[]> 
  * 这里可以无脑遍历——判空由 runner 那侧做，且不含变更时只花一次 node 冷启动。
  */
 export async function commitTurn(ctx: PluginContext, cwd: string, title: string): Promise<void> {
-	for (const designDir of await designsUnder(ctx, cwd)) {
+	const designs = await designsUnder(ctx, cwd);
+	if (designs.length === 0) return;
+	const [{ commitHistory }, { readPeekState }] = await Promise.all([
+		import("./history-client"),
+		import("./peek"),
+	]);
+	for (const designDir of designs) {
 		try {
 			// 正在被查看的设计，工作区里装的是一份旧版本。此刻提交会把旧版本记成新
 			// 版本，历史从此说谎。跳过它——查看模式本来就是只读的。

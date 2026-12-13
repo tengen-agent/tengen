@@ -87,9 +87,9 @@ describe("useQueueCardModel edit queued message", () => {
 		const removedRequests: Array<[string, string]> = [];
 		window.tengen = {
 			session: {
-				removeQueuedMessage: async (sessionId: string, itemId: string) => {
+				recallQueuedMessage: async (sessionId: string, itemId: string) => {
 					removedRequests.push([sessionId, itemId]);
-					return true;
+					return { id: itemId, text: "请检查 @/workspace/src/app.ts 的实现" };
 				},
 			},
 		} as unknown as typeof window.tengen;
@@ -148,9 +148,9 @@ describe("useQueueCardModel edit queued message", () => {
 		const removedRequests: Array<[string, string]> = [];
 		window.tengen = {
 			session: {
-				removeQueuedMessage: async (sessionId: string, itemId: string) => {
+				recallQueuedMessage: async (sessionId: string, itemId: string) => {
 					removedRequests.push([sessionId, itemId]);
-					return true;
+					return { id: itemId, text: "撤回的排队消息" };
 				},
 			},
 		} as unknown as typeof window.tengen;
@@ -186,13 +186,13 @@ describe("useQueueCardModel edit queued message", () => {
 		expect(store.get(messageQueueBySessionAtom).get("session-1")).toBeUndefined();
 	});
 
-	it("条目已被 kernel 消费（removeQueuedMessage 返回 false）时不覆盖输入框", async () => {
+	it("条目已被 kernel 消费（recallQueuedMessage 返回 null）时不覆盖输入框", async () => {
 		const removedRequests: Array<[string, string]> = [];
 		window.tengen = {
 			session: {
-				removeQueuedMessage: async (sessionId: string, itemId: string) => {
+				recallQueuedMessage: async (sessionId: string, itemId: string) => {
 					removedRequests.push([sessionId, itemId]);
-					return false;
+					return null;
 				},
 			},
 		} as unknown as typeof window.tengen;

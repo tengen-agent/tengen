@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSelectCurrentContent } from "../lib/scoped-select-all";
 import {
 	getEffectiveShortcut,
 	loadShortcutBindings,
@@ -24,6 +25,7 @@ export function useGlobalShortcuts(handler: ShortcutHandler): {
 	resetAll: () => void;
 } {
 	const [customShortcuts, setCustomShortcuts] = useState<ShortcutBindings>({});
+	const selectContent = useSelectCurrentContent();
 	const handlerRef = useRef(handler);
 	handlerRef.current = handler;
 
@@ -38,6 +40,9 @@ export function useGlobalShortcuts(handler: ShortcutHandler): {
 	const resolvedBindings = useMemo((): ShortcutBinding[] => {
 		return SHORTCUT_ACTIONS.filter((action) => action.scope === "app").map((action) => {
 			const key = getEffectiveShortcut(action.id, customShortcuts);
+			if (action.id === "select-content") {
+				return { key, afterTarget: true, preventDefault: false, stopPropagation: false, run: selectContent };
+			}
 			const hasChord = key.includes("mod") || key.includes("ctrl") || key.includes("alt");
 			return {
 				key,
@@ -48,7 +53,7 @@ export function useGlobalShortcuts(handler: ShortcutHandler): {
 				},
 			};
 		});
-	}, [customShortcuts]);
+	}, [customShortcuts, selectContent]);
 
 	useShortcutScope({
 		id: "app:global",

@@ -12,6 +12,11 @@ export interface SshHostServiceDependencies {
 	readonly generateId: () => string;
 }
 
+function sameTarget(host: SshHost, input: Omit<SshHost, "id">): boolean {
+	if (input.kind === "wsl") return host.kind === "wsl" && host.target.toLowerCase() === input.target.toLowerCase();
+	return host.kind !== "wsl" && host.target === input.target;
+}
+
 export class SshHostAlreadyExistsError extends Error {
 	constructor(readonly target: string) {
 		super(`An SSH host for "${target}" already exists.`);
@@ -66,7 +71,7 @@ export class SshHostService {
 		const normalized = normalizeSshHostInput(input);
 		const hosts = await this.list();
 		// 同一个连接目标登记两次没有意义，却会让「这个项目在哪台机器上」出现两个答案。
-		if (hosts.some((host) => host.target === normalized.target)) {
+		if (hosts.some((host) => sameTarget(host, normalized))) {
 			throw new SshHostAlreadyExistsError(normalized.target);
 		}
 		const created: SshHost = { id: this.dependencies.generateId(), ...normalized };
@@ -80,7 +85,8 @@ export class SshHostService {
 		const hosts = await this.list();
 		const index = hosts.findIndex((host) => host.id === hostId);
 		if (index < 0) throw new Error(`SSH host not found: ${hostId}`);
-		if (hosts.some((host) => host.id !== hostId && host.target === normalized.target)) {
+		if ((hosts[index].kind ?? "ssh") !== (normalized.kind ?? "ssh")) throw new Error("Host kind cannot be changed.");
+		if (hosts.some((host) => host.id !== hostId && sameTarget(host, normalized))) {
 			throw new SshHostAlreadyExistsError(normalized.target);
 		}
 		const updated: SshHost = { id: hostId, ...normalized };
@@ -145,7 +151,7 @@ export class SshHostService {
 	 */
 	async importFromSshConfig(aliases: readonly string[]): Promise<SshHost[]> {
 		const hosts = await this.list();
-		const existing = new Set(hosts.map((host) => host.target));
+		const existing = new Set(hosts.filter((host) => host.kind !== "wsl").map((host) => host.target));
 		const added: SshHost[] = [];
 		for (const alias of aliases) {
 			if (existing.has(alias)) continue;

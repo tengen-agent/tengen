@@ -77,6 +77,7 @@ import { getDesktopRuntimeConfigurationService } from "../runtime-configuration/
 import { getSiblingProjectsService } from "../spaces/sibling-projects-instance.js";
 import { getSshConnection } from "../ssh/ssh-runtime.js";
 import { getDesktopTurnSnapshotStore } from "../turn-changes/index.js";
+import { resolveCodemodeSandboxAssets } from "./codemode-assets.js";
 import { createCodingAgentObservationLogPort } from "./coding-agent-observation-log-port.js";
 import { createDesktopRuntimeHost } from "./desktop-runtime-host.js";
 import { createDesktopCodingAgentFunctionSource } from "./function-extension-source.js";
@@ -200,6 +201,8 @@ export function createDesktopRuntimeComposition(): DesktopRuntimeComposition {
 				modelRegistry: modelRuntime,
 				resolveCompactionSettings: () => runtimeConfiguration.readCompactionSettings(),
 				resolveToolDisclosure: () => runtimeConfiguration.readToolDisclosureMode(),
+				resolveCodemodeLevel: () => runtimeConfiguration.readCodemodeLevel(),
+				codemodeSandboxAssets: resolveCodemodeSandboxAssets(),
 				readSessionAssistancePreference: async (operation) => {
 					const { sessionAssistance } = await readDesktopConfig();
 					return operation === "title.generate" ? sessionAssistance?.title : sessionAssistance?.promptPrediction;

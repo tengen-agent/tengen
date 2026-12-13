@@ -15,6 +15,21 @@ const TEST_SESSION_ID = "node-sandbox-host-test";
 afterEach(() => clearSessionGrants(TEST_SESSION_ID));
 
 describe("Node sandbox host", () => {
+	it("grants Git Bash its MSYS runtime but not unrelated parent directories or writable roots", () => {
+		const git = resolve("tools", "portable-git");
+		const options = {
+			cwd: resolve("repo"),
+			tempRoot: resolve("tmp"),
+			fileExists: (path: string) => path === join(git, "usr", "bin", "msys-2.0.dll"),
+		};
+		const policy = buildWindowsSandboxPolicy({ ...options, shellCommandPath: join(git, "bin", "bash.exe") });
+		expect(policy.allowReadRoots).toContain(join(git, "usr", "bin"));
+		expect(policy.allowReadRoots).not.toContain(dirname(git));
+		expect(policy.allowWriteRoots).not.toContain(join(git, "usr", "bin"));
+		const other = buildWindowsSandboxPolicy({ ...options, shellCommandPath: resolve("user", "bin", "bash.exe") });
+		expect(other.allowReadRoots).not.toContain(resolve("user"));
+		expect(other.allowReadRoots).not.toContain(resolve("user", "usr", "bin"));
+	});
 	it.each(["win32", "linux", "darwin"] as const)(
 		"selects the %s host without resolving platform binaries when operations are injected",
 		(platform) => {

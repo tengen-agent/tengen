@@ -315,7 +315,7 @@ export function ThinkingBlockContent({ children }: { readonly children: ReactNod
 		>
 			<div className="ml-2 border-l border-border/40 pl-3 pt-1 pb-2">
 				<div
-					className={`min-w-0 break-words leading-[1.6] ${PROCESS_TEXT_SIZE} ${PROCESS_TEXT_TONE.primary}${
+					className={`min-w-0 select-text break-words leading-[1.6] ${PROCESS_TEXT_SIZE} ${PROCESS_TEXT_TONE.primary}${
 						plainText ? " whitespace-pre-wrap" : ""
 					}`}
 				>

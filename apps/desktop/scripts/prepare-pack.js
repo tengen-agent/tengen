@@ -6,7 +6,11 @@ import { dirname, join, relative, sep } from "node:path";
 import { buildGitSshLauncher } from "./build-git-ssh.mjs";
 import { resolveBuildResourceFilters } from "./build-resource-filters.mjs";
 import { validateDesktopBuildEnvironment } from "./desktop-build-environment.mjs";
-import { DESKTOP_BUILD_OUTPUTS, TENGEN_PLUGIN_FILE_ASSOCIATION } from "./desktop-packaging-layout.mjs";
+import {
+	DESKTOP_BUILD_OUTPUTS,
+	findMissingMainOutputs,
+	TENGEN_PLUGIN_FILE_ASSOCIATION,
+} from "./desktop-packaging-layout.mjs";
 import { LINUX_PACKAGE_METADATA, LINUX_RELEASE_TARGETS } from "./linux-packaging-contract.mjs";
 import { loadBuildEnv } from "./load-build-env.mjs";
 import { resolveInstalledPackageRoot } from "./installed-package-root.mjs";
@@ -278,6 +282,14 @@ function assertPackagedMainHasNoWorkspaceImports(mainOutputDir) {
 }
 
 assertPackagedMainHasNoWorkspaceImports(join(projectRoot, "dist/main"));
+
+const missingMainOutputs = findMissingMainOutputs(join(projectRoot, "dist/main"));
+if (missingMainOutputs.length > 0) {
+	throw new Error(
+		`[prepare-pack] desktop main output is missing runtime files: ${missingMainOutputs.join(", ")}. ` +
+			"Rebuild main (vite.main.config.ts emits them next to index.js) before packaging.",
+	);
+}
 
 // Clean previous build stage
 rmSync(buildStageDir, { recursive: true, force: true });

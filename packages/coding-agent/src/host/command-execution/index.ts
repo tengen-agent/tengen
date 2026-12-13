@@ -1,6 +1,10 @@
-import { createNodeHostBashExecutor, type NodeHostBashExecutor } from "@tengen/runtime-node/coding";
+import {
+	createNodeHostBashExecutor,
+	getNodeShellCommandPrefix,
+	type NodeHostBashExecutor,
+} from "@tengen/runtime-node/coding";
 import type { HostBashExecutor } from "./contracts.js";
-import { getDefaultShellCommandPrefix, getShellConfig, getShellEnv } from "./shell-runtime.js";
+import { getShellConfig, getShellEnv } from "./shell-runtime.js";
 
 export type {
 	HostBashExecutionOptions,
@@ -15,7 +19,7 @@ export function createHostBashExecutor(): HostBashExecutor {
 	const nodeExecutor: NodeHostBashExecutor = createNodeHostBashExecutor({
 		resolveShell: () => {
 			const { shell, args } = getShellConfig();
-			return { executable: shell, args, commandPrefix: getDefaultShellCommandPrefix(shell) };
+			return { executable: shell, args, commandPrefix: getNodeShellCommandPrefix(shell) };
 		},
 		environment: getShellEnv,
 	});

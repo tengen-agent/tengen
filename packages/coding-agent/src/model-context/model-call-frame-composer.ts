@@ -6,9 +6,16 @@ import type {
 	ModelCallFrameCompositionContext,
 	RuntimeSnapshotAcquireContext,
 	RuntimeToolDefinition,
+	ToolPolicy,
 } from "@tengen/runtime-core/kernel";
 import type { RuntimeToolProjectionPipeline } from "@tengen/runtime-tools";
 import { filterAgentTools } from "../agent-configuration/resource-selection.js";
+import {
+	CODEMODE_TOOL_NAME,
+	type CodemodeLevel,
+	type CodemodeSandboxAssets,
+	createCodemodeTool,
+} from "../features/codemode/index.js";
 import type {
 	CodingAgentPluginMcpToolComposer,
 	CodingAgentSystemPromptOptionsResolver,
@@ -45,6 +52,10 @@ export interface CodingAgentModelCallFrameComposerOptions {
 	readonly readAgentMode?: () => string | undefined;
 	/** Decides which eligible tools are sent in full and which only appear in the deferred index. */
 	readonly toolDisclosure?: CodingAgentToolDisclosurePort;
+	/** Capture the level before any asynchronous turn setup. No policy means no scripts. */
+	readonly codemodeToolPolicy?: ToolPolicy;
+	readonly readCodemodeLevel?: () => CodemodeLevel;
+	readonly codemodeSandboxAssets?: CodemodeSandboxAssets;
 	readonly pluginRunOrchestrator?: CodingAgentModelCallPluginRunPort;
 	readonly pluginToolRuntime?: CodingAgentModelCallPluginToolPort;
 	readonly readAgentPlugins?: () => AgentPluginRuntimeConfig | undefined;
@@ -135,6 +146,7 @@ export class CodingAgentModelCallFrameComposer implements ModelCallFrameComposer
 
 	async bindForTurn(context: RuntimeSnapshotAcquireContext): Promise<ModelCallFrameComposer> {
 		const allowsTool = this.options.bindToolSelection?.() ?? this.options.allowsTool;
+		const codemodeLevel = this.options.readCodemodeLevel?.() ?? "off";
 		context.signal.throwIfAborted();
 		let toolProjectionPipeline: RuntimeToolProjectionPipeline | undefined;
 		let pluginMcpRuntime: CodingAgentPluginMcpToolComposer | undefined;
@@ -174,6 +186,7 @@ export class CodingAgentModelCallFrameComposer implements ModelCallFrameComposer
 				...this.options,
 				allowsTool,
 				bindToolSelection: undefined,
+				readCodemodeLevel: () => codemodeLevel,
 				pluginRunOrchestrator,
 				pluginToolRuntime,
 				pluginMcpRuntime,
@@ -238,7 +251,9 @@ export class CodingAgentModelCallFrameComposer implements ModelCallFrameComposer
 			activation: prepared.activation,
 			eligible: selectedTools,
 		});
-		const orderedTools = orderModelTools(partition?.listed ?? selectedTools);
+		const orderedTools = orderModelTools(
+			this.withCodemode(partition?.listed ?? selectedTools, selectedTools, context.frame.tools, prepared),
+		);
 		const projectedTools =
 			this.options.toolProjectionPipeline?.projectTools(orderedTools, prepared.effectiveContext) ?? orderedTools;
 		const tools = this.options.wrapTools?.(projectedTools, prepared.effectiveContext) ?? projectedTools;
@@ -264,6 +279,48 @@ export class CodingAgentModelCallFrameComposer implements ModelCallFrameComposer
 			...(this.options.promptCacheKey ? { promptCacheKey: this.options.promptCacheKey } : {}),
 			contextCompositionSections: composeContextSections(draft, tools),
 		};
+	}
+
+	/**
+	 * Never trust a name alone: extensions and plugins can replace a tool after the base frame
+	 * has been admitted. Only the unmodified base tools actually offered to the model qualify.
+	 */
+	private withCodemode(
+		listed: ReadonlyMap<string, RuntimeToolDefinition>,
+		selected: ReadonlyMap<string, RuntimeToolDefinition>,
+		base: ReadonlyMap<string, RuntimeToolDefinition>,
+		prepared: PreparedModelCallFrame,
+	): ReadonlyMap<string, RuntimeToolDefinition> {
+		const level = prepared.codemodeLevel;
+		const toolPolicy = this.options.codemodeToolPolicy;
+		if (level === "off" || !toolPolicy) return listed;
+		// Disclosure may copy definitions to annotate model order. Check identity before that copy.
+		const callable = new Map(
+			[...selected].filter(
+				([name, tool]) => listed.has(name) && base.get(name) === tool && tool.contextSource?.owner !== "extension",
+			),
+		);
+		const wrapped = this.options.wrapTools?.(callable, prepared.effectiveContext) ?? callable;
+		const codemode = createCodemodeTool({
+			level,
+			callable: wrapped,
+			toolPolicy,
+			assets: this.options.codemodeSandboxAssets,
+		});
+		return new Map([...listed, [CODEMODE_TOOL_NAME, codemode]]);
+	}
+
+	/** The level this call offers codemode at; the prompt and the tool list read the same answer. */
+	private offeredCodemodeLevel(
+		activation: CodingAgentToolActivation,
+		override: readonly string[] | undefined,
+	): CodemodeLevel {
+		const level = this.options.readCodemodeLevel?.() ?? "off";
+		if (level === "off" || !this.options.codemodeToolPolicy) return "off";
+		// An explicit tool list is the caller's complete tool surface.
+		if (activation.mode === "explicit" || override) return "off";
+		if (this.options.allowsTool && !this.options.allowsTool(CODEMODE_TOOL_NAME)) return "off";
+		return level;
 	}
 
 	/**
@@ -316,6 +373,7 @@ export class CodingAgentModelCallFrameComposer implements ModelCallFrameComposer
 			},
 		};
 		const override = this.options.readActiveToolNamesOverride?.();
+		const codemodeLevel = this.offeredCodemodeLevel(activation, override);
 		const activeToolNames = override
 			? override.filter((toolName) => availableTools.has(toolName))
 			: [...effectiveContext.frame.tools.keys()];
@@ -337,6 +395,7 @@ export class CodingAgentModelCallFrameComposer implements ModelCallFrameComposer
 				selectedTools: orderModelToolNames(advertisedTools, availableTools),
 				toolDescriptions: Object.fromEntries([...availableTools].map(([name, tool]) => [name, tool.description])),
 				...this.describeDisclosedTools(selectedTools, availableTools, activation),
+				codemodePreferred: codemodeLevel === "prefer",
 			});
 			appendFeatureInstructions(draft, effectiveContext.frame.instructions);
 			return (
@@ -351,6 +410,7 @@ export class CodingAgentModelCallFrameComposer implements ModelCallFrameComposer
 			availableTools,
 			activation,
 			override,
+			codemodeLevel,
 			activeToolNames,
 			createDraft,
 		};
@@ -446,6 +506,7 @@ function composeContextSections(
 }
 
 interface PreparedModelCallFrame {
+	readonly codemodeLevel: CodemodeLevel;
 	readonly effectiveContext: ModelCallFrameCompositionContext;
 	readonly availableTools: ReadonlyMap<string, RuntimeToolDefinition>;
 	readonly activation: CodingAgentToolActivation;

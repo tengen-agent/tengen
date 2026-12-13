@@ -35,6 +35,15 @@ describe("设置标签可见性", () => {
 	});
 });
 
+describe("实验性功能入口", () => {
+	it("排在智能体分组末尾，在所有平台都可见", () => {
+		expect(SETTINGS_TABS.filter((tab) => tab.group === "agent").at(-1)?.key).toBe("experimental");
+		for (const context of [{ isMac: true }, { isWindows: true }, {}]) {
+			expect(visibleKeys(context)).toContain("experimental");
+		}
+	});
+});
+
 describe("插件配置已迁出设置", () => {
 	it("设置标签列表不再包含 extensions", () => {
 		expect(SETTINGS_TABS.map((tab) => tab.key)).not.toContain("extensions");
@@ -60,6 +69,7 @@ describe("设置侧栏分组与重排序", () => {
 			"models",
 			"context",
 			"knowledge",
+			"experimental",
 			"spaces",
 			"archive",
 			"usage",

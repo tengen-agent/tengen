@@ -526,6 +526,7 @@ interface PluginCaptureApi {
 		format?: "jpeg" | "png";
 		quality?: number; // 仅 jpeg，0–1
 		pixelRatio?: number; // 期望的设备像素比（只升不降，上限 4）；旧宿主忽略
+		exactPixelRatio?: boolean; // 默认 false；整数屏允许缩小，非整数屏保持原生倍率；旧宿主忽略
 	}): Promise<{ dataUrl: string; scaleFactor: number }>;
 	releaseOffscreen(sessionKey: string): Promise<void>; // 幂等；下次同 key 重新加载
 }
@@ -533,6 +534,8 @@ interface PluginCaptureApi {
 
 - `scaleFactor` 是实际设备像素比。不传 `pixelRatio` 时跟随主显示器（Retina 为 2）。
 - `pixelRatio` 用于需要比屏幕更锐的交付图：宿主把窗口与页面缩放同时放大，页面看到的 CSS 视口不变，只有位图更密。显示器本身已够就按显示器出；放大后窗口边长超出宿主上限时自动降低，实际倍率以 `scaleFactor` 为准。缩放按 `sessionKey` 隔离，需要指定倍率时请带 `sessionKey`（一次性请求共用一个分区，倍率不同的并发请求可能互相影响）。
+- `exactPixelRatio: true` 适用于缩略图：整数缩放的显示器上允许按低于屏幕密度的 `pixelRatio` 出图。页面缩放最低 0.25，缩小时经典滚动条可能占用更多 CSS 像素；需要精确 CSS 宽度时请隐藏滚动条。非整数缩放（如 Windows 125%、150%）时按显示器原生倍率出图，避免边框取整引起长页面错位。旧宿主忽略这个字段。无论宿主版本如何，缩放与分块请以返回的 `scaleFactor` 为准。
+- 同一 `sessionKey` 切换倍率时会换窗口并重载页面，`prepareScript` 不能假定先前内存状态仍在。建议将同倍率请求排在一起；旧窗口清空页面后最多保留一个，同会话释放时一并销毁。
 - 会话窗口闲置约 30s 自动回收；插件禁用/卸载/重载、App 退出时统一清扫；每插件并存会话上限 4。
 - `readyExpression` 求值抛错按「未就绪」处理并继续轮询，直到超时。
 

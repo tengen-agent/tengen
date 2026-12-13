@@ -17,8 +17,8 @@ import {
 	createNodePathBoundaryClassifier,
 	createNodeSandboxCodingToolEnvironment,
 	createNodeShellEnvironment,
-	getNodeShellCommandPrefix,
 	resolveNodeShell,
+	resolveNodeShellCommandPrefix,
 } from "@tengen/runtime-node/coding";
 
 export interface CliCodingAgentToolEnvironmentOptions {
@@ -76,7 +76,7 @@ export function createCliCodingAgentSessionExecutionEnvironmentFactory(
 					createNodeSandboxCodingToolEnvironment({
 						...sandboxOptions,
 						cwd: context.cwd,
-						resolveShell: host.resolveShell,
+						resolveShell: () => host.resolveShell(true),
 						environment: command.commandEnvironment,
 						protectedDirectories: host.protectedCommandDirectories,
 						editPathPolicy: host.editPathPolicy,
@@ -115,9 +115,18 @@ function createCliNodeToolHost(
 		isProtectedSkillPath: pathClassifier.isReadOnlyPath,
 		isKnowledgeWikiPath: pathClassifier.isManagedPath,
 	};
-	const resolveShell = () => {
-		const shell = resolveNodeShell({ customShellPath: options.settings.getShellPath(), settingsPath });
-		return { ...shell, commandPrefix: getNodeShellCommandPrefix(shell.executable) };
+	const resolveShell = (sandbox = false) => {
+		// Only user settings may add command text or select an executable inside the sandbox.
+		const global = options.settings.getGlobalSettings();
+		const shell = resolveNodeShell({
+			sandbox,
+			customShellPath: sandbox ? global.shellPath : options.settings.getShellPath(),
+			settingsPath,
+		});
+		return {
+			...shell,
+			commandPrefix: resolveNodeShellCommandPrefix(shell.executable, global.shellCommandPrefix),
+		};
 	};
 
 	return {

@@ -1035,7 +1035,8 @@
 			"max": "Max",
 			"none": "None",
 			"off": "Off"
-		}
+		},
+		"openSettings": "Open model settings"
 	},
 	"setupWizard": {
 		"skip": "Skip",

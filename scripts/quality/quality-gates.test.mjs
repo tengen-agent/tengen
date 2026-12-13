@@ -319,12 +319,37 @@ describe("affected package selection", () => {
 		);
 	});
 
+	it.each([
+		["apps/desktop/src/main/codemode-worker.ts", "src/main/codemode-worker.test.ts"],
+		["packages/coding-agent/src/public-api/codemode.ts", "src/main/agent-runtime/codemode-assets.test.ts"],
+		[
+			"packages/theme-ui/src/settings/CodemodeSettingsSectionView.tsx",
+			"src/renderer/domains/settings/components/ExperimentalSettings.test.tsx",
+		],
+		[
+			"packages/theme-ui/src/settings/EnvironmentShellRowView.tsx",
+			"src/renderer/domains/settings/components/EnvironmentSettings.test.tsx",
+		],
+		[
+			"packages/theme-ui/src/shared/ExperimentalBadge.tsx",
+			"src/renderer/domains/conversation/components/blocks/ToolCallBlock.codemode.test.tsx",
+		],
+		["apps/desktop/src/main/png-encode-worker.ts", "src/main/plugins/png-encode-worker.test.ts"],
+	])("verifies %s through its desktop consumer", (source, test) => {
+		const plan = createChangedTestPlan([source]);
+		expect(plan.selectionErrors).toEqual([]);
+		expect(plan.targets).toMatchObject([{ key: "desktop", directTests: [test] }]);
+	});
+
 	it("runs Runtime, Desktop, and plugin-sdk tests when those packages change", () => {
 		expect(createChangedTestPlan(["packages/runtime-core/src/index.ts"]).targets).toMatchObject([
 			{ key: "runtime-core", relatedSources: ["src/index.ts"] },
 		]);
 		expect(createChangedTestPlan(["apps/desktop/src/main/window-manager.ts"]).targets).toMatchObject([
 			{ key: "desktop", relatedSources: ["src/main/window-manager.ts"] },
+		]);
+		expect(createChangedTestPlan(["packages/plugins/plugin-sdk/src/capture.ts"]).targets).toMatchObject([
+			{ key: "desktop", directTests: ["src/main/plugins/offscreen-capture-pixel-ratio.test.ts"] },
 		]);
 		const pluginSdkPlan = createChangedTestPlan([
 			"packages/plugins/plugin-sdk/src/ai.ts",

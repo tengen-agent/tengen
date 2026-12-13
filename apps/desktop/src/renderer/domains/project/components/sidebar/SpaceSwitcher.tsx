@@ -15,7 +15,7 @@ import { Button } from "@tengen-agent/ui/button";
 import { ButtonGroup, ButtonGroupItem } from "@tengen-agent/ui/button-group";
 import { openSettingsModal } from "@shared/store/atoms";
 import { RunningPulseDot, WaitingPulseBadge } from "@tengen-agent/theme-ui/sidebar";
-import { chromeButtonGroupVariant, TengenKbd } from "@tengen-agent/theme-ui/shared";
+import { TengenKbd } from "@tengen-agent/theme-ui/shared";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -81,7 +81,7 @@ export function SpaceSwitcher(): JSX.Element {
 	}
 	return (
 		<div ref={row} className="flex min-w-0 flex-1 items-center">
-			<ButtonGroup blur={false} variant={chromeButtonGroupVariant} aria-label={t("spaces.settingsTitle")}>
+			<ButtonGroup blur={false} data-chrome-group aria-label={t("spaces.settingsTitle")}>
 				<ButtonGroupItem
 					active={state.selected === MAIN_SPACE}
 					aria-pressed={state.selected === MAIN_SPACE}

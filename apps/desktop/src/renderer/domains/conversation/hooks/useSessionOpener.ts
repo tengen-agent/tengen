@@ -430,11 +430,15 @@ export function useSessionOpener(): SessionOpenerController {
 				activeSessionRef.current = null;
 				setChatStreamOwner(null);
 				clearOwnPendingTransition();
+				const diagnostics = isNoAvailableModelError(message)
+					? await window.tengen?.models?.getDiagnostics?.().catch(() => null)
+					: null;
 				const notifyOpenFailure = () =>
 					showToast(
 						sessionOpenFailureToast({
 							message,
-							t: (key) => i18n.t(key),
+							diagnostics,
+							t: (key, params) => i18n.t(key, params),
 							openModelSettings: () => openSettingsModal({ tab: "models" }),
 						}),
 					);

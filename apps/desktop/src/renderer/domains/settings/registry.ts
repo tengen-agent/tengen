@@ -21,6 +21,7 @@ export type SettingsTabLabelKey =
 	| "tabPermissions"
 	| "tabRemote"
 	| "tabSshHosts"
+	| "tabExperimental"
 	| "tabAbout";
 
 export type SettingsTabGroup = "preferences" | "agent" | "workspace" | "connectivity" | "system";
@@ -118,6 +119,15 @@ export const SETTINGS_TABS: readonly SettingsTabRegistration[] = [
 		labelKey: "tabKnowledge",
 		icon: "icon-[solar--database-linear]",
 		iconTone: 5,
+	},
+	{
+		key: "experimental",
+		group: "agent",
+		groupLabelKey: "tabGroupAgent",
+		label: "实验性功能",
+		labelKey: "tabExperimental",
+		icon: "icon-[solar--test-tube-linear]",
+		iconTone: 7,
 	},
 	// 工作区与数据
 	{
@@ -338,6 +348,13 @@ export const SETTINGS_SECTIONS = [
 	{ tab: "context", id: "agent-runtime", title: "运行时", titleKey: "section_agent-runtime" },
 	{ tab: "knowledge", id: "knowledge-processing", title: "后台加工", titleKey: "section_knowledge-processing" },
 	{ tab: "knowledge", id: "knowledge-actions", title: "手动操作", titleKey: "section_knowledge-actions" },
+	{
+		tab: "experimental",
+		id: "experimental-features",
+		title: "实验性功能",
+		titleKey: "section_experimental-features",
+	},
+	{ tab: "experimental", id: "experimental-codemode", title: "Codemode", titleKey: "section_experimental-codemode" },
 	{ tab: "pet", id: "pet-display", title: "显示与窗口", titleKey: "section_pet-display" },
 	{ tab: "pet", id: "pet-behavior", title: "行为", titleKey: "section_pet-behavior" },
 	{ tab: "pet", id: "pet-actions", title: "动作", titleKey: "section_pet-actions" },

@@ -9,7 +9,6 @@ import {
 	DropdownMenuTrigger,
 } from "@tengen-agent/ui";
 import { ButtonGroup, ButtonGroupItem } from "@tengen-agent/ui/button-group";
-import { chromeButtonGroupVariant } from "../shared/platform";
 import { SessionTopMenuItems } from "@tengen-agent/ui/session-top-item";
 import type { HeaderActionBarItem } from "./HeaderActionBarView";
 import { headerActionToneBadgeClass } from "./HeaderActionBarView";
@@ -127,7 +126,7 @@ export function HeaderActionOverflowMenu({
 	const [menuOpen, setMenuOpen] = useState(false);
 	return (
 		<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-			<ButtonGroup blur={false} variant={chromeButtonGroupVariant}>
+			<ButtonGroup blur={false} data-chrome-group>
 				<DropdownMenuTrigger asChild>
 					<ButtonGroupItem
 						title={label}

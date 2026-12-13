@@ -1,3 +1,4 @@
+import { ModelSettingsButton } from "../../components/ModelSettingsButton";
 import { useSetAtom } from "jotai";
 import { useThemeComponent } from "@tengen-agent/theme-sdk";
 import { ModelSelectorView } from "@tengen-agent/theme-ui/chat/ModelSelectorView";
@@ -352,6 +353,14 @@ export function TeamModelSelector({
 						: t("models.memberScopeHint")
 					: t("models.defaultHint", { count: followingCount });
 
+	const handleOpenChange = (next: boolean) => {
+				setOpen(next);
+				if (!next) {
+					setTargetId(DEFAULT_TARGET);
+					setMemberMode("fallback");
+				}
+				picker.viewProps.onOpenChange?.(next);
+			};
 	return (
 		<ThemedModelSelectorView
 			{...picker.viewProps}
@@ -360,14 +369,7 @@ export function TeamModelSelector({
 				picker.viewProps.selectedOption ?? (member && model.modelKey ? (optionFor(model.modelKey) ?? null) : null)
 			}
 			open={open}
-			onOpenChange={(next) => {
-				setOpen(next);
-				if (!next) {
-					setTargetId(DEFAULT_TARGET);
-					setMemberMode("fallback");
-				}
-				picker.viewProps.onOpenChange?.(next);
-			}}
+			onOpenChange={handleOpenChange}
 			keepOpenOnSelect
 			targets={targets}
 			trigger={trigger}
@@ -385,7 +387,8 @@ export function TeamModelSelector({
 				)
 			}
 			footerEnd={
-				state?.error ? (
+				<span className="flex items-center gap-1">
+				{state?.error ? (
 					<button
 						type="button"
 						onClick={() => void reload()}
@@ -393,7 +396,9 @@ export function TeamModelSelector({
 					>
 						{t("models.retry")}
 					</button>
-				) : undefined
+				) : null}
+				<ModelSettingsButton onClose={() => handleOpenChange(false)} />
+				</span>
 			}
 		/>
 	);

@@ -107,7 +107,7 @@ describe("Q&A note interaction", () => {
 			tengen: {
 				messageAnnotations: api,
 				session: { listSandboxGrants: async () => [] },
-				models: { get: async () => ({ providers: {} }), fetchRemote: async () => ({ providers: {} }) },
+				models: { get: async () => ({ providers: {} }) },
 			},
 		});
 	});

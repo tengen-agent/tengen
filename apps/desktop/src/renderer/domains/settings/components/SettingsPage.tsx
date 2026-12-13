@@ -16,6 +16,7 @@ const SETTINGS_CONTENT: Record<ActiveSettingsTab, LazyExoticComponent<ComponentT
 	models: lazy(SETTINGS_TAB_LOADERS.models),
 	environment: lazy(SETTINGS_TAB_LOADERS.environment),
 	storage: lazy(SETTINGS_TAB_LOADERS.storage),
+	experimental: lazy(SETTINGS_TAB_LOADERS.experimental),
 	permissions: lazy(SETTINGS_TAB_LOADERS.permissions),
 	im: lazy(SETTINGS_TAB_LOADERS.im),
 	webhook: lazy(SETTINGS_TAB_LOADERS.webhook),

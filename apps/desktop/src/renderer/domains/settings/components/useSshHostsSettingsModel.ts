@@ -1,10 +1,15 @@
-import type { SshHostFormInput, SshHostProbe, SshHostSummary } from "@preload/api-types/ssh";
+import type { SshHostFormInput, SshHostProbe, SshHostSummary, WslDistroInfo } from "@preload/api-types/ssh";
+import { waitForCommittedPaint } from "@shared/lib/committed-paint";
 import { confirmDialogAtom } from "@shared/store/atoms";
 import { useSetAtom } from "jotai";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 export interface SshHostFormState {
+	/** 主机种类：SSH 主机，或本机的一个 WSL 发行版（ADR-0169）。 */
+	kind: "ssh" | "wsl";
+	/** WSL 发行版名（`kind === "wsl"` 时使用）。 */
+	distro: string;
 	label: string;
 	/** 主机地址：IP、域名，或 ~/.ssh/config 里的别名。 */
 	host: string;
@@ -42,6 +47,19 @@ export interface SshHostsSettingsLabels {
 	forgetGitPassphrases: string;
 	fieldLabel: string;
 	fieldLabelHint: string;
+	kindSsh: string;
+	kindWsl: string;
+	fieldDistro: string;
+	fieldDistroHint: string;
+	/** WSL 发行版下拉的文案。 */
+	wsl: {
+		label: string;
+		hint: string;
+		placeholder: string;
+		none: string;
+		refresh: string;
+		showInternal: string;
+	};
 	fieldHost: string;
 	fieldHostHint: string;
 	fieldUsername: string;
@@ -80,6 +98,9 @@ export interface SshHostsSettingsModel {
 	rowMessage: Readonly<Record<string, SshHostRowMessage>>;
 	importing: boolean;
 	gitPassphraseMessage: string | null;
+	/** 本机已安装的 WSL 发行版（含内部发行版，由界面决定是否展示）。 */
+	wslDistros: readonly WslDistroInfo[];
+	wslDistrosLoading: boolean;
 	labels: SshHostsSettingsLabels;
 	actions: {
 		startAdd: () => void;
@@ -91,10 +112,13 @@ export interface SshHostsSettingsModel {
 		remove: (host: SshHostSummary) => void;
 		importFromConfig: () => Promise<void>;
 		forgetGitPassphrases: () => void;
+		refreshWslDistros: () => Promise<void>;
 	};
 }
 
 const EMPTY_FORM: SshHostFormState = {
+	kind: "ssh",
+	distro: "",
 	label: "",
 	host: "",
 	username: "",
@@ -117,9 +141,31 @@ export function useSshHostsSettingsModel(): SshHostsSettingsModel {
 	const [rowMessage, setRowMessage] = useState<Record<string, SshHostRowMessage>>({});
 	const [importing, setImporting] = useState(false);
 	const [gitPassphraseMessage, setGitPassphraseMessage] = useState<string | null>(null);
+	const [wslDistros, setWslDistros] = useState<readonly WslDistroInfo[]>([]);
+	const [wslDistrosLoading, setWslDistrosLoading] = useState(false);
+	const listing = useRef(false);
 
 	const refresh = useCallback(async () => {
 		setHosts(await window.tengen.ssh.listHosts());
+	}, []);
+
+	/**
+	 * 发行版列表只在需要时读：Windows 上每次 `wsl.exe -l` 都是几百毫秒的进程启动，
+	 * 打开设置页就等它没有意义。用户切到「本机 WSL」或打开编辑框时再读。
+	 */
+	const refreshWslDistros = useCallback(async () => {
+		if (listing.current) return;
+		listing.current = true;
+		setWslDistrosLoading(true);
+		try {
+			setWslDistros(await window.tengen.ssh.listWslDistros());
+		} catch {
+			// 无发行版时仍保留刷新入口，允许重试。
+			setWslDistros([]);
+		} finally {
+			listing.current = false;
+			setWslDistrosLoading(false);
+		}
 	}, []);
 
 	useEffect(() => {
@@ -136,9 +182,17 @@ export function useSshHostsSettingsModel(): SshHostsSettingsModel {
 		};
 	}, [refresh]);
 
+	const selectingWsl = editingId !== null && form.kind === "wsl";
+	useEffect(() => {
+		if (!selectingWsl) return;
+		const controller = new AbortController();
+		void waitForCommittedPaint({ signal: controller.signal }).then(() => {
+			if (!controller.signal.aborted) void refreshWslDistros();
+		});
+		return () => controller.abort();
+	}, [selectingWsl, refreshWslDistros]);
 	const setForm = useCallback((patch: Partial<SshHostFormState>) => {
 		setFormState((previous) => ({ ...previous, ...patch }));
-		// 用户一开始改动就清掉上次的报错，避免旧错误跟着新输入继续显示。
 		setFormError(null);
 	}, []);
 
@@ -149,9 +203,12 @@ export function useSshHostsSettingsModel(): SshHostsSettingsModel {
 	}, []);
 
 	const startEdit = useCallback((host: SshHostSummary) => {
+		const kind = host.kind === "wsl" ? "wsl" : "ssh";
 		setFormState({
+			kind,
+			distro: kind === "wsl" ? host.target : "",
 			label: host.label,
-			...splitTarget(host.target),
+			...splitTarget(kind === "wsl" ? "" : host.target),
 			port: host.port === undefined ? "" : String(host.port),
 			identityFile: host.identityFile ?? "",
 			authMethod: host.authMethod ?? "key",
@@ -168,18 +225,22 @@ export function useSshHostsSettingsModel(): SshHostsSettingsModel {
 
 	const submit = useCallback(async () => {
 		if (editingId === null) return;
-		const port = form.port.trim();
-		const target = composeTarget(form.username, form.host);
-		const input: SshHostFormInput = {
-			label: form.label.trim() || target,
-			target,
-			...(port ? { port: Number(port) } : {}),
-			...(form.authMethod === "password"
-				? { authMethod: "password" as const, ...(form.password ? { password: form.password } : {}) }
-				: form.identityFile.trim()
-					? { identityFile: form.identityFile.trim() }
-					: {}),
-		};
+		// WSL 发行版没有端口、用户名与认证方式：target 就是发行版名，其余字段一律不带。
+		const target = form.kind === "wsl" ? form.distro.trim() : composeTarget(form.username, form.host);
+		const label = form.label.trim() || target;
+		const input: SshHostFormInput =
+			form.kind === "wsl"
+				? { kind: "wsl", target, label }
+				: {
+						target,
+						label,
+						...(form.port.trim() ? { port: Number(form.port) } : {}),
+						...(form.authMethod === "password"
+							? { authMethod: "password", ...(form.password ? { password: form.password } : {}) }
+							: form.identityFile.trim()
+								? { identityFile: form.identityFile.trim() }
+								: {}),
+					};
 		setSaving(true);
 		setFormError(null);
 		try {
@@ -299,6 +360,18 @@ export function useSshHostsSettingsModel(): SshHostsSettingsModel {
 			forgetGitPassphrases: t("gitSsh.forget"),
 			fieldLabel: t("sshFieldLabel"),
 			fieldLabelHint: t("sshFieldLabelHint"),
+			kindSsh: t("sshKindSsh"),
+			kindWsl: t("sshKindWsl"),
+			fieldDistro: t("sshFieldDistro"),
+			wsl: {
+				label: t("wslDistroLabel"),
+				hint: t("wslDistroHint"),
+				placeholder: t("wslDistroPlaceholder"),
+				none: t("wslDistroNone"),
+				refresh: t("wslDistroRefresh"),
+				showInternal: t("wslDistroShowInternal"),
+			},
+			fieldDistroHint: t("sshFieldDistroHint"),
 			fieldHost: t("sshFieldHost"),
 			fieldHostHint: t("sshFieldHostHint"),
 			fieldUsername: t("sshFieldUsername"),
@@ -336,6 +409,8 @@ export function useSshHostsSettingsModel(): SshHostsSettingsModel {
 		testingId,
 		rowMessage,
 		importing,
+		wslDistros,
+		wslDistrosLoading,
 		labels,
 		gitPassphraseMessage,
 		actions: {
@@ -348,6 +423,7 @@ export function useSshHostsSettingsModel(): SshHostsSettingsModel {
 			remove,
 			importFromConfig,
 			forgetGitPassphrases,
+			refreshWslDistros,
 		},
 	};
 }

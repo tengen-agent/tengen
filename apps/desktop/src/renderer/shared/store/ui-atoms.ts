@@ -76,6 +76,7 @@ export type SettingsTab =
 	| "knowledge"
 	| "pet"
 	| "remote"
+	| "experimental"
 	| "sshHosts"
 	| "about";
 
@@ -101,6 +102,7 @@ const ACTIVE_SETTINGS_TAB_SET: ReadonlySet<string> = new Set<ActiveSettingsTab>(
 	"knowledge",
 	"pet",
 	"remote",
+	"experimental",
 	"sshHosts",
 	"about",
 ]);

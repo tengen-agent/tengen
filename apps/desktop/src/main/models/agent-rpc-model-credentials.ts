@@ -15,7 +15,7 @@
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { getTengenHomePath } from "@tengen/action-rpc";
+import { getAgentDir } from "@tengen/coding-agent/config";
 import type { CodingAgentAuthRuntime } from "@tengen/coding-agent/host-services";
 
 /** 只取注入需要的字段；models.json 的完整 schema 由 coding-agent 校验。 */
@@ -37,7 +37,7 @@ export interface SyncAgentRpcModelCredentialsOptions {
 
 /** 默认 models.json 位置；与 ModelSettingsService 的落盘路径保持一致。 */
 export function defaultModelsJsonPath(): string {
-	return join(getTengenHomePath(), "agent", "models.json");
+	return join(getAgentDir(), "models.json");
 }
 
 /**

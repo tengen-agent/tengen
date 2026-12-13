@@ -1,3 +1,4 @@
+import { ModelSettingsButton } from "./ModelSettingsButton";
 import { useShortcutBinding } from "@shared/hooks/useShortcutBinding";
 import { shortcutParts } from "@shared/lib/platform";
 import { useThemeComponent } from "@tengen-agent/theme-sdk";
@@ -47,6 +48,7 @@ export function ModelSelector({
 			open={open}
 			onOpenChange={handleOpenChange}
 			searchShortcut={<ModelSelectorShortcutHint />}
+			footerEnd={<ModelSettingsButton onClose={() => handleOpenChange(false)} />}
 		/>
 	);
 }

@@ -668,7 +668,7 @@
 			"permissionDesc": "等待确认",
 			"permissionLabel": "权限请求",
 			"queueDelete": "删除",
-			"queueEdit": "编辑",
+			"queueEdit": "撤回修改",
 			"contextCompaction": "压缩上下文",
 			"queueDesc": "{{count}} 条待发",
 			"queueEmpty": "暂无排队消息",
@@ -676,7 +676,8 @@
 			"queuePaused": "上一轮已中断，排队消息暂停发送",
 			"queuePausedDesc": "已暂停 · {{count}} 条待发",
 			"queueResume": "继续发送",
-			"queueSendNow": "立即发送"
+			"queueSendNow": "立即发送",
+			"queueEditOverwriteBody": "输入框中已有内容。撤回这条排队消息进行修改将覆盖当前草稿。"
 		},
 		"permission": {
 			"allow": "允许本次",
@@ -1040,7 +1041,10 @@
 			"completed": "{{count}} 个工具调用完成",
 			"inProgress": "{{completed}}/{{total}} 个工具调用",
 			"thinking": "{{count}} 个思考过程"
-		}
+		},
+		"actionFailed": "操作失败，请重试",
+		"forkFailed": "分叉会话失败，请重试",
+		"forkOpenFailed": "分叉已创建，但打开失败"
 	},
 	"modelSelector": {
 		"defaultBadge": "默认",
@@ -1170,7 +1174,9 @@
 	"sessionOpenFailed": {
 		"title": "对话没能打开",
 		"noModel": "当前没有可用模型。请在设置里添加模型服务商，或在 Magpie 里接入 Tengen。",
-		"openModelSettings": "去设置模型"
+		"openModelSettings": "去设置模型",
+		"invalidModelConfig": "已配置的模型服务商存在无效项，当前没有可用模型：{{reason}}",
+		"allProvidersDisabled": "已配置的模型服务商当前均已停用。请在设置里启用至少一个服务商，或添加新的模型服务商。"
 	},
 	"session": {
 		"emptyMessageLabel": "(图片)"
@@ -1318,7 +1324,8 @@
 			"tool_search": "加载工具",
 			"tree": "目录树",
 			"wait_agent": "等待子代理",
-			"write": "写入"
+			"write": "写入",
+			"codemode": "运行脚本"
 		},
 		"knowledgeBase": {
 			"filterByTags": "知识库·标签筛选",
@@ -1328,7 +1335,9 @@
 		"shell": {
 			"startBackground": "启动后台任务",
 			"promotedBackground": "后台任务"
-		}
+		},
+		"codemode": "运行脚本",
+		"codemodeCalls_other": "{{count}} 次调用"
 	},
 	"mcpApp": {
 		"externalAccess": "此 MCP 应用声明访问 {{count}} 个外部域名",
@@ -1480,5 +1489,48 @@
 			"removed": "（删除侧）",
 			"reverted": "另外，我已撤回以下文件的改动：{{files}}。"
 		}
+	},
+	"codemodeView": {
+		"script": "脚本",
+		"calls": "调用",
+		"noCalls": "脚本没有调用任何工具",
+		"output": "返回给模型的内容",
+		"noOutput": "没有输出",
+		"statusOk": "成功",
+		"statusError": "失败",
+		"errorKind": {
+			"script": "脚本出错",
+			"timeout": "脚本超时",
+			"aborted": "脚本被中止",
+			"sandbox": "沙箱出错"
+		}
+	},
+	"codemodeTurn": {
+		"badge": "实验功能",
+		"donePrefix_other": "完成 {{count}} 次",
+		"runningPrefix": "正在运行",
+		"suffix_other": "任务",
+		"calls_other": "{{count}} 次调用",
+		"untitled": "未命名脚本",
+		"state": {
+			"running": "运行中",
+			"ok": "完成",
+			"failed": "失败",
+			"timeout": "超时",
+			"aborted": "已中止"
+		}
+	},
+	"codemodeStage": {
+		"close": "关闭",
+		"fallbackDescription": "模型写的一段脚本，在沙箱里依次调用工具",
+		"turnDescription_other": "本轮模型写了 {{count}} 段脚本，在沙箱里调用工具",
+		"scripts": "脚本数",
+		"status": "状态",
+		"duration": "耗时",
+		"roundTrips": "往返",
+		"roundTripsValue_other": "{{count}} 次完成 {{calls}} 次调用",
+		"keptOut": "未进上下文",
+		"tokens_other": "约 {{formatted}} token",
+		"keptOutNote": "按文字估算：工具完整输出 {{toolOutput}}，脚本带回 {{returned}}，脚本本身 {{script}}，相减即未进上下文的部分。没算 codemode 工具定义每次请求带来的固定开销；这些内容本会在后续每一轮被重复读取，实际节省通常更多。"
 	}
 }

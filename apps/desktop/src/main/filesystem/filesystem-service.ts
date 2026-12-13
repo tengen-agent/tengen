@@ -1,7 +1,8 @@
 import type { Dirent } from "node:fs";
 import { cp, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { getTengenHomePath } from "@tengen/action-rpc";
 import { isSshProjectUri } from "@tengen/ssh-transport";
 import {
 	FILE_EXPLORER_ENTRY_EXISTS_ERROR,
@@ -25,6 +26,7 @@ import {
 	getFileRevision,
 	MAX_EDITABLE_TEXT_FILE_SIZE,
 } from "./editable-text.js";
+import { openManagedPreviewFile } from "./managed-preview-file.js";
 import type { PreviewFileSource } from "./preview-file-source.js";
 import {
 	allowRemoteProjectRoot,
@@ -240,6 +242,19 @@ export function openPreviewSource(filePath: string): PreviewFileSource {
 }
 
 export async function readFilesystemFile(filePath: string): Promise<{ content: string; encoding: "utf8" | "base64" }> {
+	// Only managed text attachments are previewable outside project roots. Never authorize the data directory itself.
+	if (isAbsolute(filePath) && /^pasted-[a-zA-Z0-9-]{1,100}\.txt$/.test(basename(filePath))) {
+		const parts = relative(getTengenHomePath(), filePath).split(sep);
+		if (parts.length === 3 && parts[0] === "pasted-text" && !filePath.split(/[\\/]/).includes("..")) {
+			const { handle, size } = await openManagedPreviewFile(parts);
+			try {
+				if (size > MAX_FILE_SIZE) throw new Error("File too large to preview (>10 MB)");
+				return { content: await handle.readFile("utf8"), encoding: "utf8" };
+			} finally {
+				await handle.close();
+			}
+		}
+	}
 	const source = openPreviewSource(filePath);
 	const stats = await source.stat();
 	if (!stats) return { content: "", encoding: "utf8" };

@@ -1,9 +1,9 @@
 import {
 	createNodeShellEnvironment,
-	getNodeShellCommandPrefix,
 	isWindowsPowerShellShell,
 	prependCommandPrefixes,
 	resolveNodeShell,
+	resolveNodeShellCommandPrefix,
 	WINDOWS_POWERSHELL_UTF8_COMMAND_PREFIX,
 } from "@tengen/runtime-node/coding";
 import { getBinDir, getSettingsPath } from "../node-config.js";
@@ -14,23 +14,27 @@ export interface ShellCommand {
 	readonly args: string[];
 }
 
-let cachedShellCommand: ShellCommand | undefined;
-
 export { isWindowsPowerShellShell, prependCommandPrefixes, WINDOWS_POWERSHELL_UTF8_COMMAND_PREFIX };
 
-export function getDefaultShellCommandPrefix(shellPath: string): string | undefined {
-	return getNodeShellCommandPrefix(shellPath);
-}
-
-/** Compatibility adapter until Settings and host directories become injected ports. */
-export function getShellConfig(): ShellCommand {
-	if (cachedShellCommand) return cachedShellCommand;
-	const resolved = resolveNodeShell({
-		customShellPath: createCodingAgentNodeSettingsRuntime().getShellPath(),
+/** Read both values from the same settings snapshot; the SDK/RPC Bash entry adds its own user prefix. */
+export function resolveHostCommandShell(sandbox = false) {
+	const settings = createCodingAgentNodeSettingsRuntime();
+	// Only user settings may add command text or select an executable inside the sandbox.
+	const global = settings.getGlobalSettings();
+	const shell = resolveNodeShell({
+		sandbox,
+		customShellPath: sandbox ? global.shellPath : settings.getShellPath(),
 		settingsPath: getSettingsPath(),
 	});
-	cachedShellCommand = { shell: resolved.executable, args: [...resolved.args] };
-	return cachedShellCommand;
+	return {
+		...shell,
+		commandPrefix: resolveNodeShellCommandPrefix(shell.executable, global.shellCommandPrefix),
+	};
+}
+
+export function getShellConfig(): ShellCommand {
+	const resolved = resolveHostCommandShell();
+	return { shell: resolved.executable, args: [...resolved.args] };
 }
 
 export function getShellEnv(): NodeJS.ProcessEnv {

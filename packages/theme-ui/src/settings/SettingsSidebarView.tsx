@@ -122,7 +122,9 @@ export function SettingsSidebarView({
 							>
 								<button
 									type="button"
-									title={item.title}
+									title={item.title ?? (narrow ? item.label : undefined)}
+									aria-label={narrow ? item.label : undefined}
+									aria-current={activeTab === item.key ? "page" : undefined}
 									onClick={() => onSelectTab(item.key)}
 									onFocus={() => onTabIntent?.(item.key)}
 									onMouseEnter={() => onTabIntent?.(item.key)}
@@ -133,14 +135,14 @@ export function SettingsSidebarView({
 								>
 									{item.iconTone ? (
 										<span
-											className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-white"
+											className={cn("flex shrink-0 items-center justify-center rounded-md text-white", narrow ? "size-7" : "size-5")}
 											style={{ backgroundColor: `var(--settings-icon-${item.iconTone})` }}
 											aria-hidden="true"
 										>
-											<span className={cn(item.icon, "h-3.5 w-3.5")} />
+											<span className={cn(item.icon, narrow ? "size-5" : "size-3.5")} />
 										</span>
 									) : (
-										<span className={cn(item.icon, "h-4 w-4 shrink-0")} />
+										<span className={cn(item.icon, "shrink-0", narrow ? "size-5" : "size-4")} />
 									)}
 									{!narrow && <span className="flex-1 truncate text-left">{item.label}</span>}
 									{!narrow && item.beta && (

@@ -1,3 +1,4 @@
+import { CODEMODE_TOOL } from "@shared/conversation/codemode-details";
 import { i18n } from "@shared/i18n";
 import { languageAtom, pluginAgentToolLabelsAtom, pluginI18nByIdAtom, type ToolCallBlock } from "@shared/store/atoms";
 import { isSshProjectUri } from "@tengen/ssh-transport/project-uri";
@@ -260,6 +261,11 @@ export function toolLabel(block: ToolCallBlock, aliased = false, cwd?: string | 
 		const skillArgs = getStringArg(args, "args")?.trim() ?? "";
 		// Work 模式里技能名已经在标签上，行内只放参数。
 		detail = aliased ? skillArgs : [skillName, skillArgs].filter(Boolean).join(" · ");
+	} else if (name === CODEMODE_TOOL) {
+		displayName = i18n.t("chat:toolLabel.codemode");
+		const calls = block.uiDetails?.codemode?.calls.length;
+		if (calls !== undefined && block.status !== "pending")
+			detail = i18n.t("chat:toolLabel.codemodeCalls", { count: calls });
 	} else if (name === "read" || name === "write" || name === "edit") {
 		const path = args.file_path ?? args.path;
 		if (typeof path === "string" && path.trim().length > 0) {

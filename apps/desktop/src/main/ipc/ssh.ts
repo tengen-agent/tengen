@@ -1,3 +1,4 @@
+import { listWslDistros } from "@tengen/runtime-node/coding";
 import type { SshHostInput } from "@tengen/ssh-transport";
 import { ipcMain } from "electron";
 import { SSH_PROMPT_CHANNELS } from "../../shared/ssh-prompt-ipc.js";
@@ -18,6 +19,7 @@ const CHANNELS = {
 	REBIND_HOST: "tengen:ssh:rebind-host",
 	IMPORT_CONFIG: "tengen:ssh:import-config",
 	LIST_CONFIG_ALIASES: "tengen:ssh:list-config-aliases",
+	LIST_WSL_DISTROS: "tengen:ssh:list-wsl-distros",
 	TEST_HOST: "tengen:ssh:test-host",
 	HOST_STATUS: "tengen:ssh:get-host-status",
 	LIST_REMOTE_DIR: "tengen:ssh:list-remote-dir",
@@ -39,7 +41,10 @@ function asPort(value: unknown): number {
 
 function toHostInput(value: unknown): SshHostInput {
 	const raw = (value ?? {}) as Record<string, unknown>;
+	if (raw.kind !== undefined && raw.kind !== "wsl" && raw.kind !== "ssh") throw new Error("Invalid host kind");
+	if (raw.kind === "wsl" && process.platform !== "win32") throw new Error("WSL requires Windows");
 	return {
+		kind: raw.kind === "wsl" ? "wsl" : undefined,
 		label: asString(raw.label),
 		target: asString(raw.target),
 		port: typeof raw.port === "number" ? raw.port : undefined,
@@ -80,14 +85,14 @@ export function registerSshIpc(): () => void {
 	ipcMain.handle(CHANNELS.CREATE_HOST, async (_event, input: unknown) => {
 		const raw = (input ?? {}) as Record<string, unknown>;
 		const created = await getSshHostService().create(toHostInput(input));
-		syncHostPassword(created.id, raw.authMethod, raw.password);
+		if (created.kind !== "wsl") syncHostPassword(created.id, raw.authMethod, raw.password);
 		return created;
 	});
 
 	ipcMain.handle(CHANNELS.UPDATE_HOST, async (_event, input: unknown) => {
 		const raw = (input ?? {}) as Record<string, unknown>;
 		const updated = await getSshHostService().update(asString(raw.id), toHostInput(raw));
-		syncHostPassword(updated.id, raw.authMethod, raw.password);
+		if (updated.kind !== "wsl") syncHostPassword(updated.id, raw.authMethod, raw.password);
 		return updated;
 	});
 
@@ -117,6 +122,9 @@ export function registerSshIpc(): () => void {
 	});
 
 	ipcMain.handle(CHANNELS.LIST_CONFIG_ALIASES, () => listSshConfigAliases());
+
+	// 本机 WSL 发行版：设置页用它填下拉，用户不必自己记住 wsl -l -q 的输出。
+	ipcMain.handle(CHANNELS.LIST_WSL_DISTROS, () => listWslDistros());
 
 	ipcMain.handle(CHANNELS.IMPORT_CONFIG, (_event, aliases: unknown) =>
 		getSshHostService().importFromSshConfig(

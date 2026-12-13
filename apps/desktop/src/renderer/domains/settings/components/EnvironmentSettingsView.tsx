@@ -1,16 +1,19 @@
 import { Button } from "@shared/components/ui/button";
 import { cn } from "@shared/lib/utils";
-import { EnvironmentGitRowView, SettingSection, SettingsPageShellView } from "@tengen-agent/theme-ui/settings";
+import { EnvironmentGitRowView, EnvironmentShellRowView, SettingSection, SettingsPageShellView } from "@tengen-agent/theme-ui/settings";
 import { SettingsAiAssist } from "../ai-assist";
 import { SETTINGS_SECTION } from "../registry";
+import type {EnvironmentShellModel} from "./useEnvironmentShellModel";
+import {EnvironmentShellDialog} from "./EnvironmentShellDialog";
 import { EnvironmentRuntimeCard } from "./EnvironmentRuntimeCard";
 import type { EnvironmentSettingsModel } from "./useEnvironmentSettingsModel";
 
 export interface EnvironmentSettingsViewProps {
 	model: EnvironmentSettingsModel;
+ shell: EnvironmentShellModel;
 }
 
-export function EnvironmentSettingsView({ model }: EnvironmentSettingsViewProps): JSX.Element {
+export function EnvironmentSettingsView({ model, shell }: EnvironmentSettingsViewProps): JSX.Element {
 	const { actions, labels, runtimes, status } = model;
 	const loading = <div className="px-5 py-4 text-[12px] text-muted-foreground">{labels.loading}</div>;
 
@@ -81,7 +84,10 @@ export function EnvironmentSettingsView({ model }: EnvironmentSettingsViewProps)
 				) : (
 					loading
 				)}
-			</SettingSection>
-		</SettingsPageShellView>
+ <EnvironmentShellRowView labels={shell.labels} loading={shell.loading || shell.saving} current={shell.current} onChange={shell.actions.openPicker} onClear={()=>void shell.actions.choose(null)}/>
+ {shell.error && !shell.pickerOpen && <p role="alert" className="px-5 pb-3 text-[12px] text-destructive">{shell.error}</p>}
+ </SettingSection>
+ {shell.pickerOpen && <EnvironmentShellDialog model={shell}/>}
+ </SettingsPageShellView>
 	);
 }

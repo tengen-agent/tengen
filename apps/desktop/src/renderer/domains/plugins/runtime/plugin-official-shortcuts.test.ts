@@ -29,6 +29,7 @@ describe("createOfficialShortcutsApi", () => {
 			{ id: "previous-session", defaultShortcut: "ctrl+tab" },
 			{ id: "open-model-selector", defaultShortcut: "mod+p" },
 			{ id: "save-file", defaultShortcut: "mod+s" },
+			{ id: "select-content", defaultShortcut: "mod+a" },
 			{ id: "steer-message", defaultShortcut: "mod+enter" },
 			{ id: "toggle-plan-mode", defaultShortcut: "shift+tab" },
 		]);

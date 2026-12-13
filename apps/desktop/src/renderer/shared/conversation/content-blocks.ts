@@ -1,5 +1,6 @@
 import type { DesktopMcpAppAttachment } from "@preload/api";
 import type { CardDescriptor } from "@tengen-agent/plugin-sdk";
+import type { CodemodeUiDetails } from "./codemode-details";
 import type { ToolSearchUiDetails } from "./tool-search-details";
 
 export type ChatErrorKind = "rate_limit" | "quota" | "network" | "auth" | "server" | "unknown";
@@ -55,6 +56,7 @@ export interface ToolCallUiDetails {
 	toolSearch?: ToolSearchUiDetails;
 	/** 命令输出带 ANSI SGR 样式的展示文本，仅供桌面卡片渲染终端高亮。 */
 	ansiOutput?: string;
+	codemode?: CodemodeUiDetails;
 }
 
 /** exit_plan_mode 的审批结论；`plan` 是用户批准的定稿（可能与模型提交的不同）。 */

@@ -13,6 +13,8 @@ import {
 	openSessionFnRef,
 	pendingMessageEditAtom,
 } from "@shared/store/atoms";
+import { assignSpace, MAIN_SPACE, spaceOf, spacesAtom } from "@shared/store/spaces";
+import { showToast } from "@shared/store/toast-atoms";
 import { atom, getDefaultStore, useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -106,6 +108,8 @@ async function abortAndWait(runtimeId: string): Promise<void> {
 	if (targetHasStopped()) return;
 	await new Promise<void>((resolve) => {
 		let settled = false;
+		let abortSettled = false;
+		let runningStopped = false;
 		let unsubscribe: () => void = () => {};
 		const finish = (): void => {
 			if (settled) return;
@@ -114,17 +118,32 @@ async function abortAndWait(runtimeId: string): Promise<void> {
 			clearTimeout(timer);
 			resolve();
 		};
+		// Wait for both the abort IPC and the running=false fact: onRunningChanged(false)
+		// can arrive before AgentSession finishes transitioning from "cancelling" to "idle",
+		// while a slow tool may outlive abort()'s bounded unwind wait.
+		const maybeFinish = (): void => {
+			if (abortSettled && (runningStopped || targetHasStopped())) finish();
+		};
 		const timer = setTimeout(finish, 8000);
 		unsubscribe = window.tengen.session.onRunningChanged((payload) => {
-			if (payload.sessionId === runtimeId && payload.running === false) finish();
+			if (payload.sessionId === runtimeId && payload.running === false) {
+				runningStopped = true;
+				maybeFinish();
+			}
 		});
 		if (targetHasStopped()) {
 			finish();
 			return;
 		}
-		void window.tengen.session.abort(runtimeId).catch((error) => {
-			console.error("[UserMessage] abort failed:", error);
-		});
+		void window.tengen.session
+			.abort(runtimeId)
+			.catch((error) => {
+				console.error("[UserMessage] abort failed:", error);
+			})
+			.finally(() => {
+				abortSettled = true;
+				maybeFinish();
+			});
 	});
 }
 
@@ -158,7 +177,13 @@ function useInterruptibleUserMessageAction({
 						await abortAndWait(session.runtimeId);
 					}
 					await action(session);
-				})().catch((error) => console.error("[UserMessage] history action failed:", error));
+				})().catch((error) => {
+					console.error("[UserMessage] history action failed:", error);
+					showToast({
+						variant: "error",
+						message: t(kind === "fork" ? "messageList.forkFailed" : "messageList.actionFailed"),
+					});
+				});
 			};
 			if (!isStreaming) {
 				run();
@@ -229,7 +254,10 @@ export function useUserMessageEditAction({
 		const draftKey = getDefaultStore().get(activeSessionAtom)?.sessionPath;
 		const start = (): void => {
 			if (getDefaultStore().get(activeSessionAtom)?.sessionPath !== draftKey) return;
-			void fill(target).catch((error) => console.error("[UserMessage] prepare edit failed:", error));
+			void fill(target).catch((error) => {
+				console.error("[UserMessage] prepare edit failed:", error);
+				showToast({ variant: "error", message: t("messageList.actionFailed") });
+			});
 		};
 		if (inputHasDraft() && !pending) {
 			setConfirmDialog({
@@ -258,6 +286,7 @@ export function useUserMessageHistoryActions({
 	readonly onAbortEdit?: () => void;
 	readonly forkEnabled: boolean;
 }) {
+	const { t } = useTranslation("chat");
 	const runInterruptible = useInterruptibleUserMessageAction({ isStreaming, onAbortEdit });
 	const branch = message.branch;
 	const canSwitch = Boolean(branch && branch.siblings.length > 1 && message.entryId);
@@ -283,10 +312,20 @@ export function useUserMessageHistoryActions({
 				store.set(pendingMessageEditAtom, null);
 			}
 			const { path } = await window.tengen.session.forkSession(session.runtimeId, entryId);
+			const sourceSpaceId = spaceOf(store.get(spacesAtom), { kind: "conversation", key: session.sessionPath });
+			if (sourceSpaceId !== MAIN_SPACE) {
+				store.set(spacesAtom, (state) => assignSpace(state, { kind: "conversation", key: path }, sourceSpaceId));
+			}
 			if (store.get(activeSessionAtom)?.runtimeId !== session.runtimeId) return;
-			await openSessionFnRef.current?.(session.cwd, path);
+			try {
+				await openSessionFnRef.current?.(session.cwd, path);
+			} catch (error) {
+				// The fork exists on disk; reporting it as a failed fork would be misleading.
+				console.error("[UserMessage] open forked session failed:", error);
+				showToast({ variant: "error", message: t("messageList.forkOpenFailed") });
+			}
 		});
-	}, [message.entryId, runInterruptible]);
+	}, [message.entryId, runInterruptible, t]);
 
 	return {
 		branchIndex: branch?.index ?? 0,
@@ -342,7 +381,10 @@ export function useUserMessageDeleteAction({
 		if (!available) return;
 		const target = getSessionRuntimeWhenReady();
 		const run = (suppress: boolean): void => {
-			void perform(suppress, target).catch((error) => console.error("[UserMessage] delete failed:", error));
+			void perform(suppress, target).catch((error) => {
+				console.error("[UserMessage] delete failed:", error);
+				showToast({ variant: "error", message: t("messageList.actionFailed") });
+			});
 		};
 		if (Date.now() < deleteConfirmationSuppressedUntil) {
 			run(false);

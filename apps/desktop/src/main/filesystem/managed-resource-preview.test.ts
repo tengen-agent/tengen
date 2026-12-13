@@ -3,10 +3,20 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { createLocalFileUrl } from "../../shared/file-protocol.js";
 import { handleFileRequest } from "../file-protocol.js";
-import { persistImageCache, persistImageFileCache } from "../image-cache/image-cache-service.js";
+import {
+	cleanupOldImageCaches,
+	persistImageCache,
+	persistImageFileCache,
+	persistPastedText,
+} from "../image-cache/image-cache-service.js";
 import { createEphemeralMediaUrl, handleMediaRequest } from "../media-protocol.js";
 import { getPluginBlobRef, putPluginBlob } from "../plugins/plugin-storage-service.js";
-import { allowProjectRoot, readFilesystemBinaryFile, writeFilesystemFile } from "./filesystem-service.js";
+import {
+	allowProjectRoot,
+	readFilesystemBinaryFile,
+	readFilesystemFile,
+	writeFilesystemFile,
+} from "./filesystem-service.js";
 
 const dirs = await vi.hoisted(async () => {
 	const { randomUUID } = await import("node:crypto");
@@ -43,6 +53,15 @@ async function expectImage(response: Response) {
 }
 
 describe("外置数据目录中的受管理预览", () => {
+	it("草稿长文本在图片缓存清理后仍可只读预览，不授予同目录其他文件权限", async () => {
+		const paste = await persistPastedText("draft", "pasted-1", "大段日志");
+		if (!paste) throw new Error("missing pasted text");
+		await cleanupOldImageCaches(Date.now() + 9 * 86400000);
+		await expect(readFilesystemFile(paste.path)).resolves.toEqual({ content: "大段日志", encoding: "utf8" });
+		await expect(writeFilesystemFile(paste.path, "changed")).rejects.toThrow(/outside/);
+		await expect(readFilesystemFile(join(dirs.home, "pasted-text", "draft", "other.txt"))).rejects.toThrow();
+	});
+
 	it("粘贴到草稿后可显示缩略图、打开大图，不授予普通读取或项目写入权限", async () => {
 		const [draft] = await persistImageFileCache("draft", [
 			{ ...image, source: { kind: "bytes", data: Uint8Array.from(png).buffer } },

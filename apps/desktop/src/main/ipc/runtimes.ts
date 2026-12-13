@@ -1,6 +1,8 @@
+import { detectShellCandidates, type ShellCandidate } from "@tengen/runtime-node/coding";
 import { ipcMain } from "electron";
 import { getRuntimeManager } from "../runtimes/manager.js";
 import type { RuntimeType } from "../runtimes/types.js";
+import { readCommandShellPath, writeCommandShellPath } from "../terminal/terminal-shell-settings.js";
 
 export const RUNTIMES_CHANNELS = {
 	GET_STATUS: "tengen:runtimes:get-status",
@@ -9,6 +11,9 @@ export const RUNTIMES_CHANNELS = {
 	CANCEL_INSTALL: "tengen:runtimes:cancel-install",
 	REDETECT: "tengen:runtimes:redetect",
 	INSTALL_GIT: "tengen:runtimes:install-git",
+	LIST_SHELL_CANDIDATES: "tengen:runtimes:list-shell-candidates",
+	GET_SHELL_PATH: "tengen:runtimes:get-shell-path",
+	SET_SHELL_PATH: "tengen:runtimes:set-shell-path",
 } as const;
 
 function runtimeType(type: unknown): RuntimeType {
@@ -39,12 +44,21 @@ export function registerRuntimesIpc(): () => void {
 		return getRuntimeManager().installGit();
 	});
 
+	ipcMain.handle(RUNTIMES_CHANNELS.LIST_SHELL_CANDIDATES, (): ShellCandidate[] => {
+		return detectShellCandidates();
+	});
+
+	ipcMain.handle(RUNTIMES_CHANNELS.GET_SHELL_PATH, () => readCommandShellPath());
+
+	ipcMain.handle(RUNTIMES_CHANNELS.SET_SHELL_PATH, (event, path: unknown) => {
+		if (event.senderFrame !== event.sender.mainFrame) throw new Error("Untrusted shell settings caller");
+		if (path !== null && typeof path !== "string") {
+			throw new Error(`invalid shell path: ${String(path)}`);
+		}
+		writeCommandShellPath(path);
+	});
+
 	return () => {
-		ipcMain.removeHandler(RUNTIMES_CHANNELS.GET_STATUS);
-		ipcMain.removeHandler(RUNTIMES_CHANNELS.REINSTALL);
-		ipcMain.removeHandler(RUNTIMES_CHANNELS.UNINSTALL);
-		ipcMain.removeHandler(RUNTIMES_CHANNELS.CANCEL_INSTALL);
-		ipcMain.removeHandler(RUNTIMES_CHANNELS.REDETECT);
-		ipcMain.removeHandler(RUNTIMES_CHANNELS.INSTALL_GIT);
+		for (const channel of Object.values(RUNTIMES_CHANNELS)) ipcMain.removeHandler(channel);
 	};
 }

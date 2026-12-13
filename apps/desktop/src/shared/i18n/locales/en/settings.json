@@ -451,6 +451,10 @@
         "tools": {
           "title": "Tool loading",
           "description": "Choose whether non-core tools are loaded on demand or sent in full with every request."
+        },
+        "experimental": {
+          "title": "Experimental features",
+          "description": "Features that are still being tuned and may change or be removed in later versions."
         }
       },
       "tengen": {
@@ -1070,6 +1074,10 @@
   "jsonErrorParse": "JSON parse error",
   "configFilePath": "Config file path",
   "noCustomModels": "No custom models",
+  "missingApiType": "Missing API type",
+  "providerConfigInvalid": "Invalid config",
+  "modelsConfigFileInvalidTitle": "Model config file could not be loaded",
+  "modelsConfigOtherInvalidTitle": "Some provider configurations are invalid and inactive",
   "modelsThinkingGlobal": "Global setting, applied to all sessions immediately. Automatically degrades when model does not support it.",
   "thinkingOff": "Off",
   "thinkingMinimal": "Minimal",
@@ -1246,7 +1254,6 @@
   "workspaceDesc": "New projects will be created in this directory",
   "envVariables": "Environment Variables",
   "workDirectory": "Work Directory",
-  "requestHeaders": "Request Headers",
   "startupTimeout": "Startup Timeout",
   "autoApproveTools": "Auto Approve Tools",
   "default10s": "Default (10s)",
@@ -2102,6 +2109,8 @@
   },
   "shortcutPreviousSessionLabel": "Previous session",
   "shortcutPreviousSessionDesc": "Jump back to the previously opened session; press again to return. Use the launcher to pick an older one.",
+  "shortcutSelectContentLabel": "Select current content",
+  "shortcutSelectContentDesc": "Select the last message, code or preview area you clicked. Editors keep their own select-all action.",
   "shortcutOpenModelSelectorLabel": "Open model menu",
   "shortcutOpenModelSelectorDesc": "Open the model menu in the input to pick model, reasoning and sandbox access; press again to close.",
   "shortcutSaveFileLabel": "Save File",
@@ -2484,7 +2493,11 @@
     "forgetConfirm": "Clear all SSH key passphrases saved for Git on this device? This does not delete any keys or affect remote project credentials.",
     "forgotten": "Git SSH passphrases cleared",
     "forgetFailed": "Could not clear Git SSH passphrases",
-    "operations": { "fetch": "Fetch", "pull": "Pull", "push": "Push" }
+    "operations": {
+      "fetch": "Fetch",
+      "pull": "Pull",
+      "push": "Push"
+    }
   },
   "sshPromptSubmit": "Continue connecting",
   "sshPromptAccept": "Confirm and connect",
@@ -2642,5 +2655,65 @@
       "remove": "Remove"
     },
     "progressLabel": "OCR engine download progress"
-  }
+  },
+  "section_experimental-features": "Experimental features",
+  "section_experimental-codemode": "Codemode",
+  "experimentalCodemode": {
+    "title": "Codemode",
+    "badge": "Experimental",
+    "intro": "With Codemode the model can write a small JavaScript script that calls allowed read-only tools such as file search and reading inside a sandbox. Only the script's result comes back into the conversation.",
+    "benefitsTitle": "Benefits",
+    "benefits": {
+      "roundTrips": "Fewer model round trips, so tasks finish sooner",
+      "context": "Intermediate tool output stays out of the context, so long tasks use fewer tokens",
+      "parallel": "Loops and parallel calls run in a single step"
+    },
+    "costTitle": "Cost",
+    "costs": {
+      "quality": "The model must write correct JavaScript, and weaker models produce more failing scripts",
+      "experimental": "Experimental: behaviour may change between versions"
+    },
+    "levelsLabel": "Level",
+    "levels": {
+      "off": {
+        "label": "Off",
+        "description": "Codemode is not offered. The model does everything by calling tools one at a time."
+      },
+      "auto": {
+        "label": "Auto",
+        "description": "Codemode is offered and the model decides when to use it, mostly still calling tools one by one. Fits most models."
+      },
+      "prefer": {
+        "label": "Prefer",
+        "description": "The model is told to script multi-step work, which saves the most context. Suits strong coding models; weaker ones fail more."
+      }
+    },
+    "footnote": "Takes effect from the next turn. Switching level rebuilds the prompt cache once, then it hits again.",
+    "close": "Close"
+  },
+  "tabExperimental": "Experimental",
+  "sshKindSsh": "SSH host",
+  "sshKindWsl": "Local WSL",
+  "sshFieldDistro": "Distribution",
+  "sshFieldDistroHint": "The name shown by wsl -l -q, for example Ubuntu or Ubuntu-22.04.",
+  "shellTitle": "Command shell",
+  "shellDescription": "Only affects local agent commands. The built-in terminal uses the preference in General.",
+  "shellAuto": "Automatic",
+  "shellAutoHint": "On Windows, automatic selection prefers Git Bash, or PowerShell in the restricted sandbox.",
+  "shellChange": "Change",
+  "shellChooseTitle": "Choose a command shell",
+  "shellChooseDescription": "Choose a shell detected on this device. This does not change the interactive terminal.",
+  "shellEmpty": "No usable shell was detected.",
+  "shellCustomPath": "Custom path",
+  "shellCustomPathPlaceholder": "C:\\Program Files\\Git\\bin\\bash.exe",
+  "shellCustomPathHint": "The path must exist; otherwise command execution fails instead of silently switching shells.",
+  "shellSave": "Use",
+  "shellPosixHint": "POSIX shell: commands run with bash syntax, so `&&` and `$VAR` work.",
+  "shellRefresh": "Detect again",
+  "wslDistroLabel": "Distribution",
+  "wslDistroPlaceholder": "Ubuntu",
+  "wslDistroHint": "Pick from the distributions installed on this machine.",
+  "wslDistroShowInternal": "Show distributions created by container runtimes",
+  "wslDistroNone": "No WSL distribution is installed on this machine.",
+  "wslDistroRefresh": "Refresh list"
 }

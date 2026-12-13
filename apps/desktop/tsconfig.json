@@ -35,6 +35,7 @@
 			"@tengen/ecosystem-adapter/*": ["../../packages/ecosystem-adapter/src/*"],
 			"@tengen/coding-agent": ["../../packages/coding-agent/src/index.ts"],
 			"@tengen/coding-agent/bootstrap": ["../../packages/coding-agent/src/public-api/bootstrap.ts"],
+			"@tengen/coding-agent/codemode": ["../../packages/coding-agent/src/public-api/codemode.ts"],
 			"@tengen/coding-agent/composition": ["../../packages/coding-agent/src/composition/index.ts"],
 			"@tengen/coding-agent/model-context": ["../../packages/coding-agent/src/public-api/model-context.ts"],
 			"@tengen/coding-agent/session-extensions": ["../../packages/coding-agent/src/public-api/session-extensions.ts"],

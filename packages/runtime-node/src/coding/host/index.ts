@@ -30,6 +30,7 @@ export {
 	createNodeFileInspectionOperations,
 	type NodeFileInspectionOperations,
 } from "./file-inspection.js";
+export { type BashLocatorOptions, findGitBash } from "./git-bash-locator.js";
 export {
 	createNodeBackgroundCommandHost,
 	createNodeForegroundCommandHost,
@@ -39,14 +40,17 @@ export {
 } from "./local-command-host.js";
 export * from "./managed-executables/index.js";
 export {
+	classifyNodeShell,
 	createNodeShellEnvironment,
 	getNodeShellCommandPrefix,
 	isWindowsCmdShell,
 	isWindowsPowerShellShell,
+	type NodeShellKind,
 	prependCommandPrefixes,
 	type ResolveNodeShellOptions,
 	resolveNodeCommandToolName,
 	resolveNodeShell,
+	resolveNodeShellCommandPrefix,
 	WINDOWS_POWERSHELL_UTF8_COMMAND_PREFIX,
 } from "./node-shell.js";
 export {
@@ -65,6 +69,7 @@ export {
 	type NodeHostSessionCommandEnvironment,
 	type NodeHostSessionCommandEnvironmentOptions,
 } from "./session-command-environment.js";
+export { type DetectShellCandidatesOptions, detectShellCandidates, type ShellCandidate } from "./shell-candidates.js";
 export {
 	createNodeTengenDesktopCommandPort,
 	getNodeTengenDesktopCommandPort,
@@ -74,3 +79,10 @@ export {
 	createNodeHostCodingToolEnvironment,
 	type NodeHostCodingToolEnvironmentOptions,
 } from "./tool-environment.js";
+export {
+	isInternalWslDistro,
+	type ListWslDistrosOptions,
+	listWslDistros,
+	parseWslDistroList,
+	type WslDistro,
+} from "./wsl-distros.js";
