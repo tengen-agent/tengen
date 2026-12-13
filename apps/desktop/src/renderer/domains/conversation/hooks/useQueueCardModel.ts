@@ -1,4 +1,10 @@
-import { activeInputDraftKeyAtom, activeSessionAtom, confirmDialogAtom, isCompactingAtom } from "@shared/store/atoms";
+import {
+	activeInputDraftKeyAtom,
+	activeSessionAtom,
+	confirmDialogAtom,
+	isCompactingAtom,
+	sessionInputDraftMapAtom,
+} from "@shared/store/atoms";
 import {
 	getQueueForSession,
 	getStashedRecalledForSession,
@@ -161,8 +167,13 @@ export function useQueueCardModel(runtimeId: string): QueueCardModel {
 				const draft = buildRecalledComposerDraft(runtimeId, recalled, store);
 
 				if (!isWithinRecallOriginScope(originScope, store)) {
-					// 用户已在 IPC 飞行期间切走会话（含新建会话页）：不污染新界面输入框，保存到原会话草稿桶。
-					saveRecalledDraftToSession(originScope.originDraftKey, draft, store);
+					// Switching sessions may have just persisted newer typing in the original draft.
+					const key = originScope.originDraftKey;
+					if (!key || store.get(sessionInputDraftMapAtom)[key]) {
+						stashRecalledDraft(recalled.id, originDisplayText || draft.text || recalled.text, draft);
+					} else {
+						saveRecalledDraftToSession(key, draft, store);
+					}
 					return;
 				}
 				if (composerDraftChangedSince(beforeSnapshot, store) && composerHasDraft(store)) {

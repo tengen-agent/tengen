@@ -328,6 +328,27 @@ describe("QueueCard 立即发送与撤回修改用户流程", () => {
 		});
 	});
 
+	it("撤回时先输入再切走，原会话的新草稿和被撤回的消息都可找回", async () => {
+		const store = createStore();
+		const key = "/repo/session.jsonl";
+		store.set(activeSessionAtom, { runtimeId: "a", cwd: "/repo", sessionPath: key });
+		store.set(activeInputDraftKeyAtom, key);
+		store.set(messageQueueBySessionAtom, new Map([
+			["a", [{ id: "q", behavior: "followUp", kind: "message", displayText: "已排队" }]],
+		]));
+		let finish!: (message: RuntimeRecalledQueuedMessage) => void;
+		stubTengenSession({ recallQueuedMessage: () => new Promise<RuntimeRecalledQueuedMessage>((resolve) => { finish = resolve; }) });
+		render(<Provider store={store}><QueueCard runtimeId="a" onSendNow={vi.fn()} /></Provider>);
+		fireEvent.click(screen.getByRole("button", { name: "撤回修改" }));
+		store.set(sessionInputDraftMapAtom, { [key]: { text: "切走前的新输入", appshot: null } });
+		store.set(activeSessionAtom, null);
+		store.set(activeInputDraftKeyAtom, "new:/repo");
+		await act(async () => finish({ id: "q", text: "已排队" }));
+		expect(store.get(sessionInputDraftMapAtom)[key]?.text).toBe("切走前的新输入");
+		expect(store.get(messageQueueBySessionAtom).has("a")).toBe(false);
+		expect(screen.getByText("已排队")).toBeTruthy();
+	});
+
 	it("撤回 IPC 飞行期间切到新建会话页（activeSessionAtom 为 null）时，存入原会话草稿而不污染新会话", async () => {
 		const store = createStore();
 		store.set(activeSessionAtom, {
