@@ -297,6 +297,23 @@ describe("SSH 主机单独存放，旧版本整份覆盖 desktop-config 也抹�
 	// 不认识的 sshHosts 随之消失。主机列表放在旧版本不知道的文件里才躲得开。
 	const host = { id: "h1", label: "构建机", target: "build-01", source: "manual" as const };
 
+	it("从磁盘恢复 WSL 类型，不把无效发行版或未知传输当成 SSH", async () => {
+		const distro = {
+			id: "local",
+			label: "开发机",
+			kind: "wsl" as const,
+			target: "Ubuntu-24.04",
+			source: "manual" as const,
+		};
+		const store = await loadStoreWithConfig({ projects: [] });
+		await store.writeSshHosts([host, { ...distro, port: 22, identityFile: "/unused" }]);
+		expect(store.readConfigSync().sshHosts).toEqual([host, distro]);
+		const legacy = await loadStoreWithConfig({ projects: [], sshHosts: [host, { ...distro, kind: "future" }] });
+		expect(legacy.readConfigSync().sshHosts).toEqual([host]);
+		await store.writeSshHosts([host, { ...distro, target: "-bad" }]);
+		expect((await store.readDesktopConfig()).sshHosts).toEqual([host]);
+	});
+
 	it("旧版整份覆盖 desktop-config 后，主机仍在", async () => {
 		const store = await loadStoreWithConfig({ projects: [] });
 		await store.writeSshHosts([host]);

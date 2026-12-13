@@ -7,6 +7,7 @@ import { createNodeSshProcessRunner } from "./node-process-runner.js";
 import type { SshProcessRunner } from "./process-runner.js";
 import { formatSshProjectUri } from "./project-uri.js";
 import { SshConnection, type SshConnectionOptions } from "./ssh-connection.js";
+import type { SshHost } from "./ssh-host.js";
 
 const trackedTempDirs = new Set<string>();
 const activeLoopbackChildren = new Set<ChildProcess>();
@@ -274,22 +275,20 @@ export function createLoopbackSshConnection(
 		].join("\n"),
 	);
 	chmodSync(fakeSsh, 0o755);
-	return new SshConnection(
-		{ id: hostId, label: hostId, target: hostId, source: "manual" },
-		{
-			// Windows cannot spawn a shebang script directly. Git Bash provides the POSIX shell
-			// used by the remote host while the runner still executes the assembled SSH command.
-			runner:
-				process.platform === "win32"
-					? createWindowsLoopbackRunner(home)
-					: createNodeSshProcessRunner({
-							sshBinary: fakeSsh,
-							baseEnv: createSanitizedLoopbackEnv(home, loginShell),
-						}),
-			controlPath: join(directory, "cp"),
-			...connectionOptions,
-		},
-	);
+	const host: SshHost = { id: hostId, label: hostId, target: hostId, source: "manual" };
+	return new SshConnection(host, {
+		// Windows cannot spawn a shebang script directly. Git Bash provides the POSIX shell
+		// used by the remote host while the runner still executes the assembled SSH command.
+		runner:
+			process.platform === "win32"
+				? createWindowsLoopbackRunner(home)
+				: createNodeSshProcessRunner({
+						sshBinary: fakeSsh,
+						baseEnv: createSanitizedLoopbackEnv(home, loginShell),
+					}),
+		controlPath: join(directory, "cp"),
+		...connectionOptions,
+	});
 }
 
 let builtHelper: string | undefined | null = null;

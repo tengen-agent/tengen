@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fromPortableTengenPath, getTengenHomePath, toPortableTengenPath } from "@tengen/action-rpc";
-import type { SshHost } from "@tengen/ssh-transport";
+import { normalizeSshHostInput, type SshHost } from "@tengen/ssh-transport";
 import { atomicWriteJSON, atomicWriteJSONAsync } from "@tengen/toolkit/atomic-write";
 import { type AppIconId, isAppIconId } from "../../shared/app-icon.js";
 import { isLanguagePreference, type LanguagePreference } from "../../shared/i18n/config.js";
@@ -506,10 +506,21 @@ function normalizeSshHosts(value: unknown): SshHost[] | undefined {
 		const id = typeof input.id === "string" ? input.id.trim() : "";
 		const target = typeof input.target === "string" ? input.target.trim() : "";
 		if (id.length === 0 || target.length === 0) continue;
+		const label = typeof input.label === "string" && input.label.trim().length > 0 ? input.label.trim() : target;
+		if (input.kind === "wsl") {
+			try {
+				hosts.push({ id, ...normalizeSshHostInput({ kind: "wsl", label, target }) });
+			} catch {
+				// A malformed local distro must never become a network destination.
+				continue;
+			}
+			continue;
+		}
+		if (input.kind !== undefined && input.kind !== "ssh") continue;
 		const port = typeof input.port === "number" && Number.isInteger(input.port) ? input.port : undefined;
 		hosts.push({
 			id,
-			label: typeof input.label === "string" && input.label.trim().length > 0 ? input.label.trim() : target,
+			label,
 			target,
 			...(port !== undefined && port > 0 && port <= 65535 ? { port } : {}),
 			...(typeof input.identityFile === "string" && input.identityFile.trim().length > 0
