@@ -1,8 +1,10 @@
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
-import { activeSessionAtom } from "@shared/store/atoms";
+import { activeInputDraftKeyAtom, activeSessionAtom, sessionInputDraftMapAtom } from "@shared/store/atoms";
 import { recordInputFilesAdded, recordInputImagesAdded } from "@shared/lib/app-monitor-events";
-import { isImagePath } from "@shared/lib/input-tokens";
-import { useAtomValue } from "jotai";
+import { isSshProjectUri, SSH_PROJECT_SCHEME } from "@tengen/ssh-transport/project-uri";
+import { type InputSegment, isImagePath, parseInputSegments, segmentsToText } from "@shared/lib/input-tokens";
+import { isLongPastedText, persistPastedText } from "@shared/lib/persist-pasted-text";
+import { useAtomValue, useStore } from "jotai";
 import { COMMAND_PRIORITY_CRITICAL, PASTE_COMMAND } from "lexical";
 import { useEffect } from "react";
 import { createClipboardInsertionParts } from "../clipboard-message-parts";
@@ -27,7 +29,8 @@ function isReferencedByPath(file: ClipboardDiskFile): boolean {
 
 /**
  * 粘贴图片 → 立即落盘 → 插入行内缩略图 token。Tengen 富消息剪贴板还会
- * 恢复正文并用新落盘路径替换旧图片 token；纯文本仍走 Lexical 默认实现。
+ * 恢复正文并用新落盘路径替换旧图片 token。超长纯文本落盘成 .txt 后按文件
+ * token 插入，其余纯文本仍走 Lexical 默认实现。
  */
 export function PasteImagePlugin({
 	runtimeId,
@@ -37,7 +40,9 @@ export function PasteImagePlugin({
 	readonly local?: boolean;
 } = {}): null {
 	const [editor] = useLexicalComposerContext();
+	const store = useStore();
 	const activeSession = useAtomValue(activeSessionAtom);
+	const draftKey = useAtomValue(activeInputDraftKeyAtom);
 	const effectiveRuntimeId = runtimeId === undefined ? activeSession?.runtimeId ?? null : runtimeId;
 
 	useEffect(() => {
@@ -67,6 +72,25 @@ export function PasteImagePlugin({
 			if (local) editor.update(() => $insertInputParts(parts));
 			else insertInputParts(parts);
 		};
+		let disposed = false;
+		const pasteLongText = (text: string): void => {
+			void persistPastedText(text, effectiveRuntimeId).then((path) => {
+				const part: InputSegment = path ? { kind: "file", path, isDirectory: false } : { kind: "text", text };
+				if (disposed || draftKey !== store.get(activeInputDraftKeyAtom)) {
+					if (!local && draftKey && draftKey !== store.get(activeInputDraftKeyAtom)) {
+						const drafts = store.get(sessionInputDraftMapAtom);
+						const draft = drafts[draftKey] ?? { text: "", appshot: null };
+						const segments = [...(draft.segments ?? parseInputSegments(draft.text).segments), part];
+						store.set(sessionInputDraftMapAtom, {
+							...drafts,
+							[draftKey]: { ...draft, segments, text: segmentsToText(segments) },
+						});
+					}
+					return;
+				}
+				insertParts([part]);
+			});
+		};
 		const pasteDiskFiles = (diskFiles: readonly ClipboardDiskFile[]): void => {
 			const referenced = diskFiles.filter(isReferencedByPath);
 			const images = diskFiles.filter((file) => !isReferencedByPath(file)).map((file) => file.file);
@@ -82,7 +106,7 @@ export function PasteImagePlugin({
 			});
 		};
 
-		return editor.registerCommand(
+		const unregister = editor.registerCommand(
 			PASTE_COMMAND,
 			(event) => {
 				if (!("clipboardData" in event) || !event.clipboardData) return false;
@@ -119,14 +143,26 @@ export function PasteImagePlugin({
 					clipboardImages.kind === "tengen-message"
 						? clipboardImages.images.length > 0
 						: clipboardImages.files.length > 0;
-				if (!hasImages) return false;
+				if (hasImages) {
+					event.preventDefault();
+					persistClipboardImages(clipboardImages);
+					return true;
+				}
+				const text = event.clipboardData.getData("text/plain");
+				if (!isLongPastedText(text)) return false;
+				// Never hand a local attachment path to a remote POSIX host.
+				if (isSshProjectUri(activeSession?.cwd ?? "") || draftKey?.includes(SSH_PROJECT_SCHEME)) return false;
 				event.preventDefault();
-				persistClipboardImages(clipboardImages);
+				pasteLongText(text);
 				return true;
 			},
 			COMMAND_PRIORITY_CRITICAL,
 		);
-	}, [editor, effectiveRuntimeId, local]);
+		return () => {
+			disposed = true;
+			unregister();
+		};
+	}, [editor, effectiveRuntimeId, local, store, draftKey, activeSession?.cwd]);
 
 	return null;
 }
