@@ -49,6 +49,13 @@ describe("resolveTerminalShell（posix）", () => {
 });
 
 describe("resolveTerminalShell（windows）", () => {
+	it("交互式本地终端拒绝 Windows 的 WSL 启动器，提示通过主机打开", () => {
+		for (const customShellPath of ["C:/Windows/System32/wsl.exe", "C:/Windows/System32/bash.exe"]) {
+			expect(() => resolveTerminalShell({ platform: "win32", customShellPath, fileExists: () => true })).toThrow(
+				/WSL launcher/,
+			);
+		}
+	});
 	it("优先 pwsh，且不带 -NonInteractive / -Command", () => {
 		const pwsh = "C:\\Program Files\\PowerShell\\7\\pwsh.exe";
 		const shell = resolveTerminalShell({ platform: "win32", env: {}, fileExists: exists(pwsh) });

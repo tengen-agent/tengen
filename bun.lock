@@ -395,6 +395,7 @@
       "name": "@tengen/ecosystem-adapter",
       "version": "0.1.0",
       "dependencies": {
+        "@tengen/runtime-node": "workspace:*",
         "zod": "^4.4.3",
       },
       "devDependencies": {

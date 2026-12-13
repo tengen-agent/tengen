@@ -1,5 +1,11 @@
 import { existsSync } from "node:fs";
 import { posix, win32 } from "node:path";
+import {
+	classifyNodeShell,
+	findExecutablesOnPath,
+	findGitBash,
+	isShimExecutablePath,
+} from "@tengen/runtime-node/coding";
 import type { AvailableTerminalShell, PosixTerminalShellId, TerminalShellId } from "../../shared/terminal-ipc.js";
 
 /**
@@ -42,14 +48,6 @@ function shellFileName(file: string): string {
 	return (separator === -1 ? file : file.slice(separator + 1)).toLowerCase();
 }
 
-function isPowerShell(file: string): boolean {
-	return ["pwsh.exe", "pwsh", "powershell.exe", "powershell"].includes(shellFileName(file));
-}
-
-function isBash(file: string): boolean {
-	return ["bash.exe", "bash"].includes(shellFileName(file));
-}
-
 /** 登录参数：只有这样才能拿到用户 profile 注入的 PATH，与远端 helper 的 `$SHELL -l` 一致。 */
 function posixArgs(): readonly string[] {
 	return ["-l"];
@@ -57,9 +55,9 @@ function posixArgs(): readonly string[] {
 
 function windowsArgs(file: string): readonly string[] {
 	// 不带 -Command / -NonInteractive：那些会让 shell 跑完就退。
-	if (isPowerShell(file)) return ["-NoLogo"];
+	if (classifyNodeShell(file) === "powershell") return ["-NoLogo"];
 	// Git Bash 作为交互式登录 shell 启动才能加载 /etc/profile 与常用 PATH。
-	if (isBash(file)) return ["--login", "-i"];
+	if (classifyNodeShell(file) === "posix") return ["--login", "-i"];
 	return [];
 }
 
@@ -85,27 +83,13 @@ function dedupeWindowsPaths(paths: readonly string[]): string[] {
 	return result;
 }
 
-function isShimPath(candidate: string): boolean {
-	return candidate.replaceAll("/", "\\").toLowerCase().includes("\\shims\\");
-}
-
 function findWindowsExecutablesOnPath(
 	exeName: string,
 	env: NodeJS.ProcessEnv,
 	fileExists: (path: string) => boolean,
 ): string[] {
-	const pathValue = readEnvIgnoreCase(env, "PATH");
-	if (!pathValue) return [];
-	const matches: string[] = [];
-	for (const rawDir of pathValue.split(";")) {
-		const dir = rawDir.trim().replace(/^"(.*)"$/, "$1");
-		if (!dir) continue;
-		const candidate = win32.join(dir, exeName);
-		if (fileExists(candidate)) matches.push(candidate);
-	}
-	const deduped = dedupeWindowsPaths(matches);
-	// 优先真实安装目录，避免 ConPTY 经由 Scoop shim 多包一层导致前台进程检测失真。
-	return [...deduped.filter((item) => !isShimPath(item)), ...deduped.filter((item) => isShimPath(item))];
+	const hits = findExecutablesOnPath(exeName, { env, platform: "win32", fileExists });
+	return hits.sort((a, b) => Number(isShimExecutablePath(a)) - Number(isShimExecutablePath(b)));
 }
 
 function getScoopRoots(env: NodeJS.ProcessEnv): string[] {
@@ -119,39 +103,6 @@ function getScoopRoots(env: NodeJS.ProcessEnv): string[] {
 	const programData = readEnvIgnoreCase(env, "ProgramData");
 	if (programData) roots.push(win32.join(programData, "scoop"));
 	return dedupeWindowsPaths(roots);
-}
-
-function isWindowsWslOrStoreBash(candidate: string, env: NodeJS.ProcessEnv): boolean {
-	const normalized = candidate.replaceAll("/", "\\").toLowerCase();
-	if (
-		normalized.endsWith("\\windows\\system32\\bash.exe") ||
-		normalized.endsWith("\\windows\\syswow64\\bash.exe") ||
-		normalized.endsWith("\\microsoft\\windowsapps\\bash.exe")
-	) {
-		return true;
-	}
-	const systemRoot = readEnvIgnoreCase(env, "SystemRoot")?.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase();
-	if (
-		systemRoot &&
-		(normalized === `${systemRoot}\\system32\\bash.exe` || normalized === `${systemRoot}\\syswow64\\bash.exe`)
-	) {
-		return true;
-	}
-	return false;
-}
-
-function deriveGitBashCandidatesFromGitExe(gitExePath: string): string[] {
-	const dir = win32.dirname(gitExePath);
-	const dirName = win32.basename(dir).toLowerCase();
-	let gitRoot: string | undefined;
-	if (dirName === "cmd" || dirName === "bin") {
-		const parent = win32.dirname(dir);
-		const parentName = win32.basename(parent).toLowerCase();
-		gitRoot =
-			parentName === "mingw64" || parentName === "mingw32" || parentName === "usr" ? win32.dirname(parent) : parent;
-	}
-	if (!gitRoot || gitRoot === dir) return [];
-	return [win32.join(gitRoot, "bin", "bash.exe"), win32.join(gitRoot, "usr", "bin", "bash.exe")];
 }
 
 function detectWindowsPwsh(env: NodeJS.ProcessEnv, fileExists: (path: string) => boolean): string | undefined {
@@ -195,37 +146,6 @@ function detectWindowsCmd(env: NodeJS.ProcessEnv, fileExists: (path: string) => 
 	return findWindowsExecutablesOnPath("cmd.exe", env, fileExists)[0];
 }
 
-function detectWindowsGitBash(env: NodeJS.ProcessEnv, fileExists: (path: string) => boolean): string | undefined {
-	const programFiles = readEnvIgnoreCase(env, "ProgramFiles") ?? "C:\\Program Files";
-	const programFilesX86 = readEnvIgnoreCase(env, "ProgramFiles(x86)") ?? "C:\\Program Files (x86)";
-	const localAppData = readEnvIgnoreCase(env, "LOCALAPPDATA");
-	const gitDirs = dedupeWindowsPaths([
-		win32.join(programFiles, "Git"),
-		win32.join(programFilesX86, "Git"),
-		...(localAppData ? [win32.join(localAppData, "Programs", "Git")] : []),
-		...getScoopRoots(env).map((root) => win32.join(root, "apps", "git", "current")),
-	]);
-	const standard = dedupeWindowsPaths(
-		gitDirs.flatMap((gitDir) => [
-			win32.join(gitDir, "bin", "bash.exe"),
-			win32.join(gitDir, "usr", "bin", "bash.exe"),
-		]),
-	);
-	const standardFound = standard.find((candidate) => fileExists(candidate));
-	if (standardFound) return standardFound;
-
-	for (const gitExe of findWindowsExecutablesOnPath("git.exe", env, fileExists)) {
-		for (const candidate of deriveGitBashCandidatesFromGitExe(gitExe)) {
-			if (fileExists(candidate)) return candidate;
-		}
-	}
-
-	const pathBashes = findWindowsExecutablesOnPath("bash.exe", env, fileExists).filter(
-		(candidate) => !isWindowsWslOrStoreBash(candidate, env),
-	);
-	return pathBashes[0];
-}
-
 function detectPosixShellPath(
 	id: PosixTerminalShellId,
 	env: NodeJS.ProcessEnv,
@@ -267,7 +187,7 @@ export function detectAvailableTerminalShells(options: DetectTerminalShellsOptio
 		if (powershell) detected.push({ id: "powershell", path: powershell });
 		const cmd = detectWindowsCmd(env, fileExists);
 		if (cmd) detected.push({ id: "cmd", path: cmd });
-		const gitBash = detectWindowsGitBash(env, fileExists);
+		const gitBash = findGitBash({ platform, env, fileExists });
 		if (gitBash) detected.push({ id: "git-bash", path: gitBash });
 		return detected;
 	}
@@ -299,6 +219,8 @@ export function resolveTerminalShell(options: ResolveTerminalShellOptions = {}):
 	const fileExists = options.fileExists ?? existsSync;
 
 	if (options.customShellPath) {
+		if (classifyNodeShell(options.customShellPath) === "wsl-launcher")
+			throw new Error(`${options.customShellPath} is a WSL launcher, not a shell. Open a WSL project instead.`);
 		if (!fileExists(options.customShellPath)) {
 			// 自定义路径写错时报错而不是悄悄换一个：用户会以为自己的配置生效了。
 			throw new Error(`Custom shell path not found: ${options.customShellPath}`);

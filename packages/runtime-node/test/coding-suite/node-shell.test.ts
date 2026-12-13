@@ -1,11 +1,13 @@
 import { delimiter } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+	classifyNodeShell,
 	createNodeShellEnvironment,
 	getNodeShellCommandPrefix,
 	isWindowsCmdShell,
 	resolveNodeCommandToolName,
 	resolveNodeShell,
+	resolveNodeShellCommandPrefix,
 	WINDOWS_POWERSHELL_UTF8_COMMAND_PREFIX,
 } from "../../src/coding/index.js";
 
@@ -13,7 +15,7 @@ describe("Node shell runtime", () => {
 	it("validates custom shells and selects matching invocation flags", () => {
 		expect(resolveNodeShell({ customShellPath: "C:/tools/bash.exe", fileExists: () => true })).toEqual({
 			executable: "C:/tools/bash.exe",
-			args: ["-c"],
+			args: ["-lc"],
 		});
 		expect(
 			resolveNodeShell({
@@ -198,5 +200,63 @@ describe("Node shell runtime", () => {
 		expect(second.Path).toBe(first.Path);
 		expect(second.BASH_ENV).toBe("C:\\Users\\xiao\\.bashrc");
 		expect(second.KEEP).toBe("value");
+	});
+});
+
+describe("shell 种类", () => {
+	it("沙盒自动模式仍使用原生 shell，显式选择 Git Bash 才进入登录模式", () => {
+		const options = {
+			platform: "win32" as const,
+			sandbox: true,
+			env: {},
+			fileExists: () => true,
+			findExecutable: (name: string) => `C:/tools/${name}`,
+		};
+		expect(resolveNodeShell(options).executable).toBe("C:/tools/pwsh.exe");
+		expect(resolveNodeShell({ ...options, customShellPath: "D:/Git/bin/bash.exe" })).toEqual({
+			executable: "D:/Git/bin/bash.exe",
+			args: ["-lc"],
+		});
+		expect(resolveNodeShellCommandPrefix("pwsh.exe", "custom", "win32")).toBe(
+			`custom\n${WINDOWS_POWERSHELL_UTF8_COMMAND_PREFIX}`,
+		);
+		expect(resolveNodeShellCommandPrefix("bash.exe", "custom", "win32")).toBe("custom");
+	});
+	it.each([
+		["C:\\Program Files\\Git\\bin\\bash.exe", "posix"],
+		["C:\\Program Files\\Git\\usr\\bin\\bash.exe", "posix"],
+		["/bin/zsh", "posix"],
+		["/usr/bin/dash", "posix"],
+		["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "powershell"],
+		["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell"],
+		["C:\\Windows\\System32\\cmd.exe", "cmd"],
+		["C:\\Windows\\System32\\wsl.exe", "wsl-launcher"],
+		["/usr/bin/wsl", "wsl-launcher"],
+		// WSL 的 bash.exe 与 Git Bash 同名，只能靠位置区分。
+		["C:\\Windows\\System32\\bash.exe", "wsl-launcher"],
+		["C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\bash.exe", "wsl-launcher"],
+		// fish、nushell 不接受 `-lc` 的语义，落回 unknown 的 `-c`。
+		["/usr/local/bin/fish", "unknown"],
+		["C:\\tools\\nu.exe", "unknown"],
+	] as const)("%s → %s", (shellPath, kind) => {
+		expect(classifyNodeShell(shellPath)).toBe(kind);
+	});
+
+	it("Git Bash 用登录 shell 拿 profile 里的 PATH，其他程序不猜参数", () => {
+		const gitBash = "C:\\Program Files\\Git\\bin\\bash.exe";
+		expect(resolveNodeShell({ customShellPath: gitBash, fileExists: () => true }).args).toEqual(["-lc"]);
+		expect(resolveNodeShell({ customShellPath: "C:\\tools\\nu.exe", fileExists: () => true }).args).toEqual(["-c"]);
+	});
+
+	it("WSL 启动器被明确拒绝，而不是拼出 `wsl.exe -c` 让每条命令都失败", () => {
+		for (const shellPath of [
+			"C:\\Windows\\System32\\wsl.exe",
+			"C:\\Windows\\System32\\bash.exe",
+			"C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\bash.exe",
+		]) {
+			expect(() => resolveNodeShell({ customShellPath: shellPath, fileExists: () => true })).toThrow(
+				/is a WSL launcher, not a shell/,
+			);
+		}
 	});
 });
