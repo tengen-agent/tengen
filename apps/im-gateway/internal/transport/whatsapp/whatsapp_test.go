@@ -17,12 +17,23 @@ func TestNewRequiresStatePath(t *testing.T) {
 	}
 }
 
-func TestNewCreatesStoreAndStartsUnpaired(t *testing.T) {
-	statePath := filepath.Join(t.TempDir(), "whatsapp.db")
+func newTestTransport(t *testing.T, statePath string) *Transport {
+	t.Helper()
 	tr, err := New(Options{StatePath: statePath})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	t.Cleanup(func() {
+		if err := tr.container.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+	return tr
+}
+
+func TestNewCreatesStoreAndStartsUnpaired(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "whatsapp.db")
+	tr := newTestTransport(t, statePath)
 	if tr.LoggedIn() {
 		t.Fatal("fresh store must not be logged in")
 	}
@@ -31,7 +42,7 @@ func TestNewCreatesStoreAndStartsUnpaired(t *testing.T) {
 	}
 
 	handler := transport.MessageHandlerFunc(func(context.Context, transport.InboundMessage) error { return nil })
-	err = tr.Start(context.Background(), handler)
+	err := tr.Start(context.Background(), handler)
 	if !errors.Is(err, ErrNotLoggedIn) {
 		t.Fatalf("Start on unpaired store = %v, want ErrNotLoggedIn", err)
 	}
@@ -50,10 +61,7 @@ func TestCapabilities(t *testing.T) {
 }
 
 func TestStopIsIdempotent(t *testing.T) {
-	tr, err := New(Options{StatePath: filepath.Join(t.TempDir(), "wa.db")})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	tr := newTestTransport(t, filepath.Join(t.TempDir(), "wa.db"))
 	if err := tr.Stop(); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
@@ -76,10 +84,7 @@ func TestIntegrationPairAndConnect(t *testing.T) {
 	if statePath == "" {
 		statePath = filepath.Join(t.TempDir(), "wa-integration.db")
 	}
-	tr, err := New(Options{StatePath: statePath})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	tr := newTestTransport(t, statePath)
 	defer func() { _ = tr.Stop() }()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
