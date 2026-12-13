@@ -1,3 +1,4 @@
+import { ButtonGroup, ButtonGroupItem } from "@tengen-agent/ui/button-group";
 import { Reorder, useDragControls } from "motion/react";
 import type { JSX } from "react";
 
@@ -56,7 +57,7 @@ export function QueueCardView({
 	return (
 		<div className="flex flex-1 flex-col overflow-y-auto">
 			{paused ? (
-				<div className="flex items-center justify-between gap-2 border-b border-border/50 bg-amber-500/10 px-2.5 py-1.5">
+				<div className="mb-0.5 flex items-center justify-between gap-2 rounded-lg bg-amber-500/10 py-1 pr-1 pl-2.5">
 					<span className="min-w-0 flex-1 truncate text-[11px] leading-snug text-amber-600 dark:text-amber-400">
 						{paused.label}
 					</span>
@@ -73,7 +74,7 @@ export function QueueCardView({
 				axis="y"
 				values={reorderValues}
 				onReorder={(next) => onReorder(next.map((item) => item.id))}
-				className="flex flex-col p-1.5"
+				className="flex flex-col gap-0.5"
 			>
 				{reorderValues.map((item) => (
 					<QueueItemRow
@@ -123,56 +124,51 @@ function QueueItemRow({
 			animate={{ opacity: 1, height: "auto" }}
 			exit={{ opacity: 0, height: 0 }}
 			transition={{ duration: 0.15 }}
-			className="group flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-muted/30"
+			className="flex items-center gap-1.5 rounded-lg px-1.5 py-0.5 transition-colors hover:bg-foreground/[0.05]"
 		>
 			<button
 				type="button"
 				onPointerDown={(e) => dragControls.start(e)}
-				className="flex shrink-0 cursor-grab touch-none items-center text-muted-foreground/50 transition-colors hover:text-muted-foreground active:cursor-grabbing"
+				className="flex h-6 w-5 shrink-0 cursor-grab touch-none items-center justify-center text-muted-foreground/50 transition-colors hover:text-muted-foreground active:cursor-grabbing"
 			>
-				<span className="icon-[solar--hamburger-menu-linear] h-3.5 w-3.5" />
+				<span className="icon-[solar--hamburger-menu-linear] h-3.5 w-3.5" aria-hidden="true" />
 			</button>
-			<div className="flex min-w-0 flex-1 items-center gap-2 text-left text-[12px] leading-snug text-foreground">
+			<div
+				title={item.displayText}
+				className="flex min-w-0 flex-1 items-center gap-2 text-left text-[12px] leading-snug text-foreground"
+			>
 				{isCompaction ? (
 					<span className="h-3.5 w-3.5 shrink-0 rounded-full border border-primary" aria-hidden="true" />
 				) : null}
-				<span className="truncate" title={item.displayText}>
-					{item.displayText}
-				</span>
+				<span className="truncate">{item.displayText}</span>
 			</div>
-			<div className="flex shrink-0 items-center gap-0.5">
+			<ButtonGroup blur={false} shape="square" variant="flat" className="shrink-0">
 				{canSendNow ? (
-					<button
-						type="button"
-						onClick={() => onSendNow(item.id)}
+					<ButtonGroupItem
 						title={sendNowTitle}
 						aria-label={sendNowTitle}
-						className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-muted/60 hover:text-foreground"
-					>
-						<span className="icon-[solar--arrow-right-linear] h-3.5 w-3.5" />
-					</button>
+						icon={<span className="icon-[solar--arrow-up-linear] size-3.5" aria-hidden="true" />}
+						className="size-6 hover:text-primary"
+						onClick={() => onSendNow(item.id)}
+					/>
 				) : null}
-				{canEdit ? (
-					<button
-						type="button"
-						onClick={() => onEdit?.(item.id)}
+				{canEdit && onEdit && editTitle ? (
+					<ButtonGroupItem
 						title={editTitle}
 						aria-label={editTitle}
-						className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-muted/60 hover:text-foreground"
-					>
-						<span className="icon-[solar--pen-2-linear] h-3.5 w-3.5" />
-					</button>
+						icon={<span className="icon-[solar--pen-2-linear] size-3.5" aria-hidden="true" />}
+						className="size-6"
+						onClick={() => onEdit(item.id)}
+					/>
 				) : null}
-				<button
-					type="button"
-					onClick={() => onRemove(item.id)}
+				<ButtonGroupItem
 					title={deleteTitle}
 					aria-label={deleteTitle}
-					className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-muted/60 hover:text-destructive"
-				>
-					<span className="icon-[solar--trash-bin-trash-linear] h-3.5 w-3.5" />
-				</button>
-			</div>
+					icon={<span className="icon-[solar--trash-bin-trash-linear] size-3.5" aria-hidden="true" />}
+					className="size-6 hover:text-destructive"
+					onClick={() => onRemove(item.id)}
+				/>
+			</ButtonGroup>
 		</Reorder.Item>
 	);
 }
