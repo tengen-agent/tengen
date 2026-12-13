@@ -14,6 +14,7 @@ import { useContext, useId, useMemo } from "react";
 import { formatDurationCompact } from "../components/blocks/tool-views/shared/format";
 import {
 	getShellCommand,
+	getShellExecutionKind,
 	getStringArg,
 	getToolSkillName,
 	parseMcpTool,
@@ -35,6 +36,7 @@ export function projectToolCallBlock(block: ToolCallBlock, exportMode = false) {
 	const hasStreamingOutput = Boolean(block.streamingOutput);
 	const hasMeta = block.startedAt !== undefined;
 	const shellCommand = getShellCommand(block);
+	const shellKind = getShellExecutionKind(block);
 	const hasToolSpecificResult =
 		(block.toolName === "write" && getStringArg(block.args, "content") !== null) ||
 		(block.toolName === "edit" &&
@@ -53,7 +55,7 @@ export function projectToolCallBlock(block: ToolCallBlock, exportMode = false) {
 		hasResult,
 		hasStreamingOutput,
 		hasMeta,
-		icon: toolIcon(block.toolName),
+		icon: toolIcon(block.toolName, { isBackground: shellKind === "background" || shellKind === "promoted" }),
 		iconColorClass: toolCallIconColorClass(block.status, block.isError, block.uiDetails),
 		mcpServer: mcp?.server,
 		skillName: getToolSkillName(block),

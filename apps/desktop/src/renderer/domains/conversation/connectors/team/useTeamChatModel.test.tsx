@@ -8,9 +8,9 @@ import {
 import type { DesktopTeamSessionStreamEvent, DesktopTeamSessionSnapshot } from "@preload/api-types/team-conversation-display";
 import { createAssistantMessage } from "@tengen/ai";
 import type { ContextCompositionReport } from "@tengen/runtime-core";
-import { reasoningByModelAtom, selectedModelAtom } from "@shared/store/atoms";
+import { reasoningByModelAtom, selectedModelAtom, teamSessionDraftMapAtom } from "@shared/store/atoms";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { createStore, Provider } from "jotai";
+import { createStore, getDefaultStore, Provider } from "jotai";
 import { StrictMode, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TEAM_SESSIONS_CHANGED_EVENT } from "../../../../shared/agent-teams/team-session-events";
@@ -109,6 +109,7 @@ describe("useTeamChatModel streaming flow", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks();
+		getDefaultStore().set(teamSessionDraftMapAtom, {});
 		streamListener = undefined;
 		vi.mocked(waitForCommittedPaint).mockResolvedValue("painted");
 		vi.mocked(loadTeamChatBootstrap).mockResolvedValue({ document, sessions: [] });

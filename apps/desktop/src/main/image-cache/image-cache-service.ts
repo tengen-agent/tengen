@@ -13,6 +13,7 @@ const EXTENSION_BY_MIME_TYPE: Readonly<Record<string, string>> = {
 	"image/webp": "webp",
 };
 
+const MIME_BY_EXTENSION = new Map(Object.entries(EXTENSION_BY_MIME_TYPE).map(([mime, ext]) => [ext, mime]));
 const IMAGE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface ImageCacheDependencies {
@@ -38,6 +39,14 @@ const DEFAULT_DEPENDENCIES: ImageCacheDependencies = {
 function sanitizeSegment(value: string): string {
 	const sanitized = value.replace(/[^a-zA-Z0-9._-]/g, "_");
 	return sanitized === "." || sanitized === ".." ? "_" : sanitized;
+}
+
+export function cachedImagePreviewMime(bucket: string, fileName: string): string | undefined {
+	const dot = fileName.lastIndexOf(".");
+	if (!bucket || sanitizeSegment(bucket) !== bucket || dot <= 0 || sanitizeSegment(fileName) !== fileName) {
+		return undefined;
+	}
+	return MIME_BY_EXTENSION.get(fileName.slice(dot + 1).toLowerCase());
 }
 
 function normalizedFormat(mimeType: string): string {

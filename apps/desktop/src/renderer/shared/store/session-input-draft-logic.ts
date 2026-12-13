@@ -12,8 +12,41 @@ export function newSessionInputDraftKey(cwd: string, spaceId?: string): string {
 	return spaceId && spaceId !== "main" ? `new-space:${spaceId}:${cwd}` : `new:${cwd}`;
 }
 
+export function isNewSessionInputDraftKey(key: string): boolean {
+	return key.startsWith("new:") || key.startsWith("new-space:");
+}
+
 export function isSessionInputDraftEmpty(draft: SessionInputDraftLike): boolean {
 	return draft.text.trim().length === 0 && draft.appshot === null && !draft.captures?.length;
+}
+
+/**
+ * 收集侧边栏可展示草稿标记的会话键（与 `sidebarConversationKey` 对齐）：
+ * - 普通会话：`conversation:${sessionPath}`（排除尚未落地的新会话页草稿 `new:*`）
+ * - 团队会话：`agent-team:${teamSessionId}`
+ */
+export function collectDraftSessionKeys(
+	conversationDrafts: Readonly<Record<string, SessionInputDraftLike>>,
+	teamDrafts: Readonly<Record<string, string>>,
+): ReadonlySet<string> {
+	const keys = new Set<string>();
+	for (const [key, draft] of Object.entries(conversationDrafts)) {
+		if (isNewSessionInputDraftKey(key)) continue;
+		if (!isSessionInputDraftEmpty(draft)) keys.add(`conversation:${key}`);
+	}
+	for (const [sessionId, text] of Object.entries(teamDrafts)) {
+		if (text.trim().length > 0) keys.add(`agent-team:${sessionId}`);
+	}
+	return keys;
+}
+
+export function sameStringSet(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+	if (left === right) return true;
+	if (left.size !== right.size) return false;
+	for (const item of left) {
+		if (!right.has(item)) return false;
+	}
+	return true;
 }
 
 /**

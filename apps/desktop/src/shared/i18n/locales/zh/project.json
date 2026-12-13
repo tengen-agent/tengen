@@ -179,6 +179,7 @@
 			"empty": "还没有团队，点击创建"
 		},
 		"session": {
+			"draftTooltip": "草稿",
 			"forkedTooltip": "由其他会话分叉而来",
 			"untitledTeam": "新团队会话"
 		},

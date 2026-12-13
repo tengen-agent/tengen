@@ -15,6 +15,7 @@ import {
 	inlineFilePreviewAtom,
 	openSettingsModal,
 	pendingSessionOpenAtom,
+	persistCurrentSessionInputDraft,
 	pruneManualSessionOrderAtom,
 	sidebarSessionViewAtom,
 } from "@shared/store/atoms";
@@ -268,6 +269,7 @@ export function useProjectsPanelModel({
 			const target = resolveSessionOpenTarget(sessionsMapRef.current.get(cwd), path);
 			if (target === "unavailable") return;
 			if (target === "viewer") {
+				persistCurrentSessionInputDraft();
 				selectAfterPaint({ kind: "conversation", path }, () =>
 					(async () => {
 						rememberSpaceLocation(store, { kind: "conversation", cwd, path, viewer: true });
@@ -284,6 +286,7 @@ export function useProjectsPanelModel({
 	const selectSidebarSession = useCallback(
 		(cwd: string, session: SidebarConversationInfo) => {
 			if (session.kind === "agent-team") {
+				persistCurrentSessionInputDraft();
 				selectAfterPaint({ kind: "agent-team", sessionId: session.teamSessionId }, () =>
 					navigate({
 						to: "/agent-teams/$teamId/sessions/$sessionId",

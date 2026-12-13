@@ -13,7 +13,6 @@ import { useOpenTerminal } from "@domains/bottom-panel/hooks/useOpenTerminal";
 import { ChatHeaderActions } from "@tengen-agent/theme-ui/chat";
 import { ConversationHeaderActions } from "@domains/header-actions/ConversationHeaderActions";
 import type { HeaderActionBarItem } from "@tengen-agent/theme-ui/chat";
-import { BackgroundTasksBadge } from "./BackgroundTasksBadge";
 import { SandboxGrantsBadge } from "./SandboxGrantsBadge";
 import { ChatHeaderNewSessionButton } from "./chat-view/ChatHeaderNewSessionButton";
 import { DefaultChatView, ChatComposer } from "./chat-view/DefaultChatView";
@@ -29,7 +28,11 @@ export const DefaultChatComposer = memo(function DefaultChatComposer({
 	onSendQueued,
 	cwdOverride,
 	workSurface,
-}: ChatViewProps & { readonly workSurface?: WorkSurfaceScope | null }): JSX.Element {
+	activityWorkspaceId,
+}: ChatViewProps & {
+	readonly workSurface?: WorkSurfaceScope | null;
+	readonly activityWorkspaceId?: string;
+}): JSX.Element {
 	return (
 		<ChatComposer>
 			<DefaultInputBarConnector
@@ -39,6 +42,7 @@ export const DefaultChatComposer = memo(function DefaultChatComposer({
 				onSendQueued={onSendQueued}
 				cwdOverride={cwdOverride}
 				workSurface={workSurface}
+				activityWorkspaceId={activityWorkspaceId}
 			/>
 		</ChatComposer>
 	);
@@ -118,7 +122,6 @@ export function ChatView(props: ChatViewProps): JSX.Element {
 	const headerActions = useMemo(
 		() => (
 			<>
-				<BackgroundTasksBadge runtimeIds={runtimeIds} activityWorkspaceId={workspace.id} />
 				<SandboxGrantsBadge runtimeIds={runtimeIds} />
 				<ConversationHeaderActions
 					builtins={builtinHeaderActions}
@@ -133,7 +136,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
 				/>
 			</>
 		),
-		[actions.togglePanel, builtinHeaderActions, model.cwd, model.header.panelOpen, model.header.panelTitle, runtimeIds, workspace.id],
+		[actions.togglePanel, builtinHeaderActions, model.cwd, model.header.panelOpen, model.header.panelTitle, runtimeIds],
 	);
 	const onAbort = useCallback(() => {
 		void props.onAbort();
@@ -175,7 +178,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
 				onSend={props.onSend}
 				onAbort={onAbort}
 			/>
-			<DefaultChatComposer {...props} workSurface={model.workSurface} />
+			<DefaultChatComposer {...props} workSurface={model.workSurface} activityWorkspaceId={workspace.id} />
 		</DefaultChatView>
 	);
 }

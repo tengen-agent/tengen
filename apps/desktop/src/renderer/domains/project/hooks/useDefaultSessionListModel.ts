@@ -4,6 +4,7 @@ import {
 	automationSessionLinksAtom,
 	conversationFilterTagId,
 	conversationTagsAtom,
+	draftSessionKeysAtom,
 	pinnedSessionPathsAtom,
 	renamingSessionPathAtom,
 	runningSessionPathsAtom,
@@ -63,6 +64,7 @@ export interface DefaultSessionListItemView extends AutomationGroupRowFields {
 	waiting: boolean;
 	scheduled: boolean;
 	pinned: boolean;
+	hasDraft: boolean;
 	iconClassName?: string;
 	trailingAvatarUrls?: readonly string[];
 	titleExtra?: string;
@@ -108,6 +110,7 @@ export function useDefaultSessionListModel({
 	const pendingInteractionPaths = useAtomValue(pendingInteractionPathsAtom);
 	const pinnedSessionPaths = useAtomValue(pinnedSessionPathsAtom);
 	const scheduledSessionPaths = useAtomValue(scheduledSessionPathsAtom);
+	const draftSessionKeys = useAtomValue(draftSessionKeysAtom);
 	const scheduledBasenames = useMemo(() => {
 		const basenames = new Set<string>();
 		for (const path of scheduledSessionPaths) basenames.add(path.slice(path.lastIndexOf("/") + 1));
@@ -233,6 +236,7 @@ export function useDefaultSessionListModel({
 				label: identity.label,
 				active: isActive,
 				pinned: pinnedSessionPaths.has(session.path),
+				hasDraft: !isActive && draftSessionKeys.has(identity.key),
 				renaming: isRenaming,
 				running: isRunning,
 				waiting: isWaiting,
@@ -274,6 +278,7 @@ export function useDefaultSessionListModel({
 		activeSessionPath,
 		activeTeamSessionId,
 		collapsed.groupsByHeadPath,
+		draftSessionKeys,
 		expandedTaskIds,
 		ordering.visible,
 		i18n.language,
@@ -363,6 +368,7 @@ export function useDefaultSessionListModel({
 		hasMore: ordering.hasMore,
 		labels: {
 			collapse: t("sidebar.projects.collapseSessions"),
+			draft: t("sidebar.session.draftTooltip"),
 			more: t("actions.more"),
 			expand: t("sidebar.projects.expandMore", { count: ordering.hiddenCount }),
 			...emptyLabels,

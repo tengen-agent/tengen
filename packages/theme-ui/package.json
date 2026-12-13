@@ -350,6 +350,10 @@
 			"types": "./src/chat/AtPanelView.tsx",
 			"import": "./src/chat/AtPanelView.tsx"
 		},
+		"./chat/BackgroundTasksStatusBarView": {
+			"types": "./src/chat/BackgroundTasksStatusBarView.tsx",
+			"import": "./src/chat/BackgroundTasksStatusBarView.tsx"
+		},
 		"./chat/BashTerminalCard": {
 			"types": "./src/chat/BashTerminalCard.tsx",
 			"import": "./src/chat/BashTerminalCard.tsx"

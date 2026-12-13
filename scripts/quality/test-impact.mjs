@@ -307,6 +307,35 @@ const EXPLICIT_SOURCE_TESTS = new Map([
 	["packages/ui/src/dropdown-menu.tsx", desktopTests(MODEL_SELECTOR_VIEW_TEST)],
 	["packages/theme-ui/src/chat/ModelSelectorView.tsx", desktopTests(MODEL_SELECTOR_VIEW_TEST)],
 	["packages/theme-ui/src/chat/index.ts", desktopTests(MODEL_SELECTOR_VIEW_TEST)],
+	// 顶栏旧后台任务 badge 已迁至输入栏右上方展开列表（含终止与点击定位侧边栏），原文件已删除。
+	...[
+		"apps/desktop/src/renderer/domains/conversation/components/BackgroundTasksBadge.tsx",
+		"apps/desktop/src/renderer/domains/conversation/hooks/useBackgroundTasksBadgeModel.ts",
+		"packages/theme-ui/src/chat/BackgroundTasksBadgeView.tsx",
+		"packages/theme-ui/src/chat/BackgroundTasksStatusBarView.tsx",
+	].map((source) => [
+		source,
+		desktopTests(
+			"src/renderer/domains/conversation/components/input-bar/InputBarBackgroundTasksStatus.test.tsx",
+			"src/renderer/domains/conversation/components/input-bar/InputBarView.todo-position.test.tsx",
+			"src/renderer/domains/conversation/hooks/header-capability-scopes.test.tsx",
+		),
+	]),
+	// 输入栏只导出类型，运行时依赖图无法追踪到实际渲染后台任务的组件测试。
+	...[
+		"apps/desktop/src/renderer/domains/conversation/components/input-bar/types.ts",
+		"packages/theme-ui/src/shared/ActivityStatusDot.tsx",
+	].map((source) => [
+		source,
+		desktopTests(
+			"src/renderer/domains/conversation/components/input-bar/InputBarBackgroundTasksStatus.test.tsx",
+			"src/renderer/domains/conversation/components/input-bar/InputBarView.todo-position.test.tsx",
+		),
+	]),
+	[
+		"packages/theme-ui/src/registry.ts",
+		desktopTests("src/renderer/domains/conversation/components/input-bar/InputBarBackgroundTasksStatus.test.tsx"),
+	],
 	[
 		"packages/theme-ui/src/overlays/UpdateCheckerView.tsx",
 		desktopTests("src/renderer/shared/components/UpdateChecker.test.tsx"),

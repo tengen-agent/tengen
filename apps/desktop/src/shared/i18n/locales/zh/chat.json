@@ -363,14 +363,16 @@
 		"noResults": "未找到匹配项",
 		"searchResults": "{{count}} 个结果"
 	},
-	"backgroundTasksBadge": {
-		"runningTasksTooltip": "{{count}} 个后台任务运行中"
-	},
 	"bashHeader": {
 		"statusCancelled": "已取消：{{short}}",
 		"statusError": "命令失败：{{short}}",
 		"statusPending": "正在执行：{{short}}",
-		"statusSuccess": "执行命令：{{short}}"
+		"statusSuccess": "执行命令：{{short}}",
+		"backgroundCancelled": "已取消后台任务：{{short}}",
+		"backgroundError": "后台任务启动失败：{{short}}",
+		"backgroundPending": "正在启动后台任务：{{short}}",
+		"backgroundSuccess": "启动后台任务：{{short}}",
+		"backgroundPromoted": "后台任务：{{short}}"
 	},
 	"bashTerminalCard": {
 		"copyCommand": "复制命令",
@@ -735,6 +737,19 @@
 			"statusDone": "已完成",
 			"statusInProgress": "进行中",
 			"statusPending": "待办"
+		},
+		"backgroundTasks": {
+			"trigger": "后台任务",
+			"summaryRunning": "后台任务 · {{count}} 运行中",
+			"summaryFinished": "后台任务 · {{count}}",
+			"summaryFailed": "后台任务 · {{count}} 失败",
+			"tooltipRunning": "{{active}} 个后台任务运行中（共 {{total}} 个）",
+			"tooltipFinished": "共 {{total}} 个后台任务，点击查看列表",
+			"panelTitle": "后台任务",
+			"panelSummaryRunning": "{{active}} 运行中 · 共 {{total}}",
+			"panelSummaryAll": "共 {{total}} 个",
+			"clearFinished": "清除已结束",
+			"stop": "终止"
 		}
 	},
 	"knowledgeTools": {
@@ -1297,8 +1312,8 @@
 			"send_message": "发送消息",
 			"shell": "执行命令",
 			"spawn_agent": "派生子代理",
-			"task_output": "任务输出",
-			"task_stop": "停止任务",
+			"task_output": "查看后台输出",
+			"task_stop": "停止后台任务",
 			"todo": "待办",
 			"tool_search": "加载工具",
 			"tree": "目录树",
@@ -1309,6 +1324,10 @@
 			"filterByTags": "知识库·标签筛选",
 			"listTags": "知识库·标签列表",
 			"writePage": "知识库·写页"
+		},
+		"shell": {
+			"startBackground": "启动后台任务",
+			"promotedBackground": "后台任务"
 		}
 	},
 	"mcpApp": {

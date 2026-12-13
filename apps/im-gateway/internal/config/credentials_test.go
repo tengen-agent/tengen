@@ -27,6 +27,9 @@ func setTestHome(t *testing.T) string {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("TENGEN_HOME", "")
+	t.Setenv("TENGEN_CONFIG_DIR", "")
+	t.Setenv("TENGEN_BOOTSTRAP_CONFIG_DIR", filepath.Join(home, "bootstrap"))
 	return home
 }
 

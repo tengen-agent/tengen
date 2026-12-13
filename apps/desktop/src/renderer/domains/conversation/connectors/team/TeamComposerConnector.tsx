@@ -14,6 +14,7 @@ import { InputBar } from "../../components/InputBar";
 import { ContextRing } from "../../components/ContextRing";
 import type { AtPanelItem } from "../../components/AtPanel";
 import type { InputBarContentWidth, InputBarModel } from "../../components/input-bar/types";
+import { useInputBarBackgroundTasksModel } from "../../components/input-bar/useInputBarBackgroundTasksModel";
 import { useInputBarContextMenuModel } from "../../components/input-bar/useInputBarContextMenuModel";
 import { useInputBarTriggerModel } from "../../components/input-bar/useInputBarTriggerModel";
 import { useSpeechInput } from "../../components/input-bar/useSpeechInput";
@@ -136,6 +137,8 @@ export function TeamComposerConnector({
 	const setPluginConversation = useSetAtom(pluginConversationOverrideAtom);
 	const teamCwd = model.workspace?.cwd ?? null;
 	const teamSessionId = model.activeSessionId ?? null;
+	const teamRuntimeIds = useMemo(() => model.workspace?.runtimeIds ?? [], [model.workspace?.runtimeIds]);
+	const backgroundTasks = useInputBarBackgroundTasksModel(teamRuntimeIds, model.workspace?.id);
 	// 团队会话从来不会写进 activeSessionAtom，插件那边因此既不知道工作目录、也收不到轮次
 	// 事件。这里把团队工作区显式报给事件桥，落地区挂上来的东西发送后才有地方可落。
 	const publishedRef = useRef<string | null>(null);
@@ -411,6 +414,7 @@ export function TeamComposerConnector({
 			: [],
 		drawerActiveTab: null,
 		todo: null,
+		backgroundTasks,
 		goal: null,
 		bottomPanelPills,
 		speechInput,

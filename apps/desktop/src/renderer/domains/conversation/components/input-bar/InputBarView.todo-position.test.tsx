@@ -6,11 +6,26 @@ import type { InputBarModel } from "./types";
 
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({
-		t: (key: string) => {
+		t: (key: string, values?: Record<string, unknown>) => {
 			if (key === "inputBar.todo.trigger") return "待办";
 			if (key === "inputBar.todo.allDone") return "全部完成";
 			if (key === "inputBar.todo.panelTitle") return "待办清单";
 			if (key === "inputBar.todo.openPanel") return "在面板中打开";
+			if (key === "inputBar.backgroundTasks.trigger") return "后台任务";
+			if (key === "inputBar.backgroundTasks.summaryRunning") return `后台任务 · ${values?.count} 运行中`;
+			if (key === "inputBar.backgroundTasks.summaryFinished") return `后台任务 · ${values?.count}`;
+			if (key === "inputBar.backgroundTasks.summaryFailed") return `后台任务 · ${values?.count} 失败`;
+			if (key === "inputBar.backgroundTasks.tooltipRunning") {
+				return `${values?.active} 个后台任务运行中（共 ${values?.total} 个）`;
+			}
+			if (key === "inputBar.backgroundTasks.tooltipFinished") return `共 ${values?.total} 个后台任务，点击查看列表`;
+			if (key === "inputBar.backgroundTasks.panelTitle") return "后台任务";
+			if (key === "inputBar.backgroundTasks.panelSummaryRunning") {
+				return `${values?.active} 运行中 · 共 ${values?.total}`;
+			}
+			if (key === "inputBar.backgroundTasks.panelSummaryAll") return `共 ${values?.total} 个`;
+			if (key === "inputBar.backgroundTasks.clearFinished") return "清除已结束";
+			if (key === "inputBar.backgroundTasks.stop") return "终止";
 			return key;
 		},
 	}),
@@ -85,6 +100,7 @@ function createModel(overrides: Partial<InputBarModel> = {}): InputBarModel {
 			],
 			onOpenPanel: vi.fn(),
 		},
+		backgroundTasks: null,
 		goal: null,
 		bottomPanelPills: null,
 		speechInput: null,
@@ -153,5 +169,83 @@ describe("InputBarView todo position", () => {
 		expect(container.querySelector("[data-input-bar-status-row]")).toBeNull();
 		expect(todoTrigger.textContent).toContain("1/3");
 		expect(todoTrigger.textContent).toContain("添加版本回归测试并同步后端常量");
+	});
+
+	it("renders background tasks on the top-right row alongside todo and above the editor", () => {
+		const { container } = renderInputBar(
+			createModel({
+				backgroundTasks: {
+					items: [
+						{
+							kind: "bash",
+							id: "b1",
+							title: "go test ./server/...",
+							titleIsCode: true,
+							kindLabel: "bash",
+							statusLabel: "运行中",
+							statusIcon: "icon-[solar--refresh-linear] animate-spin",
+							statusClassName: "text-emerald-400",
+							durationLabel: "8 秒",
+							active: true,
+							failed: false,
+						},
+					],
+					activeCount: 1,
+					failedCount: 0,
+					finishedCount: 0,
+					onSelectTask: vi.fn(),
+					onStopTask: vi.fn(),
+					onClearFinished: vi.fn(),
+				},
+			}),
+		);
+
+		const topRow = container.querySelector("[data-input-bar-top-status-row]");
+		const todoRow = container.querySelector("[data-input-bar-todo-row]");
+		const bgSlot = container.querySelector("[data-input-bar-background-tasks]");
+		const editor = screen.getByTestId("mock-input-editor");
+		const bgTrigger = screen.getByRole("button", { name: "后台任务" });
+
+		expect(topRow).not.toBeNull();
+		expect(topRow?.contains(todoRow)).toBe(true);
+		expect(topRow?.contains(bgSlot)).toBe(true);
+		expect(bgSlot?.contains(bgTrigger)).toBe(true);
+		expect(Boolean(todoRow!.compareDocumentPosition(bgSlot!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+		expect(Boolean(topRow!.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+		expect(bgTrigger.textContent).toContain("后台任务 · 1 运行中");
+	});
+
+	it("renders background tasks alone above the editor when there are no todo items", () => {
+		const { container } = renderInputBar(
+			createModel({
+				todo: null,
+				backgroundTasks: {
+					items: [
+						{
+							kind: "bash",
+							id: "b2",
+							title: "pnpm build",
+							titleIsCode: true,
+							kindLabel: "bash",
+							statusLabel: "已完成",
+							statusIcon: "icon-[solar--check-circle-linear]",
+							statusClassName: "text-emerald-400",
+							durationLabel: "12 秒",
+							active: false,
+							failed: false,
+						},
+					],
+					activeCount: 0,
+					failedCount: 0,
+					finishedCount: 1,
+					onSelectTask: vi.fn(),
+					onStopTask: vi.fn(),
+					onClearFinished: vi.fn(),
+				},
+			}),
+		);
+
+		expect(container.querySelector("[data-input-bar-todo-row]")).toBeNull();
+		expect(screen.getByRole("button", { name: "后台任务" }).textContent).toContain("后台任务 · 1");
 	});
 });

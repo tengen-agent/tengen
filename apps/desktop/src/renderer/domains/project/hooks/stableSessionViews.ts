@@ -21,6 +21,7 @@ interface SessionRowViewLike {
 	waiting?: boolean;
 	scheduled: boolean;
 	pinned: boolean;
+	hasDraft?: boolean;
 	groupCount?: number;
 	groupExpanded?: boolean;
 	nested?: boolean;
@@ -51,6 +52,7 @@ export function reuseUnchangedSessionViews<T extends SessionRowViewLike>(cache: 
 			cached.waiting === view.waiting &&
 			cached.scheduled === view.scheduled &&
 			cached.pinned === view.pinned &&
+			cached.hasDraft === view.hasDraft &&
 			cached.groupCount === view.groupCount &&
 			cached.groupExpanded === view.groupExpanded &&
 			cached.nested === view.nested &&

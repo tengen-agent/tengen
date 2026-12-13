@@ -17,6 +17,7 @@ const captured = vi.hoisted(() => ({
 	} | null,
 	title: null as string | null,
 	navigate: vi.fn(),
+	persistCurrentSessionInputDraft: vi.fn(),
 	openTerminal: vi.fn(),
 	toggleBottomPanel: vi.fn(),
 	togglePin: vi.fn(async () => {}),
@@ -29,6 +30,7 @@ vi.mock("@shared/store/atoms", () => ({
 	activityPanelOpenAtom: "activity",
 	pageHeaderRightSlotAtom: "right",
 	pageHeaderTitleAtom: "title",
+	persistCurrentSessionInputDraft: () => captured.persistCurrentSessionInputDraft(),
 }));
 vi.mock("jotai", () => ({
 	useAtom: () => [false, vi.fn()],
@@ -60,9 +62,6 @@ vi.mock("@domains/bottom-panel/hooks/useBottomPanelToggle", () => ({
 }));
 vi.mock("../../hooks/useWindowPinAction", () => ({
 	useWindowPinAction: () => ({ pinned: false, toggle: captured.togglePin }),
-}));
-vi.mock("../../components/BackgroundTasksBadge", () => ({
-	BackgroundTasksBadge: () => <span>background-tasks</span>,
 }));
 vi.mock("../../components/SandboxGrantsBadge", () => ({
 	SandboxGrantsBadge: () => <span>sandbox-grants</span>,
@@ -175,7 +174,7 @@ describe("TeamChatPage navigation", () => {
 		render(<TeamChatPage />);
 		render(<>{captured.right}</>);
 
-		expect(screen.getByText("background-tasks")).toBeTruthy();
+		expect(screen.queryByText("background-tasks")).toBeNull();
 		expect(screen.getByText("sandbox-grants")).toBeTruthy();
 		expect(captured.terminalScope).toEqual({
 			key: "agent-team:session-1",

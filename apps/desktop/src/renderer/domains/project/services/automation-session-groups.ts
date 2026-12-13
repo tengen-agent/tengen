@@ -81,6 +81,7 @@ interface GroupableRowView {
 	readonly titleExtra?: string;
 	readonly active: boolean;
 	readonly running: boolean;
+	readonly hasDraft?: boolean;
 }
 
 /**
@@ -112,6 +113,7 @@ export function expandAutomationGroupRows<View extends GroupableRowView>(
 			titleExtra: view.label,
 			active: !expanded && memberViews.some((member) => member.active),
 			running: memberViews.some((member) => member.running),
+			hasDraft: !expanded && memberViews.some((member) => member.hasDraft),
 			groupCount: group.members.length,
 			groupExpanded: expanded,
 			groupTaskId: group.taskId,

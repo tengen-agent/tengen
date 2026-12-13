@@ -39,7 +39,14 @@ vi.mock("react-i18next", () => ({
 }));
 
 vi.mock("./shared/parse-tool", () => ({
-	bashHeaderLabel: (_status: string, cmd: string) => `执行命令: ${cmd.split("\n")[0]}`,
+	BACKGROUND_HANDOFF_RE:
+		/(?:^|\n)(?:Command running in background with task ID:|Command still running after \d+s; auto-promoted to background task )/,
+	bashHeaderLabel: (_status: string, cmd: string, mode = "foreground") =>
+		mode === "background"
+			? `启动后台任务: ${cmd.split("\n")[0]}`
+			: mode === "promoted"
+				? `后台任务: ${cmd.split("\n")[0]}`
+				: `执行命令: ${cmd.split("\n")[0]}`,
 }));
 
 const writeText = vi.fn().mockResolvedValue(undefined);

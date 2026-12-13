@@ -4,7 +4,15 @@ import { i18n, initI18n } from "@shared/i18n";
 import type { ToolCallBlock } from "@shared/store/atoms";
 import { beforeAll, describe, expect, it } from "vitest";
 import { formatFileName, resolveToolAbsolutePath } from "./format";
-import { getToolSkillName, toolCallDurationMs, toolCallIconColorClass, toolIcon, toolLabel } from "./parse-tool";
+import {
+	bashHeaderLabel,
+	getShellExecutionKind,
+	getToolSkillName,
+	toolCallDurationMs,
+	toolCallIconColorClass,
+	toolIcon,
+	toolLabel,
+} from "./parse-tool";
 
 beforeAll(async () => {
 	initI18n();
@@ -259,10 +267,63 @@ describe("toolLabel", () => {
 		expect(toolIcon("invoke_skill")).toBe("icon-[solar--magic-stick-3-linear]");
 		expect(toolIcon("mcp_github_list_prs")).toBe("icon-[solar--plug-circle-linear]");
 		expect(toolIcon("bash")).toBe("icon-[solar--programming-linear]");
+		expect(toolIcon("bash", { isBackground: true })).toBe("icon-[solar--server-square-cloud-linear]");
+		expect(toolIcon("task_output")).toBe("icon-[solar--monitor-linear]");
+		expect(toolIcon("task_stop")).toBe("icon-[solar--stop-circle-linear]");
 		expect(toolIcon("edit")).toBe("icon-[solar--pen-2-linear]");
 		expect(toolIcon("write")).toBe("icon-[solar--document-add-linear]");
 		expect(toolIcon("generate_image")).toBe("icon-[solar--gallery-add-linear]");
 		expect(toolIcon("todo")).toBe("icon-[solar--checklist-minimalistic-linear]");
 		expect(toolIcon("unknown_plugin_tool")).toBe("icon-[mdi--wrench-outline]");
+	});
+
+	it("distinguishes background bash launches, auto-promoted commands, and task_output/task_stop titles", () => {
+		const bgLaunch = block("bash", {
+			description: "运行回归测试",
+			command: "go test ./...",
+			run_in_background: true,
+		});
+		expect(getShellExecutionKind(bgLaunch)).toBe("background");
+		expect(toolLabel(bgLaunch, true)).toEqual({
+			name: "启动后台任务",
+			detail: "运行回归测试",
+			secondary: "$ go test ./...",
+			secondaryIsCode: true,
+		});
+		expect(toolLabel(bgLaunch, false)).toEqual({
+			name: "bash",
+			detail: "运行回归测试",
+			secondary: "$ go test ./...",
+			secondaryIsCode: true,
+		});
+
+		const promoted: ToolCallBlock = {
+			...block("shell", { command: "npm run dev" }),
+			result: "Command still running after 45s; auto-promoted to background task b2",
+		};
+		expect(getShellExecutionKind(promoted)).toBe("promoted");
+		expect(toolLabel(promoted, true)).toEqual({
+			name: "后台任务",
+			detail: "$ npm run dev",
+			detailIsCode: true,
+		});
+
+		expect(toolLabel(block("task_output", { task_id: "b1" }), true)).toEqual({
+			name: "查看后台输出",
+			detail: "b1",
+			detailIsCode: true,
+		});
+		expect(toolLabel(block("task_stop", { task_id: "b1", description: "停止开发服务器" }), true)).toEqual({
+			name: "停止后台任务",
+			detail: "停止开发服务器",
+			secondary: "b1",
+			secondaryIsCode: true,
+		});
+
+		expect(bashHeaderLabel("success", "go test ./...", "foreground")).toBe("执行命令：go test ./...");
+		expect(bashHeaderLabel("pending", "go test ./...", "background")).toBe("正在启动后台任务：go test ./...");
+		expect(bashHeaderLabel("success", "go test ./...", "background")).toBe("启动后台任务：go test ./...");
+		expect(bashHeaderLabel("success", "npm run dev", "promoted")).toBe("后台任务：npm run dev");
+		expect(bashHeaderLabel("error", "go test ./...", "background")).toBe("后台任务启动失败：go test ./...");
 	});
 });

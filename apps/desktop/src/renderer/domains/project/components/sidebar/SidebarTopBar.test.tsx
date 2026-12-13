@@ -14,7 +14,7 @@ import {
 	updaterRestartDialogOpenAtom,
 	updaterStateAtom,
 } from "@shared/store/atoms";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createInstance } from "i18next";
 import { createStore, Provider } from "jotai";
@@ -168,12 +168,13 @@ describe("SidebarTopBar 品牌菜单与关于项目弹窗", () => {
 		expect(container.contains(dialog)).toBe(false);
 		expect(document.body.contains(dialog)).toBe(true);
 
-		expect(screen.getByText("Tengen")).toBeTruthy();
-		expect(screen.getByText("v0.6.55")).toBeTruthy();
-		expect(screen.getByText(ABOUT_REPOSITORY_DISPLAY)).toBeTruthy();
-		expect(screen.getByText("Apache-2.0")).toBeTruthy();
+		const about = within(dialog);
+		expect(about.getByText("Tengen")).toBeTruthy();
+		expect(about.getByText("v0.6.55")).toBeTruthy();
+		expect(about.getByText(ABOUT_REPOSITORY_DISPLAY)).toBeTruthy();
+		expect(about.getByText("Apache-2.0")).toBeTruthy();
 		// 不展示官网与文档。
-		expect(screen.queryByText(/tengen\.dev/i)).toBeNull();
+		expect(about.queryByText(/tengen\.dev/i)).toBeNull();
 
 		await user.click(screen.getByRole("button", { name: commonZh.aboutDialog.copyVersion }));
 		await waitFor(async () => {

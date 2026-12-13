@@ -121,7 +121,12 @@ vi.mock("../blocks/tool-views/shared/parse-tool", () => ({
 			...(description && isCode ? { secondaryIsCode: true } : {}),
 		};
 	},
-	toolIcon: () => "icon-[solar--settings-linear]",
+	toolIcon: (_name: string, options?: { isBackground?: boolean }) =>
+		options?.isBackground ? "icon-[solar--server-square-cloud-linear]" : "icon-[solar--settings-linear]",
+	getShellExecutionKind: (block: { toolName: string; args: Record<string, unknown> }) => {
+		if (block.toolName !== "bash" && block.toolName !== "shell") return null;
+		return block.args.run_in_background === true ? "background" : "foreground";
+	},
 	parseMcpTool: (name: string) => {
 		const match = name.match(/^mcp_([^_]+)_(.+)$/);
 		return match ? { server: match[1], tool: match[2] } : null;

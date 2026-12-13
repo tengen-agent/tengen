@@ -35,3 +35,11 @@ export function getBackgroundTasksForSession(
 	if (!sessionId) return [];
 	return map.get(sessionId) ?? [];
 }
+
+/** 从输入栏后台任务列表点击具体项后，通知右侧活动面板滚动定位并短暂高亮对应卡片。 */
+export interface BackgroundTaskFocusRequest {
+	readonly key: string;
+	readonly nonce: number;
+}
+
+export const focusedBackgroundTaskAtom = atom<BackgroundTaskFocusRequest | null>(null);

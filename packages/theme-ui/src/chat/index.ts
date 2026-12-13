@@ -1,5 +1,6 @@
 import "../registry";
 import type { ComponentType } from "react";
+import type { BackgroundTasksStatusBarView } from "./BackgroundTasksStatusBarView";
 import type { InputBarBackground } from "./InputBarBackground";
 import type { InputBarPlaceholder } from "./InputBarPlaceholder";
 import type { NewSessionGuidingWordsProps, NewSessionHeroProps, NewSessionSkillBadgeRowProps } from "./NewSession";
@@ -8,6 +9,7 @@ import type { TodoStatusBarView } from "./TodoStatusBarView";
 
 declare module "@tengen-agent/theme-sdk" {
 	interface ThemeComponentRegistry {
+		readonly "chat.backgroundTasksStatusBar"?: typeof BackgroundTasksStatusBarView;
 		readonly "chat.inputBarBackground"?: typeof InputBarBackground;
 		readonly "chat.inputBarPlaceholder"?: typeof InputBarPlaceholder;
 		readonly "chat.newSessionGuidingWords"?: ComponentType<NewSessionGuidingWordsProps>;
@@ -64,8 +66,13 @@ export type {
 	AtPanelViewProps,
 } from "./AtPanelView";
 export { AtPanelView } from "./AtPanelView";
-export type { BackgroundTasksBadgeViewProps } from "./BackgroundTasksBadgeView";
-export { BackgroundTasksBadgeView } from "./BackgroundTasksBadgeView";
+export type {
+	BackgroundTasksStatusBarLabels,
+	BackgroundTasksStatusBarViewProps,
+	BackgroundTasksStatusItem,
+	BackgroundTasksStatusItemKind,
+} from "./BackgroundTasksStatusBarView";
+export { BackgroundTasksStatusBarView } from "./BackgroundTasksStatusBarView";
 export type {
 	BashTerminalLabels,
 	BashTerminalPrimitiveProps,

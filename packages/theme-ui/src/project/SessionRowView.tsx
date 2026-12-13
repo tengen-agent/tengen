@@ -1,8 +1,9 @@
 import { cn } from "@tengen-agent/ui/utils";
 import { memo, type JSX } from "react";
-import { SessionStatusIcon } from "../sidebar/SessionStatusIcon";
 import { AvatarStackView } from "../shared/AvatarStackView";
+import { SessionStatusIcon } from "../sidebar/SessionStatusIcon";
 import { IMMEDIATE_SESSION_SELECTION_STYLE } from "./session-row-transition";
+import { SessionDraftIndicator } from "./SessionDraftIndicator";
 import { SessionRenameInputView } from "./SessionRenameInputView";
 import {
 	SESSION_ROW_CONTENT_FADE_CLASS,
@@ -28,6 +29,10 @@ export interface SessionRowViewProps {
 	forked?: boolean;
 	/** Accessible name for the hover "more" trigger. */
 	moreLabel?: string;
+	/** Session has unsent composer draft content (rendered only while inactive). */
+	hasDraft?: boolean;
+	/** Localized tooltip / accessible label for the draft indicator. */
+	draftLabel?: string;
 	onOpenContextMenu: (event: React.MouseEvent) => void;
 	onRename: (name: string) => void;
 	onRenameDone: () => void;
@@ -59,6 +64,8 @@ export const SessionRowView = memo(function SessionRowView({
 	titleExtra,
 	forked,
 	moreLabel,
+	hasDraft = false,
+	draftLabel,
 	onOpenContextMenu,
 	onRename,
 	onRenameDone,
@@ -72,7 +79,9 @@ export const SessionRowView = memo(function SessionRowView({
 	groupExpanded,
 	nested = false,
 }: SessionRowViewProps): JSX.Element {
-	const title = renaming ? undefined : titleExtra ? `${label}\n${titleExtra}` : label;
+	const showDraft = hasDraft && !active;
+	const tooltipExtra = [titleExtra, showDraft ? draftLabel : undefined].filter(Boolean).join("\n");
+	const title = renaming ? undefined : tooltipExtra ? `${label}\n${tooltipExtra}` : label;
 	const effectiveDrag = renaming || nested ? undefined : drag;
 	return (
 		<div
@@ -152,6 +161,7 @@ export const SessionRowView = memo(function SessionRowView({
 							{trailingAvatarUrls && trailingAvatarUrls.length > 0 ? (
 								<AvatarStackView avatarUrls={trailingAvatarUrls} />
 							) : null}
+							{showDraft ? <SessionDraftIndicator label={draftLabel} /> : null}
 							{groupCount !== undefined ? (
 								<>
 									<span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/60">{groupCount}</span>

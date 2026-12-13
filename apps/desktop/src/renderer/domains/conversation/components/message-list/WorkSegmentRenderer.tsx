@@ -19,7 +19,13 @@ import { TextBlockView } from "../blocks/TextBlock";
 import { ConciseThinkingBlockView } from "../blocks/ThinkingBlock";
 import { EmbeddedToolCallBlockView, ToolCallBlockView } from "../blocks/ToolCallBlock";
 import { formatDurationCompact } from "../blocks/tool-views/shared/format";
-import { getToolSkillName, parseMcpTool, toolIcon, toolLabel } from "../blocks/tool-views/shared/parse-tool";
+import {
+	getShellExecutionKind,
+	getToolSkillName,
+	parseMcpTool,
+	toolIcon,
+	toolLabel,
+} from "../blocks/tool-views/shared/parse-tool";
 import { ToolPathTooltip } from "../blocks/tool-views/shared/ToolPathTooltip";
 import { diffStatsViewProps, getToolCallDiffStats } from "../blocks/tool-views/shared/tool-diff-stats";
 import { ContentRenderer } from "./ContentRendering";
@@ -63,8 +69,9 @@ function getRowSemanticIcon(block: ToolCallBlock): { icon: string; colorClass: s
 			colorClass: "text-primary",
 		};
 	}
+	const shellKind = getShellExecutionKind(block);
 	return {
-		icon: toolIcon(block.toolName),
+		icon: toolIcon(block.toolName, { isBackground: shellKind === "background" || shellKind === "promoted" }),
 		colorClass: "text-muted-foreground/70",
 	};
 }

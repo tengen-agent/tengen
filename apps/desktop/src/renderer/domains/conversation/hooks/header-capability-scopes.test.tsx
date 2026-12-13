@@ -5,13 +5,16 @@ import {
 	activityPanelOpenAtom,
 	activityPanelTabByProjectAtom,
 	backgroundTasksBySessionAtom,
+	focusedBackgroundTaskAtom,
+	hiddenActivityTabsAtom,
+	mcpTasksBySessionAtom,
 	subagentsBySessionAtom,
 } from "@shared/store/atoms";
 import type { RuntimeSandboxGrantInfo } from "@tengen/runtime-core";
 import { createStore, Provider } from "jotai";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useBackgroundTasksBadgeModel } from "./useBackgroundTasksBadgeModel";
+import { useInputBarBackgroundTasksModel } from "../components/input-bar/useInputBarBackgroundTasksModel";
 import { useSandboxGrantsBadgeModel } from "./useSandboxGrantsBadgeModel";
 
 vi.mock("react-i18next", () => ({
@@ -32,44 +35,162 @@ function grant(runtimeId: string, id: string, createdAt: number): RuntimeSandbox
 	};
 }
 
+const recordedActions = {
+	stopped: [] as string[],
+	clearedBg: [] as string[],
+	clearedMcp: [] as string[],
+};
+
 beforeEach(() => {
+	recordedActions.stopped = [];
+	recordedActions.clearedBg = [];
+	recordedActions.clearedMcp = [];
 	Object.assign(window, {
 		tengen: {
 			session: {
 				listSandboxGrants: vi.fn(async (runtimeId: string) => [grant(runtimeId, `grant-${runtimeId}`, Date.now())]),
 				revokeSandboxGrant: vi.fn(async () => {}),
 				revokeAllSandboxGrants: vi.fn(async () => {}),
+				killBackgroundTask: async (runtimeId: string, id: string) => {
+					recordedActions.stopped.push(`bash:${runtimeId}:${id}`);
+					return true;
+				},
+				interruptSubagent: async (runtimeId: string, id: string) => {
+					recordedActions.stopped.push(`subagent:${runtimeId}:${id}`);
+					return true;
+				},
+				cancelMcpTask: async (id: string) => {
+					recordedActions.stopped.push(`mcp:${id}`);
+					return true;
+				},
+				clearFinishedBackgroundTasks: async (runtimeId: string) => {
+					recordedActions.clearedBg.push(runtimeId);
+					return 0;
+				},
+				clearFinishedMcpTasks: async (runtimeId: string) => {
+					recordedActions.clearedMcp.push(runtimeId);
+					return 0;
+				},
 			},
 		},
 	});
 });
 
-describe("header capability scopes", () => {
-	it("aggregates background work from every Runtime and opens the owning activity workspace", () => {
+describe("header & input-bar capability scopes", () => {
+	it("aggregates bash, subagent, and MCP background work across Runtimes, reveals hidden tab on select, and routes stop/clear to owning Runtimes", () => {
 		const store = createStore();
+		store.set(hiddenActivityTabsAtom, new Map([["team-workspace", ["background-tasks"]]]));
 		store.set(
 			backgroundTasksBySessionAtom,
 			new Map([
-				["runtime-a", [{ id: "task-a", command: "a", cwd: "/w", status: "running", outputFile: "", exitCode: undefined, startedAt: 1, tail: "" }]],
-				["runtime-b", [{ id: "task-b", command: "b", cwd: "/w", status: "running", outputFile: "", exitCode: undefined, startedAt: 1, tail: "" }]],
+				[
+					"runtime-a",
+					[
+						{
+							id: "task-a",
+							command: "npm run dev",
+							cwd: "/w",
+							status: "running",
+							outputFile: "",
+							exitCode: undefined,
+							startedAt: 100,
+							tail: "",
+						},
+					],
+				],
+				[
+					"runtime-b",
+					[
+						{
+							id: "task-b",
+							command: "go test ./...",
+							cwd: "/w",
+							status: "completed",
+							outputFile: "",
+							exitCode: 0,
+							startedAt: 300,
+							endedAt: 500,
+							tail: "",
+						},
+					],
+				],
 			]),
 		);
 		store.set(
 			subagentsBySessionAtom,
 			new Map([
-				["runtime-b", [{ id: "sub-b", taskName: "sub", path: "", agentType: "worker", status: "running", task: "", parentSessionId: "runtime-b", startedAt: 1, generation: 1 }]],
+				[
+					"runtime-b",
+					[
+						{
+							id: "sub-b",
+							taskName: "review-code",
+							path: "",
+							agentType: "worker",
+							status: "running",
+							task: "check diffs",
+							parentSessionId: "runtime-b",
+							startedAt: 200,
+							generation: 1,
+						},
+					],
+				],
+			]),
+		);
+		store.set(
+			mcpTasksBySessionAtom,
+			new Map([
+				[
+					"runtime-a",
+					[
+						{
+							id: "mcp-1",
+							sessionId: "runtime-a",
+							toolCallId: "tool-mcp-1",
+							serverName: "github",
+							toolName: "run_checks",
+							status: "working",
+							createdAt: new Date(250).toISOString(),
+							lastUpdatedAt: new Date(250).toISOString(),
+						},
+					],
+				],
 			]),
 		);
 		const wrapper = ({ children }: { children: ReactNode }) => <Provider store={store}>{children}</Provider>;
-		const { result } = renderHook(
-			() => useBackgroundTasksBadgeModel(RUNTIME_IDS, "team-workspace"),
-			{ wrapper },
-		);
+		const { result } = renderHook(() => useInputBarBackgroundTasksModel(RUNTIME_IDS, "team-workspace"), { wrapper });
 
-		expect(result.current.runningCount).toBe(3);
-		act(() => result.current.onClick());
+		expect(result.current).not.toBeNull();
+		expect(result.current?.activeCount).toBe(3);
+		expect(result.current?.finishedCount).toBe(1);
+		// 活跃任务置顶（按开始时间倒序），已结束任务排在后面。
+		expect(result.current?.items.map((item) => `${item.kind}:${item.id}`)).toEqual([
+			"mcp:mcp-1",
+			"subagent:sub-b",
+			"bash:task-a",
+			"bash:task-b",
+		]);
+
+		act(() => result.current?.onStopTask("task-a", "bash"));
+		act(() => result.current?.onStopTask("sub-b", "subagent"));
+		act(() => result.current?.onStopTask("mcp-1", "mcp"));
+		expect(recordedActions.stopped).toEqual([
+			"bash:runtime-a:task-a",
+			"subagent:runtime-b:sub-b",
+			"mcp:mcp-1",
+		]);
+
+		act(() => result.current?.onClearFinished());
+		expect(recordedActions.clearedBg).toEqual(["runtime-a", "runtime-b"]);
+		expect(recordedActions.clearedMcp).toEqual(["runtime-a", "runtime-b"]);
+
+		// 选中具体任务才打开侧边栏、恢复被隐藏的 tab，并写入聚焦定位请求。
+		expect(store.get(activityPanelOpenAtom)).toBe(false);
+		act(() => result.current?.onSelectTask("sub-b", "subagent"));
 		expect(store.get(activityPanelOpenAtom)).toBe(true);
 		expect(store.get(activityPanelTabByProjectAtom).get("team-workspace")).toBe("background-tasks");
+		expect(store.get(hiddenActivityTabsAtom).get("team-workspace")).toEqual([]);
+		expect(store.get(focusedBackgroundTaskAtom)?.key).toBe("subagent:sub-b");
 	});
 
 	it("lists and revokes grants against the Runtime that owns each grant", async () => {

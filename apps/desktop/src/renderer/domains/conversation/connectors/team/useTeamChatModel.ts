@@ -20,12 +20,17 @@ import {
 } from "@shared/lib/input-tokens";
 import { persistBase64Images } from "@shared/lib/persist-input-images";
 import { pathBasename } from "@shared/lib/utils";
-import { type ChatConversationItem, reasoningByModelAtom, selectedModelAtom } from "@shared/store/atoms";
+import {
+	type ChatConversationItem,
+	reasoningByModelAtom,
+	selectedModelAtom,
+	teamSessionDraftMapAtom,
+} from "@shared/store/atoms";
 import { createActivityWorkspace } from "@shared/workspace/activity-workspace";
 import type { AgentTeamDocument, TeamSessionListItem } from "@tengen/agent-team";
 import type { PromptAttachmentRef, SessionExecutionMode } from "@tengen/runtime-core";
 import type { ConversationScenario } from "@tengen-agent/plugin-sdk";
-import { useAtomValue } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useTranslation } from "react-i18next";
 import { resolveSessionContextComposition } from "../../services/context-composition-cache";
@@ -89,7 +94,7 @@ export function useTeamChatModel(
 	const effectiveModelKey = session?.modelSettings?.modelKey ?? selectedModel;
 	const effectiveReasoning =
 		session?.modelSettings?.reasoning ?? (effectiveModelKey ? reasoningByModel[effectiveModelKey] : undefined);
-	const [draftsByTeam, setDraftsByTeam] = useState<Readonly<Record<string, string>>>({});
+	const [draftsByTeam, setDraftsByTeam] = useAtom(teamSessionDraftMapAtom);
 	const [historyByTeam, setHistoryByTeam] = useState<Readonly<Record<string, readonly string[]>>>({});
 	const [attachmentsByTeam, setAttachmentsByTeam] = useState<
 		Readonly<Record<string, readonly TeamAttachmentViewModel[]>>
@@ -138,7 +143,7 @@ export function useTeamChatModel(
 		(update: string | ((current: string) => string)) => {
 			setDraftsByTeam((current) => updateScopedTeamDraft(current, draftScope, update));
 		},
-		[draftScope],
+		[draftScope, setDraftsByTeam],
 	);
 	const updateAttachments = useCallback(
 		(update: (current: readonly TeamAttachmentViewModel[]) => readonly TeamAttachmentViewModel[]) => {

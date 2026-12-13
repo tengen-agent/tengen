@@ -18,6 +18,7 @@ import { selectedSpaceAtom } from "./spaces";
 import { deriveAttachments, type InputSegment, parseInputSegments } from "@shared/lib/input-tokens";
 import { pathBasename } from "@shared/lib/utils";
 import { atom, getDefaultStore } from "jotai";
+import { selectAtom } from "jotai/utils";
 import {
 	type AppshotAttachment,
 	appshotAttachmentAtom,
@@ -29,15 +30,20 @@ import {
 } from "./chat-atoms";
 import {
 	appendInputHistoryEntry,
+	collectDraftSessionKeys,
 	isSessionInputDraftEmpty,
 	newSessionInputDraftKey as newSessionInputDraftKeyImpl,
+	sameStringSet,
 } from "./session-input-draft-logic";
 
 export {
 	appendInputHistoryEntry,
+	collectDraftSessionKeys,
 	INPUT_HISTORY_MAX,
+	isNewSessionInputDraftKey,
 	isSessionInputDraftEmpty,
 	newSessionInputDraftKey,
+	sameStringSet,
 } from "./session-input-draft-logic";
 
 export interface SessionInputDraft {
@@ -50,6 +56,9 @@ export interface SessionInputDraft {
 
 /** sessionPath 或 `new:${cwd}` → 未发送草稿。 */
 const sessionInputDraftMapBaseAtom = atom<Record<string, SessionInputDraft>>({});
+
+/** 团队会话 ID → 未发送草稿文本；提升到全局 store 以便切出路由后保留并在侧边栏提示草稿。 */
+const teamSessionDraftMapBaseAtom = atom<Readonly<Record<string, string>>>({});
 
 /** sessionPath 或 `new:${cwd}` → 已发送文本（旧→新）。 */
 const sessionInputHistoryMapBaseAtom = atom<Record<string, string[]>>({});
@@ -65,6 +74,35 @@ export const sessionInputDraftMapAtom = atom(
 	(_get, set, next: Record<string, SessionInputDraft>) => {
 		set(sessionInputDraftMapBaseAtom, next);
 	},
+);
+
+export const teamSessionDraftMapAtom = atom(
+	(get) => get(teamSessionDraftMapBaseAtom),
+	(
+		get,
+		set,
+		next:
+			| Readonly<Record<string, string>>
+			| ((current: Readonly<Record<string, string>>) => Readonly<Record<string, string>>),
+	) => {
+		const resolved = typeof next === "function" ? next(get(teamSessionDraftMapBaseAtom)) : next;
+		set(teamSessionDraftMapBaseAtom, resolved);
+	},
+);
+
+const draftSessionKeySourcesAtom = atom((get) => ({
+	conversations: get(sessionInputDraftMapBaseAtom),
+	teams: get(teamSessionDraftMapBaseAtom),
+}));
+
+/**
+ * 侧边栏用的草稿会话键集合（`conversation:${path}` / `agent-team:${teamSessionId}`）。
+ * 按集合值去重，避免团队会话每次敲字都触发侧边栏整表重算。
+ */
+export const draftSessionKeysAtom = selectAtom(
+	draftSessionKeySourcesAtom,
+	({ conversations, teams }) => collectDraftSessionKeys(conversations, teams),
+	sameStringSet,
 );
 
 export const sessionInputHistoryMapAtom = atom(

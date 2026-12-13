@@ -179,6 +179,7 @@
 			"empty": "No teams yet; click to create one"
 		},
 		"session": {
+			"draftTooltip": "Draft",
 			"forkedTooltip": "Forked from another session",
 			"untitledTeam": "New team conversation"
 		},
