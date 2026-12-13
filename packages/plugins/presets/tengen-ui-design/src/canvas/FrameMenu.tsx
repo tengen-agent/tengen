@@ -1,4 +1,4 @@
-import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import { memo, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 /**
  * Frame Menu：单独选中的 frame 左侧外部、与顶边对齐的一列胶囊按钮（主题色，图标 +
@@ -35,17 +35,17 @@ function stopPointer(event: ReactPointerEvent): void {
 	event.stopPropagation();
 }
 
-export function FrameMenu({ items, onSlot }: FrameMenuProps) {
+export const FrameMenu = memo(function FrameMenu({ items, onSlot }: FrameMenuProps) {
 	return (
 		<div
-			// z-40：菜单伸在 frame 左边，DOM 上排在后面的 frame 不能把它（和下面的浮层）盖住。
+			// z-40 只在本 frame 内有效（根节点 will-change 自成层叠上下文）；压过相邻 frame
+			// 靠的是 FrameView 给选中的根节点加的 z-10。
 			className="absolute top-0 z-40 flex flex-col items-end gap-1.5"
 			data-vetd-frame-menu=""
 			style={{
 				right: "100%",
-				transform: "scale(var(--vetd-lscale, 1))",
+				transform: "scale(var(--vetd-lscale, 1)) translateX(-8px)",
 				transformOrigin: "right top",
-				marginRight: "calc(8px * var(--vetd-lscale, 1))",
 			}}
 		>
 			{items.map((item) =>
@@ -88,7 +88,7 @@ export function FrameMenu({ items, onSlot }: FrameMenuProps) {
 			<div ref={onSlot} data-vetd-frame-menu-slot="" />
 		</div>
 	);
-}
+});
 
 const iconProps = {
 	viewBox: "0 0 24 24",
