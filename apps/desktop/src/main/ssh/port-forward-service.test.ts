@@ -49,6 +49,19 @@ describe("远端端口转发的账本", () => {
 		changes = 0;
 	});
 
+	it("WSL 已监听的本机端口不换号、不开 ssh 隧道", async () => {
+		const service = new SshPortForwardService({
+			connect: () => ({ ...connection, directLocalhost: true }),
+			isLocalPortBusy: async () => true,
+			allocateLocalPort: async () => 52341,
+		});
+		const direct = await service.open({ hostId: "wsl", remotePort: 5173 });
+		expect(direct.localPort).toBe(5173);
+		expect(connection.forwarded).toEqual([]);
+		await expect(service.open({ hostId: "wsl", remotePort: 5173, localPort: 5174 })).rejects.toThrow(/same port/);
+		expect(service.list()).toEqual([]);
+	});
+
 	it("优先用与远端同号的本机端口，被占用时才换号", async () => {
 		const service = createService();
 

@@ -37,6 +37,23 @@ function createFixture(initial?: Partial<DesktopConfig>) {
 }
 
 describe("SshHostService", () => {
+	it("WSL 与同名 SSH 主机相互独立，不能通过编辑偷偷切换传输", async () => {
+		const { service } = createFixture();
+		const host = await service.create({
+			kind: "wsl",
+			label: "WSL",
+			target: "Ubuntu",
+			authMethod: "password",
+			port: 22,
+		});
+		expect(host).toEqual({ id: "host-1", kind: "wsl", label: "WSL", target: "Ubuntu", source: "manual" });
+		expect((await service.importFromSshConfig(["Ubuntu"])).map((entry) => entry.target)).toEqual(["Ubuntu"]);
+		await expect(service.update(host.id, { label: "SSH", target: "other" })).rejects.toThrow(/kind/);
+		await expect(service.create({ kind: "wsl", label: "WSL", target: "ubuntu" })).rejects.toBeInstanceOf(
+			SshHostAlreadyExistsError,
+		);
+		expect(await service.get(host.id)).toEqual(host);
+	});
 	it("创建主机并生成稳定 id，凭据不落配置", async () => {
 		const fixture = createFixture();
 

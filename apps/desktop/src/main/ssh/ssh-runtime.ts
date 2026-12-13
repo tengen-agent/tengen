@@ -8,6 +8,7 @@ import {
 	type SshConnection,
 	SshConnectionManager,
 	type SshConnectionStatus,
+	type SshHost,
 } from "@tengen/ssh-transport";
 import { readConfigSync } from "../config/desktop-config-store.js";
 import { getAppLogger } from "../logger.js";
@@ -60,7 +61,7 @@ export function getSshConnectionManager(): SshConnectionManager {
 		controlDirectory: resolveControlDirectory(),
 		// 同步读配置：连接可能在任意一次工具调用中途建立，异步读会让这里变成一个
 		// 需要在每个调用点 await 的入口。
-		resolveHost: (hostId) => readConfigSync().sshHosts?.find((host) => host.id === hostId),
+		resolveHost: getSshHost,
 		// 口令、私钥密码、2FA 和首次主机指纹确认都靠它接到界面上；缺了这套环境变量，
 		// 这些连接只会挂到超时。
 		resolveEnv: (hostId) =>
@@ -85,6 +86,11 @@ export function getSshConnectionManager(): SshConnectionManager {
 
 export function getSshConnection(hostId: string): SshConnection {
 	return getSshConnectionManager().connection(hostId);
+}
+
+/** 主机配置（含 `kind`），供终端等需要「这台主机是不是 WSL」的地方读取。 */
+export function getSshHost(hostId: string): SshHost | undefined {
+	return readConfigSync().sshHosts?.find((host) => host.id === hostId);
 }
 
 export function getSshHostStatus(hostId: string): SshConnectionStatus {

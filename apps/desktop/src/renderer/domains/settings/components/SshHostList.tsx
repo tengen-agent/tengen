@@ -20,7 +20,7 @@ export function SshHostList({ model }: { model: SshHostsSettingsModel }): JSX.El
 									<StatusBadge status={host.status} labels={labels} />
 								</div>
 								<p className="truncate text-[12px] text-muted-foreground">
-									{host.target}
+									{host.kind === "wsl" && `${labels.kindWsl} · `}{host.target}
 									{host.port === undefined ? "" : `:${host.port}`}
 								</p>
 								{message !== undefined && <RowMessage message={message} detailsLabel={labels.testDetails} />}

@@ -63,9 +63,9 @@ Common settings include the default model, thinking level, message queue, contex
 
 ## Command shell
 
-On Windows outside the sandbox, commands look for Git Bash first (skipping WSL and WindowsApps launcher stubs) and expose the `bash` tool when found; otherwise they fall back to `pwsh.exe`, `powershell.exe`, and `cmd.exe` on `PATH` (exposing the `shell` tool, with an automatic UTF-8 output prefix for PowerShell). Inside the Windows sandbox, commands continue to use PowerShell / `cmd.exe` (`shell`) because MSYS2 signal pipes are rejected under the sandbox restricted token. On macOS and Linux the default is `/bin/bash`, falling back to `bash` or `sh` on `PATH`.
+On Windows outside the sandbox, commands look for Git Bash first (skipping WSL and WindowsApps launcher stubs) and expose the `bash` tool when found; otherwise they fall back to `pwsh.exe`, `powershell.exe`, and `cmd.exe` on `PATH` (exposing the `shell` tool, with an automatic UTF-8 output prefix for PowerShell). Windows sandbox auto-selection prefers native PowerShell and falls back to cmd.exe. On macOS and Linux the default is `/bin/bash`, falling back to `bash` or `sh` on `PATH`.
 
-To pin a specific shell explicitly (such as a custom Git Bash path or forcing PowerShell), configure `shellPath`. Invocation flags match the executable automatically (`-c` for POSIX shells, `-Command` for PowerShell, `/d /s /c` for `cmd.exe`), and command execution fails immediately if the path does not exist:
+In Settings → Environment, choose the Agent command shell or set `shellPath` explicitly. An explicit path takes precedence in and outside the sandbox. A Windows sandbox that restricts MSYS2 named pipes can still prevent Git Bash from starting; select PowerShell in that case.
 
 ```json
 {
@@ -74,7 +74,19 @@ To pin a specific shell explicitly (such as a custom Git Bash path or forcing Po
 }
 ```
 
-Do not put an API key in `shellCommandPrefix` or in commands that may be logged. Prefer credential configuration or a controlled environment variable.
+Arguments follow the shell family: POSIX shells (bash, zsh, dash) get `-lc`, PowerShell gets `-NoProfile -NonInteractive -Command`, and `cmd` gets `/d /s /c`. The `-l` is a login shell: only it reads `~/.bash_profile` / `~/.zprofile`, so tools installed under `~/.cargo/bin`, nvm, or a Homebrew prefix end up on `PATH`. The tradeoff is that `bash -lc` does **not** read `~/.bashrc`; aliases defined only there need `shellCommandPrefix`.
+
+Git for Windows can live in any directory, and its installer only puts `<root>\cmd` on `PATH` — that directory holds `git.exe` but **not** `bash.exe`, so `where bash` only finds the WSL launcher. To find the right value: strip the trailing `\cmd\git.exe` from the output of `where git` to get the install root; bash is at `<root>\bin\bash.exe` (for example `C:\softwares\git\Git\bin\bash.exe`). `.claude` `.sh` hooks locate Git Bash with the same rule automatically.
+
+The Agent only prepends the global `shellCommandPrefix`. Sandboxed commands also use only the global `shellPath`, never project overrides. Do not put an API key in it or in commands that may be logged; prefer credential configuration or a controlled environment variable.
+
+The built-in terminal starts an interactive login shell (`bash -l`, `pwsh -NoLogo`) so it inherits the PATH your profile sets up. Its independent preference in Settings → General is not overridden by `shellPath`.
+
+On Windows, add a local WSL distribution in Settings → SSH Hosts, then open a remote project on it. WSL runs commands and file tools inside the distribution, outside the local Windows sandbox.
+
+### WSL cannot be used as `shellPath`
+
+`wsl.exe` and `C:\Windows\System32\bash.exe` are launchers, not shells; putting either into `shellPath` fails immediately. The reason is path semantics: the file tools (read / write / edit) work on Windows paths on the host, while commands inside the distribution only see `/mnt/c/...`, so the two sides do not describe the same filesystem view. Treat WSL as another machine through a WSL project, not as a replacement shell.
 
 ## Install resource packages
 

@@ -38,6 +38,7 @@ export interface PortForwardRequest {
 
 /** 这个服务用到的连接能力。注入它使得服务本身不必碰真的 ssh。 */
 export interface PortForwardConnection {
+	readonly directLocalhost?: boolean;
 	forwardPort(localPort: number, remotePort: number): Promise<void>;
 	cancelPortForward(localPort: number, remotePort: number): Promise<void>;
 }
@@ -101,6 +102,23 @@ export class SshPortForwardService {
 			return this.remap(existing, assertPort(request.localPort, "local port"));
 		}
 
+		const connection = this.options.connect(request.hostId);
+		// WSL2 的同号端口已在 localhost 上。另分配一个空闲端口只会把预览指向一个不存在的隧道。
+		if (connection.directLocalhost) {
+			if (request.localPort !== undefined && request.localPort !== remotePort) {
+				throw new Error("WSL localhost forwarding requires the same port.");
+			}
+			if (!(await this.isLocalPortBusy(remotePort))) {
+				throw new Error(`WSL port ${remotePort} is not available on localhost.`);
+			}
+			return {
+				...request,
+				localPort: remotePort,
+				source: request.source ?? "manual",
+				status: "active",
+				createdAt: Date.now(),
+			};
+		}
 		const localPort =
 			request.localPort === undefined
 				? await this.pickLocalPort(remotePort)
@@ -114,7 +132,7 @@ export class SshPortForwardService {
 			status: "active",
 			createdAt: Date.now(),
 		};
-		await this.options.connect(request.hostId).forwardPort(localPort, remotePort);
+		await connection.forwardPort(localPort, remotePort);
 		this.forwards.set(key, forward);
 		this.startHealthChecks();
 		this.changed();
