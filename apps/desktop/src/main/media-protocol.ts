@@ -1,7 +1,4 @@
-import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
-import { Readable } from "node:stream";
 import { getTengenHomePath } from "@tengen/action-rpc";
 import { isSshProjectUri } from "@tengen/ssh-transport";
 import { protocol } from "electron";
@@ -9,8 +6,11 @@ import { MEDIA_PROTOCOL_SCHEME } from "./bootstrap/privileged-schemes.js";
 
 export { MEDIA_PROTOCOL_PRIVILEGE, MEDIA_PROTOCOL_SCHEME } from "./bootstrap/privileged-schemes.js";
 
-import { assertPathReadableForPreview } from "./filesystem/filesystem-service.js";
-import { openRemoteMediaSource } from "./filesystem/remote-filesystem.js";
+import {
+	MANAGED_PREVIEW_HEADERS,
+	openProtocolPreviewSource,
+	type ProtocolPreviewSource,
+} from "./filesystem/protocol-preview-source.js";
 import { createEphemeralMediaToken, resolveEphemeralMediaToken } from "./media-token-store.js";
 
 /**
@@ -67,7 +67,7 @@ function isPluginDataPath(path: string): boolean {
 
 /** 解析 "bytes=start-end" / "bytes=start-"。多段 Range 不支持，返回 null 走整文件。 */
 function parseRange(header: string | null, size: number): { start: number; end: number } | null {
-	if (!header) return null;
+	if (!header || size === 0) return null;
 	const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
 	if (!match) return null;
 	const [, startStr, endStr] = match;
@@ -84,47 +84,9 @@ function parseRange(header: string | null, size: number): { start: number; end: 
 	return { start, end };
 }
 
-interface MediaSource {
-	readonly path: string;
-	readonly size: number;
-	stream(start: number, end: number): ReadableStream;
-	/** 调用方声明的 MIME 只对插件数据目录生效，远端文件不适用。 */
-	readonly allowsDeclaredMimeType: boolean;
-}
-
-/**
- * 打开一份媒体的字节来源。授权失败抛出，路径不存在或不是文件返回 null。
- *
- * 远程项目的路径是 `ssh://` URI，绝不能先 `resolve()`：那会把它变成本机进程 cwd 之下的
- * 路径，再去过本机的授权检查——开发态下恰好能通过，读到的却是本机文件。
- */
-async function openMediaSource(rawPath: string): Promise<MediaSource | null> {
-	if (isSshProjectUri(rawPath)) {
-		const remote = await openRemoteMediaSource(rawPath);
-		return remote ? { ...remote, allowsDeclaredMimeType: false } : null;
-	}
-	const filePath = resolve(rawPath);
-	// 与 fs IPC 预览读取同一道沙箱边界：防止渲染进程借本协议任意读取磁盘文件
-	assertPathReadableForPreview(filePath);
-	let size: number;
-	try {
-		const stats = await stat(filePath);
-		if (!stats.isFile()) return null;
-		size = stats.size;
-	} catch {
-		return null;
-	}
-	return {
-		path: filePath,
-		size,
-		stream: (start, end) => Readable.toWeb(createReadStream(filePath, { start, end })) as ReadableStream,
-		allowsDeclaredMimeType: isPluginDataPath(filePath),
-	};
-}
-
 /** 协议处理的主体，与 Electron 的注册解耦以便测试。 */
 export async function handleMediaRequest(request: Request): Promise<Response> {
-	let source: MediaSource | null;
+	let source: ProtocolPreviewSource | null;
 	let mediaKind: string | null = null;
 	let requestedMimeType: string | null | undefined;
 	try {
@@ -137,22 +99,27 @@ export async function handleMediaRequest(request: Request): Promise<Response> {
 		const rawPath = ephemeral?.path ?? url.searchParams.get("path");
 		if (!rawPath) return new Response("Missing path", { status: 400 });
 		mediaKind = url.searchParams.get("kind");
-		requestedMimeType = ephemeral?.mimeType ?? url.searchParams.get("mime");
-		source = await openMediaSource(rawPath);
+		requestedMimeType = isSshProjectUri(rawPath) ? null : (ephemeral?.mimeType ?? url.searchParams.get("mime"));
+		source = await openProtocolPreviewSource(rawPath, "media");
 	} catch {
 		return new Response("Forbidden", { status: 403 });
 	}
 	if (!source) return new Response("Not found", { status: 404 });
 
 	const declaredMimeType =
-		requestedMimeType && source.allowsDeclaredMimeType && MIME_TYPE_PATTERN.test(requestedMimeType)
+		requestedMimeType &&
+		!source.managedMimeType &&
+		isPluginDataPath(source.path) &&
+		MIME_TYPE_PATTERN.test(requestedMimeType)
 			? requestedMimeType
 			: null;
 	const ext = extname(source.path).slice(1).toLowerCase();
 	const contentType =
+		source.managedMimeType ??
 		declaredMimeType ??
 		(ext === "webm" && mediaKind === "video" ? "video/webm" : (MEDIA_MIME[ext] ?? "application/octet-stream"));
 	const baseHeaders: Record<string, string> = {
+		...(source.managedMimeType ? MANAGED_PREVIEW_HEADERS : {}),
 		"Content-Type": contentType,
 		"Accept-Ranges": "bytes",
 		"Access-Control-Allow-Origin": "*",

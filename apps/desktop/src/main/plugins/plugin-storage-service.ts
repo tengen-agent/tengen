@@ -4,6 +4,7 @@ import { access, copyFile, cp, mkdir, readdir, readFile, rename, rm, stat, write
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { getTengenHomePath } from "@tengen/action-rpc";
 import type { PluginPutBlobInput, PluginStoredBlob, PluginStoredBlobRef } from "@tengen-agent/plugin-sdk";
+import { openManagedPreviewFile } from "../filesystem/managed-preview-file.js";
 
 export type PluginStorageEncoding = "utf8" | "base64";
 export interface PluginStorageWrite {
@@ -358,14 +359,47 @@ export async function putPluginBlobFromFile(
 	} satisfies BlobMetadata);
 	return { id, url: mediaUrl(blobPath, input.mimeType), mimeType: input.mimeType };
 }
+function blobRelativePath(id: string, metadata: BlobMetadata): string {
+	return metadata.path ?? `blobs/${id}.${metadata.extension ?? "blob"}`;
+}
+
+function isBlobMetadata(value: unknown): value is BlobMetadata {
+	return (
+		!!value &&
+		typeof value === "object" &&
+		"mimeType" in value &&
+		typeof value.mimeType === "string" &&
+		(!("path" in value) || typeof value.path === "string") &&
+		(!("extension" in value) || typeof value.extension === "string")
+	);
+}
+
+/** Protocol requests are untrusted: readLegacyJson would initialize or migrate the requested namespace. */
+export async function pluginBlobPreviewMime(pluginId: string, fileName: string): Promise<string> {
+	assertPluginId(pluginId);
+	const dot = fileName.lastIndexOf(".");
+	const id = fileName.slice(0, dot);
+	if (dot <= 0 || id === "." || id === ".." || !SAFE_SEGMENT.test(fileName) || dot === fileName.length - 1) {
+		throw new Error("Invalid preview blob name");
+	}
+	const { handle, size } = await openManagedPreviewFile(["plugin-data", pluginId, "blob-metadata", `${id}.json`]);
+	try {
+		if (size > 16 * 1024) throw new Error("Oversized blob metadata");
+		const metadata: unknown = JSON.parse(await handle.readFile("utf8"));
+		if (!isBlobMetadata(metadata)) throw new Error("Invalid blob metadata");
+		if (blobRelativePath(id, metadata) !== `blobs/${fileName}`) throw new Error("Blob identity mismatch");
+		return metadata.mimeType.toLowerCase();
+	} finally {
+		await handle.close();
+	}
+}
+
 export async function readPluginBlob(pluginId: string, id: string): Promise<PluginStoredBlob | null> {
 	const metadata = await readLegacyJson<BlobMetadata>(pluginId, `blob-metadata/${id}.json`);
 	if (!metadata) return null;
 	try {
 		return {
-			data: (
-				await readFile(scopedPath(pluginId, metadata.path ?? `blobs/${id}.${metadata.extension ?? "blob"}`))
-			).toString("base64"),
+			data: (await readFile(scopedPath(pluginId, blobRelativePath(id, metadata)))).toString("base64"),
 			mimeType: metadata.mimeType,
 		};
 	} catch (error) {
@@ -376,13 +410,13 @@ export async function readPluginBlob(pluginId: string, id: string): Promise<Plug
 export async function getPluginBlobRef(pluginId: string, id: string): Promise<PluginStoredBlobRef | null> {
 	const metadata = await readLegacyJson<BlobMetadata>(pluginId, `blob-metadata/${id}.json`);
 	if (!metadata) return null;
-	const blobPath = scopedPath(pluginId, metadata.path ?? `blobs/${id}.${metadata.extension ?? "blob"}`);
+	const blobPath = scopedPath(pluginId, blobRelativePath(id, metadata));
 	return { id, url: mediaUrl(blobPath, metadata.mimeType), mimeType: metadata.mimeType };
 }
 export async function getPluginBlobFile(pluginId: string, id: string): Promise<PluginBlobFile | null> {
 	const metadata = await readLegacyJson<BlobMetadata>(pluginId, `blob-metadata/${id}.json`);
 	if (!metadata) return null;
-	const path = scopedPath(pluginId, metadata.path ?? `blobs/${id}.${metadata.extension ?? "blob"}`);
+	const path = scopedPath(pluginId, blobRelativePath(id, metadata));
 	try {
 		const file = await stat(path);
 		return { path, mimeType: metadata.mimeType, sizeBytes: file.size };
@@ -398,7 +432,7 @@ export async function deletePluginBlob(pluginId: string, id: string): Promise<vo
 		const metadataPath = scopedPath(pluginId, `blob-metadata/${id}.json`);
 		const metadata = await readLegacyJson<BlobMetadata>(pluginId, `blob-metadata/${id}.json`);
 		if (!metadata) return;
-		const blobPath = scopedPath(pluginId, metadata.path ?? `blobs/${id}.${metadata.extension ?? "blob"}`);
+		const blobPath = scopedPath(pluginId, blobRelativePath(id, metadata));
 		await rm(blobPath, { force: true });
 		await rm(metadataPath, { force: true });
 	});
