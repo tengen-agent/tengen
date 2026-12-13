@@ -2,7 +2,7 @@ import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext
 import { activeInputDraftKeyAtom, activeSessionAtom, sessionInputDraftMapAtom } from "@shared/store/atoms";
 import { recordInputFilesAdded, recordInputImagesAdded } from "@shared/lib/app-monitor-events";
 import { isSshProjectUri, SSH_PROJECT_SCHEME } from "@tengen/ssh-transport/project-uri";
-import { type InputSegment, isImagePath, parseInputSegments, segmentsToText } from "@shared/lib/input-tokens";
+import { isImagePath, parseInputSegments, segmentsToText } from "@shared/lib/input-tokens";
 import { isLongPastedText, persistPastedText } from "@shared/lib/persist-pasted-text";
 import { useAtomValue, useStore } from "jotai";
 import { COMMAND_PRIORITY_CRITICAL, PASTE_COMMAND } from "lexical";
@@ -75,7 +75,7 @@ export function PasteImagePlugin({
 		let disposed = false;
 		const pasteLongText = (text: string): void => {
 			void persistPastedText(text, effectiveRuntimeId).then((path) => {
-				const part: InputSegment = path ? { kind: "file", path, isDirectory: false } : { kind: "text", text };
+				const part: InputInsertionPart = path ? { kind: "file", path, isDirectory: false } : { kind: "text", text };
 				if (disposed || draftKey !== store.get(activeInputDraftKeyAtom)) {
 					if (!local && draftKey && draftKey !== store.get(activeInputDraftKeyAtom)) {
 						const drafts = store.get(sessionInputDraftMapAtom);
