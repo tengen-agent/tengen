@@ -20,6 +20,11 @@ export function ModelsSettingsView({
 }): JSX.Element {
 	const { t } = useTranslation("settings");
 
+	const customProviderSet = new Set(model.providerNames ?? []);
+	const otherProviderErrors = Object.entries(model.providerErrors ?? {}).filter(
+		([providerId]) => !customProviderSet.has(providerId),
+	);
+
 	return (
 		<SettingsPageShellView
 			title={model.config ? t("modelSettings.title") : t("modelsTitle")}
@@ -36,6 +41,36 @@ export function ModelsSettingsView({
 		>
 			{model.config && (
 				<>
+					{model.fileConfigError && (
+						<div
+							role="alert"
+							className="mb-4 flex items-start gap-2.5 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-[12px] text-destructive"
+						>
+							<span className="icon-[solar--danger-triangle-linear] mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+							<div className="min-w-0 flex-1 space-y-1">
+								<div className="font-medium">{t("modelsConfigFileInvalidTitle")}</div>
+								<div className="break-words font-mono text-[11px]">{model.fileConfigError}</div>
+							</div>
+						</div>
+					)}
+					{otherProviderErrors.length > 0 && (
+						<div
+							role="alert"
+							className="mb-4 flex items-start gap-2.5 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-[12px] text-destructive"
+						>
+							<span className="icon-[solar--danger-triangle-linear] mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+							<div className="min-w-0 flex-1 space-y-1">
+								<div className="font-medium">{t("modelsConfigOtherInvalidTitle")}</div>
+								<ul className="space-y-0.5 font-mono text-[11px]">
+									{otherProviderErrors.map(([providerId, reason]) => (
+										<li key={providerId} className="break-words">
+											{providerId}: {reason}
+										</li>
+									))}
+								</ul>
+							</div>
+						</div>
+					)}
 					<ModelsDefaultModelSection model={model} />
 					<ModelsAiServicesSection config={model.config} model={model} />
 					<ModelTransportSettingsSection model={transport} />

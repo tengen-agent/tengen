@@ -206,8 +206,8 @@ export function createSystemApi(
 		models: {
 			get: () => ipc.invoke("tengen:models:get"),
 			set: (config) => ipc.invoke("tengen:models:set", config),
+			getDiagnostics: () => ipc.invoke("tengen:models:get-diagnostics"),
 			copyApiKey: (providerId) => ipc.invoke("tengen:models:copy-api-key", providerId),
-			fetchRemote: () => ipc.invoke("tengen:models:fetch-remote"),
 			listPresets: () => ipc.invoke("tengen:models:list-presets"),
 			takeMagpieHandoverNotice: () => ipc.invoke("tengen:models:take-magpie-handover-notice"),
 			refreshPresetModels: (providerId, apiKey, baseUrl) =>

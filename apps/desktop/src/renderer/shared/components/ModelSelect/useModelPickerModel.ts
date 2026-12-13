@@ -326,7 +326,7 @@ async function refreshPresetProviderModels(): Promise<{ failed: string[] }> {
 	}
 	if (changed) {
 		await window.tengen.models.set({ ...latest, providers });
-		await modelCatalog.revalidate({ force: true, sources: ["local"] });
+		await modelCatalog.revalidate({ force: true });
 	}
 	return { failed };
 }

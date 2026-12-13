@@ -17,6 +17,8 @@ const MANY_MODELS = Array.from({ length: 25 }, (_, index) => ({ id: `model-${ind
 function stubModel(
 	overrides: {
 		expandedProvider?: string | null;
+		api?: string;
+		providerErrors?: Record<string, string>;
 		disabled?: boolean;
 		onToggleProviderEnabled?: ModelsSettingsModel["onToggleProviderEnabled"];
 		onReorderModels?: ModelsSettingsModel["onReorderModels"];
@@ -28,11 +30,13 @@ function stubModel(
 			providers: {
 				local: {
 					baseUrl: "http://localhost:11434/v1",
+					...(overrides.api === undefined ? { api: "openai-completions" } : overrides.api ? { api: overrides.api } : {}),
 					models: MANY_MODELS,
 					...(overrides.disabled ? { disabled: true } : {}),
 				},
 			},
 		},
+		providerErrors: overrides.providerErrors ?? {},
 		expandedProvider: overrides.expandedProvider !== undefined ? overrides.expandedProvider : "local",
 		editingProvider: null,
 		fetchingModelsFor: null,
@@ -137,5 +141,27 @@ describe("ModelsProviderRow model list pagination", () => {
 		fireDrag("drop", (handles[2] as HTMLElement).parentElement as HTMLElement, 10);
 
 		expect(reordered).toEqual([["local", "model-1", "model-4"]]);
+	});
+
+	it("shows a missing API warning instead of pretending openai-completions when api is absent", () => {
+		render(<ModelsProviderRow name="local" model={stubModel({ api: "", expandedProvider: null })} />);
+
+		expect(screen.getByText("missingApiType")).toBeTruthy();
+		expect(screen.queryByText(/openai-completions/)).toBeNull();
+	});
+
+	it("surfaces an invalid config badge and error alert when the provider failed runtime validation", () => {
+		render(
+			<ModelsProviderRow
+				name="local"
+				model={stubModel({
+					expandedProvider: null,
+					providerErrors: { local: "models/0/contextWindow: Expected number" },
+				})}
+			/>,
+		);
+
+		expect(screen.getByText("providerConfigInvalid")).toBeTruthy();
+		expect(screen.getByRole("alert").textContent).toContain("models/0/contextWindow: Expected number");
 	});
 });
