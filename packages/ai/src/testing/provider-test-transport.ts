@@ -94,6 +94,10 @@ export function createControlledSseResponse(init: ResponseInit = {}): Controlled
 		start(streamController) {
 			controller = streamController;
 		},
+		cancel() {
+			// Consumer cancellation already closes the stream before fixture teardown.
+			controller = undefined;
+		},
 	});
 	return {
 		response: new Response(body, withSseHeaders(init)),
