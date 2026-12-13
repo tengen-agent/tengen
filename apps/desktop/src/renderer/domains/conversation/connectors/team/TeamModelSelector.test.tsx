@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { getDefaultStore } from "jotai";
+import { settingsModalAtom } from "@shared/store/atoms";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createInstance } from "i18next";
@@ -103,7 +105,7 @@ beforeEach(() => {
 	Object.defineProperty(window, "tengen", {
 		configurable: true,
 		value: {
-			models: { get: async () => config, fetchRemote: async () => ({ providers: {} }) },
+			models: { get: async () => config },
 			agentTeams: {
 				listMemberModels: list,
 				setMemberModel: save,
@@ -160,6 +162,14 @@ const target = (name: string) => within(targetColumn()).getByRole("menuitem", { 
 const modelItem = (name: string) => screen.getByRole("menuitem", { name: new RegExp(`^${name}\\b`) });
 
 describe("team model selector", () => {
+	it("从模型菜单打开模型设置并收起菜单", async () => {
+		mount();
+		const user = await openMenu();
+		await user.click(await screen.findByRole("button", { name: common.modelSelect.openSettings }));
+		expect(getDefaultStore().get(settingsModalAtom)).toMatchObject({ open: true, tab: "models" });
+		await waitFor(() => expect(screen.queryByRole("searchbox")).toBeNull());
+	});
+
 	it("summarizes the team on the composer trigger like the single-agent picker", async () => {
 		saved = {};
 		mount();

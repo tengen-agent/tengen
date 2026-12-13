@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { getDefaultStore } from "jotai";
+import { settingsModalAtom } from "@shared/store/atoms";
 
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -72,6 +74,14 @@ afterEach(() => {
 });
 
 describe("ModelSelector 底栏与快捷键", () => {
+	it("从模型菜单打开模型设置并收起菜单", async () => {
+		renderWithFooter({ active: true });
+		fireShortcut();
+		act(() => (screen.getByRole("button", { name: "modelSelect.openSettings" })).click());
+		expect(getDefaultStore().get(settingsModalAtom)).toMatchObject({ open: true, tab: "models" });
+		await waitFor(() => expect(screen.queryByRole("searchbox")).toBeNull());
+	});
+
 	it("快捷键事件切换菜单开合，并像手动打开一样刷新模型目录", async () => {
 		renderWithFooter({ active: true });
 		expect(screen.queryByPlaceholderText("Search models")).toBeNull();

@@ -1035,7 +1035,8 @@
 			"max": "极高",
 			"none": "关闭",
 			"off": "关闭"
-		}
+		},
+		"openSettings": "打开模型设置"
 	},
 	"setupWizard": {
 		"skip": "跳过",
