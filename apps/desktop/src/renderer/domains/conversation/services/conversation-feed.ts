@@ -362,7 +362,9 @@ function commitUserMessage(
 		existingUser?.kind === "user"
 			? {
 					...existingUser,
-					entryId: existingUser.entryId ?? event.messageId,
+					// Only store the real ConversationDocument entryId; never fall back to
+					// client/runtime messageId, which fork/delete/edit reject as unknown.
+					entryId: event.entryId ?? existingUser.entryId,
 					turnId: event.turnId,
 					deliveryPhase: "completed",
 					text,
@@ -370,7 +372,7 @@ function commitUserMessage(
 				}
 			: createConversationUserMessage({
 					id: event.messageId,
-					entryId: event.messageId,
+					...(event.entryId ? { entryId: event.entryId } : {}),
 					turnId: event.turnId,
 					deliveryPhase: "completed",
 					text,

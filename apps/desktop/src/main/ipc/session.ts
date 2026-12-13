@@ -167,6 +167,7 @@ const CHANNELS = {
 	QUEUE_STATE: "tengen:session:queue-state",
 	QUEUE_CONTEXT_COMPACTION: "tengen:session:queue-context-compaction",
 	QUEUE_REMOVE: "tengen:session:queue-remove",
+	QUEUE_RECALL: "tengen:session:queue-recall",
 	QUEUE_REORDER: "tengen:session:queue-reorder",
 	QUEUE_SEND_NOW: "tengen:session:queue-send-now",
 	QUEUE_RESUME: "tengen:session:queue-resume",
@@ -1059,6 +1060,11 @@ export function registerSessionIpc(webContents: WebContents): () => void {
 		assertNonEmptyString(sessionId, "sessionId");
 		assertNonEmptyString(itemId, "itemId");
 		return runtime.removeQueuedMessage(sessionId, itemId);
+	});
+	ipcMain.handle(CHANNELS.QUEUE_RECALL, async (_event, sessionId: unknown, itemId: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		assertNonEmptyString(itemId, "itemId");
+		return runtime.recallQueuedMessage(sessionId, itemId);
 	});
 	ipcMain.handle(CHANNELS.QUEUE_REORDER, async (_event, sessionId: unknown, itemIds: unknown) => {
 		assertNonEmptyString(sessionId, "sessionId");
