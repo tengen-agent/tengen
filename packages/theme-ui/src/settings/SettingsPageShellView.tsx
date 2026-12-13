@@ -44,6 +44,7 @@ export function SettingsPageShellView({
 		<div className={`mx-auto w-full max-w-[680px] px-8 pt-2 pb-4${pb ? " pb-10" : ""}`}>
 			<div className="mb-6">
 				<div
+					data-settings-header-action={headerAction ? "" : undefined}
 					className={
 						headerAction
 							? "mb-1 flex flex-wrap items-center justify-between gap-3"
