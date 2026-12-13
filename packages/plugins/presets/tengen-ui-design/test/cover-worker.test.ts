@@ -112,8 +112,11 @@ describe("cover worker", () => {
 		const probe = installSandboxWorker(seededDb());
 		const { refreshCover } = await loadCoverModule();
 		refreshCover(DESIGN, [frame("b", 0, 0, 400, 800)]);
-		await vi.waitFor(() => expect(probe.db.stores?.get("covers")?.get(DESIGN)).toMatch(/^data:image\/jpeg;base64,/));
-		expect(probe.db.closed).toBe(probe.db.opened);
+		// The fake exposes the put before transaction completion lets the worker close its connection.
+		await vi.waitFor(() => {
+			expect(probe.db.stores?.get("covers")?.get(DESIGN)).toMatch(/^data:image\/jpeg;base64,/);
+			expect(probe.db.closed).toBe(probe.db.opened);
+		});
 	});
 
 	it("runs overlapping requests one after another", async () => {
