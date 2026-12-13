@@ -1,13 +1,13 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ForegroundCommandOperations } from "@tengen/runtime-tools";
-import { getNodeShellCommandPrefix, prependCommandPrefixes } from "../../coding/host/node-shell.js";
+import { getNodeShellCommandPrefix, prependCommandPrefixes, resolveNodeShell } from "../../coding/host/node-shell.js";
 import { getSandboxShellGrant } from "../sandbox-permissions.js";
-import type { NodeSandboxEnvironment } from "./contracts.js";
+import type { NodeSandboxEnvironment, NodeSandboxShell } from "./contracts.js";
 import { resolveGitGlobalConfig } from "./git-config.js";
 import {
 	appendPathEntryIfMissing,
@@ -207,38 +207,16 @@ function resolveWindowsSandboxBackend(): WindowsSandboxBackend {
 	return raw === "auto" || raw === "elevated" || raw === "unelevated" ? raw : "auto";
 }
 
-/**
- * Windows sandbox intentionally uses native PowerShell / cmd instead of Git Bash:
- * tengen-windows-sandbox-host's restricted token denies MSYS2's CreateNamedPipe signal
- * pipe initialization (Win32 error 5 / STATUS_DLL_INIT_FAILED).
- */
-function resolveWindowsShellCommand(): { command: string; args: string[] } {
-	const findOnPath = (binary: string): string | undefined => {
-		try {
-			const result = spawnSync("where", [binary], { encoding: "utf-8", timeout: 5000 });
-			if (result.status !== 0 || !result.stdout) return undefined;
-			const candidate = result.stdout.trim().split(/\r?\n/)[0];
-			return typeof candidate === "string" && candidate.length > 0 && existsSync(candidate) ? candidate : undefined;
-		} catch {
-			return undefined;
-		}
-	};
-
-	const pwshPath = findOnPath("pwsh.exe");
-	if (pwshPath) return { command: pwshPath, args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"] };
-	const powershellPath = findOnPath("powershell.exe");
-	if (powershellPath) {
-		return { command: powershellPath, args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"] };
-	}
-	return { command: findOnPath("cmd.exe") ?? "cmd.exe", args: ["/d", "/s", "/c"] };
-}
-
-export function createWindowsSandboxCommandOperations(sandboxHostPath?: string): ForegroundCommandOperations {
+export function createWindowsSandboxCommandOperations(
+	sandboxHostPath?: string,
+	resolveShell: () => NodeSandboxShell = () => resolveNodeShell({ platform: "win32", sandbox: true }),
+): ForegroundCommandOperations {
 	const resolvedSandboxHostPath = resolveWindowsSandboxHostPath(sandboxHostPath);
 	return {
 		exec: (command, cwd, { onData, signal, timeout, env }) =>
 			new Promise<{ exitCode: number | null }>((resolve, reject) => {
 				void (async () => {
+					const shellCommand = resolveShell();
 					const tempRoot = await mkdtemp(join(tmpdir(), "tengen-windows-sandbox-"));
 					const toolchain = resolveHostToolchain({ platform: "win32", env, cwd });
 					const [prepared, tengenShimDir] = await Promise.all([
@@ -252,10 +230,10 @@ export function createWindowsSandboxCommandOperations(sandboxHostPath?: string):
 						}),
 						createTengenCliShim(tempRoot, env),
 					]);
-					const shellCommand = resolveWindowsShellCommand();
+
 					const policy = buildWindowsSandboxPolicy({
 						cwd,
-						shellCommandPath: shellCommand.command,
+						shellCommandPath: shellCommand.executable,
 						tempRoot,
 						grant: getSandboxShellGrant(cwd),
 						env,
@@ -289,9 +267,9 @@ export function createWindowsSandboxCommandOperations(sandboxHostPath?: string):
 						args.push("--timeout-ms", String(Math.max(1, Math.floor(timeout * 1000))));
 					}
 					const resolvedCommand = prependCommandPrefixes(command, [
-						getNodeShellCommandPrefix(shellCommand.command),
+						shellCommand.commandPrefix ?? getNodeShellCommandPrefix(shellCommand.executable, "win32"),
 					]);
-					args.push("--", shellCommand.command, ...shellCommand.args, resolvedCommand);
+					args.push("--", shellCommand.executable, ...shellCommand.args, resolvedCommand);
 					const child = spawn(resolvedSandboxHostPath, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
 					child.stdout?.on("data", onData);
 					child.stderr?.on("data", onData);

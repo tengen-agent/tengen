@@ -7,6 +7,7 @@ import { createEditToolRegistration, type EditPathPolicy } from "../tools/edit/i
 import { createReadToolRegistration, type ReadToolOptions } from "../tools/read/index.js";
 import { createShellToolRegistration } from "../tools/shell/index.js";
 import { createWriteToolRegistration, type WritePathPolicy } from "../tools/write/index.js";
+import { resolveNodeCommandToolName } from "./node-shell.js";
 
 export interface NodeSandboxCodingToolEnvironmentOptions extends NodeSandboxHostOptions {
 	readonly cwd: string;
@@ -33,15 +34,21 @@ export function createNodeSandboxCodingToolEnvironment(
 ): NodeSandboxCodingToolEnvironment | undefined {
 	const hostServices = createNodeSandboxHost(options);
 	if (!hostServices) return undefined;
+	const shell = options.resolveShell?.();
 	const executor = createForegroundCommandToolExecutor({
+		// Windows resolves its prefix at the process boundary (including its default encoding).
+		commandPrefix: hostServices.platform === "win32" ? undefined : shell?.commandPrefix,
 		operations: hostServices.commandOperations,
 		environment: options.environment,
 		protectedDirectories: options.protectedDirectories,
 	});
-	const command =
-		hostServices.platform === "win32"
-			? createShellToolRegistration(options.cwd, { executor })
-			: createBashToolRegistration(options.cwd, { executor });
+	const command = (
+		shell
+			? resolveNodeCommandToolName(shell.executable) === "shell"
+			: hostServices.platform === "win32"
+	)
+		? createShellToolRegistration(options.cwd, { executor })
+		: createBashToolRegistration(options.cwd, { executor });
 
 	return {
 		read: createReadToolRegistration(options.cwd, {
