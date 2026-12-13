@@ -247,6 +247,9 @@ export function createSystemApi(
 			cancelInstall: (type) => ipc.invoke("tengen:runtimes:cancel-install", type),
 			redetect: () => ipc.invoke("tengen:runtimes:redetect"),
 			installGit: () => ipc.invoke("tengen:runtimes:install-git"),
+			listShellCandidates: () => ipc.invoke("tengen:runtimes:list-shell-candidates"),
+			getShellPath: () => ipc.invoke("tengen:runtimes:get-shell-path"),
+			setShellPath: (path) => ipc.invoke("tengen:runtimes:set-shell-path", path),
 		},
 		settings: {
 			getModelTransport: () => ipc.invoke("tengen:settings:get-model-transport"),

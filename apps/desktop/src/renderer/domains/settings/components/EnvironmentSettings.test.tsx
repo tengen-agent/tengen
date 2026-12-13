@@ -100,9 +100,13 @@ function mockHost(initial: { node?: RuntimeStatus; python?: RuntimeStatus; git?:
 		git: initial.git ?? gitReady,
 	};
 	const snapshot = () => ({ node: state.node, python: state.python, git: state.git });
+	let shellPath: string | null = null;
 	const api = {
 		runtimes: {
 			getStatus: vi.fn(async () => snapshot()),
+			getShellPath: async () => shellPath,
+			listShellCandidates: async () => [{ path: "/bin/bash", name: "Bash", kind: "posix" }],
+			setShellPath: async (path: string | null) => { shellPath = path; },
 			redetect: vi.fn(async () => snapshot()),
 			reinstall: vi.fn(async (kind: RuntimeKind) => {
 				state[kind] = { ...privateOnly(kind), ...(state[kind].system ? { system: state[kind].system } : {}) };
@@ -137,6 +141,21 @@ async function runtimeCard(name: "Node.js" | "Python") {
 }
 
 describe("EnvironmentSettings · runtimes", () => {
+	it("选择命令 shell 后重新打开设置，仍可查看选择并复位", async () => {
+		const { api } = mockHost({});
+		const user = userEvent.setup();
+		const first = render(<EnvironmentSettings />);
+		await screen.findByText("shellAuto");
+		await user.click(screen.getByRole("button", { name: "shellChange" }));
+		await user.click(await screen.findByRole("button", { name: /Bash/ }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(await api.runtimes.getShellPath()).toBe("/bin/bash");
+		first.unmount();
+		render(<EnvironmentSettings />);
+		await screen.findByText("/bin/bash");
+		await user.click(screen.getByRole("button", { name: "shellAuto" }));
+		expect(await api.runtimes.getShellPath()).toBeNull();
+	});
 	it("shows the system Node.js in use with source, version and path; a private copy is only a fallback", async () => {
 		mockHost({ node: systemNode });
 		render(<EnvironmentSettings />);
