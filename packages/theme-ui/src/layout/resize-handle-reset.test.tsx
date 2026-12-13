@@ -26,6 +26,33 @@ function Panel() {
 	);
 }
 
+it.each(["pointercancel", "unmount"])("拖动被 %s 中断后恢复选择、遮罩和消息效果", (action) => {
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	act(() => root.render(createElement(Panel)));
+	document.body.style.userSelect = "text";
+	try {
+		act(() => {
+			host.querySelector("[data-resize-handle]")?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+		});
+		act(() => {
+			if (action === "unmount") root.unmount();
+			else document.dispatchEvent(new MouseEvent("pointercancel", { bubbles: true }));
+		});
+		expect(document.documentElement.hasAttribute("data-resizing")).toBe(false);
+		expect(document.body.style.userSelect).toBe("text");
+		expect(document.body.children).toHaveLength(1);
+	} finally {
+		act(() => {
+			document.dispatchEvent(new MouseEvent("pointerup"));
+			root.unmount();
+		});
+		host.remove();
+		document.body.style.userSelect = "";
+	}
+});
+
 // 双击把手是「恢复默认尺寸」的常见约定；宿主据此把活动面板回到当前标签卡的默认宽度。
 it("双击把手触发 onReset，不当作一次拖动", () => {
 	const host = document.createElement("div");
@@ -45,6 +72,28 @@ it("双击把手触发 onReset，不当作一次拖动", () => {
 	expect(panel?.dataset.dragging).toBe("false");
 	expect(document.body.children).toHaveLength(1);
 	expect(document.body.style.userSelect).toBe("");
+	act(() => root.unmount());
+	host.remove();
+});
+
+// 宿主样式靠 <html data-resizing> 在拖动期间关掉昂贵的蒙版效果，松手必须摘掉，否则效果再也回不来。
+it("拖动期间在 <html> 上挂 data-resizing，松手后摘掉", () => {
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	act(() => root.render(createElement(Panel)));
+	const handle = host.querySelector<HTMLElement>("[data-resize-handle]");
+
+	expect(document.documentElement.hasAttribute("data-resizing")).toBe(false);
+	act(() => {
+		handle?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 100 }));
+	});
+	expect(document.documentElement.hasAttribute("data-resizing")).toBe(true);
+	act(() => {
+		document.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+	});
+	expect(document.documentElement.hasAttribute("data-resizing")).toBe(false);
+
 	act(() => root.unmount());
 	host.remove();
 });

@@ -1,4 +1,4 @@
-import { useCallback, useRef, type JSX, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useRef, type JSX, type PointerEvent as ReactPointerEvent } from "react";
 
 /**
  * `side` 是「把手贴在被拉伸元素的哪条边上」，不是拖拽方向。
@@ -60,14 +60,24 @@ export function resizeHandleDelta(side: ResizeHandleSide, pointerDelta: number):
 	return side === "right" || side === "bottom" ? pointerDelta : -pointerDelta;
 }
 
+/**
+ * 拖动期间挂在 <html> 上的标记。宽度 / 高度逐帧变化时，带蒙版的大图层（消息流渐隐、涂鸦底纹）
+ * 每帧都要整张重新光栅化；宿主样式可以据此在拖动期间临时关掉这些效果，松手再恢复。
+ */
+export const RESIZING_ATTRIBUTE = "data-resizing";
+
 export function ResizeHandle({ side, onResizeStart, onResize, onResizeEnd, onReset }: ResizeHandleProps): JSX.Element {
 	const startRef = useRef(0);
+	const cancelDrag = useRef<(() => void) | null>(null);
+	useEffect(() => () => cancelDrag.current?.(), []);
 	const axis = resolveResizeHandleAxis(side);
 
 	const onPointerDown = useCallback(
 		(e: ReactPointerEvent) => {
 			e.preventDefault();
+			cancelDrag.current?.();
 			onResizeStart?.();
+			const previousSelection = document.body.style.userSelect;
 			const readPosition = (event: { clientX: number; clientY: number }) =>
 				axis.vertical ? event.clientY : event.clientX;
 			startRef.current = readPosition(e);
@@ -90,8 +100,10 @@ export function ResizeHandle({ side, onResizeStart, onResize, onResizeEnd, onRes
 			overlay.style.zIndex = "9999";
 			overlay.style.cursor = axis.overlayCursor;
 			document.body.appendChild(overlay);
+			document.documentElement.setAttribute(RESIZING_ATTRIBUTE, "");
 
 			const onPointerMove = (ev: PointerEvent) => {
+				if (ev.pointerId !== e.pointerId) return;
 				const position = readPosition(ev);
 				const delta = position - startRef.current;
 				startRef.current = position;
@@ -99,18 +111,28 @@ export function ResizeHandle({ side, onResizeStart, onResize, onResizeEnd, onRes
 				if (animationFrame === null) animationFrame = requestAnimationFrame(flushResize);
 			};
 
-			const onPointerUp = () => {
+			const finish = (commit: boolean) => {
+				cancelDrag.current = null;
 				document.removeEventListener("pointermove", onPointerMove);
-				document.removeEventListener("pointerup", onPointerUp);
+				document.removeEventListener("pointerup", onPointerEnd);
+				document.removeEventListener("pointercancel", onPointerEnd);
+				window.removeEventListener("blur", cancel);
 				if (animationFrame !== null) cancelAnimationFrame(animationFrame);
-				flushResize();
 				overlay.remove();
-				document.body.style.userSelect = "";
+				document.documentElement.removeAttribute(RESIZING_ATTRIBUTE);
+				document.body.style.userSelect = previousSelection;
+				if (commit) flushResize();
 				onResizeEnd?.();
 			};
-
+			const cancel = () => finish(false);
+			const onPointerEnd = (event: PointerEvent) => {
+				if (event.pointerId === e.pointerId) finish(event.type === "pointerup");
+			};
+			cancelDrag.current = cancel;
 			document.addEventListener("pointermove", onPointerMove);
-			document.addEventListener("pointerup", onPointerUp);
+			document.addEventListener("pointerup", onPointerEnd);
+			document.addEventListener("pointercancel", onPointerEnd);
+			window.addEventListener("blur", cancel);
 			document.body.style.userSelect = "none";
 		},
 		[axis.overlayCursor, axis.vertical, side, onResizeStart, onResize, onResizeEnd],
