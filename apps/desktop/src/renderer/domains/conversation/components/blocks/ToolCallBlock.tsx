@@ -1,3 +1,5 @@
+import { CODEMODE_TOOL } from "@shared/conversation/codemode-details";
+import { toCodemodeRun } from "@shared/conversation/codemode-runs";
 import type { ToolCallBlock } from "@shared/store/atoms";
 import { ToolCall } from "@tengen-agent/theme-ui/chat/ToolCallBlockView";
 import { Component, type ErrorInfo, type ReactNode, useEffect, useRef, useState } from "react";
@@ -13,6 +15,7 @@ import {
 } from "../../hooks/useToolCallBlockCapabilities";
 import { isApprovedPlanBlock } from "../../services/plan-review";
 import { McpAppSurface } from "../mcp-app/McpAppSurface";
+import { CodemodeEntryCard } from "../codemode/CodemodeEntryCard";
 import { PlanEntryCard } from "../PlanEntryCard";
 import { MarkdownContent } from "./TextBlock";
 import { AskUserQuestionView } from "./tool-views/AskUserQuestionView";
@@ -386,6 +389,11 @@ function EmbeddedToolCallDetails({
 	);
 }
 
+/** A codemode call is its own entry in the list, not a row of the generic tool card. */
+function CodemodeToolCall({ block, exportMode }: { block: ToolCallBlock; exportMode: boolean }): JSX.Element {
+	return <CodemodeEntryCard run={toCodemodeRun(block)} phase={block.currentPhase} exportMode={exportMode} />;
+}
+
 export function ToolCallBlockViewHost({
 	block,
 	exportMode = false,
@@ -403,6 +411,7 @@ export function ToolCallBlockViewHost({
 	const approvedPlan = approvedPlanOf(block, exportMode);
 
 	if (approvedPlan) return <PlanEntryCard plan={approvedPlan} />;
+	if (block.toolName === CODEMODE_TOOL) return <CodemodeToolCall block={block} exportMode={exportMode} />;
 	if (pluginSlot) {
 		return <PluginToolCallContent block={block} mdIntro={projection.mdIntro} pluginSlot={pluginSlot} />;
 	}
@@ -484,6 +493,7 @@ export function EmbeddedToolCallBlockView({
 	const approvedPlan = approvedPlanOf(block, exportMode);
 
 	if (approvedPlan) return <PlanEntryCard plan={approvedPlan} />;
+	if (block.toolName === CODEMODE_TOOL) return <CodemodeToolCall block={block} exportMode={exportMode} />;
 	if (pluginSlot) {
 		return <PluginToolCallContent block={block} mdIntro={projection.mdIntro} pluginSlot={pluginSlot} />;
 	}

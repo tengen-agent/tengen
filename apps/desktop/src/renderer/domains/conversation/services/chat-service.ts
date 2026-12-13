@@ -23,6 +23,7 @@ import type { HistoryEntry, PromptAttachmentRef, PromptResourceRef } from "@teng
 import { readMcpAppAttachment, selectMcpMediaCandidates } from "@tengen/runtime-mcp/browser";
 import type { CardDescriptor } from "@tengen-agent/plugin-sdk";
 import { BROWSER_CAPTURE_CONTEXT, parseBrowserCaptureContext } from "../../../../shared/browser-capture";
+import { parseCodemodeDetails } from "../../../shared/conversation/codemode-details";
 import { parseToolSearchDetails } from "../../../shared/conversation/tool-search-details";
 import { classifyChatError } from "./classifyChatError";
 import { conversationAssistantMessageId } from "./conversation-message-identity";
@@ -250,6 +251,7 @@ export function extractToolUiDetails(result: unknown, details: unknown): ToolCal
 		typeof detailsRecord.ansiOutput === "string" && detailsRecord.ansiOutput.length > 0
 			? detailsRecord.ansiOutput
 			: undefined;
+	const codemode = parseCodemodeDetails(detailsRecord);
 	if (
 		diff === undefined &&
 		diffStats === undefined &&
@@ -258,7 +260,8 @@ export function extractToolUiDetails(result: unknown, details: unknown): ToolCal
 		knowledge === undefined &&
 		planReview === undefined &&
 		toolSearch === undefined &&
-		ansiOutput === undefined
+		ansiOutput === undefined &&
+		codemode === undefined
 	)
 		return undefined;
 
@@ -271,6 +274,7 @@ export function extractToolUiDetails(result: unknown, details: unknown): ToolCal
 		...(knowledge !== undefined ? { knowledge } : {}),
 		...(toolSearch !== undefined ? { toolSearch } : {}),
 		...(ansiOutput !== undefined ? { ansiOutput } : {}),
+		...(codemode !== undefined ? { codemode } : {}),
 	};
 }
 

@@ -11,6 +11,7 @@ export const SETTINGS_TAB_LOADERS = {
 	conversation: async () => ({ default: (await import("./ConversationSettings")).ConversationSettings }),
 	appshot: async () => ({ default: (await import("./AppshotSettings")).AppshotSettings }),
 	archive: async () => ({ default: (await import("./ArchivedProjectsSettings")).ArchivedProjectsSettings }),
+	experimental: async () => ({ default: (await import("./ExperimentalSettings")).ExperimentalSettings }),
 	environment: async () => ({ default: (await import("./EnvironmentSettings")).EnvironmentSettings }),
 	launcher: async () => ({ default: (await import("./LauncherSettings")).LauncherSettings }),
 	general: async () => ({ default: (await import("./GeneralSettings")).GeneralSettings }),
