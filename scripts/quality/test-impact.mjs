@@ -321,13 +321,17 @@ const EXPLICIT_SOURCE_TESTS = new Map([
 			"src/renderer/domains/conversation/hooks/header-capability-scopes.test.tsx",
 		),
 	]),
-	[
+	// 输入栏只导出类型，运行时依赖图无法追踪到实际渲染后台任务的组件测试。
+	...[
+		"apps/desktop/src/renderer/domains/conversation/components/input-bar/types.ts",
 		"packages/theme-ui/src/shared/ActivityStatusDot.tsx",
+	].map((source) => [
+		source,
 		desktopTests(
 			"src/renderer/domains/conversation/components/input-bar/InputBarBackgroundTasksStatus.test.tsx",
 			"src/renderer/domains/conversation/components/input-bar/InputBarView.todo-position.test.tsx",
 		),
-	],
+	]),
 	[
 		"packages/theme-ui/src/registry.ts",
 		desktopTests("src/renderer/domains/conversation/components/input-bar/InputBarBackgroundTasksStatus.test.tsx"),

@@ -1,13 +1,12 @@
 import type { DesktopMcpTask } from "@preload/api";
+import { type BackgroundTask, getBackgroundTasksForSession } from "@shared/store/background-tasks-atoms";
+import { getMcpTasksForSession } from "@shared/store/mcp-task-atoms";
 import {
-	type BackgroundTask,
-	getBackgroundTasksForSession,
-	getMcpTasksForSession,
 	getSubagentsForSession,
 	isSubagentActive,
 	isWorkflowTask,
 	type SubagentTask,
-} from "@shared/store/atoms";
+} from "@shared/store/subagents-atoms";
 import type { TFunction } from "i18next";
 
 export type BackgroundWorkKind = "bash" | "subagent" | "mcp";

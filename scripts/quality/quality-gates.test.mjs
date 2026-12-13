@@ -605,6 +605,27 @@ describe("affected package selection", () => {
 		expect(implementation).not.toContain("test-pkg.mjs");
 	});
 
+	it.each([
+		"apps/desktop/src/renderer/domains/conversation/components/input-bar/types.ts",
+		"apps/desktop/src/renderer/domains/conversation/components/BackgroundTasksBadge.tsx",
+		"apps/desktop/src/renderer/domains/conversation/hooks/useBackgroundTasksBadgeModel.ts",
+		"packages/theme-ui/src/chat/BackgroundTasksBadgeView.tsx",
+		"packages/theme-ui/src/chat/BackgroundTasksStatusBarView.tsx",
+	])("selects input bar task interactions for the task contract or former badge: %s", (source) => {
+		const plan = createChangedTestPlan([source]);
+		expect(plan.selectionErrors).toEqual([]);
+		expect(plan.targets).toMatchObject([
+			{
+				key: "desktop",
+				directTests: expect.arrayContaining([
+					"src/renderer/domains/conversation/components/input-bar/InputBarBackgroundTasksStatus.test.tsx",
+					"src/renderer/domains/conversation/components/input-bar/InputBarView.todo-position.test.tsx",
+				]),
+				relatedSources: [],
+			},
+		]);
+	});
+
 	it("uses explicit host component tests for shared model selector UI", () => {
 		const plan = createImpactTestPlan([
 			"apps/desktop/src/renderer/domains/conversation/connectors/team/TeamModelSelector.tsx",

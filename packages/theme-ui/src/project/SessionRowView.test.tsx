@@ -3,6 +3,7 @@ import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DefaultSessionRowView, type DefaultSessionRowViewProps } from "./DefaultSessionRowView";
+import { SessionDraftIndicator } from "./index";
 import { SessionRowView, type SessionRowViewProps } from "./SessionRowView";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -63,6 +64,17 @@ function defaultRowProps(overrides: Partial<DefaultSessionRowViewProps> = {}): D
 		...overrides,
 	};
 }
+
+describe("SessionDraftIndicator", () => {
+	it("exposes the supplied label and stays decorative without one", () => {
+		const labeled = mount(<SessionDraftIndicator label="Draft" />);
+		expect(labeled.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Draft");
+
+		const decorative = mount(<SessionDraftIndicator />);
+		expect(decorative.querySelector('[aria-hidden="true"]')).not.toBeNull();
+		expect(decorative.querySelector('[role="img"]')).toBeNull();
+	});
+});
 
 describe("SessionRowView draft indicator", () => {
 	it("shows a trailing draft icon and tooltip when an inactive project session has a draft", () => {
