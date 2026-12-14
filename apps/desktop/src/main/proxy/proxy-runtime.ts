@@ -20,6 +20,7 @@ import {
 	type ManagedFetch,
 	NO_PROXY_HOSTS,
 	resolveProxyConfig,
+	retireResponsesConnections,
 	setProviderFetchResolver,
 } from "@tengen/ai";
 import { getAppLogger } from "../logger.js";
@@ -92,6 +93,7 @@ export async function applyDesktopProxy(
 	rememberInheritedProxyEnv(env);
 	const resolution = resolveProxyConfig(config);
 
+	retireResponsesConnections();
 	await releaseActive();
 
 	if (resolution.mode === "direct") {
@@ -121,7 +123,10 @@ export async function applyDesktopProxy(
 	const directFetch = (options.makeDirectFetch ?? createDirectFetch)();
 	active = { globalDispatcher, fetches: [directFetch] };
 
-	setProviderFetchResolver((model) => (routingFor(model, options) === "direct" ? directFetch.fetch : undefined));
+	setProviderFetchResolver(
+		(model) => (routingFor(model, options) === "direct" ? directFetch.fetch : undefined),
+		(model) => (routingFor(model, options) === "proxy" ? resolution.url : undefined),
+	);
 
 	applyProxyEnv(env, resolution.url);
 	// 只记 host:port，凭据绝不进日志。

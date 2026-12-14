@@ -1,5 +1,4 @@
 import { ipcMain } from "electron";
-import { getModelTransport, setModelTransport } from "../agent-settings/model-transport-settings.js";
 import { readAgentSettingsDocument, updateAgentSettingsDocument } from "../agent-settings/settings-document-store.js";
 import { startLegacyMagpieMigration, takeMagpieHandoverNotice } from "../models/magpie-handover.js";
 import { startModelsConfigWatcher } from "../models/model-settings-host.js";
@@ -38,10 +37,6 @@ export function registerSettingsIpc(): () => void {
 			delete settings.serverUrl;
 		});
 	}
-
-	ipcMain.handle("tengen:settings:get-model-transport", () => getModelTransport());
-
-	ipcMain.handle("tengen:settings:set-model-transport", (_event, value: unknown) => setModelTransport(value));
 
 	ipcMain.handle("tengen:settings:get-model-http3", () => getModelHttp3Settings());
 
@@ -89,8 +84,6 @@ export function registerSettingsIpc(): () => void {
 		ipcMain.removeHandler("tengen:models:take-magpie-handover-notice");
 		ipcMain.removeHandler("tengen:models:refresh-preset-catalog");
 		ipcMain.removeHandler("tengen:models:refresh-preset-models");
-		ipcMain.removeHandler("tengen:settings:get-model-transport");
-		ipcMain.removeHandler("tengen:settings:set-model-transport");
 		ipcMain.removeHandler("tengen:settings:get-model-http3");
 		ipcMain.removeHandler("tengen:settings:set-model-http3");
 	};

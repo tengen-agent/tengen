@@ -5,6 +5,7 @@ import {
 	literalCodingAgentConfigurationValueResolver,
 } from "../../runtime-contracts/configuration-runtime.js";
 import type { LocalModelConfigIssue } from "../model-contracts.js";
+import { endpointTransport, RETIRED_CODEX_API } from "./endpoint-transport.js";
 import { type ModelOverride, type ModelsConfig, ProviderModelConfigSchema } from "./model-config-schema.js";
 import { mergeCompat, type ProviderOverride } from "./model-merge.js";
 
@@ -55,6 +56,7 @@ export function loadLocalModelConfig(
 		// 显式停用的服务商不参与运行，跳过校验以避免历史脏数据制造噪音或误伤启用项。
 		const validProviders: ModelsConfig["providers"] = Object.create(null);
 		const issues: LocalModelConfigIssue[] = [];
+		const overrides = new Map<string, ProviderOverride>();
 		for (const [name, rawProvider] of Object.entries(rawProviders)) {
 			if (!isPlainObject(rawProvider)) {
 				issues.push({
@@ -66,6 +68,16 @@ export function loadLocalModelConfig(
 				continue;
 			}
 			if (rawProvider.disabled === true) continue;
+			if (rawProvider.api === RETIRED_CODEX_API) {
+				overrides.set(name, { api: RETIRED_CODEX_API });
+				issues.push({
+					scope: "provider",
+					provider: name,
+					filePath: path,
+					message: `${RETIRED_CODEX_API} has been removed. Reconfigure the endpoint and credentials for OpenAI Responses.`,
+				});
+				continue;
+			}
 			if (!Value.Check(ProviderModelConfigSchema, rawProvider)) {
 				const details = formatSchemaErrors(rawProvider);
 				issues.push({
@@ -88,21 +100,31 @@ export function loadLocalModelConfig(
 				});
 				continue;
 			}
+			const retired = provider.models?.filter((model) => model.api === RETIRED_CODEX_API);
+			if (retired?.length) {
+				issues.push({
+					scope: "provider",
+					provider: name,
+					filePath: path,
+					message: `${RETIRED_CODEX_API} has been removed. Reconfigure models: ${retired.map((model) => model.id).join(", ")}.`,
+				});
+				provider.models = provider.models?.filter((model) => model.api !== RETIRED_CODEX_API);
+			}
+			overrides.set(name, {
+				api: provider.api,
+				baseUrl: provider.baseUrl,
+				headers: provider.headers,
+				apiKey: provider.apiKey,
+				transportPreference: provider.transportPreference,
+				retiredModelIds: retired?.length ? new Set(retired.map((model) => model.id)) : undefined,
+			});
 			validProviders[name] = provider;
 		}
 
 		const validConfig: ModelsConfig = { providers: validProviders };
-		const overrides = new Map<string, ProviderOverride>();
 		const modelOverrides = new Map<string, ReadonlyMap<string, ModelOverride>>();
 		const apiKeys = new Map<string, string>();
 		for (const [providerName, provider] of Object.entries(validConfig.providers)) {
-			if (provider.baseUrl || provider.headers || provider.apiKey) {
-				overrides.set(providerName, {
-					baseUrl: provider.baseUrl,
-					headers: provider.headers,
-					apiKey: provider.apiKey,
-				});
-			}
 			if (provider.apiKey) apiKeys.set(providerName, provider.apiKey);
 			if (provider.modelOverrides) {
 				modelOverrides.set(providerName, new Map(Object.entries(provider.modelOverrides)));
@@ -166,6 +188,7 @@ function parseModels(
 				id: definition.id,
 				name: definition.name ?? definition.id,
 				api: (API_TYPE_ALIASES[rawApi] ?? rawApi) as Api,
+				...endpointTransport(provider, rawApi),
 				provider: providerName,
 				baseUrl: provider.baseUrl as string,
 				reasoning: definition.reasoning ?? Boolean(definition.reasoningLevels?.length),

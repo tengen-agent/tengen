@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { streamSimpleAzureOpenAIResponses } from "../src/providers/azure-openai-responses.js";
-import { streamSimpleOpenAICodexResponses } from "../src/providers/openai-codex-responses.js";
+import { streamSimpleOpenAIResponses } from "../src/providers/openai-responses.js";
 import type { Model } from "../src/types.js";
 
 describe("Responses variant effort values", () => {
-	it.each(["azure", "codex"])("preserves xhigh through the %s simple stream API", async (provider) => {
-		const model: Model<"openai-codex-responses"> = {
+	it.each(["azure", "openai"])("preserves xhigh through the %s simple stream API", async (provider) => {
+		const model: Model<"openai-responses"> = {
 			id: "gpt-6",
 			name: "gpt-6",
-			api: "openai-codex-responses",
+			api: "openai-responses",
 			provider: "test",
 			baseUrl: "https://example.test/v1",
 			reasoning: true,
@@ -25,14 +25,15 @@ describe("Responses variant effort values", () => {
 				{ headers: { "content-type": "text/event-stream" } },
 			);
 		});
-		const payload = Buffer.from(
-			JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "test-account" } }),
-		).toString("base64url");
-		const options = { apiKey: `test.${payload}.test`, reasoning: "xhigh", fetch, maxRetries: 0 };
+		const options = { apiKey: "test", reasoning: "xhigh", fetch, maxRetries: 0 };
 		const stream =
-			provider === "codex"
-				? streamSimpleOpenAICodexResponses(model, { messages: [] }, options)
-				: streamSimpleAzureOpenAIResponses({ ...model, api: "azure-openai-responses" }, { messages: [] }, options);
+			provider === "openai"
+				? streamSimpleOpenAIResponses(model, { messages: [] }, options)
+				: streamSimpleAzureOpenAIResponses(
+						{ ...model, compat: undefined, api: "azure-openai-responses" },
+						{ messages: [] },
+						options,
+					);
 		expect((await stream.result()).stopReason).toBe("stop");
 		expect(requests).toEqual([expect.objectContaining({ reasoning: { effort: "xhigh", summary: "auto" } })]);
 	});

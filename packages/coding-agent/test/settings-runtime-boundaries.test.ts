@@ -18,12 +18,12 @@ describe("SettingsRuntime boundaries", () => {
 
 	afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-	it("migrates legacy queue, transport and skill settings before validation", () => {
+	it("migrates queue and skill settings independently of retired transport keys", () => {
 		writeFileSync(
 			globalPath,
 			JSON.stringify({
 				queueMode: "all",
-				websockets: true,
+				transport: "unknown-old-mode",
 				skills: { enableSkillCommands: false, customDirectories: ["legacy-skills"] },
 			}),
 		);
@@ -31,7 +31,7 @@ describe("SettingsRuntime boundaries", () => {
 		const settings = createFileSettingsRuntime(projectDir, agentDir);
 
 		expect(settings.getSteeringMode()).toBe("all");
-		expect(settings.getTransport()).toBe("websocket");
+		expect(settings.drainErrors()).toEqual([]);
 		expect(settings.getSkillPaths()).toEqual(["legacy-skills"]);
 		expect(settings.getEnableSkillCommands()).toBe(false);
 	});

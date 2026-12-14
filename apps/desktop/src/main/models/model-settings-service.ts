@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { type ModelTransportPreference, supportsModelTransportPreference } from "@tengen/ai/protocol";
 import { getAgentDir } from "@tengen/coding-agent/config";
 import { atomicWriteJSON } from "@tengen/toolkit/atomic-write";
 import type {
@@ -43,6 +44,7 @@ export interface ProviderConfig {
 	 * 开启后默认走代理；显式 false 才排除。应用代理未启用时本字段无效。
 	 */
 	useProxy?: boolean;
+	transportPreference?: ModelTransportPreference;
 	/** 用户手动停用:保留配置与密钥,但不参与模型列表与请求。缺省视为启用。 */
 	disabled?: boolean;
 	models?: ModelDefinition[];
@@ -91,6 +93,11 @@ export function getModelsConfigPath(): string {
 
 export const MODELS_CONFIG_PATH = getModelsConfigPath();
 export const MASKED_MODEL_API_KEY = "***";
+const RETIRED_CODEX_API = "openai-codex-responses";
+
+function isTransportPreference(value: unknown): value is ModelTransportPreference {
+	return value === "sse" || value === "prefer-websocket";
+}
 
 function stripLegacyPeripheralFields(config: ModelsConfig): ModelsConfig {
 	const next = { ...config } as ModelsConfig & {
@@ -117,6 +124,7 @@ function canEditProvider(value: unknown): value is ProviderConfig {
 	for (const key of ["apiKey", "credentialRef", "baseUrl", "api", "displayName", "icon"]) {
 		if (value[key] !== undefined && typeof value[key] !== "string") return false;
 	}
+	if (value.transportPreference !== undefined && !isTransportPreference(value.transportPreference)) return false;
 	if (value.modelOverrides !== undefined && !record(value.modelOverrides)) return false;
 	if (value.models === undefined) return true;
 	return (
@@ -212,6 +220,9 @@ function redactProvider(provider: ProviderConfig): ModelProviderConfigSnapshot {
 		...(provider.displayName === undefined ? {} : { displayName: provider.displayName }),
 		...(provider.authHeader === undefined ? {} : { authHeader: provider.authHeader }),
 		...(provider.useProxy === undefined ? {} : { useProxy: provider.useProxy }),
+		...(supportsModelTransportPreference(provider.api) && provider.transportPreference
+			? { transportPreference: provider.transportPreference }
+			: {}),
 		...(headers === undefined ? {} : { headers }),
 		...(provider.models === undefined ? {} : { models: provider.models.map(copyModel) }),
 	};
@@ -356,10 +367,12 @@ export class ModelSettingsService {
 		return {
 			defaultModel: config.defaultModel ?? null,
 			providers: Object.entries(config.providers)
-				.filter(([, provider]) => !provider.disabled)
+				.filter(([, provider]) => !provider.disabled && provider.api !== RETIRED_CODEX_API)
 				.flatMap(([id, provider]) => {
 					const rawModels = provider.models ?? [];
-					const chatModels = rawModels.filter((model) => !isImageOnlyModelApi(model.api ?? provider.api));
+					const chatModels = rawModels.filter(
+						(model) => model.api !== RETIRED_CODEX_API && !isImageOnlyModelApi(model.api ?? provider.api),
+					);
 					// 纯生图服务商（无对话模型）不进入对话模型列表。
 					if (chatModels.length === 0 && (rawModels.length > 0 || isImageOnlyModelApi(provider.api))) return [];
 					return [
@@ -426,6 +439,8 @@ export class ModelSettingsService {
 			if (data.displayName !== undefined) next.displayName = data.displayName;
 			if (data.authHeader !== undefined) next.authHeader = data.authHeader;
 			if (data.useProxy !== undefined) next.useProxy = data.useProxy;
+			if (data.transportPreference === null) delete next.transportPreference;
+			else if (data.transportPreference !== undefined) next.transportPreference = data.transportPreference;
 			if (data.headers !== undefined) next.headers = { ...data.headers };
 			if (data.models !== undefined) next.models = data.models.map((model) => ({ ...model }));
 			const persisted = await this.persist(
@@ -468,6 +483,7 @@ export class ModelSettingsService {
 					...(data.api === undefined ? {} : { api: data.api }),
 					...(data.displayName === undefined ? {} : { displayName: data.displayName }),
 					...(data.authHeader === undefined ? {} : { authHeader: data.authHeader }),
+					...(data.transportPreference ? { transportPreference: data.transportPreference } : {}),
 					...(data.headers === undefined ? {} : { headers: { ...data.headers } }),
 					...(data.models === undefined ? {} : { models: data.models.map((model) => ({ ...model })) }),
 				};
@@ -509,8 +525,36 @@ export class ModelSettingsService {
 
 		for (const [providerId, provider] of Object.entries(persisted.providers)) {
 			const currentProvider = current.providers[providerId];
+			if (provider.transportPreference !== undefined && !isTransportPreference(provider.transportPreference)) {
+				throw new Error("Invalid endpoint transport preference");
+			}
+			if (!supportsModelTransportPreference(provider.api) && !isManagedByMagpie(provider))
+				delete provider.transportPreference;
+			if (provider.api === RETIRED_CODEX_API && currentProvider?.api !== RETIRED_CODEX_API) {
+				throw new Error("The standalone Codex endpoint has been retired");
+			}
+			if (provider.api !== RETIRED_CODEX_API && currentProvider?.api === RETIRED_CODEX_API) {
+				// OAuth 凭据不能通过掩码、外部引用或原有认证头迁移到普通 API 端点。
+				if (
+					provider.apiKey === MASKED_MODEL_API_KEY ||
+					(provider.apiKey && provider.apiKey === currentProvider.apiKey) ||
+					(provider.credentialRef && !provider.apiKey) ||
+					Object.entries(provider.headers ?? {}).some(
+						([key, value]) =>
+							/^(authorization|chatgpt-account-id|x-api-key|cookie)$/i.test(key) &&
+							currentProvider.headers?.[key] === value,
+					)
+				) {
+					throw new Error("Reconfigure credentials when replacing a retired Codex endpoint");
+				}
+				delete provider.credentialRef;
+			}
 			const value = provider.apiKey;
-			const currentRef = provider.credentialRef ?? currentProvider?.credentialRef;
+			const currentRef =
+				provider.credentialRef ??
+				(currentProvider?.api === RETIRED_CODEX_API && provider.api !== RETIRED_CODEX_API
+					? undefined
+					: currentProvider?.credentialRef);
 
 			if (mode === "renderer" && value === MASKED_MODEL_API_KEY) {
 				if (currentRef) {
@@ -577,7 +621,9 @@ export class ModelSettingsService {
 			throw error;
 		}
 		await this.options.refreshRegistry();
-		const accessChangedProviders = Object.keys(persisted.providers).filter(
+		const accessChangedProviders = [
+			...new Set([...Object.keys(persisted.providers), ...Object.keys(current.providers)]),
+		].filter(
 			(providerId) =>
 				credentialWriteProviders.has(providerId) ||
 				!sameProviderAccess(current.providers[providerId], persisted.providers[providerId]),
@@ -698,6 +744,9 @@ function sameProviderAccess(left: ProviderConfig | undefined, right: ProviderCon
 		left.apiKey === right.apiKey &&
 		left.credentialRef === right.credentialRef &&
 		left.api === right.api &&
+		left.transportPreference === right.transportPreference &&
+		left.useProxy === right.useProxy &&
+		left.disabled === right.disabled &&
 		left.authHeader === right.authHeader &&
 		sameStringRecord(left.headers, right.headers)
 	);

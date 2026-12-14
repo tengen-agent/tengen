@@ -1,4 +1,12 @@
-import type { Api, Context, ModelCapabilities, Provider, ThinkingBudgets, ThinkingLevel } from "./protocol/index.js";
+import type {
+	Api,
+	Context,
+	ModelCapabilities,
+	ModelTransportPreference,
+	Provider,
+	ThinkingBudgets,
+	ThinkingLevel,
+} from "./protocol/index.js";
 import type { AssistantMessageEventStream } from "./utils/event-stream.js";
 
 export type {
@@ -193,6 +201,7 @@ export interface Model<TApi extends Api> {
 	baseUrl: string;
 	/** If set, requests are sent to this URL instead of baseUrl. baseUrl is still used for compat detection. */
 	gatewayUrl?: string;
+	transportPreference?: ModelTransportPreference;
 	reasoning: boolean;
 	/** Provider-native effort values; an empty list falls back to the API preset. */
 	reasoningLevels?: string[];

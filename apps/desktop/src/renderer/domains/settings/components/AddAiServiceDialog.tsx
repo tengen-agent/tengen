@@ -3,6 +3,9 @@ import {
 	type AddAiServicePresetOption,
 	type AddAiServiceSelectedPreset,
 } from "@tengen-agent/theme-ui/settings";
+import { type ModelTransportPreference, supportsModelTransportPreference } from "@tengen/ai/protocol";
+import { EndpointTransportField } from "./EndpointTransportField";
+import { apiLabel } from "./model-api-options";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { PresetProviderRow, PresetProvidersSectionModel } from "./usePresetProvidersSectionModel";
@@ -30,6 +33,7 @@ export function AddAiServiceDialog({
 }): JSX.Element {
 	const { t } = useTranslation("settings");
 	const [search, setSearch] = useState("");
+	const [transportPreference, setTransportPreference] = useState<ModelTransportPreference>();
 	const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
 
 	useEffect(() => {
@@ -75,7 +79,8 @@ export function AddAiServiceDialog({
 		const external: AddAiServicePresetOption[] = [];
 
 		for (const row of availablePresets) {
-			if (!matchesSearch(normalizedQuery, [row.displayName, row.id, row.baseUrl, row.api])) {
+			const protocol = apiLabel(row.api, t);
+			if (!matchesSearch(normalizedQuery, [row.displayName, row.id, row.baseUrl, row.api, protocol])) {
 				continue;
 			}
 			if (row.managedBy) {
@@ -91,7 +96,7 @@ export function AddAiServiceDialog({
 					id: row.id,
 					displayName: row.displayName,
 					icon: row.icon,
-					subtitle: displayHost(row.baseUrl) || row.api,
+					subtitle: displayHost(row.baseUrl) || protocol,
 					statusLabel: row.adopted ? t("serviceAdded") : undefined,
 				});
 			}
@@ -128,13 +133,14 @@ export function AddAiServiceDialog({
 			presetModel.onOpenManagedGuide();
 			return;
 		}
+		setTransportPreference(row.transportPreference);
 		setSelectedPresetId(row.id);
 	};
 
 	const handleSubmitPresetKey = (): void => {
 		if (!selectedRow) return;
 		void (async () => {
-			const adopted = await presetModel.onAdopt(selectedRow);
+			const adopted = await presetModel.onAdopt({ ...selectedRow, transportPreference });
 			if (adopted) {
 				onOpenChange(false);
 			}
@@ -185,6 +191,10 @@ export function AddAiServiceDialog({
 				encryptedApiKeyPlaceholder: presetModel.labels.encryptedApiKeyPlaceholder,
 				copyApiKey: presetModel.labels.copyApiKey,
 			}}
-		/>
+		>
+			{selectedRow && !selectedRow.managedBy && supportsModelTransportPreference(selectedRow.api) && (
+				<EndpointTransportField value={transportPreference} onChange={setTransportPreference} disabled={presetModel.saving} />
+			)}
+		</AddAiServiceDialogView>
 	);
 }

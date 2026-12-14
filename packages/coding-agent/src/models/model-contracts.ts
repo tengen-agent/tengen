@@ -3,6 +3,7 @@ import type {
 	AssistantMessageEventStream,
 	Context,
 	Model,
+	ModelTransportPreference,
 	OAuthCredentials,
 	OAuthProviderInterface,
 	SimpleStreamOptions,
@@ -31,6 +32,7 @@ export interface ModelCredentialStore {
 }
 
 export interface CodingAgentProviderConfig {
+	readonly transportPreference?: ModelTransportPreference;
 	readonly baseUrl?: string;
 	readonly apiKey?: string;
 	readonly api?: Api;

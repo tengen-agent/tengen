@@ -1,7 +1,9 @@
+import { retireResponsesConnections } from "@tengen/ai";
 import { refreshSharedModelRuntime, syncSharedModelRuntimeCredentials } from "../agent-runtime/host-services.js";
 import { agentTeamExternalConditionChanges } from "../agent-teams/team-external-condition-channel.js";
 import { getAppLogger } from "../logger.js";
 import { invalidateProxyProviderRouting } from "../proxy/proxy-host.js";
+import { migrateDesktopModelTransport } from "./legacy-model-transport.js";
 import { getDesktopModelCredentialStore } from "./model-credential-store.js";
 import {
 	getModelsConfigPath,
@@ -26,6 +28,7 @@ export function onDesktopModelSettingsChanged(listener: (providerIds: readonly s
 export function getDesktopModelSettingsService(): ModelSettingsService {
 	const credentials = getDesktopModelCredentialStore();
 	if (!desktopModelSettingsService) {
+		migrateDesktopModelTransport();
 		desktopModelSettingsService = new ModelSettingsService({
 			readConfig: readModelsConfig,
 			writeConfig: async (config) => {
@@ -38,6 +41,7 @@ export function getDesktopModelSettingsService(): ModelSettingsService {
 				refreshSharedModelRuntime();
 			},
 			onProviderAccessChanged: (providerIds) => {
+				retireResponsesConnections({ providers: providerIds });
 				for (const provider of providerIds) {
 					agentTeamExternalConditionChanges.publish({ category: "authentication", provider });
 				}

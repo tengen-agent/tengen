@@ -86,6 +86,31 @@ describe("remote model runtime", () => {
 		expect(model && (await runtime.getApiKey(model))).toBe("second-token");
 	});
 
+	test("filters retired protocols and only passes transport from a Responses endpoint to Responses models", async () => {
+		const retired = "openai-codex-responses";
+		const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+			jsonResponse({
+				code: 0,
+				data: {
+					providers: {
+						legacy: { api: retired, models: [{ id: "old" }] },
+						gateway: {
+							api: "openai-responses",
+							transportPreference: "prefer-websocket",
+							models: [{ id: "codex-model" }, { id: "old", api: retired }, { id: "another", api: "custom" }],
+						},
+					},
+				},
+			}),
+		);
+		const runtime = configuredRuntime(fetch, "test-token");
+		await runtime.loadRemoteModels();
+		expect([...runtime.getRemoteProviders()]).toEqual(["gateway"]);
+		expect(runtime.find("gateway", "old")).toBeUndefined();
+		expect(runtime.find("gateway", "codex-model")?.transportPreference).toBe("prefer-websocket");
+		expect(runtime.find("gateway", "another")).not.toHaveProperty("transportPreference");
+	});
+
 	test("reports unauthorized responses without mutating the catalog", async () => {
 		const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 401 }));
 		const runtime = configuredRuntime(fetch, "token");

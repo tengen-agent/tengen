@@ -15,10 +15,26 @@ export { APIS_WITHOUT_FETCH_INJECTION, supportsProviderFetchInjection };
 export type ProviderFetchResolver = (model: Model<Api>) => FetchFunction | undefined;
 
 let providerFetchResolver: ProviderFetchResolver | undefined;
+let webSocketRoute: ((model: Model<Api>) => string | undefined) | undefined;
 
 /** 注册解析器；传 `undefined` 清除。宿主应在启动时和配置变更后各调一次。 */
-export function setProviderFetchResolver(resolver: ProviderFetchResolver | undefined): void {
+export function setProviderFetchResolver(
+	resolver: ProviderFetchResolver | undefined,
+	resolveWebSocketProxy?: (model: Model<Api>) => string | undefined,
+): void {
 	providerFetchResolver = resolver;
+	webSocketRoute = resolveWebSocketProxy;
+}
+
+/** SDK 的 ws 不走 fetch。未提供等价路由时不可绕开宿主或调用方注入的网络策略。 */
+export function resolveWebSocketRoute(
+	model: Model<Api>,
+	fetch: FetchFunction | undefined,
+): { proxyUrl?: string } | undefined {
+	const injectedFetch = resolveProviderFetch(model);
+	if (fetch && fetch !== injectedFetch) return undefined;
+	if (injectedFetch && !webSocketRoute) return undefined;
+	return { proxyUrl: webSocketRoute?.(model) };
 }
 
 export function resolveProviderFetch(model: Model<Api>): FetchFunction | undefined {

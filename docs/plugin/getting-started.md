@@ -46,7 +46,7 @@ npx tengen-plugin-cli reload my-plugin   # 提示有 pending 版本时
 
 ## 前置条件
 
-- Node.js 和项目使用的包管理器。仓库开发使用 Node.js 24.24.0 LTS 与 [pnpm 12](https://pnpm.io/)，外部插件可直接使用标准 Vite。
+- `@tengen-agent/plugin-cli` 要求 Node.js 24 或更高版本。仓库开发使用 Node.js 24.24.0 LTS 与 [pnpm 12](https://pnpm.io/)，外部插件可直接使用标准 Vite。
 - 一个 Tengen 桌面 App（用于安装调试）。
 - 插件用 React 19 + TypeScript + Vite，经 **Module Federation** 打成 remote。
 

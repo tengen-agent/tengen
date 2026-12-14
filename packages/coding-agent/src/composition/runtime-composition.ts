@@ -1,5 +1,3 @@
-import type { StreamFn } from "@tengen/agent-core";
-import { streamSimple } from "@tengen/ai";
 import {
 	RuntimeAgentSessionAssemblyBackend,
 	RuntimeOwnershipBinding,
@@ -248,7 +246,7 @@ async function assembleCodingAgentRuntimeComposition(
 			}),
 		},
 		engine: {
-			streamFn: withConfiguredTransport(options.streamFn, options.runtimeHostModelSettings),
+			streamFn: options.streamFn,
 			tracer: options.tracer,
 			tracing: options.tracing,
 		},
@@ -331,15 +329,6 @@ async function assembleCodingAgentRuntimeComposition(
 }
 
 const EMPTY_MCP_TOOL_VIEW: McpRuntimeToolView = Object.freeze({ tools: Object.freeze([]) });
-
-function withConfiguredTransport(
-	streamFn: StreamFn | undefined,
-	settings: CodingAgentRuntimeCompositionOptions["runtimeHostModelSettings"],
-): StreamFn | undefined {
-	if (!settings) return streamFn;
-	const invoke = streamFn ?? streamSimple;
-	return (model, context, options) => invoke(model, context, { ...options, transport: settings.getTransport() });
-}
 
 function readCodingAgentSessionOptions(request: RuntimeSessionCreateRequest): CodingAgentRuntimeSessionOptions {
 	const options = requireCodingAgentRuntimeSessionOptions(request.agent?.sessionConfiguration);

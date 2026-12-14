@@ -1,36 +1,63 @@
-/**
- * 模型表单的 API 类型下拉选项：空串=继承服务商，配置里的自定义 api 必须原样保留，
- * 否则用户一打开编辑表单，下拉找不到当前值就会把它改写成别的 api。
- */
 import { getApiProviders, registerBuiltInApiProviders } from "@tengen/ai";
+import { createInstance } from "i18next";
 import { expect, it } from "vitest";
+import settingsEn from "@/shared/i18n/locales/en/settings.json";
+import settingsZh from "@/shared/i18n/locales/zh/settings.json";
 import { IMAGE_ONLY_MODEL_APIS } from "../../../../shared/image-generation-models";
-import { API_OPTIONS, buildModelApiOptions } from "./useModelsSettingsModel";
+import { apiLabel, buildModelApiOptions } from "./model-api-options";
 
-it("puts the inherit-from-provider option first with an empty value", () => {
-	const options = buildModelApiOptions("", "继承服务商");
+const i18n = createInstance();
+await i18n.init({ lng: "zh", resources: { zh: { settings: settingsZh }, en: { settings: settingsEn } } });
+const t = i18n.getFixedT("zh", "settings");
 
-	expect(options[0]).toEqual({ value: "", label: "继承服务商" });
-	expect(options.slice(1)).toEqual(API_OPTIONS);
+it("keeps the four protocol groups in product order with translated names", () => {
+	const options = buildModelApiOptions("openai-responses", t);
+	expect(options.map(({ label }) => label)).toEqual([
+		"OpenAI Responses",
+		"OpenAI Chat Completions",
+		"Anthropic Messages",
+		"Google Gemini",
+		"DeepSeek",
+		"Qwen",
+		"智谱 AI",
+		"Z.ai",
+		"NVIDIA",
+		"Azure OpenAI Responses",
+		"Google Vertex AI",
+		"Amazon Bedrock Converse",
+		"Google Gemini CLI",
+		"OpenAI Images",
+		"Google Gemini Images",
+	]);
+	expect(new Set(options.map(({ group }) => group)).size).toBe(4);
+	const en = i18n.getFixedT("en", "settings");
+	for (const { value, label } of options) {
+		expect(apiLabel(value, t)).toBe(label);
+		expect(apiLabel(value, en)).toBe(value === "zhipu-openai-completions" ? "Zhipu AI" : label);
+	}
 });
 
-it("keeps a custom api value that is not a built-in option", () => {
-	const options = buildModelApiOptions("my-custom-api", "继承服务商");
-
-	expect(options.at(-1)).toEqual({ value: "my-custom-api", label: "my-custom-api" });
-	expect(options.filter((option) => option.value === "my-custom-api")).toHaveLength(1);
+it("puts inheritance first for models and keeps unknown custom APIs without offering the retired Codex API", () => {
+	const inherited = buildModelApiOptions("", t, "继承端点");
+	expect(inherited[0]).toEqual({ value: "", label: "继承端点" });
+	expect(inherited.slice(1)).toEqual(buildModelApiOptions("anthropic-messages", t));
+	for (const inheritLabel of [undefined, "继承端点"]) {
+		expect(buildModelApiOptions("my-custom-api", t, inheritLabel).at(-1)).toEqual({
+			value: "my-custom-api",
+			label: "my-custom-api",
+		});
+		expect(buildModelApiOptions("openai-codex-responses", t, inheritLabel).map(({ value }) => value)).not.toContain(
+			"openai-codex-responses",
+		);
+	}
 });
 
-it("does not duplicate a built-in api that is already selected", () => {
-	const options = buildModelApiOptions("anthropic-messages", "继承服务商");
-
-	expect(options.filter((option) => option.value === "anthropic-messages")).toHaveLength(1);
-	expect(options).toHaveLength(API_OPTIONS.length + 1);
-});
-
-it("offers the built-in @tengen/ai apis plus dedicated image-only endpoint apis", () => {
+it("offers the built-in @tengen/ai APIs plus dedicated image-only endpoint APIs", () => {
 	registerBuiltInApiProviders();
 	const expected = [...getApiProviders().map((provider) => provider.api), ...IMAGE_ONLY_MODEL_APIS].sort();
-
-	expect(API_OPTIONS.map((option) => option.value).sort()).toEqual(expected);
+	expect(
+		buildModelApiOptions("", t)
+			.map((option) => option.value)
+			.sort(),
+	).toEqual(expected);
 });

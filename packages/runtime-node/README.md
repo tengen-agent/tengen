@@ -1,5 +1,7 @@
 # @tengen/runtime-node
 
+运行要求：Node.js 24 或更高版本。
+
 Tengen Runtime 协议的共享 Node.js 实现层。
 
 本包拥有文件系统、进程、锁、本地持久化及 Node Coding Tool 的具体行为，可由 Desktop、CLI

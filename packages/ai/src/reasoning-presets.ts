@@ -38,7 +38,6 @@ const PRESETS: Partial<Record<Api, ReasoningPreset>> = {
 	"openai-completions": EFFORT_STANDARD,
 	"openai-responses": EFFORT_STANDARD,
 	"azure-openai-responses": EFFORT_STANDARD,
-	"openai-codex-responses": EFFORT_STANDARD,
 	"qwen-openai-completions": EFFORT_LMH,
 	"zai-openai-completions": EFFORT_GLM,
 	"zhipu-openai-completions": EFFORT_GLM,

@@ -240,6 +240,19 @@ describe("Google Generative AI native adapter", () => {
 });
 
 describe("Google Vertex native adapter", () => {
+	it("preserves partial text when Gemini requests continuation at the token limit", async () => {
+		const adapter = createGoogleVertexAdapter({
+			send: async () =>
+				chunks([
+					{ candidates: [{ content: { role: "model", parts: [{ text: "partial" }] } }] },
+					{ candidates: [{ finishReason: "CONTINUATION" }] },
+				]),
+		});
+		const { result } = await collectNative(await adapter.stream({ model: vertexModel, context, options: {} }));
+		expect(result.stopReason).toBe("length");
+		expect(result.content).toEqual([{ type: "text", text: "partial" }]);
+	});
+
 	it("keeps Vertex identity options in transport while sharing the Gemini event reducer", async () => {
 		let observedRequest: Parameters<GoogleVertexContentSender>[1] | undefined;
 		const send: GoogleVertexContentSender = async (_params, request) => {

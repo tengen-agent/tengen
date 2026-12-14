@@ -1,30 +1,20 @@
+import type { ResponseUserInputContent } from "openai/resources/responses/responses.js";
 import type {
 	ImageProtocolAdapter,
 	ImageProtocolGenerateContext,
 	ImageProtocolGenerateOutcome,
 } from "../image-protocol-types.js";
-import {
-	buildRequestHeaders,
-	httpFailure,
-	mimeForOutputFormat,
-	REQUEST_TIMEOUT_MS,
-	readUpstreamMessage,
-	redact,
-	resolveImageSize,
-	sniffMime,
-	trimBaseUrl,
-} from "../image-provider-http.js";
+import { mimeForOutputFormat, redact, resolveImageSize, sniffMime } from "../image-provider-http.js";
+import { requestOpenAiImage } from "./openai-image-client.js";
 
-interface ResponsesOutputItem {
-	type?: unknown;
-	result?: unknown;
-	status?: unknown;
-}
-
-interface ResponsesImagePayload {
-	status?: unknown;
-	error?: { code?: unknown; message?: unknown } | null;
-	output?: ResponsesOutputItem[];
+function inputContent(ctx: ImageProtocolGenerateContext): ResponseUserInputContent[] {
+	return [
+		...ctx.references.map((ref) => ({
+			type: "input_image" as const,
+			image_url: `data:${ref.mimeType};base64,${ref.data.toString("base64")}`,
+		})),
+		{ type: "input_text", text: ctx.prompt },
+	];
 }
 
 export const openAiResponsesImageProtocolAdapter: ImageProtocolAdapter = {
@@ -52,49 +42,30 @@ export const openAiResponsesImageProtocolAdapter: ImageProtocolAdapter = {
 			};
 		}
 
-		const baseUrl = trimBaseUrl(ctx.baseUrl);
 		const size = resolveImageSize(ctx.dimensions, ctx.aspectRatio);
-		const content: Array<Record<string, unknown>> = [
-			...ctx.references.map((ref) => ({
-				type: "input_image",
-				image_url: `data:${ref.mimeType};base64,${ref.data.toString("base64")}`,
-			})),
-			{ type: "input_text", text: ctx.prompt },
-		];
-
-		const imageTool: Record<string, unknown> = {
-			type: "image_generation",
-			size,
-			...(ctx.quality ? { quality: ctx.quality } : {}),
-			...(ctx.background ? { background: ctx.background } : {}),
-			...(ctx.outputFormat ? { output_format: ctx.outputFormat } : {}),
-			...(ctx.inputFidelity ? { input_fidelity: ctx.inputFidelity } : {}),
-		};
-
-		const requestBody: Record<string, unknown> = {
-			model: ctx.model,
-			input: [{ role: "user", content }],
-			tools: [imageTool],
-			tool_choice: { type: "image_generation" },
-			store: false,
-		};
-
-		const requestSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
-		const response = await ctx.fetchImpl(`${baseUrl}/responses`, {
-			method: "POST",
-			headers: buildRequestHeaders(ctx.headers, ctx.apiKey, { contentType: "application/json" }),
-			body: JSON.stringify(requestBody),
-			signal: requestSignal,
-		});
-
-		if (!response.ok) {
-			return {
-				ok: false,
-				error: httpFailure(response.status, await readUpstreamMessage(response, ctx.apiKey)),
-			};
-		}
-
-		const payload = (await response.json()) as ResponsesImagePayload;
+		const result = await requestOpenAiImage(ctx, (client, signal) =>
+			client.responses.create(
+				{
+					model: ctx.model,
+					input: [{ role: "user", content: inputContent(ctx) }],
+					tools: [
+						{
+							type: "image_generation",
+							size,
+							quality: ctx.quality,
+							background: ctx.background,
+							output_format: ctx.outputFormat,
+							input_fidelity: ctx.inputFidelity,
+						},
+					],
+					tool_choice: { type: "image_generation" },
+					store: false,
+				},
+				{ signal },
+			),
+		);
+		if (!result.ok) return result;
+		const { payload } = result;
 		if (payload.status === "failed" || payload.error) {
 			const rawMessage =
 				typeof payload.error?.message === "string" ? payload.error.message : "Responses image generation failed";
@@ -113,7 +84,7 @@ export const openAiResponsesImageProtocolAdapter: ImageProtocolAdapter = {
 		const imageCall = payload.output?.find(
 			(item) => item.type === "image_generation_call" && typeof item.result === "string" && item.result.length > 0,
 		);
-		if (!imageCall || typeof imageCall.result !== "string") {
+		if (imageCall?.type !== "image_generation_call" || typeof imageCall.result !== "string") {
 			return {
 				ok: false,
 				error: {

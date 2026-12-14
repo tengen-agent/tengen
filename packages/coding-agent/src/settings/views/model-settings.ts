@@ -11,8 +11,6 @@ export function createModelSettingsView(state: SettingsStatePort): ModelSettings
 			state.patchGlobal({ defaultProvider, defaultModel }),
 		getDefaultThinkingLevel: () => state.read().defaultThinkingLevel,
 		setDefaultThinkingLevel: (defaultThinkingLevel) => state.patchGlobal({ defaultThinkingLevel }),
-		getTransport: () => state.read().transport ?? "sse",
-		setTransport: (transport) => state.patchGlobal({ transport }),
 		getThinkingBudgets: () => state.read().thinkingBudgets,
 		getEnabledModels: () => state.read().enabledModels,
 		setEnabledModels: (enabledModels) => state.patchGlobal({ enabledModels }),

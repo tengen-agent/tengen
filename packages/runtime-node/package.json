@@ -67,6 +67,7 @@
 		"extract-zip": "^2.0.1",
 		"file-type": "^21.1.1",
 		"minimatch": "^10.1.1",
+		"openai": "^7.74.0",
 		"proper-lockfile": "^4.1.2",
 		"strip-ansi": "^7.1.0",
 		"@typescript/typescript6": "catalog:"
@@ -79,6 +80,6 @@
 		"typescript": "catalog:"
 	},
 	"engines": {
-		"node": ">=20.0.0"
+		"node": ">=24.0.0"
 	}
 }

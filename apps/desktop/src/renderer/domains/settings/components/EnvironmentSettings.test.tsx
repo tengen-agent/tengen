@@ -46,9 +46,9 @@ type RuntimeStatus = {
 	system?: { path: string; version: string; compatible: boolean };
 };
 
-const RECOMMENDED: Record<RuntimeKind, string> = { node: "22.22.2", python: "3.13.12" };
+const RECOMMENDED: Record<RuntimeKind, string> = { node: "24.24.0", python: "3.13.12" };
 const PRIVATE_PATH: Record<RuntimeKind, string> = {
-	node: "/home/.tengen/runtimes/node/22.22.2/bin/node",
+	node: "/home/.tengen/runtimes/node/24.24.0/bin/node",
 	python: "/home/.tengen/runtimes/python/3.13.12/bin/python3",
 };
 
@@ -164,7 +164,7 @@ describe("EnvironmentSettings · runtimes", () => {
 		expect(node.getByText("ready · 22.14.0 · environmentRuntime.sourceSystem")).toBeTruthy();
 		expect(node.getByText("/usr/bin/node")).toBeTruthy();
 		expect(node.getByText("22.14.0 · /usr/bin/node")).toBeTruthy();
-		expect(node.getByText("environmentRuntime.notInstalled · environmentRuntime.recommended 22.22.2")).toBeTruthy();
+		expect(node.getByText("environmentRuntime.notInstalled · environmentRuntime.recommended 24.24.0")).toBeTruthy();
 		expect(node.getByText("environmentRuntime.systemPreferredHint Node.js")).toBeTruthy();
 		expect(node.getByRole("button", { name: "environmentRuntime.install" })).toBeTruthy();
 		expect(node.queryByRole("button", { name: "environmentRuntime.uninstall" })).toBeNull();
@@ -245,7 +245,7 @@ describe("EnvironmentSettings · runtimes", () => {
 		};
 		await user.click(screen.getByRole("button", { name: "environmentRuntime.redetect" }));
 
-		expect(await node.findByText("ready · 22.22.2 · environmentRuntime.sourceManaged")).toBeTruthy();
+		expect(await node.findByText("ready · 24.24.0 · environmentRuntime.sourceManaged")).toBeTruthy();
 		expect(node.getByText(PRIVATE_PATH.node)).toBeTruthy();
 		expect(node.getByText("18.19.0 · /usr/bin/node · environmentRuntime.incompatibleSuffix")).toBeTruthy();
 	});
@@ -297,7 +297,7 @@ describe("EnvironmentSettings · runtimes", () => {
 		expect(node.getByText("environmentRuntime.notDetected", { selector: "span" })).toBeTruthy();
 
 		await user.click(node.getByRole("button", { name: "environmentRuntime.install" }));
-		expect(await node.findByText("ready · 22.22.2 · environmentRuntime.sourceManaged")).toBeTruthy();
+		expect(await node.findByText("ready · 24.24.0 · environmentRuntime.sourceManaged")).toBeTruthy();
 		expect(screen.queryByRole("alert")).toBeNull();
 	});
 

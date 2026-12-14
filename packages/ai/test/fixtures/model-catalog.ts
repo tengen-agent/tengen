@@ -100,11 +100,6 @@ const PROVIDER_FIXTURES = {
 		baseUrl: "https://opencode.ai/zen",
 		modelIds: ["big-pickle"],
 	},
-	"openai-codex": {
-		api: "openai-codex-responses",
-		baseUrl: "https://chatgpt.com/backend-api",
-		modelIds: ["gpt-5.2-codex", "gpt-5.3-codex"],
-	},
 	openai: {
 		api: "openai-responses",
 		baseUrl: "https://api.openai.com/v1",

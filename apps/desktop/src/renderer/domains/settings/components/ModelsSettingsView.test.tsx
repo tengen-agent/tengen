@@ -3,7 +3,6 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ModelsSettingsView } from "./ModelsSettingsView";
 import type { ModelNetworkSettingsModel } from "./useModelNetworkSettingsModel";
-import type { ModelTransportSettingsModel } from "./useModelTransportSettingsModel";
 import type { ModelsSettingsModel } from "./useModelsSettingsModel";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -17,28 +16,23 @@ vi.mock("./ModelsDefaultModelSection", () => ({
 vi.mock("./ModelsAiServicesSection", () => ({
 	ModelsAiServicesSection: () => <section data-testid="model-settings-section">ai-services</section>,
 }));
-vi.mock("./ModelTransportSettingsSection", () => ({
-	ModelTransportSettingsSection: () => <section data-testid="model-settings-section">transport</section>,
-}));
 vi.mock("./ModelNetworkSettingsSection", () => ({
 	ModelNetworkSettingsSection: () => <section data-testid="model-settings-section">network</section>,
 }));
 
 describe("ModelsSettingsView", () => {
-	it("places the default model first and the transport and network sections after configured AI services", () => {
+	it("places the default model first and the network section after configured AI services", () => {
 		const model = {
 			config: { providers: {} },
 			saveConfig: vi.fn(),
 		} as unknown as ModelsSettingsModel;
-		const transport = {} as ModelTransportSettingsModel;
 		const network = {} as ModelNetworkSettingsModel;
 
-		render(<ModelsSettingsView model={model} transport={transport} network={network} />);
+		render(<ModelsSettingsView model={model} network={network} />);
 
 		expect(screen.getAllByTestId("model-settings-section").map((section) => section.textContent)).toEqual([
 			"default-model",
 			"ai-services",
-			"transport",
 			"network",
 		]);
 	});
@@ -54,9 +48,8 @@ describe("ModelsSettingsView", () => {
 			},
 			saveConfig: vi.fn(),
 		} as unknown as ModelsSettingsModel;
-		const transport = {} as ModelTransportSettingsModel;
 
-		render(<ModelsSettingsView model={model} transport={transport} network={{} as ModelNetworkSettingsModel} />);
+		render(<ModelsSettingsView model={model} network={{} as ModelNetworkSettingsModel} />);
 
 		const alerts = screen.getAllByRole("alert");
 		expect(alerts).toHaveLength(2);

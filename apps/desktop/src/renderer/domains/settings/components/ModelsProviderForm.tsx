@@ -10,7 +10,10 @@ import {
 	rowsToHeadersRecord,
 	serializeHeadersJson,
 } from "./provider-headers";
-import { API_OPTIONS, type ProviderFormState } from "./useModelsSettingsModel";
+import { supportsModelTransportPreference } from "@tengen/ai/protocol";
+import { EndpointTransportField } from "./EndpointTransportField";
+import { buildModelApiOptions, REMOVED_CODEX_API } from "./model-api-options";
+import type { ProviderFormState } from "./useModelsSettingsModel";
 
 export function ModelsProviderForm({
 	form,
@@ -113,7 +116,8 @@ export function ModelsProviderForm({
 			onCancel={onCancel}
 			saving={saving}
 			saveLabel={saveLabel}
-			apiOptions={API_OPTIONS}
+			apiOptions={buildModelApiOptions(form.api, t)}
+			apiError={form.api === REMOVED_CODEX_API ? t("modelSettings.removedCodexHint") : undefined}
 			onCopyApiKey={onCopyApiKey}
 			commonHeaders={commonHeaders}
 			onAddHeader={handleAddHeader}
@@ -126,6 +130,8 @@ export function ModelsProviderForm({
 			labels={{
 				providerName: t("providerName"),
 				apiType: t("apiType"),
+				apiKey: t("apiKey"),
+				baseUrl: t("baseUrl"),
 				apiKeyPlaceholder: t(replacingApiKey ? "replaceApiKeyPlaceholder" : "apiKeyPlaceholder"),
 				customHeaders: t("requestHeaders"),
 				headerKeyPlaceholder: t("headerKeyPlaceholder"),
@@ -139,10 +145,18 @@ export function ModelsProviderForm({
 				applyImportJson: t("applyImportJson"),
 				noHeadersHint: t("noHeadersHint"),
 				cancel: t("cancel"),
-				namePlaceholder: "e.g. ollama, lm-studio",
-				baseUrlPlaceholder: "e.g. http://localhost:11434/v1",
+				namePlaceholder: t("modelSettings.endpointNamePlaceholder"),
+				baseUrlPlaceholder: t("modelSettings.endpointUrlPlaceholder"),
 				copyApiKey: t("copyApiKey"),
 			}}
-		/>
+		>
+			{supportsModelTransportPreference(form.api) && (
+				<EndpointTransportField
+					value={form.transportPreference}
+					onChange={(transportPreference) => setForm((current) => ({ ...current, transportPreference }))}
+					disabled={saving}
+				/>
+			)}
+		</ModelsProviderFormView>
 	);
 }

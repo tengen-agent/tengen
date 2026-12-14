@@ -129,6 +129,81 @@ describe("CodingAgentModelRuntime", () => {
 		writeFileSync(modelsJsonPath, JSON.stringify({ providers }));
 	}
 
+	test("loads transport preferences per Responses endpoint and refreshes without mutating the active model", () => {
+		const endpoint = {
+			api: "openai-responses",
+			baseUrl: "https://gateway.test/v1",
+			models: [{ id: "shared" }, { id: "other", api: "custom-api" }],
+		};
+		writeRawModelsJson({
+			ws: { ...endpoint, transportPreference: "prefer-websocket" },
+			sse: { ...endpoint, transportPreference: "sse" },
+			openai: { api: endpoint.api, baseUrl: endpoint.baseUrl, transportPreference: "sse" },
+			other: {
+				...endpoint,
+				api: "openai-completions",
+				transportPreference: "sse",
+				models: [{ id: "override", api: endpoint.api }],
+			},
+			invalid: { ...endpoint, transportPreference: "websocket" },
+		});
+		const runtime = createCodingAgentModelRuntime(authStorage, { modelsJsonPath });
+		const current = runtime.find("ws", "shared");
+		expect(current?.transportPreference).toBe("prefer-websocket");
+		expect(runtime.find("sse", "shared")?.transportPreference).toBe("sse");
+		expect(runtime.find("openai", "gpt-5.1-codex")?.transportPreference).toBe("sse");
+		expect(runtime.find("ws", "other")).toMatchObject({ api: "custom-api" });
+		expect(runtime.find("ws", "other")?.transportPreference).toBeUndefined();
+		expect(runtime.find("other", "override")?.transportPreference).toBeUndefined();
+		expect(runtime.getLoadIssues()).toMatchObject([{ provider: "invalid" }]);
+		writeRawModelsJson({ ws: endpoint });
+		runtime.refresh();
+		expect(runtime.find("ws", "shared")).not.toHaveProperty("transportPreference");
+		expect(current?.transportPreference).toBe("prefer-websocket");
+	});
+
+	test("isolates retired Codex endpoints and model overrides, keeping valid Responses models usable", () => {
+		const api = "openai-codex-responses";
+		writeRawModelsJson({
+			legacy: { api, baseUrl: "https://legacy.test", models: [{ id: "old" }] },
+			openai: {
+				api: "openai-responses",
+				baseUrl: "https://gateway.test",
+				models: [{ id: "gpt-5.1-codex", api }, { id: "codex-standard" }],
+			},
+		});
+		const runtime = createCodingAgentModelRuntime(authStorage, { modelsJsonPath });
+		expect(runtime.find("legacy", "old")).toBeUndefined();
+		expect(runtime.find("openai", "gpt-5.1-codex")).toBeUndefined();
+		expect(runtime.find("openai", "codex-standard")?.api).toBe("openai-responses");
+		expect(runtime.getLoadIssues()).toMatchObject([{ provider: "legacy" }, { provider: "openai" }]);
+		expect(runtime.getError()).toContain("openai-codex-responses");
+	});
+
+	test("guards dynamic registrations before accepting model or endpoint transport overrides", () => {
+		const runtime = createCodingAgentModelRuntime(authStorage, { modelsJsonPath });
+		const definition: Model<Api> = { ...model("dynamic", "id", "openai-responses"), transportPreference: "sse" };
+		const config = {
+			baseUrl: definition.baseUrl,
+			api: "openai-completions",
+			apiKey: "fake-key",
+			models: [definition],
+		};
+		runtime.registerProvider("dynamic", config);
+		expect(runtime.find("dynamic", "id")?.transportPreference).toBeUndefined();
+		runtime.registerProvider("dynamic", {
+			...config,
+			api: "openai-responses",
+			transportPreference: "prefer-websocket",
+		});
+		expect(runtime.find("dynamic", "id")?.transportPreference).toBe("prefer-websocket");
+		expect(() => runtime.registerProvider("dynamic", { ...config, api: "openai-codex-responses" })).toThrow(
+			"removed",
+		);
+		runtime.refresh();
+		expect(runtime.find("dynamic", "id")?.transportPreference).toBe("prefer-websocket");
+	});
+
 	test("restores declared image input from a plugin-owned provider", () => {
 		writeRawModelsJson({
 			"cli-proxy-api.responses": {

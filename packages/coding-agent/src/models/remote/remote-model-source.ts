@@ -1,5 +1,6 @@
 import { Value } from "@sinclair/typebox/value";
 import type { Api, Model } from "@tengen/ai";
+import { endpointTransport, RETIRED_CODEX_API } from "../configuration/endpoint-transport.js";
 import { type RemoteModelsResponse, RemoteModelsResponseSchema } from "../configuration/model-config-schema.js";
 
 export interface RemoteModelLoadResult {
@@ -44,9 +45,10 @@ function parseRemoteModels(response: RemoteModelsResponse): RemoteModelLoadResul
 	const models: Model<Api>[] = [];
 	const modelKeys = new Set<string>();
 	for (const [providerName, provider] of Object.entries(response.data.providers)) {
+		if (provider.api === RETIRED_CODEX_API) continue;
 		for (const definition of provider.models) {
 			const api = definition.api || provider.api;
-			if (!api) continue;
+			if (!api || api === RETIRED_CODEX_API) continue;
 			modelKeys.add(`${providerName}/${definition.id}`);
 			const raw = definition as typeof definition & { upstreamBaseUrl?: string };
 			const gatewayUrl = provider.baseUrl || "";
@@ -55,6 +57,7 @@ function parseRemoteModels(response: RemoteModelsResponse): RemoteModelLoadResul
 				modelId: definition.modelId ?? definition.id,
 				name: definition.name || definition.id,
 				api: api as Api,
+				...endpointTransport(provider, api),
 				provider: providerName,
 				baseUrl: raw.upstreamBaseUrl || gatewayUrl,
 				gatewayUrl: raw.upstreamBaseUrl ? gatewayUrl : undefined,

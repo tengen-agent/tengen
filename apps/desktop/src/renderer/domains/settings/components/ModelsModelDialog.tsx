@@ -9,6 +9,7 @@ import {
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@shared/lib/utils";
+import { REMOVED_CODEX_API } from "./model-api-options";
 import { ModelsModelForm } from "./ModelsModelForm";
 import type { ModelsSettingsModel } from "./useModelsSettingsModel";
 
@@ -38,6 +39,7 @@ export function ModelsModelDialog({ model }: { model: ModelsSettingsModel }): JS
 	if (!open || !providerName) return null;
 
 	const modelId = model.modelForm.id.trim();
+	const removedApi = (model.modelForm.api || model.config?.providers[providerName]?.api) === REMOVED_CODEX_API;
 	const busy = feedback?.status === "testing" || feedback?.status === "syncing";
 
 	const handleTest = async (): Promise<void> => {
@@ -152,7 +154,7 @@ export function ModelsModelDialog({ model }: { model: ModelsSettingsModel }): JS
 						<div className="flex items-center gap-1.5">
 							<Button
 								variant="field"
-								disabled={!modelId || busy || model.saving}
+								disabled={!modelId || removedApi || busy || model.saving}
 								onClick={() => void handleTest()}
 							>
 								<span
@@ -195,7 +197,7 @@ export function ModelsModelDialog({ model }: { model: ModelsSettingsModel }): JS
 							<Button
 								variant="primary"
 								size="sm"
-								disabled={!modelId || model.saving}
+								disabled={!modelId || removedApi || model.saving}
 								onClick={save}
 								className="h-8 rounded-lg px-4 text-xs font-medium shadow-xs"
 							>

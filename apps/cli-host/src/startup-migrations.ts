@@ -2,13 +2,65 @@
  * One-time migrations that run on startup.
  */
 
+import { randomUUID } from "node:crypto";
 import { CONFIG_DIR_NAME, getAgentDir, getChangelogPath, getDocsPath } from "@tengen/coding-agent/config";
+import { migrateLegacyModelTransport } from "@tengen/coding-agent/host-services";
+import { NodeScopedTextStorage } from "@tengen/runtime-node/host";
 import chalk from "chalk";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 
 const MIGRATION_GUIDE_REFERENCE = `${getChangelogPath()}#extensions-migration`;
 const EXTENSIONS_DOC_REFERENCE = join(getDocsPath(), "extensions.md");
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+// 两个文档都可能含凭据。锁内写入独占的私有临时文件，替换成功后才清理旧偏好。
+function replaceConfig(path: string, config: Record<string, unknown>): void {
+	const temporaryPath = `${path}.${randomUUID()}.tmp`;
+	try {
+		writeFileSync(temporaryPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+		renameSync(temporaryPath, path);
+	} finally {
+		rmSync(temporaryPath, { force: true });
+	}
+}
+
+function migrateModelTransport(agentDir: string): void {
+	const settings = join(agentDir, "settings.json");
+	const models = join(agentDir, "models.json");
+	const storage = new NodeScopedTextStorage({ settings, models });
+	try {
+		storage.withLock("settings", (text) => {
+			if (!text) return;
+			const config: unknown = JSON.parse(text);
+			if (!isRecord(config)) return;
+			const legacy =
+				config.transport ??
+				(typeof config.websockets === "boolean" ? (config.websockets ? "websocket" : "sse") : undefined);
+			if (legacy !== "sse" && legacy !== "auto" && legacy !== "websocket") return;
+			storage.withLock("models", (source) => {
+				if (source === undefined) return;
+				const data: unknown = JSON.parse(source);
+				if (!isRecord(data) || !isRecord(data.providers)) throw new Error("Invalid model configuration");
+				if (migrateLegacyModelTransport(data.providers, legacy)) replaceConfig(models, data);
+				return undefined;
+			});
+			delete config.transport;
+			delete config.websockets;
+			replaceConfig(settings, config);
+			return undefined;
+		});
+	} catch (error) {
+		// JSON.parse 的错误信息可能包含密钥，只报告错误类型，保留原文件供下次恢复。
+		const reason = error instanceof Error ? error.name : "unknown error";
+		console.error(
+			chalk.yellow(`Warning: could not migrate the legacy model transport (${reason}); will retry on startup.`),
+		);
+	}
+}
 
 /**
  * Migrate legacy oauth.json and settings.json apiKeys to auth.json.
@@ -287,6 +339,7 @@ export function runMigrations(paths: CodingAgentStartupMigrationPaths): {
 	deprecationWarnings: string[];
 } {
 	const migratedAuthProviders = migrateAuthToAuthJson(paths.agentDir);
+	migrateModelTransport(paths.agentDir);
 	migrateSessionsFromAgentRoot(paths.agentDir);
 	migrateToolsToBin(paths.agentDir);
 	const deprecationWarnings = migrateExtensionSystem(paths.cwd, paths.agentDir);

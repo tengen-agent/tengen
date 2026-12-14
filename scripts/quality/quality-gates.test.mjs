@@ -799,6 +799,69 @@ describe("affected package selection", () => {
 		]);
 	});
 
+	it("keeps AI network integration and live providers out of default unit runs", async () => {
+		const { default: unit } = await import("../../packages/ai/vitest.config.ts");
+		const { default: integration } = await import("../../packages/ai/vitest.integration.config.ts");
+		const { default: live } = await import("../../packages/ai/vitest.live.config.ts");
+		const websocket = "test/responses-websocket.integration.test.ts";
+		expect(integration.test.include).toContain(websocket);
+		expect(live.test.include).toContain("test/stream.test.ts");
+		expect(unit.test.exclude).toEqual(expect.arrayContaining([...integration.test.include, ...live.test.include]));
+		expect(live.test.include.filter((file) => integration.test.include.includes(file))).toEqual([]);
+		const plan = createChangedTestPlan(["packages/ai/vitest.suites.ts"]);
+		expect(plan.qualityTests).toEqual(["scripts/quality/quality-gates.test.mjs"]);
+		expect(plan.targets).toEqual([]);
+	});
+
+	it("keeps the retired Codex protocol on the offline registry and Responses contracts", () => {
+		const plan = createChangedTestPlan([
+			"packages/ai/src/providers/openai-codex-responses.ts",
+			"packages/ai/src/providers/openai-codex/adapter.ts",
+			"packages/ai/src/providers/openai-codex/events.ts",
+			"packages/ai/src/providers/openai-codex/options.ts",
+			"packages/ai/src/providers/openai-codex/request.ts",
+			"packages/ai/src/providers/openai-codex/stream.ts",
+			"packages/ai/src/providers/openai-codex/websocket.ts",
+			"packages/ai/test/openai-codex-stream.test.ts",
+			"packages/ai/test/fixtures/model-catalog.ts",
+		]);
+		expect(plan.selectionErrors).toEqual([]);
+		expect(plan.targets).toMatchObject([
+			{
+				key: "ai",
+				directTests: [
+					"test/model-fixtures.test.ts",
+					"test/openai-responses-adapters.test.ts",
+					"test/stream-model.test.ts",
+				],
+				relatedSources: [],
+			},
+		]);
+	});
+
+	it("follows retired global transport controls to the endpoint settings flows", () => {
+		const plan = createChangedTestPlan([
+			"apps/desktop/src/main/agent-settings/model-transport-settings.ts",
+			"apps/desktop/src/main/agent-settings/model-transport-settings.test.ts",
+			"apps/desktop/src/renderer/domains/settings/components/ModelTransportSettingsSection.tsx",
+			"apps/desktop/src/renderer/domains/settings/components/ModelTransportSettingsSection.test.tsx",
+			"apps/desktop/src/renderer/domains/settings/components/useModelTransportSettingsModel.ts",
+		]);
+		expect(plan.selectionErrors).toEqual([]);
+		expect(plan.targets).toMatchObject([
+			{
+				key: "desktop",
+				directTests: [
+					"src/main/models/legacy-model-transport.test.ts",
+					"src/renderer/domains/settings/components/ModelsAiServicesSection.test.tsx",
+					"src/renderer/domains/settings/components/ModelsProviderDialog.test.tsx",
+					"src/renderer/domains/settings/components/ModelsSettingsView.test.tsx",
+				],
+				relatedSources: [],
+			},
+		]);
+	});
+
 	it("keeps the Desktop integration suite for image protocols moved into runtime-node", () => {
 		const plan = createImpactTestPlan([
 			"apps/desktop/src/main/media-generation/image-protocol-types.ts",
@@ -926,6 +989,7 @@ describe("affected package selection", () => {
 		const plan = createImpactTestPlan([
 			"packages/theme-ui/src/settings/AddAiServiceDialogView.tsx",
 			"packages/theme-ui/src/settings/ModelsProviderFormView.tsx",
+			"packages/theme-ui/src/settings/MotionSelect.tsx",
 			"packages/theme-ui/src/settings/ModelsProvidersSectionView.tsx",
 			"packages/theme-ui/src/settings/PresetProviderModelsListView.tsx",
 			"packages/theme-ui/src/settings/PresetProviderRowView.tsx",

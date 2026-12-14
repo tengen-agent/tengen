@@ -10,10 +10,7 @@ import { hasBedrockCredentials } from "./bedrock-utils.js";
 import { resolveApiKey } from "./oauth.js";
 
 // Resolve OAuth tokens at module level (async, runs before tests)
-const [geminiCliToken, openaiCodexToken] = await Promise.all([
-	resolveApiKey("google-gemini-cli"),
-	resolveApiKey("openai-codex"),
-]);
+const geminiCliToken = await resolveApiKey("google-gemini-cli");
 
 async function testAbortSignal<TApi extends Api>(llm: Model<TApi>, options: StreamOptionsWithExtras = {}) {
 	const context: Context = {
@@ -227,18 +224,6 @@ describe("AI Providers Abort Tests", () => {
 		it.skipIf(!geminiCliToken)("should handle immediate abort", { retry: 3 }, async () => {
 			const llm = getModel("google-gemini-cli", "gemini-2.5-flash");
 			await testImmediateAbort(llm, { apiKey: geminiCliToken });
-		});
-	});
-
-	describe("OpenAI Codex Provider Abort", () => {
-		it.skipIf(!openaiCodexToken)("should abort mid-stream", { retry: 3 }, async () => {
-			const llm = getModel("openai-codex", "gpt-5.2-codex");
-			await testAbortSignal(llm, { apiKey: openaiCodexToken });
-		});
-
-		it.skipIf(!openaiCodexToken)("should handle immediate abort", { retry: 3 }, async () => {
-			const llm = getModel("openai-codex", "gpt-5.2-codex");
-			await testImmediateAbort(llm, { apiKey: openaiCodexToken });
 		});
 	});
 

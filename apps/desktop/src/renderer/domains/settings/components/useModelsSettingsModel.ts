@@ -7,11 +7,13 @@ import type {
 import { waitForCommittedPaint } from "@shared/lib/committed-paint";
 import { localModelsConfigAtom, modelCatalog } from "@shared/store/model-catalog";
 import { showToast } from "@shared/store/toast-atoms";
+import { supportsModelTransportPreference } from "@tengen/ai/protocol";
 import { useAtomValue } from "jotai";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { IMAGE_ONLY_MODEL_APIS, isImageOnlyModelApi } from "../../../../shared/image-generation-models";
+import { isImageOnlyModelApi } from "../../../../shared/image-generation-models";
 import { deselectModels, filterFetchedModels, selectModels, toggleModelSelection } from "./fetched-models";
+import { REMOVED_CODEX_API, RESPONSES_API } from "./model-api-options";
 import { pinModelToTop, pinProviderToTop, reorderProviderModels, reorderProvidersMap } from "./model-ordering";
 import { headersRecordToRows, type ProviderHeaderRow, rowsToHeadersRecord } from "./provider-headers";
 import { recordSettingsUsage } from "./recordSettingsUsage";
@@ -24,6 +26,7 @@ export interface ProviderFormState {
 	baseUrl: string;
 	apiKey: string;
 	api: string;
+	transportPreference?: ProviderEntry["transportPreference"];
 	headers: ProviderHeaderRow[];
 	authHeader: boolean;
 }
@@ -128,39 +131,6 @@ export interface ModelsSettingsModel {
 	onClearProviderModels: (providerName: string) => void;
 }
 
-export const API_OPTIONS = [
-	"openai-completions",
-	"openai-responses",
-	"azure-openai-responses",
-	"openai-codex-responses",
-	"anthropic-messages",
-	"bedrock-converse-stream",
-	"google-generative-ai",
-	"google-gemini-cli",
-	"google-vertex",
-	"nvidia-openai-responses",
-	"qwen-openai-completions",
-	"openai-completions-deepseek",
-	"zai-openai-completions",
-	"zhipu-openai-completions",
-	...IMAGE_ONLY_MODEL_APIS,
-].map((api) => ({ value: api, label: api }));
-
-/**
- * 模型级 API 类型下拉的选项：
- * - 空串表示「继承服务商」，是模型 api 未显式设置时的语义；
- * - `Api` 类型对自定义值开放，配置里可能出现内置列表之外的 api，
- *   保留当前值作为额外选项，避免打开表单就被下拉悄悄改写。
- */
-export function buildModelApiOptions(currentApi: string, inheritLabel: string): { value: string; label: string }[] {
-	const options = [{ value: "", label: inheritLabel }, ...API_OPTIONS];
-	const current = currentApi.trim();
-	if (current && !options.some((option) => option.value === current)) {
-		options.push({ value: current, label: current });
-	}
-	return options;
-}
-
 export const INPUT_OPTIONS = [
 	{ value: "text", label: "Text" },
 	{ value: "image", label: "Image" },
@@ -172,7 +142,7 @@ export const emptyProvider: ProviderFormState = {
 	name: "",
 	baseUrl: "",
 	apiKey: "",
-	api: "openai-completions",
+	api: RESPONSES_API,
 	headers: [],
 	authHeader: false,
 };
@@ -249,6 +219,9 @@ export function useModelsSettingsModel(): ModelsSettingsModel {
 			baseUrl: providerForm.baseUrl.trim() || undefined,
 			apiKey: providerForm.apiKey.trim() || undefined,
 			api: providerForm.api || undefined,
+			...(supportsModelTransportPreference(providerForm.api) && providerForm.transportPreference
+				? { transportPreference: providerForm.transportPreference }
+				: {}),
 			headers,
 			authHeader: providerForm.authHeader || undefined,
 		};
@@ -278,7 +251,7 @@ export function useModelsSettingsModel(): ModelsSettingsModel {
 			if (!config || !providerForm.name.trim()) return;
 			const newProviders = { ...config.providers };
 			const existing = newProviders[oldName];
-			if (!existing) return;
+			if (!existing || existing.source === "magpie" || providerForm.api === REMOVED_CODEX_API) return;
 
 			const nextName = providerForm.name.trim();
 			if (oldName !== nextName) {
@@ -286,11 +259,12 @@ export function useModelsSettingsModel(): ModelsSettingsModel {
 			}
 
 			const providerData = providerFormToData();
-			if (!providerData.apiKey && existing.apiKey) providerData.apiKey = existing.apiKey;
-			newProviders[nextName] = {
-				...existing,
-				...providerData,
-			};
+			const updated: ProviderEntry = { ...existing, ...providerData };
+			if (!providerData.transportPreference) delete updated.transportPreference;
+			// 退役的专用接入使用 OAuth，不能把旧凭据复用到新的 API 端点。
+			if (existing.api === REMOVED_CODEX_API) delete updated.credentialRef;
+			else if (!providerData.apiKey && existing.apiKey) updated.apiKey = existing.apiKey;
+			newProviders[nextName] = updated;
 
 			await saveConfig({ ...config, providers: newProviders });
 			setEditingProvider(null);
@@ -380,13 +354,14 @@ export function useModelsSettingsModel(): ModelsSettingsModel {
 		(name: string) => {
 			if (!config) return;
 			const provider = config.providers[name];
-			if (!provider) return;
+			if (!provider || provider.source === "magpie") return;
 			setProviderForm({
 				name,
 				baseUrl: provider.baseUrl || "",
 				apiKey: "",
 				api: provider.api || "openai-completions",
-				headers: headersRecordToRows(provider.headers),
+				transportPreference: provider.transportPreference,
+				headers: headersRecordToRows(provider.api === REMOVED_CODEX_API ? undefined : provider.headers),
 				authHeader: provider.authHeader ?? false,
 			});
 			setEditingProvider(name);

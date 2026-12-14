@@ -317,11 +317,11 @@ export class DesktopRuntimeBackendPool implements RuntimeHostSessionBackend {
 			subagentPathPort: { dirname, join },
 			initialModel,
 			initialThinkingLevel,
-			runtimeHostRetrySettings: runtimeSettings,
-			runtimeHostModelSettings: {
-				getTransport: () => {
+			runtimeHostRetrySettings: {
+				setRetryEnabled: (enabled) => runtimeSettings.setRetryEnabled(enabled),
+				getRetrySettings: () => {
 					runtimeSettings.reload();
-					return runtimeSettings.getTransport();
+					return runtimeSettings.getRetrySettings();
 				},
 			},
 		});

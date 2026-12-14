@@ -32,7 +32,7 @@
 | Node.js | 官方 `https://nodejs.org/dist/` 对应版本、平台与架构的归档 | `~/.tengen/runtimes/node/<version>/` |
 | Python | GitHub 上 `astral-sh/python-build-standalone` 发布的 `install_only` 归档 | `~/.tengen/runtimes/python/<version>/` |
 
-- 推荐版本、平台文件名、来源与校验信息统一维护在 [`apps/desktop/src/main/runtimes/manifest.json`](../apps/desktop/src/main/runtimes/manifest.json)。本次切换不同时升级推荐版本（Node.js `22.22.2`、Python `3.13.12`）。
+- 推荐版本、平台文件名、来源与校验信息统一维护在 [`apps/desktop/src/main/runtimes/manifest.json`](../apps/desktop/src/main/runtimes/manifest.json)。当前推荐版本（Node.js `24.24.0`、Python `3.13.12`）。
 - 安装流程：按清单核验 → 安全解包 → 验证目标可执行文件 → 原子提交。失败或取消保留原来可用的安装。
 - 清单中没有当前平台条目时，设置只提供检测和自行安装引导，不生成错误的安装选项。
 - 卸载只删除用户确认的 Tengen 私有目录；确认文案说明其中可能包含用户在该解释器下安装的包。旧私有版中的 npm / pip 包不迁移到系统环境，项目应继续使用自己的锁文件、虚拟环境或显式依赖。

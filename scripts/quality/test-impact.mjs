@@ -72,6 +72,8 @@ const EXPLICIT_LOCKFILE_DEPENDENCY_TESTS = new Map([
 	].map((dependency) => [`desktop:${dependency}`, [DESKTOP_E2E_CONTRACT_TEST, DESKTOP_PACKAGING_SCOPE_TEST]]),
 ]);
 const REPOSITORY_CONTRACT_TESTS = new Map([
+	// Vitest 配置不进入被测源码依赖图；直接验证默认、集成和真实服务三个入口的收集范围。
+	["packages/ai/vitest.suites.ts", [QUALITY_GATES_TEST]],
 	["packages/ai/scripts/generate-test-image.ts", ["scripts/quality/mise-toolchain.test.mjs"]],
 	["packages/ai/test/data/red-circle.png", ["scripts/quality/mise-toolchain.test.mjs"]],
 	[".github/workflows/npm-release.yml", ["scripts/release/npm-release.test.mjs", QUALITY_GATES_TEST]],
@@ -378,6 +380,22 @@ const EXPLICIT_SOURCE_TESTS = new Map([
 		"packages/ai/src/providers/google-stream/request.ts",
 		{ workspaceKey: "ai", tests: ["test/google-native-adapters.test.ts"] },
 	],
+	// 模型目录由测试 setup 注入，不是可以直接执行的测试文件。
+	["packages/ai/test/fixtures/model-catalog.ts", { workspaceKey: "ai", tests: ["test/model-fixtures.test.ts"] }],
+	// Codex 专用协议下线：注册表锁定内置 API，标准 Responses 流由离线适配器合同承接。
+	...[
+		"src/providers/openai-codex-responses.ts",
+		"src/providers/openai-codex/adapter.ts",
+		"src/providers/openai-codex/events.ts",
+		"src/providers/openai-codex/options.ts",
+		"src/providers/openai-codex/request.ts",
+		"src/providers/openai-codex/stream.ts",
+		"src/providers/openai-codex/websocket.ts",
+		"test/openai-codex-stream.test.ts",
+	].map((source) => [
+		`packages/ai/${source}`,
+		{ workspaceKey: "ai", tests: ["test/openai-responses-adapters.test.ts", "test/stream-model.test.ts"] },
+	]),
 	["packages/coding-agent/src/features/goal/goal-feature.ts", goalTests],
 	["packages/coding-agent/src/features/goal/goal-runtime.ts", goalTests],
 	["packages/coding-agent/src/features/goal/goal-session-extension.ts", goalTests],
@@ -452,7 +470,32 @@ const EXPLICIT_SOURCE_TESTS = new Map([
 		"packages/theme-ui/src/settings/index.ts",
 		desktopTests("src/renderer/domains/settings/components/ModelsFetchedModelsDrawer.test.tsx"),
 	],
+	// 原全局设置和测试已删除，历史偏好的读取与落盘由一次性迁移测试覆盖。
+	...["model-transport-settings.ts", "model-transport-settings.test.ts"].map((file) => [
+		`apps/desktop/src/main/agent-settings/${file}`,
+		desktopTests("src/main/models/legacy-model-transport.test.ts"),
+	]),
+	// 删除全局传输设置后，端点表单负责选择与保存，模型设置页保留全局网络选项。
+	...[
+		"ModelTransportSettingsSection.tsx",
+		"ModelTransportSettingsSection.test.tsx",
+		"useModelTransportSettingsModel.ts",
+	].map((file) => [
+		`apps/desktop/src/renderer/domains/settings/components/${file}`,
+		desktopTests(
+			"src/renderer/domains/settings/components/ModelsAiServicesSection.test.tsx",
+			"src/renderer/domains/settings/components/ModelsProviderDialog.test.tsx",
+			"src/renderer/domains/settings/components/ModelsSettingsView.test.tsx",
+		),
+	]),
 	// 模型配置共享视图由桌面端对应组件测试以真实渲染与交互覆盖。
+	[
+		"packages/theme-ui/src/settings/MotionSelect.tsx",
+		desktopTests(
+			"src/renderer/domains/settings/components/ModelsAiServicesSection.test.tsx",
+			"src/renderer/domains/settings/components/ModelsProviderDialog.test.tsx",
+		),
+	],
 	[
 		"packages/theme-ui/src/settings/AddAiServiceDialogView.tsx",
 		desktopTests("src/renderer/domains/settings/components/ModelsAiServicesSection.test.tsx"),

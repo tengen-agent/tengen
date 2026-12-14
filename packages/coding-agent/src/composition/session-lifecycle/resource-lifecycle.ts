@@ -1,3 +1,4 @@
+import { retireResponsesConnections } from "@tengen/ai";
 import type { EcosystemHookRuntime, SessionEndCause, SessionStartSource } from "@tengen/ecosystem-adapter";
 import {
 	RetryableCleanup,
@@ -228,6 +229,7 @@ function createResources(
 			options.conversationContextOverlay.clear(result.sessionId);
 			await rebindSessionIdentity(options, capabilitySession, previousSessionId, result.sessionId);
 			options.session.commitSessionId(result.sessionId);
+			retireResponsesConnections({ sessionId: previousSessionId });
 			options.indexes.mcpRefreshObservedSessions.rebind(previousSessionId, result.sessionId);
 			turnCapabilityAssembly.rebindSession(result.sessionId);
 			rebindSessionIndexes(options, hookController, previousSessionId, result.sessionId);
@@ -243,6 +245,11 @@ function createSessionCleanup(
 	endHookSession: (cause: SessionEndCause) => Promise<void>,
 ): RetryableCleanup {
 	const cleanup = new RetryableCleanup();
+	cleanup.add({
+		id: "responses-connections",
+		phase: 0,
+		cleanup: () => retireResponsesConnections({ sessionId: options.session.readSessionId() }),
+	});
 	cleanup.add({
 		id: "conversation-context-overlay",
 		phase: 0,

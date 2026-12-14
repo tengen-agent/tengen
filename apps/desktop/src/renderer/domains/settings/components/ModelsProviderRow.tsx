@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Button, Switch, cn } from "@tengen-agent/ui";
 import { confirmDialogAtom } from "@shared/store/atoms";
 import { useSetAtom } from "jotai";
+import { apiLabel, REMOVED_CODEX_API } from "./model-api-options";
 import type { ModelsSettingsModel } from "./useModelsSettingsModel";
 
 /** 展开面板每次展示的模型数量；超出部分收进「查看更多」。 */
@@ -47,7 +48,9 @@ export function ModelsProviderRow({
 	const isExpanded = model.expandedProvider === name;
 	const models = provider.models || [];
 	const host = displayHost(provider.baseUrl);
-	const providerError = model.providerErrors?.[name];
+	const providerError = provider.api === REMOVED_CODEX_API || models.some((item) => item.api === REMOVED_CODEX_API)
+		? t("modelSettings.removedCodexHint")
+		: model.providerErrors?.[name];
 	const [visibleCount, setVisibleCount] = useState(MODEL_PAGE_SIZE);
 	const [draggingModelIndex, setDraggingModelIndex] = useState<number | null>(null);
 	const [dropModelIndex, setDropModelIndex] = useState<number | null>(null);
@@ -133,7 +136,7 @@ export function ModelsProviderRow({
 							</div>
 							<div className="mt-0.5 truncate text-[11px] text-muted-foreground/85">
 								{provider.api ? (
-									provider.api
+									apiLabel(provider.api, t)
 								) : (
 									<span className="text-destructive">{t("missingApiType")}</span>
 								)}{" "}
@@ -293,6 +296,9 @@ export function ModelsProviderRow({
 														<span className="truncate text-[12px] font-medium text-foreground" title={displayName}>
 															{displayName}
 														</span>
+														{item.api === REMOVED_CODEX_API && (
+															<span className="text-[11px] text-destructive">{t("modelSettings.removedApi")}</span>
+														)}
 														{item.input?.includes("image") && (
 															<span className="shrink-0 rounded bg-primary/10 px-1 py-px text-[9px] text-primary">
 																{t("vision")}

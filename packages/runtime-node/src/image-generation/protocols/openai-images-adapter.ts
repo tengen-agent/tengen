@@ -2,22 +2,15 @@ import type {
 	ImageProtocolAdapter,
 	ImageProtocolGenerateContext,
 	ImageProtocolGenerateOutcome,
+	ResolvedImageAsset,
 } from "../image-protocol-types.js";
-import {
-	buildRequestHeaders,
-	downloadImage,
-	extensionForMime,
-	httpFailure,
-	REQUEST_TIMEOUT_MS,
-	readUpstreamMessage,
-	resolveImageSize,
-	sniffMime,
-	trimBaseUrl,
-} from "../image-provider-http.js";
+import { downloadImage, extensionForMime, resolveImageSize, sniffMime, trimBaseUrl } from "../image-provider-http.js";
+import { requestOpenAiImage } from "./openai-image-client.js";
 
-interface ImagesResponseItem {
-	b64_json?: unknown;
-	url?: unknown;
+function uploadFile(asset: ResolvedImageAsset, name: string): File {
+	return new File([new Uint8Array(asset.data)], `${name}.${extensionForMime(asset.mimeType)}`, {
+		type: asset.mimeType,
+	});
 }
 
 export const openAiImagesProtocolAdapter: ImageProtocolAdapter = {
@@ -26,90 +19,45 @@ export const openAiImagesProtocolAdapter: ImageProtocolAdapter = {
 	async generate(ctx: ImageProtocolGenerateContext): Promise<ImageProtocolGenerateOutcome> {
 		const baseUrl = trimBaseUrl(ctx.baseUrl);
 		const size = resolveImageSize(ctx.dimensions, ctx.aspectRatio);
-		const requestSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
-
-		let response: Response;
-		if (ctx.mode === "image-to-image") {
-			if (ctx.references.length === 0) {
-				return {
-					ok: false,
-					error: {
-						code: "invalid-request",
-						message: "Image editing requires at least one reference image",
-						retryable: false,
-					},
-				};
-			}
-			const form = new FormData();
-			form.set("model", ctx.model);
-			form.set("prompt", ctx.prompt);
-			form.set("n", "1");
-			form.set("size", size);
-			if (ctx.quality) form.set("quality", ctx.quality);
-			if (ctx.background) form.set("background", ctx.background);
-			if (ctx.outputFormat) form.set("output_format", ctx.outputFormat);
-			if (ctx.inputFidelity) form.set("input_fidelity", ctx.inputFidelity);
-
-			// 单图沿用 `image` 字段确保兼容全部现有 OpenAI 兼容网关；多图按 OpenAI Images API 规范使用 `image[]`。
-			if (ctx.references.length === 1) {
-				const ref = ctx.references[0]!;
-				form.set(
-					"image",
-					new Blob([new Uint8Array(ref.data)], { type: ref.mimeType }),
-					`image.${extensionForMime(ref.mimeType)}`,
-				);
-			} else {
-				for (const [index, ref] of ctx.references.entries()) {
-					form.append(
-						"image[]",
-						new Blob([new Uint8Array(ref.data)], { type: ref.mimeType }),
-						`image-${index + 1}.${extensionForMime(ref.mimeType)}`,
-					);
-				}
-			}
-
-			if (ctx.mask) {
-				form.set(
-					"mask",
-					new Blob([new Uint8Array(ctx.mask.data)], { type: ctx.mask.mimeType }),
-					`mask.${extensionForMime(ctx.mask.mimeType)}`,
-				);
-			}
-
-			response = await ctx.fetchImpl(`${baseUrl}/images/edits`, {
-				method: "POST",
-				headers: buildRequestHeaders(ctx.headers, ctx.apiKey),
-				body: form,
-				signal: requestSignal,
-			});
-		} else {
-			// 仅在调用方显式指定新版参数时附带，避免轻量化第三方 OpenAI 兼容网关拒绝未知字段。
-			const body: Record<string, unknown> = {
-				model: ctx.model,
-				prompt: ctx.prompt,
-				n: 1,
-				size,
-				...(ctx.quality ? { quality: ctx.quality } : {}),
-				...(ctx.background ? { background: ctx.background } : {}),
-				...(ctx.outputFormat ? { output_format: ctx.outputFormat } : {}),
-			};
-			response = await ctx.fetchImpl(`${baseUrl}/images/generations`, {
-				method: "POST",
-				headers: buildRequestHeaders(ctx.headers, ctx.apiKey, { contentType: "application/json" }),
-				body: JSON.stringify(body),
-				signal: requestSignal,
-			});
-		}
-
-		if (!response.ok) {
+		if (ctx.mode === "image-to-image" && !ctx.references.length) {
 			return {
 				ok: false,
-				error: httpFailure(response.status, await readUpstreamMessage(response, ctx.apiKey)),
+				error: {
+					code: "invalid-request",
+					message: "Image editing requires at least one reference image",
+					retryable: false,
+				},
 			};
 		}
 
-		const payload = (await response.json()) as { data?: ImagesResponseItem[] };
-		const item = payload.data?.[0];
+		const params = {
+			model: ctx.model,
+			prompt: ctx.prompt,
+			n: 1,
+			size,
+			quality: ctx.quality,
+			background: ctx.background,
+			output_format: ctx.outputFormat,
+		};
+		const result = await requestOpenAiImage(ctx, (client, signal) => {
+			if (ctx.mode === "text-to-image") return client.images.generate(params, { signal });
+			// SDK 将单文件编码为 image，多文件按原顺序编码为 image[]。
+			const image =
+				ctx.references.length === 1
+					? uploadFile(ctx.references[0]!, "image")
+					: ctx.references.map((ref, index) => uploadFile(ref, `image-${index + 1}`));
+			return client.images.edit(
+				{
+					...params,
+					image,
+					mask: ctx.mask ? uploadFile(ctx.mask, "mask") : undefined,
+					input_fidelity: ctx.inputFidelity,
+				},
+				{ signal },
+			);
+		});
+		if (!result.ok) return result;
+		const item = result.payload.data?.[0];
 		let base64: string | undefined;
 		let mimeType: string | undefined;
 		if (typeof item?.b64_json === "string" && item.b64_json.length > 0) {

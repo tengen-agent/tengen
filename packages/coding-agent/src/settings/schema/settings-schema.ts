@@ -24,7 +24,6 @@ export const SettingsDocumentSchema = Type.Object(
 		defaultProvider: Type.Optional(Type.String()),
 		defaultModel: Type.Optional(Type.String()),
 		defaultThinkingLevel: Type.Optional(Type.String()),
-		transport: Type.Optional(Type.Union([Type.Literal("sse"), Type.Literal("websocket"), Type.Literal("auto")])),
 		steeringMode: Type.Optional(Type.Union([Type.Literal("all"), Type.Literal("one-at-a-time")])),
 		followUpMode: Type.Optional(Type.Union([Type.Literal("all"), Type.Literal("one-at-a-time")])),
 		theme: Type.Optional(Type.String()),

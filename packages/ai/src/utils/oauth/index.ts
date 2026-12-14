@@ -39,7 +39,6 @@ import { anthropicOAuthProvider } from "./anthropic.js";
 import { githubCopilotOAuthProvider } from "./github-copilot.js";
 import { antigravityOAuthProvider } from "./google-antigravity.js";
 import { geminiCliOAuthProvider } from "./google-gemini-cli.js";
-import { openaiCodexOAuthProvider } from "./openai-codex.js";
 import type { OAuthCredentials, OAuthProviderId, OAuthProviderInfo, OAuthProviderInterface } from "./types.js";
 
 const oauthProviderRegistry = new Map<string, OAuthProviderInterface>([
@@ -47,7 +46,6 @@ const oauthProviderRegistry = new Map<string, OAuthProviderInterface>([
 	[githubCopilotOAuthProvider.id, githubCopilotOAuthProvider],
 	[geminiCliOAuthProvider.id, geminiCliOAuthProvider],
 	[antigravityOAuthProvider.id, antigravityOAuthProvider],
-	[openaiCodexOAuthProvider.id, openaiCodexOAuthProvider],
 ]);
 
 /**

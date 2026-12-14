@@ -2,7 +2,6 @@ export type KnownApi =
 	| "openai-completions"
 	| "openai-responses"
 	| "azure-openai-responses"
-	| "openai-codex-responses"
 	| "nvidia-openai-responses"
 	| "qwen-openai-completions"
 	| "openai-completions-deepseek"
@@ -15,6 +14,13 @@ export type KnownApi =
 	| "google-vertex";
 
 export type Api = KnownApi | (string & {});
+
+/** 缺省时由协议适配器决定，不是强制 SSE。 */
+export type ModelTransportPreference = "prefer-websocket" | "sse";
+
+export function supportsModelTransportPreference(api: string | undefined): boolean {
+	return api === "openai-responses";
+}
 
 /**
  * 这些 API 由厂商 SDK 自己发请求，SDK 没有暴露 fetch 注入口，宿主注入的传输层
@@ -41,7 +47,6 @@ export type KnownProvider =
 	| "google-vertex"
 	| "openai"
 	| "azure-openai-responses"
-	| "openai-codex"
 	| "github-copilot"
 	| "xai"
 	| "groq"

@@ -16,7 +16,7 @@ import {
 } from "@tengen/ai";
 
 // NEVER convert to top-level import — agent 包可能被浏览器/Vite 消费者引用，
-// node:events 不存在于浏览器。和 openai-codex-responses.ts 处理 node:os 一致。
+// node:events 不存在于浏览器。
 type SetMaxListenersFn = (n: number, target: EventTarget) => void;
 let _setMaxListeners: SetMaxListenersFn | null = null;
 if (typeof process !== "undefined" && (process.versions?.node || process.versions?.bun)) {
@@ -162,7 +162,7 @@ export class Agent {
 	private runningPrompt?: Promise<void>;
 	private resolveRunningPrompt?: () => void;
 	private _thinkingBudgets?: ThinkingBudgets;
-	private _transport: Transport;
+	private _transport?: Transport;
 	private _maxRetryDelayMs?: number;
 	private tracer?: AgentTracer;
 	private tracing?: AgentTracingOptions;
@@ -181,7 +181,8 @@ export class Agent {
 		this._sessionId = opts.sessionId;
 		this.getApiKey = opts.getApiKey;
 		this._thinkingBudgets = opts.thinkingBudgets;
-		this._transport = opts.transport ?? "sse";
+		// 未显式指定时交给端点和对应协议决定，避免覆盖端点的 WebSocket 偏好。
+		this._transport = opts.transport;
 		this._maxRetryDelayMs = opts.maxRetryDelayMs;
 		this.tracer = opts.tracer;
 		this.tracing = opts.tracing;
@@ -221,14 +222,14 @@ export class Agent {
 	/**
 	 * Get the current preferred transport.
 	 */
-	get transport(): Transport {
+	get transport(): Transport | undefined {
 		return this._transport;
 	}
 
 	/**
 	 * Set the preferred transport.
 	 */
-	setTransport(value: Transport) {
+	setTransport(value: Transport | undefined) {
 		this._transport = value;
 	}
 

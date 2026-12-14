@@ -1,3 +1,4 @@
+import { supportsModelTransportPreference } from "@tengen/ai/protocol";
 import { ModelsProvidersSectionView } from "@tengen-agent/theme-ui/settings";
 import { cn } from "@tengen-agent/ui";
 import { type DragEvent, useMemo, useState } from "react";
@@ -144,6 +145,9 @@ export function ModelsProvidersSection({
 									onToggleEditor={presetModel.onToggleEditor}
 									onDraftKeyChange={presetModel.onDraftKeyChange}
 									onAdopt={presetModel.onAdopt}
+									onTransportChange={supportsModelTransportPreference(model.config?.providers[entry.id]?.api)
+										? presetModel.onTransportChange
+										: undefined}
 									onToggleEnabled={presetModel.onToggleEnabled}
 									onRemove={presetModel.onRemove}
 									onRefreshModels={presetModel.onRefreshModels}

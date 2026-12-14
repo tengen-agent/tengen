@@ -6,11 +6,6 @@ export function migrateSettingsDocument(source: Record<string, unknown>): Record
 		delete settings.queueMode;
 	}
 
-	if (!("transport" in settings) && typeof settings.websockets === "boolean") {
-		settings.transport = settings.websockets ? "websocket" : "sse";
-		delete settings.websockets;
-	}
-
 	if (isLegacySkillsSettings(settings.skills)) {
 		if (settings.skills.enableSkillCommands !== undefined && settings.enableSkillCommands === undefined) {
 			settings.enableSkillCommands = settings.skills.enableSkillCommands;

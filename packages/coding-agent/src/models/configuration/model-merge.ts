@@ -1,11 +1,15 @@
-import type { Api, Model, OpenAICompletionsCompat, OpenAIResponsesCompat } from "@tengen/ai";
+import type { Api, Model, ModelTransportPreference, OpenAICompletionsCompat, OpenAIResponsesCompat } from "@tengen/ai";
 import {
 	type CodingAgentConfigurationValueResolver,
 	literalCodingAgentConfigurationValueResolver,
 } from "../../runtime-contracts/configuration-runtime.js";
+import { endpointTransport, RETIRED_CODEX_API } from "./endpoint-transport.js";
 import type { ModelOverride } from "./model-config-schema.js";
 
 export interface ProviderOverride {
+	readonly api?: string;
+	readonly transportPreference?: ModelTransportPreference;
+	readonly retiredModelIds?: ReadonlySet<string>;
 	readonly baseUrl?: string;
 	readonly headers?: Readonly<Record<string, string>>;
 	readonly apiKey?: string;
@@ -27,19 +31,24 @@ export function applyProviderAndModelOverrides(
 	modelOverrides: ReadonlyMap<string, ModelOverride> | undefined,
 	configurationValueResolver: CodingAgentConfigurationValueResolver = literalCodingAgentConfigurationValueResolver,
 ): Model<Api>[] {
-	return models.map((source) => {
-		let model = source;
-		if (providerOverride) {
-			const headers = configurationValueResolver.resolveHeaders(providerOverride.headers);
-			model = {
-				...model,
-				baseUrl: providerOverride.baseUrl ?? model.baseUrl,
-				headers: headers ? { ...model.headers, ...headers } : model.headers,
-			};
-		}
-		const override = modelOverrides?.get(source.id);
-		return override ? applyModelOverride(model, override, configurationValueResolver) : model;
-	});
+	// 不让旧端点或旧模型覆盖回落到同名内置模型，以免把旧凭据发给别的服务。
+	if (providerOverride?.api === RETIRED_CODEX_API) return [];
+	return models
+		.filter((model) => model.api !== RETIRED_CODEX_API && !providerOverride?.retiredModelIds?.has(model.id))
+		.map((source) => {
+			let model = source;
+			if (providerOverride) {
+				const headers = configurationValueResolver.resolveHeaders(providerOverride.headers);
+				model = {
+					...model,
+					...endpointTransport(providerOverride, model.api),
+					baseUrl: providerOverride.baseUrl ?? model.baseUrl,
+					headers: headers ? { ...model.headers, ...headers } : model.headers,
+				};
+			}
+			const override = modelOverrides?.get(source.id);
+			return override ? applyModelOverride(model, override, configurationValueResolver) : model;
+		});
 }
 
 export function mergeCompat(

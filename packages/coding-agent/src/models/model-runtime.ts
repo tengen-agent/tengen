@@ -12,6 +12,7 @@ import {
 	type CodingAgentConfigurationValueResolver,
 	literalCodingAgentConfigurationValueResolver,
 } from "../runtime-contracts/configuration-runtime.js";
+import { endpointTransport, RETIRED_CODEX_API } from "./configuration/endpoint-transport.js";
 import { loadLocalModelConfig, type ModelConfigFileSource } from "./configuration/local-model-config.js";
 import { applyProviderAndModelOverrides, mergeCompat, mergeModels } from "./configuration/model-merge.js";
 import type {
@@ -180,6 +181,9 @@ class ModelRuntimeImplementation implements CodingAgentModelRuntime {
 	}
 
 	registerProvider(providerName: string, config: CodingAgentProviderConfig): void {
+		if (config.api === RETIRED_CODEX_API || config.models?.some((model) => model.api === RETIRED_CODEX_API)) {
+			throw new Error(`Provider ${providerName}: ${RETIRED_CODEX_API} has been removed. Reconfigure the provider.`);
+		}
 		this.registeredProviders.set(providerName, config);
 		this.applyProviderConfig(providerName, config);
 	}
@@ -269,6 +273,8 @@ class ModelRuntimeImplementation implements CodingAgentModelRuntime {
 				}
 				this.models.push({
 					...definition,
+					// 外部模型可能是已有 Model 的副本，不能由它自行绕过端点策略。
+					transportPreference: endpointTransport(config, api).transportPreference,
 					input: [...definition.input],
 					...(definition.reasoningLevels === undefined
 						? {}
@@ -290,6 +296,7 @@ class ModelRuntimeImplementation implements CodingAgentModelRuntime {
 				model.provider === providerName
 					? {
 							...model,
+							transportPreference: endpointTransport(config, model.api).transportPreference,
 							baseUrl: config.baseUrl ?? model.baseUrl,
 							headers: headers ? { ...model.headers, ...headers } : model.headers,
 						}

@@ -48,6 +48,7 @@ describe("CLI Coding Agent bootstrap", () => {
 			"utf8",
 		);
 
+		await writeFile(join(agentDir, "settings.json"), JSON.stringify({ transport: "auto" }));
 		const bootstrap = await createCliCodingAgentBootstrap({
 			args: [
 				"--offline",
@@ -66,9 +67,11 @@ describe("CLI Coding Agent bootstrap", () => {
 		expect(process.env.PI_OFFLINE).toBe("1");
 		expect(process.env.PI_SKIP_VERSION_CHECK).toBe("1");
 		expect(bootstrap.settingsManager.getServerUrl()).toBe(DEFAULT_SERVER_URL);
+		expect(bootstrap.modelRegistry.find("test", "plain-model")?.transportPreference).toBe("prefer-websocket");
 		expect(bootstrap.resourceLoader.getSkills()).toEqual({ skills: [], diagnostics: [] });
 		const persistedSettings: unknown = JSON.parse(await readFile(join(agentDir, "settings.json"), "utf8"));
 		expect(persistedSettings).toMatchObject({ serverUrl: DEFAULT_SERVER_URL });
+		expect(persistedSettings).not.toHaveProperty("transport");
 	});
 });
 

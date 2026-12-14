@@ -131,7 +131,6 @@ describe("supportsProviderFetchInjection", () => {
 			"openai-completions",
 			"openai-responses",
 			"azure-openai-responses",
-			"openai-codex-responses",
 			"google-gemini-cli",
 		] as const) {
 			expect(supportsProviderFetchInjection(api)).toBe(true);

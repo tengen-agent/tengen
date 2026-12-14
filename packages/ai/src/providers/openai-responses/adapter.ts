@@ -6,6 +6,7 @@ import {
 	type AssistantMessage,
 	createAssistantMessage as createProtocolAssistantMessage,
 } from "../../protocol/index.js";
+import { resolveWebSocketRoute } from "../../provider-fetch.js";
 import { normalizeProviderError, requireProviderCredential } from "../../provider-kit/index.js";
 import {
 	failLanguageModelStream,
@@ -15,7 +16,7 @@ import {
 	type ModelStreamResponse,
 } from "../../runtime/language-model-adapter.js";
 import { createModelCallMetadataFromMessage } from "../../runtime/model-call-result.js";
-import type { Context, Model, StreamOptions } from "../../types.js";
+import type { Model, StreamOptions } from "../../types.js";
 import { normalizeOpenAISdkError } from "../sdk-connection-errors.js";
 import type { ResponsesEventSink } from "./events.js";
 import { processResponsesStream } from "./events.js";
@@ -26,7 +27,7 @@ import {
 	createOpenAIResponsesClient,
 	resolveOpenAIResponsesHeaders,
 } from "./request.js";
-import { acquireResponsesWebSocket, readResponsesWebSocketEvents, resolveResponsesWebSocketUrl } from "./websocket.js";
+import { runResponsesWebSocket } from "./websocket.js";
 
 export interface ResponsesAdapterExecutionContext<
 	TApi extends Api = Api,
@@ -37,15 +38,6 @@ export interface ResponsesAdapterExecutionContext<
 	readonly stream: ResponsesEventSink;
 	readonly signal: AbortSignal | undefined;
 	start(): void;
-}
-
-function buildWebSocketHeaders(
-	model: Model<"openai-responses">,
-	context: Context,
-	apiKey: string,
-	options?: OpenAIResponsesOptions,
-): Record<string, string> {
-	return { ...resolveOpenAIResponsesHeaders(model, context, options), Authorization: `Bearer ${apiKey}` };
 }
 
 export type ResponsesAdapterExecutor<TApi extends Api, TOptions extends StreamOptions> = (
@@ -62,49 +54,40 @@ export const openAIResponsesAdapter = createResponsesAdapter<"openai-responses",
 			"OpenAI API key is required. Set OPENAI_API_KEY environment variable or pass it as an argument.",
 		);
 		const params = buildOpenAIResponsesParams(model, context, options);
-		options?.onPayload?.(params);
 		const streamOptions = {
 			serviceTier: options?.serviceTier,
 			applyServiceTierPricing,
 		};
 
-		const transport = options?.transport ?? "sse";
+		const client = createOpenAIResponsesClient(model, context, apiKey, options);
+		const transport = options?.transport ?? (model.transportPreference === "prefer-websocket" ? "auto" : "sse");
 		if (transport !== "sse") {
-			let webSocketStarted = false;
-			try {
-				const { socket, release } = await acquireResponsesWebSocket(
-					resolveResponsesWebSocketUrl(model.gatewayUrl || model.baseUrl),
-					buildWebSocketHeaders(model, context, apiKey, options),
-					options?.sessionId,
-					signal,
+			const route = resolveWebSocketRoute(model, options?.fetch);
+			if (!route && transport === "websocket")
+				throw new Error("WebSocket cannot use the configured fetch transport");
+			if (route) {
+				const { stream: _stream, background: _background, ...body } = params;
+				const payload = { type: "response.create" as const, ...body };
+				const handled = await runResponsesWebSocket(
+					{
+						client,
+						provider: model.provider,
+						headers: resolveOpenAIResponsesHeaders(model, context, options),
+						sessionId: options?.sessionId,
+						signal,
+						proxyUrl: route.proxyUrl,
+						onPayload: options?.onPayload,
+					},
+					payload,
+					transport === "auto",
+					start,
+					(events) => processResponsesStream(events, output, stream, model, streamOptions),
 				);
-				let keepConnection = true;
-				try {
-					socket.send(JSON.stringify({ type: "response.create", ...params }));
-					webSocketStarted = true;
-					start();
-					await processResponsesStream(
-						readResponsesWebSocketEvents(socket, model.provider, signal),
-						output,
-						stream,
-						model,
-						streamOptions,
-					);
-					if (signal?.aborted) keepConnection = false;
-				} catch (error) {
-					keepConnection = false;
-					throw error;
-				} finally {
-					release({ keep: keepConnection });
-				}
-				return;
-			} catch (error) {
-				// auto：WS 未开始产出前失败则回退 SSE；已开始或显式 websocket 时如实抛出。
-				if (transport === "websocket" || webSocketStarted) throw error;
+				if (handled) return;
 			}
 		}
-
-		const client = createOpenAIResponsesClient(model, context, apiKey, options);
+		signal?.throwIfAborted();
+		options?.onPayload?.(params);
 		const providerStream = await client.responses.create(params, signal ? { signal } : undefined);
 		start();
 		await processResponsesStream(providerStream, output, stream, model, streamOptions);

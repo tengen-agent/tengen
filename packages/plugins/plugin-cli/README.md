@@ -1,5 +1,7 @@
 # @tengen-agent/plugin-cli
 
+Requires Node.js 24 or newer.
+
 Create, document and install Tengen Desktop plugins from any directory.
 
 ## Start a plugin

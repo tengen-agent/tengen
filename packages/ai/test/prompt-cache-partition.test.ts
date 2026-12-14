@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { buildAzureOpenAIResponsesParams } from "../src/providers/azure-openai-responses/request.js";
-import { buildCodexRequestBody } from "../src/providers/openai-codex/request.js";
 import { buildOpenAIResponsesParams } from "../src/providers/openai-responses/request.js";
 import type { Api, Context, Model } from "../src/types.js";
 
@@ -16,9 +15,6 @@ describe("provider prompt cache partition", () => {
 			buildAzureOpenAIResponsesParams(model("azure-openai-responses"), CONTEXT, options, "deployment")
 				.prompt_cache_key,
 		).toBe("team-cache");
-		const codex = buildCodexRequestBody(model("openai-codex-responses"), CONTEXT, options);
-		expect(codex.prompt_cache_key).toBe("team-cache");
-		expect(codex.prompt_cache_retention).toBe("in-memory");
 	});
 
 	it("retains the session id as the compatibility cache key", () => {
