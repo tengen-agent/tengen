@@ -5,6 +5,7 @@ import {
 	type Api,
 	type AssistantMessage,
 	type AssistantMessageEvent,
+	AssistantMessageEventStream,
 	EventStream,
 	type Message,
 	type Model,
@@ -36,6 +37,7 @@ describe("Subagent Runtime composition contract", () => {
 		const rootToolSurfaces: string[][] = [];
 		const childToolSurfaces: string[][] = [];
 		const rootInputs: string[][] = [];
+		const child = new AssistantMessageEventStream();
 		let rootCall = 0;
 		const composition = await createCodingAgentRuntimeComposition({
 			conversationDir,
@@ -50,7 +52,7 @@ describe("Subagent Runtime composition contract", () => {
 				const inputTexts = context.messages.map(messageText);
 				if (options?.sessionId !== "root-session") {
 					childToolSurfaces.push(toolNames);
-					return new RecordedAssistantStream(assistantMessage([{ type: "text", text: "child completed" }]));
+					return child;
 				}
 				rootToolSurfaces.push(toolNames);
 				rootInputs.push(inputTexts);
@@ -84,7 +86,7 @@ describe("Subagent Runtime composition contract", () => {
 		compositions.push(composition);
 		const session = await composition.createSession({ sessionId: "root-session" });
 
-		await session.prompt({ text: "Delegate repository inspection." });
+		await promptThenCompleteChild(session, "Delegate repository inspection.", child, "child completed");
 		await waitUntil(
 			() => {
 				return readSubagents(session)[0]?.status === "completed" && rootCall >= 3;
@@ -133,6 +135,7 @@ describe("Subagent Runtime composition contract", () => {
 		const conversationDir = await temporaryDirectory("runtime-workflow-conversations-");
 		const workspace = await temporaryDirectory("runtime-workflow-workspace-");
 		const childInputs: string[][] = [];
+		const child = new AssistantMessageEventStream();
 		const childToolSurfaces: string[][] = [];
 		let rootCall = 0;
 		const composition = await createCodingAgentRuntimeComposition({
@@ -146,7 +149,7 @@ describe("Subagent Runtime composition contract", () => {
 				if (options?.sessionId !== "workflow-root") {
 					childInputs.push(context.messages.map(messageText));
 					childToolSurfaces.push((context.tools ?? []).map(({ name }) => name));
-					return new RecordedAssistantStream(assistantMessage([{ type: "text", text: "workflow completed" }]));
+					return child;
 				}
 				rootCall += 1;
 				// dispatch_workflows loads on demand, so the root loads it before dispatching.
@@ -197,7 +200,7 @@ describe("Subagent Runtime composition contract", () => {
 		compositions.push(composition);
 		const session = await composition.createSession({ sessionId: "workflow-root" });
 
-		await session.prompt({ text: "Implement this feature in parallel." });
+		await promptThenCompleteChild(session, "Implement this feature in parallel.", child, "workflow completed");
 		await waitUntil(
 			() => rootCall >= 4 && childInputs.length >= 1,
 			() => {
@@ -228,6 +231,7 @@ describe("Subagent Runtime composition contract", () => {
 	it("restores only parent-indexed children, preserves delivery claims and lazily reopens the transcript", async () => {
 		const conversationDir = await temporaryDirectory("runtime-subagent-recovery-conversations-");
 		const workspace = await temporaryDirectory("runtime-subagent-recovery-workspace-");
+		const child = new AssistantMessageEventStream();
 		let initialRootCall = 0;
 		const initialComposition = await createCodingAgentRuntimeComposition({
 			conversationDir,
@@ -239,7 +243,7 @@ describe("Subagent Runtime composition contract", () => {
 			activation: { mode: "explicit", toolNames: [] },
 			streamFn: (_model, _context, options) => {
 				if (options?.sessionId !== "recovery-root") {
-					return new RecordedAssistantStream(assistantMessage([{ type: "text", text: "initial child result" }]));
+					return child;
 				}
 				initialRootCall += 1;
 				if (initialRootCall === 1) {
@@ -267,7 +271,12 @@ describe("Subagent Runtime composition contract", () => {
 		});
 		compositions.push(initialComposition);
 		const initialSession = await initialComposition.createSession({ sessionId: "recovery-root" });
-		await initialSession.prompt({ text: "Create a child that can be recovered." });
+		await promptThenCompleteChild(
+			initialSession,
+			"Create a child that can be recovered.",
+			child,
+			"initial child result",
+		);
 		await waitUntil(() => {
 			return readSubagents(initialSession)[0]?.status === "completed" && initialRootCall >= 3;
 		});
@@ -397,6 +406,20 @@ describe("Subagent Runtime composition contract", () => {
 		return directory;
 	}
 });
+
+// 这些用例验证通知唤醒空闲父会话。若子任务先完成，通知可被当前轮直接消费。
+async function promptThenCompleteChild(
+	session: RuntimeActiveSession,
+	text: string,
+	child: AssistantMessageEventStream,
+	result: string,
+): Promise<void> {
+	try {
+		await session.prompt({ text });
+	} finally {
+		child.push({ type: "done", reason: "stop", message: assistantMessage([{ type: "text", text: result }]) });
+	}
+}
 
 class RecordedAssistantStream extends EventStream<AssistantMessageEvent, AssistantMessage> {
 	constructor(message: AssistantMessage) {
