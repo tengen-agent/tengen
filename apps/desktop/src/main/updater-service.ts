@@ -39,9 +39,51 @@ export function resolveUpdateMode({ isPackaged, updaterActive, hasUpdateSource }
 	return updaterActive && hasUpdateSource ? "in-app" : "external";
 }
 
+const NETWORK_ERROR_CODES = new Set([
+	"ENOTFOUND",
+	"ECONNREFUSED",
+	"ECONNRESET",
+	"ECONNABORTED",
+	"ETIMEDOUT",
+	"EAI_AGAIN",
+	"EHOSTUNREACH",
+	"ENETUNREACH",
+	"ENETDOWN",
+	"EPIPE",
+	"EPROTO",
+	"ERR_SOCKET_TIMEOUT",
+	"ERR_HTTP2_SESSION_ERROR",
+	"ERR_TLS_CERT_ALTNAME_INVALID",
+	"UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+	"UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+	"DEPTH_ZERO_SELF_SIGNED_CERT",
+	"SELF_SIGNED_CERT_IN_CHAIN",
+	"CERT_HAS_EXPIRED",
+	"CERT_NOT_YET_VALID",
+]);
+
+const NETWORK_ERROR_MESSAGE_PATTERN =
+	/\bnet::ERR_[A-Z0-9_]+\b|\b(?:ENOTFOUND|ECONNREFUSED|ECONNRESET|ECONNABORTED|ETIMEDOUT|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|ENETDOWN|EPROTO|ERR_TLS_[A-Z0-9_]+|CERT_[A-Z0-9_]+|UNABLE_TO_VERIFY_LEAF_SIGNATURE|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN)\b|socket hang up|proxy connection failed|network error/i;
+
+function isNetworkTransportError(error: unknown): boolean {
+	const visited = new Set<unknown>();
+	let current: unknown = error;
+	for (let depth = 0; depth < 4 && current != null && !visited.has(current); depth += 1) {
+		visited.add(current);
+		const record = typeof current === "object" ? (current as { code?: unknown; cause?: unknown }) : undefined;
+		const code = typeof record?.code === "string" ? record.code.trim().toUpperCase() : undefined;
+		if (code && NETWORK_ERROR_CODES.has(code)) return true;
+		const message = current instanceof Error ? current.message : typeof current === "string" ? current : "";
+		if (message && NETWORK_ERROR_MESSAGE_PATTERN.test(message)) return true;
+		current = record?.cause;
+	}
+	return false;
+}
+
 /**
- * 按 electron-updater 错误码与 HTTP 状态分类检查更新失败原因，
- * 避免把缺少 latest*.yml（404）、限流（403/429）或服务端 5xx 误报成网络/代理不通。
+ * 按 electron-updater 错误码、HTTP 状态与底层传输错误分类检查更新失败原因：
+ * 仅在明确命中网络/代理/TLS 传输错误时提示检查网络或代理，
+ * 避免把客户端内部异常（如 TypeError）、缺少 latest*.yml（404）、限流（403/429）或 5xx 误报为网络不通。
  */
 export function resolveUpdaterCheckErrorKey(error: unknown): string {
 	const record = error && typeof error === "object" ? (error as { code?: unknown; statusCode?: unknown }) : undefined;
@@ -62,6 +104,11 @@ export function resolveUpdaterCheckErrorKey(error: unknown): string {
 		/rate limit/i.test(message)
 	) {
 		return "updater.errors.rateLimited";
+	}
+	// GitHubProvider 在获取最新 tag 失败时会用 ERR_UPDATER_INVALID_RELEASE_FEED 包裹底层异常，
+	// 先检查底层是否包含明确的网络/代理/TLS 错误，再归类为服务端异常。
+	if (isNetworkTransportError(error)) {
+		return "updater.errors.networkError";
 	}
 	if (
 		code === "ERR_UPDATER_INVALID_RELEASE_FEED" ||

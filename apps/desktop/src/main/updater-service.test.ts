@@ -125,10 +125,47 @@ describe("UpdaterService", () => {
 
 		await service.check();
 
-		expect(service.getState()).toMatchObject({ phase: "error", error: "updater.errors.checkFailed" });
+		expect(service.getState()).toMatchObject({ phase: "error", error: "updater.errors.networkError" });
 	});
 
 	it.each([
+		["Chromium net timeout", new Error("net::ERR_CONNECTION_TIMED_OUT"), "updater.errors.networkError"],
+		["Chromium proxy failure", new Error("net::ERR_PROXY_CONNECTION_FAILED"), "updater.errors.networkError"],
+		[
+			"Node DNS lookup failure",
+			Object.assign(new Error("getaddrinfo ENOTFOUND github.com"), { code: "ENOTFOUND" }),
+			"updater.errors.networkError",
+		],
+		[
+			"TLS certificate error",
+			Object.assign(new Error("certificate has expired"), { code: "CERT_HAS_EXPIRED" }),
+			"updater.errors.networkError",
+		],
+		[
+			"network error wrapped in cause",
+			new Error("request failed", { cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }) }),
+			"updater.errors.networkError",
+		],
+		[
+			"network timeout wrapped by GitHubProvider feed error",
+			Object.assign(
+				new Error(
+					"Cannot parse releases feed: Error: Unable to find latest version on GitHub: Error: net::ERR_CONNECTION_TIMED_OUT",
+				),
+				{ code: "ERR_UPDATER_INVALID_RELEASE_FEED" },
+			),
+			"updater.errors.networkError",
+		],
+		[
+			"internal null httpExecutor TypeError (v0.1.2 regression)",
+			new TypeError("Cannot read properties of null (reading 'request')"),
+			"updater.errors.checkFailed",
+		],
+		[
+			"local update config read failure",
+			Object.assign(new Error("EACCES: permission denied, open 'app-update.yml'"), { code: "EACCES" }),
+			"updater.errors.checkFailed",
+		],
 		[
 			"missing latest.yml (ERR_UPDATER_CHANNEL_FILE_NOT_FOUND)",
 			Object.assign(new Error("Cannot find latest.yml in the latest release artifacts: HttpError: 404"), {
@@ -161,7 +198,7 @@ describe("UpdaterService", () => {
 			Object.assign(new Error("Cannot parse releases feed"), { code: "ERR_UPDATER_INVALID_RELEASE_FEED" }),
 			"updater.errors.serverError",
 		],
-	])("classifies %s separately from network failures", async (_label, failure, expectedErrorKey) => {
+	])("classifies %s accurately", async (_label, failure, expectedErrorKey) => {
 		const engine = new FakeUpdateEngine();
 		engine.checkForUpdates = async () => {
 			throw failure;

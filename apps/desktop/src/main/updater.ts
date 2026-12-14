@@ -30,7 +30,6 @@ export function getAppVersion(): string {
 
 // 使用可配置缓存目录的 electron-updater 实例，使更新下载与差分缓存可随 TENGEN_HOME 或自定义目录迁移。
 const autoUpdater = createConfiguredElectronUpdater({
-	electronApp: app,
 	targetCacheDir: resolveUpdateCacheDir(getTengenHomePath()),
 });
 const isManualAdhocMac =

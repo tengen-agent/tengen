@@ -111,7 +111,8 @@
 		"errors": {
 			"developmentUnsupported": "开发模式不支持自动更新",
 			"configurationUnavailable": "当前构建未配置更新源",
-			"checkFailed": "连不上更新服务器（GitHub），请检查网络或代理后重试，也可以到 GitHub 下载最新版。",
+			"networkError": "连不上更新服务器（GitHub），请检查网络或代理后重试，也可以到 GitHub 下载最新版。",
+			"checkFailed": "检查更新时发生内部异常，请重启后重试，也可以到 GitHub 下载最新版。",
 			"metadataUnavailable": "最新版本的更新清单尚未就绪，请稍后重试，也可以到 GitHub 下载最新版。",
 			"rateLimited": "更新服务器访问受限或请求过于频繁，请稍后重试，也可以到 GitHub 下载最新版。",
 			"serverError": "更新服务器返回异常，请稍后重试，也可以到 GitHub 下载最新版。",
