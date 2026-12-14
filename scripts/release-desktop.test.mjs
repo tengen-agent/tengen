@@ -5,20 +5,20 @@ describe("parsePorcelainPaths", () => {
 	// 回归：曾经对整段输出做 trim，削掉第一行的前导空格后 slice(3) 吃掉路径首字母，
 	// 于是第一个改动文件永远匹配不上发布白名单（"apps/..." 被读成 "pps/..."）。
 	it("keeps the leading path character of the first unstaged entry", () => {
-		const stdout = " M apps/desktop/CHANGELOG.md\n M apps/desktop/package.json\n M bun.lock\n";
+		const stdout = " M apps/desktop/CHANGELOG.md\n M apps/desktop/package.json\n M pnpm-lock.yaml\n";
 		expect(parsePorcelainPaths(stdout)).toEqual([
 			"apps/desktop/CHANGELOG.md",
 			"apps/desktop/package.json",
-			"bun.lock",
+			"pnpm-lock.yaml",
 		]);
 	});
 
 	it("parses staged, unstaged and untracked prefixes alike", () => {
-		const stdout = "M  apps/desktop/package.json\n?? scratch.txt\nMM bun.lock\n";
+		const stdout = "M  apps/desktop/package.json\n?? scratch.txt\nMM pnpm-lock.yaml\n";
 		expect(parsePorcelainPaths(stdout)).toEqual([
 			"apps/desktop/package.json",
 			"scratch.txt",
-			"bun.lock",
+			"pnpm-lock.yaml",
 		]);
 	});
 

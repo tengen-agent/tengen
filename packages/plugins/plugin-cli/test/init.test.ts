@@ -73,6 +73,7 @@ describe("scaffolding a project", () => {
 		expect(pkg.scripts["install:tengen"]).toContain("tengen-plugin-cli add .");
 		expect(pkg.devDependencies["@tengen-agent/plugin-sdk"]).toMatch(/^\^\d/);
 
+		expect(pkg.devDependencies).toMatchObject({ vite: "^8.4.2", typescript: "^7.0.2", react: "19.3.1", "react-dom": "19.3.1" });
 		const brief = readFileSync(join(result.root, "AGENTS.md"), "utf8");
 		// 说明书只指路，不复述合同——手册才是真源，而且随 SDK 版本走。
 		expect(brief).toContain("tengen-plugin-cli docs");
@@ -363,7 +364,7 @@ describe("the brief stays thin", () => {
 		for (const rule of ["Tailwind", "notify", "agent_mode", "workspace:*"]) {
 			expect(guide).not.toContain(rule);
 		}
-		const manual = readFileSync(join(__dirname, "..", "..", "..", "..", "docs", "plugin", "README.md"), "utf8");
+		const manual = readFileSync(join(import.meta.dirname, "..", "..", "..", "..", "docs", "plugin", "README.md"), "utf8");
 		expect(manual).toContain("## 不可违反的红线");
 		for (const rule of ["Tailwind", "notify", "agent_mode", "workspace:*"]) {
 			expect(manual).toContain(rule);

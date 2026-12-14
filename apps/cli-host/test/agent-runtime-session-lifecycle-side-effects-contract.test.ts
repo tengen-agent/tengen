@@ -292,7 +292,7 @@ async function writeProjectHookConfigs(fixture: AgentRpcFixture, auditPath: stri
 		`,
 		"utf8",
 	);
-	const command = "bun .tengen/lifecycle-hook.cjs";
+	const command = "node .tengen/lifecycle-hook.cjs";
 	await Promise.all([
 		writeFile(
 			join(codexDirectory, "hooks.json"),

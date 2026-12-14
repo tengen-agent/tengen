@@ -31,11 +31,11 @@
 		"dist"
 	],
 	"scripts": {
-		"clean": "rm -rf dist",
-		"build": "tsgo -p tsconfig.build.json"
+		"clean": "shx rm -rf dist",
+		"build": "tsc -p tsconfig.build.json"
 	},
 	"devDependencies": {
-		"@types/node": "^24.3.0",
-		"typescript": "^5.9.2"
+		"@types/node": "catalog:",
+		"typescript": "catalog:"
 	}
 }

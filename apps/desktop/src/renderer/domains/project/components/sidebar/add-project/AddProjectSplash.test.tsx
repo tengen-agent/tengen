@@ -37,11 +37,11 @@ beforeEach(() => {
 afterEach(cleanup);
 
 interface Handlers {
-	onClose: ReturnType<typeof vi.fn>;
-	onCreateProject: ReturnType<typeof vi.fn>;
-	onCloned: ReturnType<typeof vi.fn>;
-	onRemoteConfirm: ReturnType<typeof vi.fn>;
-	onOpenProject: ReturnType<typeof vi.fn>;
+	onClose: ReturnType<typeof vi.fn<() => void>>;
+	onCreateProject: ReturnType<typeof vi.fn<(name: string) => void>>;
+	onCloned: ReturnType<typeof vi.fn<(path: string) => void>>;
+	onRemoteConfirm: ReturnType<typeof vi.fn<(hostId: string, remotePath: string, name: string) => void>>;
+	onOpenProject: ReturnType<typeof vi.fn<() => void>>;
 }
 
 /** 复刻宿主 model 的步骤状态：入口点击切步骤，返回回到 root。 */

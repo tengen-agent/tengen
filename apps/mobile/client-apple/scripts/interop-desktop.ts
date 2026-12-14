@@ -3,7 +3,7 @@
  * repository's fake relay, plus a scripted desktop brain, so the Swift client
  * can be exercised end to end over real WebSockets.
  *
- *   bun apps/mobile/client-apple/scripts/interop-desktop.ts <info-file>
+ *   pnpm exec tsx apps/mobile/client-apple/scripts/interop-desktop.ts <info-file>
  *
  * Writes `{ lanPort, relayPort, invite, relayOnlyInvite, filesInvite }` to <info-file> once
  * listening. Used by `scripts/interop.sh` and handy for manual simulator runs.
@@ -12,16 +12,17 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFile
 import { tmpdir } from "node:os";
 import path, { join, resolve } from "node:path";
 
-const root = resolve(import.meta.dir, "../../../..");
+import { registerHooks } from "node:module";
+import { pathToFileURL } from "node:url";
+
+const root = resolve(import.meta.dirname, "../../../..");
 
 // The LAN server logs through electron-log; outside Electron swap in a no-op logger.
-Bun.plugin({
-	name: "stub-desktop-logger",
-	setup(build) {
-		build.onLoad({ filter: /[\\/]apps[\\/]desktop[\\/]src[\\/]main[\\/]logger\.ts$/ }, () => ({
-			contents: "export const getAppLogger = () => ({ debug() {}, info() {}, warn() {}, error() {} });",
-			loader: "js",
-		}));
+const logger = pathToFileURL(join(root, "apps/desktop/src/main/logger.ts")).href;
+registerHooks({
+	load(url, context, nextLoad) {
+		if (url !== logger) return nextLoad(url, context);
+		return { shortCircuit: true, format: "module", source: "export const getAppLogger = () => ({ debug() {}, info() {}, warn() {}, error() {} });" };
 	},
 });
 
@@ -30,12 +31,12 @@ const lanPort = Number(process.env.TENGEN_INTEROP_LAN_PORT ?? 43210);
 const relayPort = Number(process.env.TENGEN_INTEROP_RELAY_PORT ?? 43290);
 process.env.TENGEN_FAKE_RELAY_PORT = String(relayPort);
 
-const rc = await import(resolve(root, "packages/remote-control/src/index.ts"));
-const { DesktopRemoteLanServer } = await import(resolve(root, "apps/desktop/src/main/remote-control/desktop-remote-lan-server.ts"));
-const { createDesktopWebSocketFactory } = await import(resolve(root, "apps/desktop/src/main/remote-control/desktop-websocket.ts"));
-await import(resolve(root, "packages/remote-control/scripts/fake-relay-server.ts"));
-const { RemoteFiles } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-files.ts"));
-const { pageTranscript } = await import(resolve(root, "apps/desktop/src/main/remote-control/remote-transcript.ts"));
+const rc = await import(pathToFileURL(resolve(root, "packages/remote-control/src/index.ts")).href);
+const { DesktopRemoteLanServer } = await import(pathToFileURL(resolve(root, "apps/desktop/src/main/remote-control/desktop-remote-lan-server.ts")).href);
+const { createDesktopWebSocketFactory } = await import(pathToFileURL(resolve(root, "apps/desktop/src/main/remote-control/desktop-websocket.ts")).href);
+await import(pathToFileURL(resolve(root, "packages/remote-control/scripts/fake-relay-server.ts")).href);
+const { RemoteFiles } = await import(pathToFileURL(resolve(root, "apps/desktop/src/main/remote-control/remote-files.ts")).href);
+const { pageTranscript } = await import(pathToFileURL(resolve(root, "apps/desktop/src/main/remote-control/remote-transcript.ts")).href);
 
 type Connection = InstanceType<typeof rc.RemoteConnection>;
 
@@ -247,7 +248,7 @@ const longReply = [
 	"2. 把 `CSC_NAME` 改成证书的完整名称，并去掉多余的引号\n",
 	"3. 重新运行打包，确认公证与装订都通过\n\n",
 	"> 注意：CI 上的证书是另一份，需要同步更新密钥库里的名称，否则夜间构建还会失败。\n\n",
-	"```bash\nsecurity find-identity -v -p codesigning\nbun run dist:mac\n```\n\n",
+	"```bash\nsecurity find-identity -v -p codesigning\npnpm run dist:mac\n```\n\n",
 	"整个过程大约需要五分钟。完成后我会把新的安装包路径和校验和一起发给你，你可以直接在测试机上安装验证。",
 ].join("");
 
@@ -590,4 +591,3 @@ const filesInvite = rc.buildPairingUri({
 
 writeFileSync(infoFile, JSON.stringify({ lanPort: boundPort, relayPort, invite, relayOnlyInvite, filesInvite }, null, 2));
 console.info(`[interop] LAN ws://127.0.0.1:${boundPort}  relay ws://127.0.0.1:${relayPort}`);
-console.info(`[interop] invite ${invite}`);

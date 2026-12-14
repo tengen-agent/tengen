@@ -111,15 +111,15 @@
 	],
 	"scripts": {
 		"clean": "shx rm -rf dist",
-		"dev": "tsgo -p tsconfig.build.json --watch --preserveWatchOutput",
-		"build": "bun run generate:personas && bun run generate:themes && tsgo -p tsconfig.build.json && bun run copy-assets",
+		"dev": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
+		"build": "pnpm run generate:personas && pnpm run generate:themes && tsc -p tsconfig.build.json && pnpm run copy-assets",
 		"generate:personas": "node scripts/generate-personas.mjs",
 		"generate:themes": "node scripts/generate-themes.mjs",
 		"check:generated-prompts": "node scripts/generate-personas.mjs --check && node scripts/generate-themes.mjs --check",
 		"copy-assets": "shx mkdir -p dist/modes/interactive/theme && shx cp src/modes/interactive/theme/*.json dist/modes/interactive/theme/ && shx mkdir -p dist/export-html/vendor && shx cp src/export-html/assets/template.html src/export-html/assets/template.css src/export-html/assets/template.js dist/export-html/ && shx cp src/export-html/assets/vendor/*.js dist/export-html/vendor/",
-		"test": "bun ../../scripts/quality/run-vitest.mjs --run",
-		"test:coverage": "bun ../../scripts/quality/run-vitest.mjs --run --coverage",
-		"prepublishOnly": "bun run clean && bun run build"
+		"test": "node ../../scripts/quality/run-vitest.mjs --run",
+		"test:coverage": "node ../../scripts/quality/run-vitest.mjs --run --coverage",
+		"prepublishOnly": "pnpm run clean && pnpm run build"
 	},
 	"dependencies": {
 		"@earendil-works/pi-codemode": "1.9.0",
@@ -154,21 +154,15 @@
 		"yaml": "^2.8.2",
 		"zod": "^4.4.3"
 	},
-	"overrides": {
-		"rimraf": "6.1.2",
-		"gaxios": {
-			"rimraf": "6.1.2"
-		}
-	},
 	"devDependencies": {
 		"@types/diff": "^7.0.2",
 		"@types/hosted-git-info": "^3.0.5",
 		"@types/ms": "^2.1.0",
-		"@types/node": "^24.3.0",
+		"@types/node": "catalog:",
 		"@types/proper-lockfile": "^4.1.4",
 		"proper-lockfile": "^4.1.2",
 		"shx": "^0.4.0",
-		"typescript": "^5.7.3"
+		"typescript": "catalog:"
 	},
 	"keywords": [
 		"coding-agent",

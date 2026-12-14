@@ -38,7 +38,7 @@ describe("mode 提示词与 .md 事实源", () => {
 		expect(modeFiles.length).toBeGreaterThan(0);
 		expect(MODE_PROMPTS.map((mode) => mode.id).sort()).toEqual(modeFiles.map((mode) => mode.id).sort());
 		for (const { id, body } of modeFiles) {
-			expect(getModePrompt(id), `mode ${id} 的 modes-data.ts 已过期，跑 bun run generate:agent-modes`).toBe(body);
+			expect(getModePrompt(id), `mode ${id} 的 modes-data.ts 已过期，跑 pnpm run generate:agent-modes`).toBe(body);
 		}
 	});
 

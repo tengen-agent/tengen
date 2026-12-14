@@ -68,8 +68,8 @@ test("Electron: resize an open conversation, keep its history, temporarily compr
 		await writeFile(entry, '<!doctype html><div id="root"></div><script type="module" src="/apps/desktop/e2e/fixtures/conversation-content-width.tsx"></script>');
 		await build({
 			configFile: false, root: repo, logLevel: "error", base: "./", plugins: [tailwindcss()],
-			esbuild: { jsx: "automatic" },
-			build: { outDir: join(directory, "dist"), rollupOptions: { input: entry } },
+			oxc: { jsx: { runtime: "automatic" } },
+			build: { outDir: join(directory, "dist"), rolldownOptions: { input: entry } },
 		});
 		const main = join(directory, "main.cjs");
 		await writeFile(main, `const {app,BrowserWindow}=require('electron');

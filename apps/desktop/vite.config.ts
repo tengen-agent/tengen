@@ -1,7 +1,7 @@
 import path, { resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import { fontSizeCssTransform } from "./scripts/font-size-css-plugin.js";
 import {
@@ -10,7 +10,7 @@ import {
 } from "./scripts/speech-input-build-config.js";
 
 function hostApiAccessTransform(): Plugin {
-	const rendererRoot = path.resolve(__dirname, "src/renderer").replaceAll("\\", "/");
+	const rendererRoot = path.resolve(import.meta.dirname, "src/renderer").replaceAll("\\", "/");
 	const hostApiModule = `${rendererRoot}/shared/host-api.ts`;
 	return {
 		name: "tengen-host-api-access",
@@ -65,7 +65,7 @@ export default defineConfig(({ mode }) => {
 	const showUiTheme = process.env.TENGEN_SHOW_UI_THEME ?? env.TENGEN_SHOW_UI_THEME ?? "";
 
 	return {
-		esbuild: { target: "chrome132" },
+		oxc: { target: "chrome156" },
 		define: {
 			"process.env.TENGEN_SHOW_UI_THEME": JSON.stringify(showUiTheme),
 			// 云服务构建期开关：默认 false（lite）；只有 TENGEN_CLOUD_ENABLED=true 才产出完全体。
@@ -85,11 +85,11 @@ export default defineConfig(({ mode }) => {
 		base: "./",
 		resolve: {
 			alias: {
-				"@shared": path.resolve(__dirname, "./src/renderer/shared"),
-				"@domains": path.resolve(__dirname, "./src/renderer/domains"),
-				"@cloud": path.resolve(__dirname, "./src/renderer/cloud"),
-				"@tengen/remote-desktop": path.resolve(__dirname, "../../packages/remote-desktop/src/index.ts"),
-				"@": path.resolve(__dirname, "./src"),
+				"@shared": path.resolve(import.meta.dirname, "./src/renderer/shared"),
+				"@domains": path.resolve(import.meta.dirname, "./src/renderer/domains"),
+				"@cloud": path.resolve(import.meta.dirname, "./src/renderer/cloud"),
+				"@tengen/remote-desktop": path.resolve(import.meta.dirname, "../../packages/remote-desktop/src/index.ts"),
+				"@": path.resolve(import.meta.dirname, "./src"),
 			},
 		},
 		worker: {
@@ -99,12 +99,12 @@ export default defineConfig(({ mode }) => {
 			outDir: resolve(process.cwd(), "dist/renderer"),
 			emptyOutDir: false,
 			sourcemap: false,
-			rollupOptions: {
+			rolldownOptions: {
 				input: {
-					main: resolve(__dirname, "src/renderer/index.html"),
-					pet: resolve(__dirname, "src/renderer/pet.html"),
-					onboarding: resolve(__dirname, "src/renderer/onboarding.html"),
-					"remote-desktop-host": resolve(__dirname, "src/renderer/remote-desktop-host.html"),
+					main: resolve(import.meta.dirname, "src/renderer/index.html"),
+					pet: resolve(import.meta.dirname, "src/renderer/pet.html"),
+					onboarding: resolve(import.meta.dirname, "src/renderer/onboarding.html"),
+					"remote-desktop-host": resolve(import.meta.dirname, "src/renderer/remote-desktop-host.html"),
 				},
 			},
 		},

@@ -40,15 +40,15 @@ Both rooms answer the text `ping` with `pong` through `setWebSocketAutoResponse`
 
 ## Local verification
 
-`apps/remote-relay` manages its own Bun dependencies independently of the repository root workspace so cross-platform Desktop builds do not install Cloudflare's `workerd` toolchain. Run `bun install` inside `apps/remote-relay` before local verification:
+`apps/remote-relay` has its own pnpm workspace and lockfile, separate from the repository root so cross-platform Desktop builds do not install Cloudflare's `workerd` toolchain. Run `pnpm install --frozen-lockfile` inside `apps/remote-relay` before local verification:
 
 ```bash
-bun install
-bun run test
-bun run typecheck
-bun run dev
+pnpm install --frozen-lockfile
+pnpm run test
+pnpm run typecheck
+pnpm run dev
 ```
 
 `tsconfig.json` compiles `@tengen/remote-control` and `@tengen/remote-desktop` straight from their `src`, so TypeScript looks up their third-party imports from `packages/*`, where CI installs nothing. Each such runtime dependency (currently `@noble/*`) is therefore mapped back to this app's `node_modules` in `compilerOptions.paths`; add a mapping when either package gains a new one.
 
-`bun run dev` is intentionally an opt-in local Worker process; it is not started by the repository-wide development command. `bun run pair http://127.0.0.1:8787` prints hand-crafted v2 pairing material (URLs, subprotocols and the desktop's expected peer hash) for exercising a local relay without the desktop app.
+`pnpm run dev` is intentionally an opt-in local Worker process; it is not started by the repository-wide development command. `pnpm run pair http://127.0.0.1:8787` prints hand-crafted v2 pairing material (URLs, subprotocols and the desktop's expected peer hash) for exercising a local relay without the desktop app.

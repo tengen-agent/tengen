@@ -15,7 +15,7 @@
 从仓库根目录运行全部示例：
 
 ```bash
-bun packages/runtime-core/examples/multi-agent/run.ts
+pnpm exec tsx packages/runtime-core/examples/multi-agent/run.ts
 ```
 
 示例使用低层 Agent Session 的 preview snapshot，因此不会调用 Provider。需要 Conversation 持久化、真实模型调用和

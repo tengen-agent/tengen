@@ -7,8 +7,7 @@ import { fileURLToPath } from "node:url";
 import { requireReleaseNotes } from "./release/release-notes.mjs";
 
 const DESKTOP_PACKAGE_PATH = "apps/desktop/package.json";
-const LOCKFILE_PATH = "bun.lock";
-const RELEASE_FILES = [DESKTOP_PACKAGE_PATH, LOCKFILE_PATH];
+const RELEASE_FILES = [DESKTOP_PACKAGE_PATH];
 
 function run(command, args, options = {}) {
 	console.log(`$ ${command} ${args.join(" ")}`);
@@ -95,9 +94,9 @@ function main() {
 
 	assertCleanWorktree();
 	const branch = assertBranch();
-	run("bun", ["run", "check:lint:full"]);
-	run("bun", ["run", "--cwd", "apps/desktop", "typecheck"]);
-	run("bun", ["run", "check:guards"]);
+	run("pnpm", ["run", "check:lint:full"]);
+	run("pnpm", ["--dir", "apps/desktop", "run", "typecheck"]);
+	run("pnpm", ["run", "check:guards"]);
 	assertCleanWorktree();
 
 	const desktopPackage = readDesktopPackage();
@@ -110,7 +109,8 @@ function main() {
 
 	desktopPackage.version = version;
 	writeFileSync(DESKTOP_PACKAGE_PATH, `${JSON.stringify(desktopPackage, null, "\t")}\n`);
-	run("bun", ["install", "--lockfile-only"]);
+	// 仅应用版本变化不应改动 pnpm 依赖图；锁文件漂移时拒绝发布。
+	run("pnpm", ["install", "--frozen-lockfile", "--lockfile-only"]);
 	assertOnlyReleaseFilesChanged();
 
 	run("git", ["add", "--", ...RELEASE_FILES]);

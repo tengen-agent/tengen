@@ -38,6 +38,6 @@ The language-neutral v2 contract is published in `schemas/remote-frame.schema.js
 ## Development
 
 ```bash
-bun run build
-bun run test
+pnpm run build
+pnpm run test
 ```

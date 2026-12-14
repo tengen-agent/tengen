@@ -11,8 +11,8 @@ Tengen 的公开产品与开发者文档站，使用 Next.js 和 Fumadocs 构建
 ## 本地检查
 
 ```bash
-bun run check
-bun run build
+pnpm run check
+pnpm run build
 ```
 
 Fumadocs 搜索索引由站点内容生成，因此需要通过构建后的站点验证搜索。

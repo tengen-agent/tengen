@@ -4,6 +4,8 @@ All notable changes to `@tengen-agent/plugin-sdk` are documented in this file.
 
 ## [Unreleased]
 
+- 新建插件使用 Vite 8、TypeScript 7 与 React 19.3，仍可使用标准 npm 命令。构建工具继续兼容 Vite 7；换用 Rolldown 后，权限校验同样识别压缩器生成的反引号字符串，避免漏报未声明的工具控制权限。
+
 - 离屏截图新增可选的 `exactPixelRatio`，允许显式请求比显示器倍率更低的输出，降低大画布的截图开销。默认行为不变，请按返回的 `scaleFactor` 换算实际像素。
 
 - `ModelPicker` 的 `reasoning` 新增可选 `fallback?: "default" | "lowest"`，`ctx.ai.complete` / `stream` / `chat` 的 `reasoning` 新增 `"lowest"` 语义并规范化 `"off"` / `"none"`：轻量任务（如提交信息、标题、摘要）不希望用户刚切模型就默认跑 `medium`/`high`，也不能盲传模型不支持的 `minimal`；现在选择器可用 `fallback: "lowest"` 默认高亮所选模型自身最低档，调用侧传 `reasoning: "lowest"` 由宿主按目标模型解析最低档（非推理或最低为 `none` 时省略），传 `"off"` / `"none"` 统一视为关闭思考。纯增量扩展，不改 manifest Schema，旧宿主忽略 `fallback`。

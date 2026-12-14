@@ -1,8 +1,8 @@
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { LINUX_RELEASE_TARGETS } from "./linux-packaging-contract.mjs";
 import { resolveMacReleaseTargets } from "./mac-packaging-contract.mjs";
 import { WINDOWS_RELEASE_TARGETS } from "./windows-packaging-contract.mjs";
@@ -167,6 +167,15 @@ export function resolveElectronBuilderArtifactOptions({ config, platform, archs,
 	return { targets: selectedTargets, publishMode };
 }
 
+// 暂存目录是已裁剪的实体依赖树，不是 pnpm 工作区。继承调用者标记会让
+// electron-builder 反查工作区，重新带入其他架构的原生库。
+export function stagedBuilderEnvironment(parent) {
+	const env = { ...parent };
+	delete env.npm_config_user_agent;
+	delete env.npm_execpath;
+	return env;
+}
+
 function main() {
 	assertBuildStageExists();
 	const cliOptions = parseCliOptions(process.argv.slice(2));
@@ -194,7 +203,7 @@ function main() {
 		throw new Error("The inno target creates custom artifacts; publish them through the release workflow.");
 	}
 	const args = [
-		"electron-builder",
+		fileURLToPath(import.meta.resolve("electron-builder/cli.js")),
 		`--project=${buildStageDir}`,
 		`--config=${builderConfigPath}`,
 		platformArgMap[platform],
@@ -207,16 +216,7 @@ function main() {
 		`[run-electron-builder] platform=${platform} archs=${archs.join(",")} targets=${targets.join(",")} stage=${buildStageDir}`,
 	);
 
-	if (process.platform === "win32") {
-		const command = ["bunx", ...args.map((value) => (value.includes(" ") ? `"${value}"` : value))].join(" ");
-		execSync(command, {
-			stdio: "inherit",
-		});
-	} else {
-		execFileSync("bunx", args, {
-			stdio: "inherit",
-		});
-	}
+	execFileSync(process.execPath, args, { stdio: "inherit", env: stagedBuilderEnvironment(process.env) });
 
 	if (usesInno) {
 		for (const arch of archs) {

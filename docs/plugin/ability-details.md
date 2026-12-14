@@ -420,5 +420,5 @@ HTTP(S) 外链按钮。
 - 长 Markdown 使用 `path`，文件位于 `presentation/`；
 - `i18n` 中的 `blocks` 是完整数组；
 - 图片路径大小写与归档中的真实文件一致；
-- `bunx vite build` 生成的 zip 包含 `ability.json` 和 `presentation/**`；
+- `pnpm run build` 生成的 zip 包含 `ability.json` 和 `presentation/**`；
 - 安装后在「能力 → 我的」打开插件详情，核对宿主自动生成的权限和贡献项是否符合预期。

@@ -1,7 +1,7 @@
 /** Enforce durable Coding Agent dependency direction and public boundaries. */
 
 import { join, posix } from "node:path";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { fail, isDirectRun, ok, readText, rel, repoRoot, walkFiles } from "./lib.mjs";
 
 const SOURCE_ROOT = "packages/coding-agent/src";

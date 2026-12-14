@@ -10,7 +10,7 @@ const environment = createOpenSourceBuildEnvironment(loadedEnvironment);
 const forwardedArguments = process.argv.slice(2);
 if (forwardedArguments[0] === "--") forwardedArguments.shift();
 
-const result = spawnSync("bun", ["run", "dist:desktop", "--", ...forwardedArguments], {
+const result = spawnSync("pnpm", ["run", "dist:desktop", ...forwardedArguments], {
 	cwd: projectRoot,
 	env: environment,
 	stdio: "inherit",

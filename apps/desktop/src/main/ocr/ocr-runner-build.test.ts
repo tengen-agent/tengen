@@ -1,18 +1,17 @@
 import { spawnSync } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
 it("builds the OCR runner offline with a PDF worker, but no downloadable engine files", async () => {
 	const root = await mkdtemp(join(tmpdir(), "tengen-ocr-build-"));
 	const desktop = fileURLToPath(new URL("../../../", import.meta.url));
-	const vite = join(dirname(createRequire(import.meta.url).resolve("vite/package.json")), "bin", "vite.js");
+	const vp = fileURLToPath(import.meta.resolve("vite-plus/bin"));
 	try {
 		const build = (config: string, target: string): void => {
-			const result = spawnSync(process.execPath, [vite, "build", "--config", config, "--outDir", target], {
+			const result = spawnSync(process.execPath, [vp, "build", "--config", config, "--outDir", target], {
 				cwd: desktop,
 				encoding: "utf8",
 				timeout: 10_000,

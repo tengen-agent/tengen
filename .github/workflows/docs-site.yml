@@ -18,14 +18,16 @@ on:
       - dev
     paths:
       - "apps/docs-site/**"
-      - "bun.lock"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
       - "package.json"
       - "turbo.json"
       - ".github/workflows/docs-site.yml"
   pull_request:
     paths:
       - "apps/docs-site/**"
-      - "bun.lock"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
       - "package.json"
       - "turbo.json"
       - ".github/workflows/docs-site.yml"
@@ -47,13 +49,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-
       - name: Install dependencies
-        uses: ./.github/actions/install-bun-dependencies
+        uses: ./.github/actions/install-pnpm-dependencies
 
       - name: Build
-        run: bun run build:docs
+        run: pnpm run build:docs

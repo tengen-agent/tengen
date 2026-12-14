@@ -15,9 +15,9 @@
 权限：`ui.slot.header-action`、`agent.command.run`（只声明了 `open` 一个命令，用户可在插件设置里关掉），要求 Plugin API `^2.9.0`。
 
 ```bash
-bun run build   # 生成 dist/ 与 release/open-in-app-<version>.tengenpkg
-bun run test
-bun run check
+pnpm run build   # 生成 dist/ 与 release/open-in-app-<version>.tengenpkg
+pnpm run test
+pnpm run check
 ```
 
 想加别的应用：在 `src/apps.ts` 的 `EXTERNAL_APPS` 里加一项（`appName` 是 `open -a` 用的应用名），再在 `locales/` 补 `app.<id>`。

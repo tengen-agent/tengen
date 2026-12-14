@@ -74,7 +74,7 @@ async function detectJsxRegression(
 	after: string,
 	extension: "jsx" | "tsx",
 ): Promise<StructureRegression | undefined> {
-	const ts = (await import("typescript")).default;
+	const ts = (await import("@typescript/typescript6")).default;
 	const name = `/edit.${extension}`;
 	const options = { allowJs: true, jsx: ts.JsxEmit.Preserve, noLib: true, noResolve: true, types: [] };
 	const diagnose = (text: string): StructureIssue[] => {

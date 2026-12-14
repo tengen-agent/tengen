@@ -138,7 +138,7 @@ export function startAgentRpc(
 	const scenario = options.scenario ?? (enableHostBridge ? "im-claw" : undefined);
 	return new AgentRpcProcess(
 		spawn(
-			"bun",
+			process.execPath,
 			[
 				executable.path,
 				"--mode",

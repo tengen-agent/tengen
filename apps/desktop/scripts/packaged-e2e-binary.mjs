@@ -32,7 +32,7 @@ export function resolvePackagedE2eAppImagePath(packageRoot, version) {
 	const appImagePath = join(packageRoot, "release", `Tengen-${version}.AppImage`);
 	if (existsSync(appImagePath)) return appImagePath;
 	throw new Error(
-		`Linux packaged E2E AppImage not found: ${appImagePath}. Run bun run dist:linux:test first.`,
+		`Linux packaged E2E AppImage not found: ${appImagePath}. Run pnpm run dist:linux:test first.`,
 	);
 }
 
@@ -78,8 +78,8 @@ export function resolvePackagedE2eBinaryPath(packageRoot, platform = process.pla
 	throw new Error(
 		[
 			`Packaged Electron binary not found for ${platform}. Run a pack script for this platform first, e.g.:`,
-			"  bun run pack:win:test",
-			"  bun run pack:linux:test",
+			"  pnpm run pack:win:test",
+			"  pnpm run pack:linux:test",
 			`Tried:\n${candidates.map((candidate) => `  - ${candidate}`).join("\n")}`,
 		].join("\n"),
 	);

@@ -27,7 +27,7 @@ try {
 }
 
 async function runRuntimeCanary(): Promise<z.infer<typeof runtimeCanarySuccessEnvelopeSchema>> {
-	const host = spawn("bun", ["scripts/ui-verification.mjs", "serve", "--profile", "fresh", "--runtime-canary"], {
+	const host = spawn(process.execPath, ["scripts/ui-verification.mjs", "serve", "--profile", "fresh", "--runtime-canary"], {
 		cwd: desktopRoot,
 		env: process.env,
 		stdio: ["ignore", "pipe", "pipe"],
@@ -42,7 +42,7 @@ async function runRuntimeCanary(): Promise<z.infer<typeof runtimeCanarySuccessEn
 	});
 	try {
 		await waitForVerificationReady(host);
-		const debug = await runProcess("bun", ["run", "verify:ui:debug", "runtime-canary"]);
+		const debug = await runProcess("pnpm", ["run", "verify:ui:debug", "runtime-canary"]);
 		if (debug.code !== 0) {
 			throw new Error(`Runtime Canary failed with code ${debug.code}\n${debug.stdout}\n${debug.stderr}\n${hostOutput}`);
 		}
@@ -53,14 +53,14 @@ async function runRuntimeCanary(): Promise<z.infer<typeof runtimeCanarySuccessEn
 		}
 		return envelope;
 	} catch (error) {
-		await runProcess("bun", ["run", "verify:ui:stop"]).catch(() => undefined);
+		await runProcess("pnpm", ["run", "verify:ui:stop"]).catch(() => undefined);
 		await waitForHostExit(host, 10_000).catch(() => undefined);
 		throw error;
 	}
 }
 
 async function ensureNoVerificationHost(): Promise<void> {
-	const status = await runProcess("bun", ["run", "verify:ui:status"]);
+	const status = await runProcess("pnpm", ["run", "verify:ui:status"]);
 	const parsed = parseJsonLine(status.stdout, verificationStatusSchema);
 	if (parsed.hostPid !== null) {
 		throw new Error(`UI verification host is already active with pid ${parsed.hostPid}`);
@@ -73,7 +73,7 @@ async function waitForVerificationReady(host: ChildProcess): Promise<void> {
 		if (host.exitCode !== null || host.signalCode !== null) {
 			throw new Error("UI verification host exited before becoming ready");
 		}
-		const status = await runProcess("bun", ["run", "verify:ui:status"]);
+		const status = await runProcess("pnpm", ["run", "verify:ui:status"]);
 		try {
 			const parsed = parseJsonLine(status.stdout, verificationStatusSchema);
 			if (status.code === 0 && parsed.running) return;
@@ -134,7 +134,7 @@ function parseJsonLine<T>(stdout: string, schema: z.ZodType<T>): T {
 		try {
 			return schema.parse(JSON.parse(candidate));
 		} catch {
-			// Continue past Bun command traces and unrelated JSON logs.
+			// Continue past pnpm command traces and unrelated JSON logs.
 		}
 	}
 	throw new Error(`Command did not return the expected JSON contract:\n${stdout}`);

@@ -231,7 +231,7 @@ export default defineConfig({
 	test: {
 		environment: "node",
 		globalSetup: "./test/support/agent-rpc-global-setup.ts",
-		// CLI contract tests launch nested Node, Bun, MCP and shell processes. Keep
+		// CLI contract tests launch nested Node, MCP and shell processes. Keep
 		// Windows CI serial because shared runners can starve child processes; local
 		// development retains bounded parallel collection for faster feedback.
 		maxWorkers: process.platform === "win32" && process.env.CI ? 1 : 4,

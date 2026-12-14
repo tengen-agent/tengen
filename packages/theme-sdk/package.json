@@ -54,14 +54,14 @@
 		"registry": "https://registry.npmjs.org/"
 	},
 	"scripts": {
-		"check": "tsgo --noEmit -p tsconfig.json"
+		"check": "tsc --noEmit -p tsconfig.json"
 	},
 	"peerDependencies": {
 		"react": "^19.0.0"
 	},
 	"devDependencies": {
-		"@types/react": "^19.1.1",
-		"typescript": "^5.9.2"
+		"@types/react": "catalog:",
+		"typescript": "catalog:"
 	},
 	"license": "Apache-2.0",
 	"repository": {

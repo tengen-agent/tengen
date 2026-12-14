@@ -57,13 +57,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-
       - name: Install dependencies
-        uses: ./.github/actions/install-bun-dependencies
+        uses: ./.github/actions/install-pnpm-dependencies
 
       # 与 desktop-release 使用同一套解析，保证上线的目录就是构建时上传安装包的目录。
       - name: Resolve R2 update target

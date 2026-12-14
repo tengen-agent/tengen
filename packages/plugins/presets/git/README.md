@@ -49,8 +49,8 @@
 从仓库根目录运行：
 
 ```sh
-bun run --cwd packages/plugins/presets/git test
-bun run --cwd packages/plugins/presets/git check
+pnpm -C packages/plugins/presets/git run test
+pnpm -C packages/plugins/presets/git run check
 ```
 
 交互测试使用真实组件与宿主命令 API 的测试替身；Git 集成测试仅操作临时仓库，不接触用户项目状态或远端。

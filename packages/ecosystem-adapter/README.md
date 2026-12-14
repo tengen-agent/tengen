@@ -36,7 +36,7 @@ Claude Code profile 固定为 `claude-code-hooks/2.1.211`。它复用通用 disp
 Vitest 安装在 monorepo 根 `devDependencies`；本包只保留 `vitest.config.ts` 与 `"test"` script。在包根运行：
 
 ```bash
-bun run test
+pnpm run test
 # 或指定文件
-bunx vitest --run test/default-hook-config-layers.test.ts
+node ../../scripts/quality/run-vitest.mjs --run test/default-hook-config-layers.test.ts
 ```

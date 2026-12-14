@@ -5,7 +5,7 @@
  * threads: port.addListener is not a function).
  *
  * Usage:
- *   bun run scripts/quality/check-vitest-runner.mjs
+ *   node scripts/quality/check-vitest-runner.mjs
  */
 
 import { readdirSync, readFileSync } from "node:fs";

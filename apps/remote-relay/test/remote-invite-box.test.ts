@@ -14,19 +14,24 @@ function put(boxId: string, body: unknown, writer: string | null = token): Promi
 }
 
 describe("invite mailbox (ADR-0136)", () => {
-	it("hands the sealed invite to whoever knows the code, and the relay cannot open it", async () => {
-		const code = "K7Q29MXD";
-		const boxId = inviteBoxId(code);
-		const envelope = await sealInvite("tengen://pair?v=2&p=room", code, "482913");
-		expect((await put(boxId, { envelope, ttlMs: 60_000 })).status).toBe(204);
+	// 真实 workerd 内先封装再解封，两次各 20 万轮 PBKDF2；不降低产品迭代次数或全局放宽时限。
+	it(
+		"hands the sealed invite to whoever knows the code, and the relay cannot open it",
+		{ timeout: 20_000 },
+		async () => {
+			const code = "K7Q29MXD";
+			const boxId = inviteBoxId(code);
+			const envelope = await sealInvite("tengen://pair?v=2&p=room", code, "482913");
+			expect((await put(boxId, { envelope, ttlMs: 60_000 })).status).toBe(204);
 
-		const response = await SELF.fetch(`https://relay.test/v2/invite/${boxId}`);
-		expect(response.status).toBe(200);
-		expect(response.headers.get("Cache-Control")).toBe("no-store");
-		const fetched = (await response.json()) as { envelope: typeof envelope };
-		expect(fetched.envelope).toEqual(envelope);
-		await expect(openInvite(fetched.envelope, code, "482913")).resolves.toBe("tengen://pair?v=2&p=room");
-	});
+			const response = await SELF.fetch(`https://relay.test/v2/invite/${boxId}`);
+			expect(response.status).toBe(200);
+			expect(response.headers.get("Cache-Control")).toBe("no-store");
+			const fetched = (await response.json()) as { envelope: typeof envelope };
+			expect(fetched.envelope).toEqual(envelope);
+			await expect(openInvite(fetched.envelope, code, "482913")).resolves.toBe("tengen://pair?v=2&p=room");
+		},
+	);
 
 	it("lets only the desktop that wrote an invite replace or withdraw it", async () => {
 		const boxId = inviteBoxId("ABCD2345");

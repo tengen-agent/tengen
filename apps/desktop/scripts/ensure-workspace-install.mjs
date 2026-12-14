@@ -6,7 +6,7 @@ import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
 // 拉下大批改动后依赖清单常常变了，dev 只编译不装包会直接起不来。
-// 这里按依赖清单指纹判断是否需要 bun install，无变化时跳过，避免每次启动多等数秒。
+// 这里按依赖清单指纹判断是否需要 pnpm install，无变化时跳过，避免每次启动多等数秒。
 const defaultRepoRoot = join(import.meta.dirname, "..", "..", "..");
 const stampName = ".tengen-install-stamp";
 
@@ -21,9 +21,11 @@ async function expandWorkspace(repoRoot, pattern) {
 }
 
 export async function resolveInstallManifests(repoRoot = defaultRepoRoot) {
-	const rootManifest = JSON.parse(await readFile(join(repoRoot, "package.json"), "utf8"));
-	const manifests = [join(repoRoot, "bun.lock"), join(repoRoot, "package.json")];
-	for (const pattern of rootManifest.workspaces ?? []) {
+	const workspaceFile = join(repoRoot, "pnpm-workspace.yaml");
+	const { parse } = await import("yaml");
+	const { packages } = parse(await readFile(workspaceFile, "utf8"));
+	const manifests = [join(repoRoot, "pnpm-lock.yaml"), workspaceFile, join(repoRoot, "package.json")];
+	for (const pattern of packages) {
 		for (const workspace of await expandWorkspace(repoRoot, pattern)) {
 			const manifest = join(repoRoot, workspace, "package.json");
 			if (existsSync(manifest)) manifests.push(manifest);
@@ -57,10 +59,10 @@ export async function isInstallFresh(repoRoot = defaultRepoRoot) {
 
 function runInstall(repoRoot) {
 	return new Promise((resolve, reject) => {
-		const child = spawn("bun", ["install"], { cwd: repoRoot, stdio: "inherit" });
+		const child = spawn("pnpm", ["install"], { cwd: repoRoot, stdio: "inherit" });
 		child.once("error", reject);
 		child.once("exit", (code) =>
-			code === 0 ? resolve() : reject(new Error(`bun install 失败（code=${code}）`)),
+			code === 0 ? resolve() : reject(new Error(`pnpm install 失败（code=${code}）`)),
 		);
 	});
 }
@@ -68,12 +70,12 @@ function runInstall(repoRoot) {
 async function main() {
 	const repoRoot = defaultRepoRoot;
 	if (!process.argv.includes("--force") && (await isInstallFresh(repoRoot))) {
-		console.log("[ensure-workspace-install] 依赖清单无变化，跳过 bun install");
+		console.log("[ensure-workspace-install] 依赖清单无变化，跳过 pnpm install");
 		return;
 	}
-	console.log("[ensure-workspace-install] 依赖清单有变化，执行 bun install …");
+	console.log("[ensure-workspace-install] 依赖清单有变化，执行 pnpm install …");
 	await runInstall(repoRoot);
-	// bun install 可能改写 bun.lock，指纹要在安装之后再算。
+	// pnpm install 可能改写 pnpm-lock.yaml，指纹要在安装之后再算。
 	const stampPath = resolveStampPath(repoRoot);
 	await mkdir(dirname(stampPath), { recursive: true });
 	await writeFile(stampPath, `${await computeInstallFingerprint(repoRoot)}\n`, "utf8");

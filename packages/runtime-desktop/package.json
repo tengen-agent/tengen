@@ -16,10 +16,10 @@
 		"README.md"
 	],
 	"scripts": {
-		"clean": "rm -rf dist",
-		"build": "tsgo -p tsconfig.build.json",
-		"test": "bun ../../scripts/quality/run-vitest.mjs --run --config vitest.config.ts",
-		"prepublishOnly": "bun run clean && bun run build"
+		"clean": "shx rm -rf dist",
+		"build": "tsc -p tsconfig.build.json",
+		"test": "node ../../scripts/quality/run-vitest.mjs --run --config vitest.config.ts",
+		"prepublishOnly": "pnpm run clean && pnpm run build"
 	},
 	"dependencies": {
 		"@tengen/runtime-ssh": "workspace:*",
@@ -33,9 +33,9 @@
 		"@tengen/runtime-tools": "workspace:*"
 	},
 	"devDependencies": {
-		"@types/node": "^24.3.0",
-		"typescript": "^5.9.2",
-		"vitest": "^3.2.4"
+		"@types/node": "catalog:",
+		"typescript": "catalog:",
+		"vitest": "catalog:"
 	},
 	"engines": {
 		"node": ">=20.0.0"

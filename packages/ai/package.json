@@ -39,16 +39,16 @@
 		"README.md"
 	],
 	"scripts": {
-		"clean": "rm -rf dist",
-		"build": "tsgo -p tsconfig.build.json",
-		"dev": "tsgo -p tsconfig.build.json --watch --preserveWatchOutput",
-		"dev:tsc": "tsgo -p tsconfig.build.json --watch --preserveWatchOutput",
-		"test": "bun ../../scripts/quality/run-vitest.mjs --run",
-		"test:all": "bun ../../scripts/quality/run-vitest.mjs --run --config vitest.all.config.ts",
-		"test:integration": "bun ../../scripts/quality/run-vitest.mjs --run --config vitest.integration.config.ts",
-		"test:live": "bun ../../scripts/quality/run-vitest.mjs --run --config vitest.live.config.ts",
-		"test:unit": "bun ../../scripts/quality/run-vitest.mjs --run",
-		"prepublishOnly": "bun run clean && bun run build"
+		"clean": "shx rm -rf dist",
+		"build": "tsc -p tsconfig.build.json",
+		"dev": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
+		"dev:tsc": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
+		"test": "node ../../scripts/quality/run-vitest.mjs --run",
+		"test:all": "node ../../scripts/quality/run-vitest.mjs --run --config vitest.all.config.ts",
+		"test:integration": "node ../../scripts/quality/run-vitest.mjs --run --config vitest.integration.config.ts",
+		"test:live": "node ../../scripts/quality/run-vitest.mjs --run --config vitest.live.config.ts",
+		"test:unit": "node ../../scripts/quality/run-vitest.mjs --run",
+		"prepublishOnly": "pnpm run clean && pnpm run build"
 	},
 	"dependencies": {
 		"@anthropic-ai/sdk": "^1.17.0",
@@ -87,7 +87,7 @@
 		"node": ">=20.0.0"
 	},
 	"devDependencies": {
-		"@types/node": "^24.3.0",
+		"@types/node": "catalog:",
 		"canvas": "^3.2.0"
 	}
 }

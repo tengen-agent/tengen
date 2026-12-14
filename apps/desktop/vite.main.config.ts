@@ -115,7 +115,7 @@ export default defineConfig(({ mode }) => {
 			},
 			outDir: resolve(process.cwd(), "dist/main"),
 			emptyOutDir: true,
-			rollupOptions: {
+			rolldownOptions: {
 				external: [
 					"electron",
 					// node:sqlite 走上面的 shim，不能标成 external：标了 external 就会

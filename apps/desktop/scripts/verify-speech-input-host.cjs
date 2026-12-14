@@ -33,11 +33,11 @@ function fail(message) {
 }
 
 if (!existsSync(hostPath)) {
-	fail("build artifact missing; run bun run build:main first");
+	fail("build artifact missing; run pnpm run build:main first");
 } else if (!existsSync(engine)) {
 	fail("speech engine missing; install sherpa-onnx-win-x64 or set TENGEN_SPEECH_SMOKE_ENGINE");
 } else if (!Object.values(model).every(existsSync)) {
-	fail("speech model missing; run bun run prepare:speech-models first");
+	fail("speech model missing; run pnpm run prepare:speech-models first");
 } else {
 	app.whenReady().then(() => {
 		const startedAt = Date.now();

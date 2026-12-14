@@ -15,7 +15,8 @@
 		"src"
 	],
 	"scripts": {
-		"check": "tsgo --noEmit -p tsconfig.json"
+		"check": "tsc --noEmit -p tsconfig.json",
+		"test": "node ../../scripts/quality/run-vitest.mjs --run"
 	},
 	"peerDependencies": {
 		"react": "^19.0.0"
@@ -26,7 +27,12 @@
 		"remark-gfm": "^4.0.1"
 	},
 	"devDependencies": {
-		"@types/react": "^19.1.1",
-		"typescript": "^5.9.2"
+		"@types/react": "catalog:",
+		"typescript": "catalog:",
+		"@types/react-dom": "catalog:",
+		"react": "catalog:",
+		"react-dom": "catalog:",
+		"vitest": "catalog:",
+		"jsdom": "26.1.0"
 	}
 }

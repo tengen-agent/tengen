@@ -66,7 +66,7 @@ function resolveDebugCli(state) {
 	if (state?.runtimeCanary) {
 		return { command: state.runtimeCanary.installedCliPath, prefixArgs: [] };
 	}
-	return { command: "bun", prefixArgs: [debugCliPath] };
+	return { command: process.execPath, prefixArgs: ["--import", "tsx", debugCliPath] };
 }
 
 function isProcessAlive(pid) {
@@ -164,7 +164,7 @@ async function inspectCdp(endpoint) {
 }
 
 function readDevUiInfo(layout) {
-	const result = spawnSync("bun", [debugCliPath, "debug", "run", "ui.info"], {
+	const result = spawnSync(process.execPath, ["--import", "tsx", debugCliPath, "debug", "run", "ui.info"], {
 		cwd: repoRoot,
 		encoding: "utf8",
 		env: createProfileEnvironment(layout),
@@ -245,7 +245,7 @@ function createStatusResult(layout, state, uiInfo) {
 }
 
 function runPlaywright(layout, args, capture = false, timeout = childTimeoutMs) {
-	return spawnSync("bunx", ["playwright-cli", `-s=${layout.sessionName}`, ...args], {
+	return spawnSync("pnpm", ["exec", "playwright-cli", `-s=${layout.sessionName}`, ...args], {
 		cwd: repoRoot,
 		encoding: capture ? "utf8" : undefined,
 		stdio: capture ? "pipe" : "inherit",
@@ -264,7 +264,7 @@ function containsSession(value, sessionName) {
 }
 
 function ensureAttached(layout, uiInfo) {
-	const listResult = spawnSync("bunx", ["playwright-cli", "list", "--json"], {
+	const listResult = spawnSync("pnpm", ["exec", "playwright-cli", "list", "--json"], {
 		cwd: repoRoot,
 		encoding: "utf8",
 		timeout: 15_000,
@@ -337,7 +337,7 @@ async function startDetached(layout, runtimeCanaryEnabled) {
 	mkdirSync(dirname(layout.logPath), { recursive: true });
 	const logFd = openSync(layout.logPath, "a");
 	const child = spawn(
-		"bun",
+		process.execPath,
 		[
 			currentScriptPath,
 			"serve",
@@ -400,8 +400,8 @@ async function startRuntimeCanaryProvider(layout) {
 	const restartReportPath = join(fixtureRoot, "restart-report.json");
 	mkdirSync(fixtureRoot, { recursive: true });
 	const child = spawn(
-		"bun",
-		[runtimeCanaryProviderPath, "--root", fixtureRoot, "--ready-file", readyFilePath],
+		process.execPath,
+		["--import", "tsx", runtimeCanaryProviderPath, "--root", fixtureRoot, "--ready-file", readyFilePath],
 		{
 			cwd: repoRoot,
 			env: createProfileEnvironment(layout),
@@ -593,7 +593,7 @@ async function startDesktopVerificationProcess(layout, runtimeCanary, desktopGen
 		...(runtimeCanary ? { runtimeCanary: runtimeCanary.state } : {}),
 	};
 	writeState(layout, state);
-	const child = spawn("bun", ["run", "dev:verify"], {
+	const child = spawn("pnpm", ["run", "dev:verify"], {
 		cwd: desktopRoot,
 		env: {
 			...resolveVerificationEnv(layout, state),
@@ -763,7 +763,7 @@ if (parsed.command === "start") {
 	}
 	const stateLayout = resolveStateLayout(parsed.profile, state);
 	const result = runtimeCanaryRequested
-		? spawnSync("bun", [runtimeCanaryRunnerPath, "--state-file", stateLayout.statePath], {
+		? spawnSync(process.execPath, ["--import", "tsx", runtimeCanaryRunnerPath, "--state-file", stateLayout.statePath], {
 				cwd: repoRoot,
 				env: resolveVerificationEnv(stateLayout, state),
 				stdio: "inherit",

@@ -8,15 +8,15 @@
 
 ### 1. 包 scaffold（`packages/<name>/`）
 
-- `package.json`：`name`（`@tengen/<name>`）、`type: "module"`、`main` / `types` / `exports` 指向 `dist/`、`scripts.build`（通常 `tsgo -p tsconfig.build.json`）
+- `package.json`：`name`（`@tengen/<name>`）、`type: "module"`、`main` / `types` / `exports` 指向 `dist/`、`scripts.build`（通常 `tsc -p tsconfig.build.json`）
 - `tsconfig.build.json`：extend `../../tsconfig.base.json`，配置 `rootDir` / `outDir`，`include: ["src/**/*.ts"]`
 - `src/` 与公开入口（`index.ts` 及 subpath exports）
 - 可选：`README.md`、`CHANGELOG.md`
 
 ### 2. Workspace 注册
 
-- 根目录 `package.json` → `workspaces` 增加 `"packages/<name>"`（或嵌套路径）
-- 执行 `bun install`，消费方使用 `"@tengen/<name>": "workspace:*"`
+- 在根 `pnpm-workspace.yaml` 的 `packages` 列表中登记 `packages/<name>`（已有 glob 覆盖则不重复登记）。共享的开发工具版本使用 `catalog:`，公开 peer 范围保留 semver。
+- 在消费方声明 `"@tengen/<name>": "workspace:*"`，再在根目录执行 `pnpm install` 并提交更新的 `pnpm-lock.yaml`。依赖的原生构建脚本须审查后逐项配置 `allowBuilds`。
 
 ### 3. TypeScript path maps（指向源码，不是 dist）— **最易漏**
 
@@ -30,7 +30,7 @@
 
 其它自带 `paths` 的消费方（若有）同样处理。
 
-**原因：** 根 `tsgo --noEmit` 与 desktop `tsc` 走这些 map。未配置时，只有存在 `dist/` 才像正常；clean checkout 会挂。
+**原因：** 根 `tsc --noEmit` 与 desktop `tsc` 走这些 map。未配置时，只有存在 `dist/` 才像正常；clean checkout 会挂。
 
 ### 4. 构建顺序
 
@@ -48,12 +48,12 @@
 ```bash
 # 建议：无 dist 时类型检查也应通过
 rm -rf packages/<name>/dist   # 可选压力测试
-bun run check                 # Biome + 根 tsgo + desktop tsc
-cd packages/<name> && bun run build
-bunx turbo run build --dry=json --filter=@tengen/<name>
+pnpm run check                 # Biome + 根 tsc + desktop tsc
+pnpm -C packages/<name> run build
+pnpm exec turbo run build --dry=json --filter=@tengen/<name>
 ```
 
 ## 不在本文范围
 
 - `packages/plugins` 下的 preset / external → 见 `packages/plugins/AGENTS.md`（根 workspace 下的插件约定）
-- Go 包（`apps/api`、`apps/im-gateway`）→ 无 TS path map 要求
+- Go 包（`apps/ssh-helper`、`apps/im-gateway`）→ 无 TS path map 要求

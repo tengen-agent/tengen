@@ -62,18 +62,18 @@ Tengen 把模型、项目文件、本机工具和可复用能力放进同一个�
 
 ### 从源码运行
 
-需要 **Bun 1.3+** 与 **Node.js 24.24.0 LTS**。
+需要 **pnpm 12.29.0** 与 **Node.js 24.24.0 LTS**。
 
 ```bash
 git clone https://github.com/tengen-agent/tengen.git
 cd tengen
 git switch dev
-bun install
+pnpm install --frozen-lockfile
 cd apps/desktop
-bun run dev
+pnpm run dev
 ```
 
-开发应用默认使用 `~/.tengen-dev`，不会改动正式安装版位于 `~/.tengen` 的数据。仓库根目录的 `bun run dev` 只监听核心库，不会启动 Electron。完整环境准备与检查命令见 [`QUICKSTART.zh-CN.md`](QUICKSTART.zh-CN.md)。
+开发应用默认使用 `~/.tengen-dev`，不会改动正式安装版位于 `~/.tengen` 的数据。仓库根目录的 `pnpm run dev` 只监听核心库，不会启动 Electron。完整环境准备与检查命令见 [`QUICKSTART.zh-CN.md`](QUICKSTART.zh-CN.md)。
 
 ## 可以用它做什么
 
@@ -276,7 +276,7 @@ Tengen 提供不同重量的扩展入口，简单流程不必被做成完整插�
 
 ## 仓库结构
 
-本仓库是 Bun/TypeScript Monorepo，同时包含 Kotlin 与 Go 应用。依赖从应用指向可复用包，`packages/*` 不反向依赖 `apps/*`。
+本仓库是 pnpm/TypeScript Monorepo，同时包含 Kotlin 与 Go 应用。依赖从应用指向可复用包，`packages/*` 不反向依赖 `apps/*`。
 
 | 范围 | 职责 |
 |---|---|
@@ -294,13 +294,13 @@ Tengen 提供不同重量的扩展入口，简单流程不必被做成完整插�
 
 ## 开发与贡献
 
-统一使用 Bun 和仓库脚本；不要在这个 Monorepo 中运行裸 `bun test`。
+统一使用 pnpm 和仓库测试脚本，让 Vitest 在项目指定的 Node.js 版本下运行。
 
 ```bash
-bun run check:quick              # 检查改动文件与架构边界
-bun run check                    # 完整 lint、类型和架构守卫
-bun run test:pkg <package-name>  # 定向包测试
-bun run test:changed             # 运行当前 diff 影响的测试
+pnpm run check:quick              # 检查改动文件与架构边界
+pnpm run check                    # 变更文件 lint、类型和架构守卫
+pnpm run test:pkg <package-name>  # 定向包测试
+pnpm run test:changed             # 运行当前 diff 影响的测试
 ```
 
 Pull Request 发往 **`dev`** 分支。贡献地图、测试要求与评审门槛见 [`CONTRIBUTING.zh-CN.md`](CONTRIBUTING.zh-CN.md)，架构和 Agent 协作规则见 [`AGENTS.md`](AGENTS.md)。

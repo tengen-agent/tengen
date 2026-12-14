@@ -3,8 +3,8 @@
 // 为何 codegen 而非运行时读盘：main 进程由 vite 打进单个 bundle，打包后基于 __dirname 的
 // readdirSync 会落到错误目录、读不到 md。构建期内联成字面量后运行时零文件系统依赖。
 //
-// 触发：desktop 的 `bun run build` 会先跑本脚本（见 package.json `build`）。
-// 手改 md 后想立即生效，单独跑 `bun run generate:agent-modes`。
+// 触发：desktop 的 `pnpm run build` 会先跑本脚本（见 package.json `build`）。
+// 手改 md 后想立即生效，单独跑 `pnpm run generate:agent-modes`。
 
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -116,7 +116,7 @@ export const FILE_MODES: RawMode[] = ${JSON.stringify(modes, null, "\t")};
 
 if (checkOnly) {
 	if (readFileSync(outFile, "utf-8") !== content) {
-		throw new Error("[build-agent-modes] modes-data.ts 已过期，请运行 bun run generate:agent-modes");
+		throw new Error("[build-agent-modes] modes-data.ts 已过期，请运行 pnpm run generate:agent-modes");
 	}
 	console.log(`[build-agent-modes] ${modes.length} modes 与 modes-data.ts 一致`);
 } else {

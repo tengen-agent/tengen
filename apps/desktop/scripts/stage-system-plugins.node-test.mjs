@@ -72,7 +72,7 @@ test("development and packaging scripts pin their system plugin profiles without
 	);
 	assert.match(packageJson.scripts["build:pack"], /TENGEN_SYSTEM_PLUGIN_PROFILE=production/);
 	assert.match(packageJson.scripts["prepare:pack"], /TENGEN_SYSTEM_PLUGIN_PROFILE=production/);
-	assert.match(packageJson.scripts.build, /bun run build:presets:prebuilt/);
+	assert.match(packageJson.scripts.build, /pnpm run build:presets:prebuilt/);
 	assert.match(packageJson.scripts["build:presets:prebuilt"], /TENGEN_SKIP_PLUGIN_TOOLING_BUILD=1/);
 	const productionWorkspaceBuild = packageJson.scripts["prepare:workspace"];
 	const developmentWorkspaceBuild = packageJson.scripts["prepare:workspace:dev"];
@@ -88,11 +88,11 @@ test("development and packaging scripts pin their system plugin profiles without
 	assert.doesNotMatch(developmentWorkspaceBuild, /--force/);
 	assert.equal(packageJson.scripts["prebuild:pack"], undefined);
 	assert.ok(
-		desktopPackPreparation.indexOf("bun run prepare:workspace") <
-			desktopPackPreparation.indexOf("bun run build:pack"),
+		desktopPackPreparation.indexOf("pnpm run prepare:workspace") <
+			desktopPackPreparation.indexOf("pnpm run build:pack"),
 		"workspace prerequisites must be built before Desktop bundles and themes",
 	);
-	assert.match(desktopPackPreparation, /bun run build:pack/);
-	assert.match(desktopPackPreparation, /bun run prepare:pack/);
-	assert.match(packageJson.scripts["dist:desktop"], /bun run prepare:desktop-pack/);
+	assert.match(desktopPackPreparation, /pnpm run build:pack/);
+	assert.match(desktopPackPreparation, /pnpm run prepare:pack/);
+	assert.match(packageJson.scripts["dist:desktop"], /pnpm run prepare:desktop-pack/);
 });

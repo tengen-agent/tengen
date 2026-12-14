@@ -1,10 +1,10 @@
 /**
  * Knip config for optional dead-code / unused-export reporting.
  *
- * Not part of the required `bun run check` gate yet — monorepo false positives
+ * Not part of the required `pnpm run check` gate yet — monorepo false positives
  * are still being tuned. Use:
- *   bun run deadcode:report   # print findings (knip --no-exit-code)
- *   bun run deadcode          # exit non-zero on findings
+ *   pnpm run deadcode:report   # print findings (knip --no-exit-code)
+ *   pnpm run deadcode          # exit non-zero on findings
  *
  * Scope starts small (core libs with real test surfaces) to keep signal usable.
  *

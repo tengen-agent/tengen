@@ -54,13 +54,7 @@ describe("Team member concurrency", () => {
 			const fixture = await createFixture();
 			const [leader, member] = fixture.members;
 			const leaderRuntime = fixture.session.memberRuntime[leader]!.sessionId;
-			continueLeaderWith(fixture, leaderRuntime, "The delegated task needs attention");
-			const notification = deferred();
-			const deliver = fixture.runtime.deliverSessionContext;
-			vi.spyOn(fixture.runtime, "deliverSessionContext").mockImplementation(async (id, records, mode) => {
-				await deliver(id, records, mode);
-				if (mode === "triggerTurn") notification.resolve();
-			});
+			const notification = continueLeaderWith(fixture, leaderRuntime, "The delegated task needs attention");
 			const turn = fixture.turn(member, "Investigate failure");
 			turn.failure =
 				code === "unclassified"
@@ -76,7 +70,7 @@ describe("Team member concurrency", () => {
 			});
 			await turn.started.promise;
 			turn.finish.resolve();
-			await notification.promise;
+			await notification;
 			const snapshot = await tasks.getTask({ ...caller, teamTaskId: task.teamTaskId });
 			expect(snapshot.workItem.state).toBe(expected);
 			expect(fixture.runtime.deliverSessionContext).toHaveBeenCalledWith(
@@ -2094,10 +2088,13 @@ describe("Team member concurrency", () => {
 	it("keeps a user message when stop races with Team admission", async () => {
 		const fixture = await createFixture();
 		const [member] = fixture.members;
-		const originalAppend = fixture.runtime.appendConversationMessage;
+		// Vitest 5 对已有 mock 复用同一实例；必须捕获实现而不是稍后会被替换的包装函数。
+		const append = vi.mocked(fixture.runtime.appendConversationMessage);
+		const originalAppend = append.getMockImplementation();
+		if (!originalAppend) throw new Error("Missing fixture append implementation");
 		const appendStarted = deferred();
 		const releaseAppend = deferred();
-		vi.spyOn(fixture.runtime, "appendConversationMessage").mockImplementation(async (id, record) => {
+		append.mockImplementation(async (id, record) => {
 			if (record.kind === "user" && record.turnId === "racing-stop") {
 				appendStarted.resolve();
 				await releaseAppend.promise;
@@ -2732,13 +2729,16 @@ async function createFixture(
 
 /** Makes the leader's next Runtime continuation end with a final public answer. */
 function continueLeaderWith(fixture: Awaited<ReturnType<typeof createFixture>>, leaderRuntime: string, text: string) {
+	const notification = deferred();
 	vi.mocked(fixture.runtime.deliverSessionContext).mockImplementation(async (sessionId, _records, mode) => {
 		if (mode !== "triggerTurn" || sessionId !== leaderRuntime) return;
 		fixture.appendHistory(sessionId, {
 			...createAssistantMessage({ api: "openai-responses", provider: "openai", model: "test" }),
 			content: [{ type: "text", text }],
 		});
+		notification.resolve();
 	});
+	return notification.promise;
 }
 
 function publicAgentMessagesBy(fixture: Awaited<ReturnType<typeof createFixture>>, authorId: string) {

@@ -25,9 +25,9 @@ Relay-backed hosts start with `waitForPeerReady: true`. The relay emits the vali
 ## Verification
 
 ```bash
-bun run build
-bun run test
-bun run test:e2e
+pnpm run build
+pnpm run test
+pnpm run test:e2e
 ```
 
 The E2E launches real Electron Chromium, captures an animated canvas, sends it through an actual `RTCPeerConnection`, checks that the viewer receives nonblank changing pixels, and sends a validated pointer event back through the DataChannel.

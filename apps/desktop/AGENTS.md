@@ -269,7 +269,7 @@ useEffect(() => {
 
 `jsdom` 不实现真实布局、完整 Pointer/Drag、Electron 和原生窗口行为。此类差异会影响正确性时，必须增加对应的 WebdriverIO/Electron E2E；只有用户明确要求时才额外运行 `verify:ui:*`。若要改用 `happy-dom`，应先证明其更适合目标行为并统一相关测试，不在同一类测试中随意混用环境。
 
-跑测：包内 `bun run test`，或仓库根 `bun scripts/quality/run-vitest.mjs --run <具体 test 路径>`。涉及真实 Electron 行为时运行定向 `bun run test:e2e`。`verify:ui:*` 不是默认测试层级：只有用户在当前任务中明确要求使用时才运行，不能由 UI、图标、样式或 Renderer/Main 改动自动触发。改完至少跑通本次新增/改动测试及受影响的现有测试。
+跑测：包内 `pnpm run test`，或仓库根 `node scripts/quality/run-vitest.mjs --run <具体 test 路径>`。涉及真实 Electron 行为时运行定向 `pnpm run test:e2e`。`verify:ui:*` 不是默认测试层级：只有用户在当前任务中明确要求使用时才运行，不能由 UI、图标、样式或 Renderer/Main 改动自动触发。改完至少跑通本次新增/改动测试及受影响的现有测试。
 
 ## 缓存规范
 
@@ -358,19 +358,19 @@ imLog.debug("sidecar debug message");
 
 ### UI 验证入口
 
-`bun run verify:ui:*` 是按需启动或附着真实 Desktop、观察 Renderer UI 的人工验收入口，不是功能测试或常规质量门禁。只有用户在当前任务中明确要求运行 UI 验证、操作真实 Desktop 或执行具体 `verify:ui:*` 命令时才能使用；修改 UI、图标、样式、Renderer 或 Main 本身不构成授权。未获授权时使用组件/Hook 测试、合同测试和适用的 WebdriverIO/Electron E2E 覆盖行为风险，不要为了获得授权而例行追问。
+`pnpm run verify:ui:*` 是按需启动或附着真实 Desktop、观察 Renderer UI 的人工验收入口，不是功能测试或常规质量门禁。只有用户在当前任务中明确要求运行 UI 验证、操作真实 Desktop 或执行具体 `verify:ui:*` 命令时才能使用；修改 UI、图标、样式、Renderer 或 Main 本身不构成授权。未获授权时使用组件/Hook 测试、合同测试和适用的 WebdriverIO/Electron E2E 覆盖行为风险，不要为了获得授权而例行追问。
 
 获得授权后默认附着已经运行的 Dev Profile，使用根目录的 `verify:ui:status:dev`、`verify:ui:attach:dev` 和 `verify:ui:pw:dev`；Fresh 只用于首次启动、空状态、迁移、隔离数据等确实需要新环境的验收，或用户明确指定 Fresh 的场景。Dev 是用户日常开发实例，不得替用户启动、停止或清理它。
 
-### bun dev 前置依赖构建
+### pnpm run dev 前置依赖构建
 
-`desktop` 的主进程（`src/main/`）依赖 workspace 中的其他包。这些包的 `dist/` 目录必须先构建，否则 `build:main` 会报 "Failed to resolve entry for package" 错误。`bun dev` 已通过 `prepare:workspace:dev` 调用根 Turborepo 任务图，自动构建 `@tengen/desktop` 的依赖闭包和 preset 开发所需的 `@tengen-agent/plugin-vite`，无需手工维护或执行包顺序。
+`desktop` 的主进程（`src/main/`）依赖 workspace 中的其他包。这些包的 `dist/` 目录必须先构建，否则 `build:main` 会报 "Failed to resolve entry for package" 错误。`pnpm run dev` 已通过 `prepare:workspace:dev` 调用根 Turborepo 任务图，自动构建 `@tengen/desktop` 的依赖闭包和 preset 开发所需的 `@tengen-agent/plugin-vite`，无需手工维护或执行包顺序。
 
 单独准备依赖时使用：
 
 ```bash
 cd apps/desktop
-bun run prepare:workspace:dev
+pnpm run prepare:workspace:dev
 ```
 
 开发入口使用本地任务缓存；正式 `prepare:workspace` 带 `--force`，不得移除该发布完整性边界。新增依赖只更新对应 `package.json`，不要恢复包清单、layer 或手写哈希缓存。
@@ -380,5 +380,5 @@ bun run prepare:workspace:dev
 - 与 `admin` 包完全独立，可安全并行开发
 - 消费 `@tengen/runtime-core` 的事件契约，契约变更需同步适配
 - 主进程和渲染进程通过 IPC 通信，注意安全边界
-- desktop 类型检查：仓库根目录 `bun run check` **已包含** `bunx tsc --noEmit -p apps/desktop/tsconfig.json`（在 Biome + monorepo `tsgo` 之后）。
-- 单独排查时也可：`cd apps/desktop && bunx tsc --noEmit`，或在仓库根目录 `bunx tsc --noEmit -p apps/desktop/tsconfig.json`。不要在仓库根目录裸跑 `bunx tsc --noEmit`（那会用根 tsconfig，**查不到** desktop / i18n 等类型错误）。
+- desktop 类型检查：仓库根目录 `pnpm run check` **已包含** `pnpm exec tsc --noEmit -p apps/desktop/tsconfig.json`（与根 `tsc`、文档站类型检查并行）。
+- 单独排查时也可：`cd apps/desktop && pnpm exec tsc --noEmit`，或在仓库根目录 `pnpm exec tsc --noEmit -p apps/desktop/tsconfig.json`。不要在仓库根目录裸跑 `pnpm exec tsc --noEmit`（那会用根 tsconfig，**查不到** desktop / i18n 等类型错误）。

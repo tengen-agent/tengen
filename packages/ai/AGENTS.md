@@ -21,7 +21,7 @@
 
 ## 测试要求
 
-- 默认使用 `bun run test:unit` 或 `bunx vitest --run <test-file>`，以 fixture/fake transport 覆盖 Provider 请求映射、流式 chunk 聚合、tool call、reasoning、usage、stop、错误和取消语义。
+- 默认使用 `pnpm run test:unit` 或 `node ../../scripts/quality/run-vitest.mjs --run <test-file>`（在包内执行），以 fixture/fake transport 覆盖 Provider 请求映射、流式 chunk 聚合、tool call、reasoning、usage、stop、错误和取消语义。
 - Provider 协议、流解析或消息转换发生变化时，上述成功、部分流、畸形输入、Provider 错误和中止路径属于必测合同；不能只测试最终文本。
-- 需要本地协议服务器或 SDK 集成环境的测试放入 `test:integration`，运行 `bun run test:integration`。必须与默认单测隔离并保持确定性。
-- `bun run test:live` 会访问真实 Provider，只能在用户明确授权、凭证已由环境安全提供且任务确实需要时运行；live 结果不能替代可重复的单元/集成回归测试。
+- 需要本地协议服务器或 SDK 集成环境的测试放入 `test:integration`，运行 `pnpm run test:integration`。必须与默认单测隔离并保持确定性。
+- `pnpm run test:live` 会访问真实 Provider，只能在用户明确授权、凭证已由环境安全提供且任务确实需要时运行；live 结果不能替代可重复的单元/集成回归测试。

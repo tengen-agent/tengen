@@ -62,18 +62,18 @@ It is more than a chat interface: Tengen can inspect a workspace, use tools with
 
 ### Run from source
 
-Requires **Bun 1.3+** and **Node.js 24.24.0 LTS**.
+Requires **pnpm 12.29.0** and **Node.js 24.24.0 LTS**.
 
 ```bash
 git clone https://github.com/tengen-agent/tengen.git
 cd tengen
 git switch dev
-bun install
+pnpm install --frozen-lockfile
 cd apps/desktop
-bun run dev
+pnpm run dev
 ```
 
-The development app uses `~/.tengen-dev` by default, keeping installed-app data in `~/.tengen` untouched. Root-level `bun run dev` watches core libraries; it does not launch Electron. See [`QUICKSTART.md`](QUICKSTART.md) for the complete setup and validation commands.
+The development app uses `~/.tengen-dev` by default, keeping installed-app data in `~/.tengen` untouched. Root-level `pnpm run dev` watches core libraries; it does not launch Electron. See [`QUICKSTART.md`](QUICKSTART.md) for the complete setup and validation commands.
 
 ## What you can do
 
@@ -299,7 +299,7 @@ Local-first does not mean zero network traffic. Model providers, MCP servers, pl
 
 ## Repository map
 
-This is a Bun/TypeScript monorepo with additional Swift, Kotlin and Go applications. Dependencies point from applications toward reusable packages; `packages/*` never depend on `apps/*`.
+This is a pnpm/TypeScript monorepo with additional Swift, Kotlin and Go applications. Dependencies point from applications toward reusable packages; `packages/*` never depend on `apps/*`.
 
 | Area | Responsibility |
 |---|---|
@@ -317,13 +317,13 @@ Architecture details and public integration contracts live in the [developer doc
 
 ## Develop and contribute
 
-Use Bun and the repository scripts; do not run bare `bun test` in this monorepo.
+Use pnpm and the repository test scripts so Vitest runs under the pinned Node.js version.
 
 ```bash
-bun run check:quick              # changed-file lint and architecture guards
-bun run check                    # full lint, types, and architecture guards
-bun run test:pkg <package-name>  # focused package tests
-bun run test:changed             # tests affected by the current diff
+pnpm run check:quick              # changed-file lint and architecture guards
+pnpm run check                    # changed-file lint, types, and architecture guards
+pnpm run test:pkg <package-name>  # focused package tests
+pnpm run test:changed             # tests affected by the current diff
 ```
 
 Pull requests target the **`dev`** branch. The contribution map, test expectations, and review bar are in [`CONTRIBUTING.md`](CONTRIBUTING.md). Architecture and Agent collaboration rules are in [`AGENTS.md`](AGENTS.md).

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { ProjectContextMenuView, type ProjectContextMenuViewProps } from "@tengen-agent/theme-ui/project";
 
@@ -39,8 +40,13 @@ describe("ProjectContextMenuView", () => {
 		expect(screen.queryByText("Remove from list")).not.toBeNull();
 	});
 
-	it("offers a single project removal action", () => {
-		render(<ProjectContextMenuView {...props} />);
-		expect(screen.getAllByRole("button", { name: "Remove from list" })).toHaveLength(1);
+	it("offers a single project removal action", async () => {
+		const changes: string[] = [];
+		const user = userEvent.setup();
+		render(<ProjectContextMenuView {...props} onRemove={() => changes.push("remove")} onArchive={() => changes.push("archive")} />);
+		const actions = screen.getAllByRole("menuitem", { name: "Remove from list" });
+		expect(actions).toHaveLength(1);
+		await user.click(actions[0]);
+		expect(changes).toEqual(["remove"]);
 	});
 });

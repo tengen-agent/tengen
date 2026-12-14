@@ -10,7 +10,8 @@ const cachePath = join(desktopRoot, ".desktop-dev", "dev-process-build-cache.jso
 const force = process.argv.includes("--force");
 
 const commonInputs = [
-	join(repoRoot, "bun.lock"),
+	join(repoRoot, "pnpm-lock.yaml"),
+	join(repoRoot, "pnpm-workspace.yaml"),
 	join(repoRoot, "tsconfig.base.json"),
 	join(desktopRoot, "package.json"),
 	join(desktopRoot, "tsconfig.json"),
@@ -169,7 +170,7 @@ const activeChildren = new Set();
 function runTask(task) {
 	return new Promise((resolve, reject) => {
 		console.log(`[build-dev-processes] 构建 ${task.name} …`);
-		const child = spawn("bun", task.command, {
+		const child = spawn(task.command[0] === "run" ? "pnpm" : process.execPath, task.command, {
 			cwd: desktopRoot,
 			env: task.env,
 			stdio: "inherit",

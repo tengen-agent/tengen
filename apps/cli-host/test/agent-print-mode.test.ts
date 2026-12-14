@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,14 +20,6 @@ interface AgentCliResult {
 
 const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const compileScriptPath = fileURLToPath(new URL("../scripts/compile-standalone.mjs", import.meta.url));
-const compileTargetByPlatform = {
-	"darwin-arm64": "bun-darwin-arm64",
-	"darwin-x64": "bun-darwin-x64",
-	"linux-arm64": "bun-linux-arm64",
-	"linux-x64": "bun-linux-x64",
-	"win32-arm64": "bun-windows-arm64",
-	"win32-x64": "bun-windows-x64",
-} as const;
 let executable: AgentCliExecutable;
 
 interface AgentCliExecutable {
@@ -547,8 +539,9 @@ async function runAgentCli(
 	return new Promise<AgentCliResult>((resolve, reject) => {
 		const agentArgs = extraArgs[0] === "agent" ? extraArgs.slice(1) : extraArgs;
 		const child = spawn(
-			executable.path,
+			process.execPath,
 			[
+				executable.path,
 				"--provider",
 				"test",
 				"--model",
@@ -753,17 +746,9 @@ function readFrameType(frame: unknown): string | undefined {
 
 async function buildAgentCliExecutable(): Promise<AgentCliExecutable> {
 	const directory = await mkdtemp(join(tmpdir(), "tengen-agent-cli-executable-"));
-	const path = join(directory, process.platform === "win32" ? "tengen-agent.exe" : "tengen-agent");
-	const platformTag = `${process.platform}-${process.arch}` as keyof typeof compileTargetByPlatform;
-	const compileTarget = compileTargetByPlatform[platformTag];
-	if (!compileTarget) throw new Error(`Unsupported Print artifact test platform: ${platformTag}`);
+	const path = join(directory, "tengen-agent.mjs");
 	try {
-		await runCommand(
-			"bun",
-			[compileScriptPath, "--entry", "agent", "--target", compileTarget, "--outfile", path],
-			repositoryRoot,
-		);
-		if (process.platform !== "win32") await chmod(path, 0o755);
+		await runCommand(process.execPath, [compileScriptPath, "--entry", "agent", "--outfile", path], repositoryRoot);
 		return {
 			path,
 			dispose: () => rm(directory, { force: true, recursive: true }),

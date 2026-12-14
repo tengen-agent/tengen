@@ -37,7 +37,7 @@ let dir = "";
 
 beforeAll(async () => {
 	if (!existsSync(RUNNER)) {
-		throw new Error(`runner 未构建：先跑 bunx vite build --config vite.runner.config.ts（${RUNNER}）`);
+		throw new Error(`runner 未构建：先跑 pnpm exec vp build --config vite.runner.config.ts（${RUNNER}）`);
 	}
 	dir = await mkdtemp(join(tmpdir(), "vetd-history-"));
 	await mkdir(join(dir, "frames"), { recursive: true });

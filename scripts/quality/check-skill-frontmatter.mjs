@@ -13,8 +13,8 @@
  * rejects the unquoted-scalar hazards plus a missing/oversized description.
  *
  * Usage:
- *   bun run scripts/quality/check-skill-frontmatter.mjs
- *   bun run scripts/quality/check-skill-frontmatter.mjs --staged
+ *   node scripts/quality/check-skill-frontmatter.mjs
+ *   node scripts/quality/check-skill-frontmatter.mjs --staged
  */
 
 import { existsSync, readdirSync } from "node:fs";

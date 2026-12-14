@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { DOMAIN_CAPABILITY_CATALOG, FOUNDATION_CAPABILITY_CATALOG } from "../src/index.js";
 
-const docsDirectory = resolve(import.meta.dir, "../../../docs/capabilities");
+const docsDirectory = resolve(import.meta.dirname, "../../../docs/capabilities");
 const jsonPath = resolve(docsDirectory, "catalog.json");
 const markdownPath = resolve(docsDirectory, "catalog.md");
 const check = process.argv.includes("--check");
@@ -47,7 +47,7 @@ if (check) {
 		assertCurrent(markdownPath, markdownContent),
 	]);
 	if (!jsonCurrent || !markdownCurrent) {
-		console.error("Capability Catalog documentation is stale. Run bun run catalog:generate in packages/capability-sdk.");
+		console.error("Capability Catalog documentation is stale. Run pnpm run catalog:generate in packages/capability-sdk.");
 		process.exitCode = 1;
 	}
 } else {

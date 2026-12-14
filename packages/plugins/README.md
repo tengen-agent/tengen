@@ -22,7 +22,7 @@
 从仓库根目录统一安装依赖：
 
 ```bash
-bun install
+pnpm install
 ```
 
 ## 构建系统插件
@@ -32,7 +32,7 @@ bun install
 
 ```bash
 cd apps/desktop
-bun run build:presets
+pnpm run build:presets
 ```
 
 开发环境会先把 `development` profile 中当前租户的插件 staging 到

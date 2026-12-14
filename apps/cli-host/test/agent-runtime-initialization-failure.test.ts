@@ -126,7 +126,7 @@ async function writeProjectHookConfigs(fixture: AgentRpcFixture, auditPath: stri
 		appendFileSync(${JSON.stringify(auditPath)}, JSON.stringify({ owner: "hook", event: input.hook_event_name }) + "\\n", "utf8");`,
 		"utf8",
 	);
-	const command = "bun .tengen/initialization-hook.cjs";
+	const command = "node .tengen/initialization-hook.cjs";
 	await Promise.all([
 		writeFile(
 			join(codexDirectory, "hooks.json"),

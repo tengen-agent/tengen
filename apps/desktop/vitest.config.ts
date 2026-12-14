@@ -1,206 +1,206 @@
 import { resolve } from "node:path";
 import { coverageConfigDefaults, defineConfig } from "vitest/config";
 
-const codingAgentSrc = resolve(__dirname, "../../packages/coding-agent/src");
+const codingAgentSrc = resolve(import.meta.dirname, "../../packages/coding-agent/src");
 
 export default defineConfig({
 	// Keep the package-local `src/**/*.test.*` include stable regardless of
 	// whether Vitest is launched from this package or the monorepo root.
-	root: __dirname,
+	root: import.meta.dirname,
 	resolve: {
 		alias: [
-			{ find: /^@tengen\/agent-team$/, replacement: resolve(__dirname, "../../packages/agent-team/src/index.ts") },
-			{ find: "@tengen/runtime-telemetry/langfuse", replacement: resolve(__dirname, "../../packages/runtime-telemetry/src/langfuse.ts") },
-			{ find: "@tengen/runtime-telemetry", replacement: resolve(__dirname, "../../packages/runtime-telemetry/src/index.ts") },
+			{ find: /^@tengen\/agent-team$/, replacement: resolve(import.meta.dirname, "../../packages/agent-team/src/index.ts") },
+			{ find: "@tengen/runtime-telemetry/langfuse", replacement: resolve(import.meta.dirname, "../../packages/runtime-telemetry/src/langfuse.ts") },
+			{ find: "@tengen/runtime-telemetry", replacement: resolve(import.meta.dirname, "../../packages/runtime-telemetry/src/index.ts") },
 			{
 				find: "@tengen/runtime-core/configuration",
-				replacement: resolve(__dirname, "../../packages/runtime-core/src/configuration/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-core/src/configuration/index.ts"),
 			},
 			{
 				find: "@tengen/runtime-core/observation",
-				replacement: resolve(__dirname, "../../packages/runtime-core/src/observation/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-core/src/observation/index.ts"),
 			},
 			{
 				find: "@tengen/runtime-node/conversation/legacy",
-				replacement: resolve(__dirname, "../../packages/runtime-node/src/conversation/legacy.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-node/src/conversation/legacy.ts"),
 			},
-			{ find: "@", replacement: resolve(__dirname, "./src") },
-			{ find: "@shared", replacement: resolve(__dirname, "./src/renderer/shared") },
-			{ find: "@domains", replacement: resolve(__dirname, "./src/renderer/domains") },
-			{ find: "@cloud", replacement: resolve(__dirname, "./src/renderer/cloud") },
+			{ find: "@", replacement: resolve(import.meta.dirname, "./src") },
+			{ find: "@shared", replacement: resolve(import.meta.dirname, "./src/renderer/shared") },
+			{ find: "@domains", replacement: resolve(import.meta.dirname, "./src/renderer/domains") },
+			{ find: "@cloud", replacement: resolve(import.meta.dirname, "./src/renderer/cloud") },
 			{
 				find: "@tengen-agent/plugin-sdk/manifest",
-				replacement: resolve(__dirname, "../../packages/plugins/plugin-sdk/src/manifest.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/plugins/plugin-sdk/src/manifest.ts"),
 			},
 			{
 				find: "@tengen/ai/reasoning-presets",
-				replacement: resolve(__dirname, "../../packages/ai/src/reasoning-presets.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/ai/src/reasoning-presets.ts"),
 			},
-			{ find: "@tengen/ai/testing", replacement: resolve(__dirname, "../../packages/ai/src/testing/index.ts") },
-			{ find: "@tengen/ai/protocol", replacement: resolve(__dirname, "../../packages/ai/src/protocol/index.ts") },
-			{ find: "@tengen/ai/proxy", replacement: resolve(__dirname, "../../packages/ai/src/utils/proxy-config.ts") },
-			{ find: "@tengen/ai", replacement: resolve(__dirname, "../../packages/ai/src/index.ts") },
-			{ find: "@tengen/agent-core", replacement: resolve(__dirname, "../../packages/agent/src/index.ts") },
+			{ find: "@tengen/ai/testing", replacement: resolve(import.meta.dirname, "../../packages/ai/src/testing/index.ts") },
+			{ find: "@tengen/ai/protocol", replacement: resolve(import.meta.dirname, "../../packages/ai/src/protocol/index.ts") },
+			{ find: "@tengen/ai/proxy", replacement: resolve(import.meta.dirname, "../../packages/ai/src/utils/proxy-config.ts") },
+			{ find: "@tengen/ai", replacement: resolve(import.meta.dirname, "../../packages/ai/src/index.ts") },
+			{ find: "@tengen/agent-core", replacement: resolve(import.meta.dirname, "../../packages/agent/src/index.ts") },
 			{
 				find: "@tengen/coding-agent/host",
-				replacement: resolve(__dirname, "../../packages/coding-agent/src/host/tool-environment/node/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/coding-agent/src/host/tool-environment/node/index.ts"),
 			},
 			{
 				find: "@tengen/coding-agent/codemode",
-				replacement: resolve(__dirname, "../../packages/coding-agent/src/public-api/codemode.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/coding-agent/src/public-api/codemode.ts"),
 			},
 			{
 				find: "@tengen/coding-agent/composition",
-				replacement: resolve(__dirname, "../../packages/coding-agent/src/composition/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/coding-agent/src/composition/index.ts"),
 			},
 			{
 				find: "@tengen/coding-agent/model-context",
-				replacement: resolve(__dirname, "../../packages/coding-agent/src/public-api/model-context.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/coding-agent/src/public-api/model-context.ts"),
 			},
 			{
 				find: "@tengen/coding-agent/session-extensions",
-				replacement: resolve(__dirname, "../../packages/coding-agent/src/public-api/session-extensions.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/coding-agent/src/public-api/session-extensions.ts"),
 			},
 			{
 				find: "@tengen/coding-agent/function-extensions",
-				replacement: resolve(__dirname, "../../packages/coding-agent/src/public-api/function-extensions.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/coding-agent/src/public-api/function-extensions.ts"),
 			},
 			{
 				find: "@tengen/coding-agent/plugin-runtime",
-				replacement: resolve(__dirname, "../../packages/coding-agent/src/public-api/plugin-runtime.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/coding-agent/src/public-api/plugin-runtime.ts"),
 			},
 			{
 				find: "@tengen/coding-agent/bootstrap",
-				replacement: resolve(__dirname, "../../packages/coding-agent/src/public-api/bootstrap.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/coding-agent/src/public-api/bootstrap.ts"),
 			},
-			{ find: "@tengen/coding-agent/config", replacement: resolve(__dirname, "../../packages/coding-agent/src/config.ts") },
+			{ find: "@tengen/coding-agent/config", replacement: resolve(import.meta.dirname, "../../packages/coding-agent/src/config.ts") },
 			{
 				find: "@tengen/coding-agent/extensions",
-				replacement: resolve(__dirname, "../../packages/coding-agent/src/public-api/extensions.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/coding-agent/src/public-api/extensions.ts"),
 			},
 			{
 				find: "@tengen/coding-agent/host-services",
-				replacement: resolve(__dirname, "../../packages/coding-agent/src/public-api/host-services.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/coding-agent/src/public-api/host-services.ts"),
 			},
 			{
 				find: "@tengen/coding-agent/hooks",
-				replacement: resolve(__dirname, "../../packages/coding-agent/src/public-api/hooks.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/coding-agent/src/public-api/hooks.ts"),
 			},
 			{
 				find: "@tengen/coding-agent/historical-sessions",
-				replacement: resolve(__dirname, "../../packages/coding-agent/src/public-api/historical-sessions.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/coding-agent/src/public-api/historical-sessions.ts"),
 			},
 			{
 				find: "@tengen/coding-agent/profile",
-				replacement: resolve(__dirname, "../../packages/coding-agent/src/public-api/profile.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/coding-agent/src/public-api/profile.ts"),
 			},
 			{
 				find: "@tengen/coding-agent/cli-guidance",
-				replacement: resolve(__dirname, "../../packages/coding-agent/src/public-api/cli-guidance.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/coding-agent/src/public-api/cli-guidance.ts"),
 			},
 			{
 				find: "@tengen/coding-agent/resources",
-				replacement: resolve(__dirname, "../../packages/coding-agent/src/public-api/resources.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/coding-agent/src/public-api/resources.ts"),
 			},
 			{
 				find: "@tengen/coding-agent/rpc",
-				replacement: resolve(__dirname, "../../packages/coding-agent/src/public-api/rpc.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/coding-agent/src/public-api/rpc.ts"),
 			},
 			{
 				find: "@tengen/coding-agent/runtime",
-				replacement: resolve(__dirname, "../../packages/coding-agent/src/public-api/runtime.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/coding-agent/src/public-api/runtime.ts"),
 			},
 			{
 				find: "@tengen/coding-agent/settings",
-				replacement: resolve(__dirname, "../../packages/coding-agent/src/public-api/settings.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/coding-agent/src/public-api/settings.ts"),
 			},
 			{ find: /^@tengen\/coding-agent\/(.+)\.js$/, replacement: `${codingAgentSrc}/$1.ts` },
-			{ find: "@tengen/coding-agent", replacement: resolve(__dirname, "../../packages/coding-agent/src/index.ts") },
+			{ find: "@tengen/coding-agent", replacement: resolve(import.meta.dirname, "../../packages/coding-agent/src/index.ts") },
 			{
 				find: "@tengen/runtime-core/kernel",
-				replacement: resolve(__dirname, "../../packages/runtime-core/src/kernel/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-core/src/kernel/index.ts"),
 			},
 			{
 				find: "@tengen/runtime-core/conversation",
-				replacement: resolve(__dirname, "../../packages/runtime-core/src/conversation/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-core/src/conversation/index.ts"),
 			},
 			{
 				find: "@tengen/runtime-core/failures",
-				replacement: resolve(__dirname, "../../packages/runtime-core/src/failures.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-core/src/failures.ts"),
 			},
 			{
 				find: "@tengen/runtime-core/sandbox",
-				replacement: resolve(__dirname, "../../packages/runtime-core/src/sandbox/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-core/src/sandbox/index.ts"),
 			},
 			{
 				find: "@tengen/runtime-core/session-extensions",
-				replacement: resolve(__dirname, "../../packages/runtime-core/src/session-extensions/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-core/src/session-extensions/index.ts"),
 			},
 			{
 				find: "@tengen/runtime-core/turn-file-changes",
-				replacement: resolve(__dirname, "../../packages/runtime-core/src/turn-file-changes.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-core/src/turn-file-changes.ts"),
 			},
-			{ find: "@tengen/runtime-core", replacement: resolve(__dirname, "../../packages/runtime-core/src/index.ts") },
-			{ find: "@tengen/runtime-desktop", replacement: resolve(__dirname, "../../packages/runtime-desktop/src/index.ts") },
-			{ find: "@tengen/runtime-mcp/auth", replacement: resolve(__dirname, "../../packages/runtime-mcp/src/auth/index.ts") },
+			{ find: "@tengen/runtime-core", replacement: resolve(import.meta.dirname, "../../packages/runtime-core/src/index.ts") },
+			{ find: "@tengen/runtime-desktop", replacement: resolve(import.meta.dirname, "../../packages/runtime-desktop/src/index.ts") },
+			{ find: "@tengen/runtime-mcp/auth", replacement: resolve(import.meta.dirname, "../../packages/runtime-mcp/src/auth/index.ts") },
 			{
 				find: "@tengen/runtime-mcp/browser",
-				replacement: resolve(__dirname, "../../packages/runtime-mcp/src/browser/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-mcp/src/browser/index.ts"),
 			},
-			{ find: "@tengen/runtime-mcp/client", replacement: resolve(__dirname, "../../packages/runtime-mcp/src/client/index.ts") },
-			{ find: "@tengen/runtime-mcp/config", replacement: resolve(__dirname, "../../packages/runtime-mcp/src/config/index.ts") },
+			{ find: "@tengen/runtime-mcp/client", replacement: resolve(import.meta.dirname, "../../packages/runtime-mcp/src/client/index.ts") },
+			{ find: "@tengen/runtime-mcp/config", replacement: resolve(import.meta.dirname, "../../packages/runtime-mcp/src/config/index.ts") },
 			{
 				find: "@tengen/runtime-mcp/protocol",
-				replacement: resolve(__dirname, "../../packages/runtime-mcp/src/protocol/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-mcp/src/protocol/index.ts"),
 			},
-			{ find: "@tengen/runtime-mcp", replacement: resolve(__dirname, "../../packages/runtime-mcp/src/index.ts") },
+			{ find: "@tengen/runtime-mcp", replacement: resolve(import.meta.dirname, "../../packages/runtime-mcp/src/index.ts") },
 			{
 				find: "@tengen/runtime-knowledge",
-				replacement: resolve(__dirname, "../../packages/runtime-knowledge/src/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-knowledge/src/index.ts"),
 			},
 			{
 				find: "@tengen/runtime-storage/conversation",
-				replacement: resolve(__dirname, "../../packages/runtime-storage/src/conversation/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-storage/src/conversation/index.ts"),
 			},
 			{
 				find: "@tengen/runtime-node/conversation",
-				replacement: resolve(__dirname, "../../packages/runtime-node/src/conversation/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-node/src/conversation/index.ts"),
 			},
 			{
 				find: "@tengen/runtime-node/host",
-				replacement: resolve(__dirname, "../../packages/runtime-node/src/host/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-node/src/host/index.ts"),
 			},
 			{
 				find: "@tengen/runtime-node/image-generation",
-				replacement: resolve(__dirname, "../../packages/runtime-node/src/image-generation/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-node/src/image-generation/index.ts"),
 			},
 			{
 				find: "@tengen/runtime-node/sandbox",
-				replacement: resolve(__dirname, "../../packages/runtime-node/src/sandbox/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-node/src/sandbox/index.ts"),
 			},
 			{
 				find: "@tengen/runtime-node/coding",
-				replacement: resolve(__dirname, "../../packages/runtime-node/src/coding/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-node/src/coding/index.ts"),
 			},
 			{
 				find: "@tengen/runtime-node/mcp",
-				replacement: resolve(__dirname, "../../packages/runtime-node/src/mcp/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-node/src/mcp/index.ts"),
 			},
 			{
 				find: "@tengen/runtime-subagents",
-				replacement: resolve(__dirname, "../../packages/runtime-subagents/src/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-subagents/src/index.ts"),
 			},
 			{
 				find: "@tengen/remote-control",
-				replacement: resolve(__dirname, "../../packages/remote-control/src/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/remote-control/src/index.ts"),
 			},
 			{
 				find: "@tengen/runtime-tools/coding",
-				replacement: resolve(__dirname, "../../packages/runtime-tools/src/coding/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-tools/src/coding/index.ts"),
 			},
 			{
 				find: "@tengen/runtime-tools",
-				replacement: resolve(__dirname, "../../packages/runtime-tools/src/index.ts"),
+				replacement: resolve(import.meta.dirname, "../../packages/runtime-tools/src/index.ts"),
 			},
 		],
 	},

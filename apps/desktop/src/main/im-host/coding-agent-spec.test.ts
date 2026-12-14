@@ -103,7 +103,9 @@ describe("IM coding-agent invocation", () => {
 		const preparePackPath = fileURLToPath(new URL("../../../scripts/prepare-pack.js", import.meta.url));
 		const source = readFileSync(preparePackPath, "utf8");
 
-		expect(source).toContain('join(cliAppDir, "src", "agent-rpc-cli.ts")');
+		expect(source).toContain('join(cliAppDir, "scripts", "compile-standalone.mjs")');
+		expect(source).toContain('join(stagedCodingAgentDir, "dist", "agent-rpc-cli.mjs")');
+		expect(source).toContain('[cliCompiler, "--entry", "rpc", "--outfile", bundledAgentRpcCli]');
 		expect(source).not.toContain('join(codingAgentDir, "dist", "cli.js")');
 	});
 });

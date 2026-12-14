@@ -23,7 +23,7 @@ services use the stable Host adapter in `@tengen/coding-agent/host-services`.
 
 ```bash
 cd packages/coding-agent
-bun examples/sdk/01-minimal.ts
+pnpm exec tsx examples/sdk/01-minimal.ts
 ```
 
 ## Quick Reference

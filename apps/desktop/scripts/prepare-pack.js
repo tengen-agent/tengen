@@ -201,7 +201,7 @@ const externalDeps = packagedNativeDependencies.required;
 const optionalExternalDeps = packagedNativeDependencies.optional;
 
 // Copy an external dep plus its full production-dependency closure into the
-// staged node_modules. app-builder-lib 26's bun collector walks each package's
+// staged node_modules. app-builder-lib 26's collector walks each package's
 // declared `dependencies` and hard-fails when one is missing from the staged
 // tree (e.g. uiohook-napi → node-gyp-build). Transitive deps are nested under the owner's node_modules so
 // both the collector and runtime require() resolve them; the asarUnpack glob
@@ -502,16 +502,8 @@ for (const rel of codingAgentAssets) {
 }
 const bundledAgentRpcCli = join(stagedCodingAgentDir, "dist", "agent-rpc-cli.mjs");
 console.log(`[prepare-pack] bundling Windows agent-rpc CLI -> ${bundledAgentRpcCli}`);
-execFileSync(process.platform === "win32" ? "bun.exe" : "bun", [
-	"build",
-	join(cliAppDir, "src", "agent-rpc-cli.ts"),
-	"--target",
-	"node",
-	"--format",
-	"esm",
-	"--outfile",
-	bundledAgentRpcCli,
-], {
+const cliCompiler = join(cliAppDir, "scripts", "compile-standalone.mjs");
+execFileSync(process.execPath, [cliCompiler, "--entry", "rpc", "--outfile", bundledAgentRpcCli], {
 	cwd: projectRoot,
 	stdio: "inherit",
 });
@@ -534,26 +526,14 @@ if (!existsSync(bundledAgentRpcCli)) {
 //
 // That binary is a ~2 MB Go launcher (native/cli-launcher) that runs the
 // bundled CLI in Resources/coding-agent/dist/tengen-cli.mjs with Electron's own
-// Node (ELECTRON_RUN_AS_NODE=1). A Bun --compile binary would ship a second
-// ~100 MB JavaScript runtime next to Electron.
+// Node (ELECTRON_RUN_AS_NODE=1). Do not ship a second JavaScript runtime.
 const stagedCliAppDir = join(buildStageDir, "cli-app");
 rmSync(stagedCliAppDir, { recursive: true, force: true });
 mkdirSync(stagedCliAppDir, { recursive: true });
 cpSync(join(cliAppDir, "package.json"), join(stagedCliAppDir, "package.json"));
-console.log("[prepare-pack] building cli-app...");
-execFileSync(process.platform === "win32" ? "bun.exe" : "bun", ["run", "build"], {
-	cwd: cliAppDir,
-	stdio: "inherit",
-});
 const bundledTengenCli = join(stagedCodingAgentDir, "dist", "tengen-cli.mjs");
 console.log(`[prepare-pack] bundling tengen CLI for Electron's Node -> ${bundledTengenCli}`);
-execFileSync(process.platform === "win32" ? "bun.exe" : "bun", [
-	join(cliAppDir, "scripts", "compile-standalone.mjs"),
-	"--runtime",
-	"node",
-	"--outfile",
-	bundledTengenCli,
-], {
+execFileSync(process.execPath, [cliCompiler, "--outfile", bundledTengenCli], {
 	cwd: projectRoot,
 	stdio: "inherit",
 });

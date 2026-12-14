@@ -16,6 +16,20 @@ describe("Desktop packaging risk classification", () => {
 		expect(result.reasons).toHaveLength(7);
 	});
 
+	it("rechecks the embedded CLI and dependency resolution without pulling in the isolated relay lockfile", () => {
+		const paths = [
+			".github/actions/install-pnpm-dependencies/action.yml",
+			"apps/cli-host/scripts/compile-standalone.mjs",
+			"apps/cli-host/src/cli.ts",
+			"pnpm-lock.yaml",
+			"pnpm-workspace.yaml",
+		];
+		expect(classifyDesktopPackagingRisk([...paths, "apps/remote-relay/pnpm-lock.yaml"])).toEqual({
+			packagedSmokeRequired: true,
+			reasons: paths,
+		});
+	});
+
 	it("treats changes to the selected smoke platforms as packaging-sensitive", () => {
 		const paths = ["scripts/quality/resolve-client-check-matrix.mjs", "scripts/release/client-build-profile.mjs"];
 		expect(classifyDesktopPackagingRisk(paths)).toEqual({ packagedSmokeRequired: true, reasons: paths });

@@ -6,7 +6,7 @@
 
 ## 项目概览
 
-Tengen 是一套 AI Agent 产品栈。**本仓库是客户端侧的开源仓库**：TypeScript/Bun monorepo、Electron 桌面应用、Swift（iOS）与 Kotlin（Android）移动端、Next.js 文档站，以及 Go 写的 IM 旁路网关。面向外部贡献者的入口是 [`CONTRIBUTING.md`](CONTRIBUTING.md)，不要把本文件当成对外贡献指南。
+Tengen 是一套 AI Agent 产品栈。**本仓库是客户端侧的开源仓库**：TypeScript/pnpm monorepo、Electron 桌面应用、Swift（iOS）与 Kotlin（Android）移动端、Next.js 文档站，以及 Go 写的 IM 旁路网关。面向外部贡献者的入口是 [`CONTRIBUTING.md`](CONTRIBUTING.md)，不要把本文件当成对外贡献指南。
 
 服务端（业务 API、管理控制台、官网）在独立的私有仓库 `tengen-serv`，不在此处。涉及计费、配额、订阅、权益的决策文档（ADR-0016/0017/0019/0038/0039/0051/0052/0056）同样只存在于那边——本仓库的 `docs/adr/` 会有对应的编号空洞，这是刻意的，见 `docs/adr/README.md`。
 
@@ -139,7 +139,7 @@ Desktop 主进程部分目录还有更细规则；修改对应目录时必须继
 
 ## TypeScript 与 UI
 
-- 使用 Bun 和仓库脚本管理 TypeScript 工作区；不要切换到 npm/pnpm，除非用户明确要求。
+- 使用根 `package.json#packageManager` 固定的 pnpm 和仓库脚本管理 TypeScript 工作区。以 `pnpm-workspace.yaml` 的 `packages` 和 `catalog` 为工作区及共享版本来源，内部直链显式使用 `workspace:`。Remote Relay 独立安装；用户项目和独立设计引擎不受根工作区约束。
 - 不新增 `any`；无法确定外部 API 时，先检查已安装依赖的类型定义。边界数据使用 `unknown` 并完成收窄或运行时校验。
 - 类型使用标准顶层 `import type`，不得使用 `import("pkg").Type`。运行时动态 `import()` 仅用于明确的懒加载或代码分割。
 - 不通过删除功能、降低类型安全或降级依赖来消除类型错误。依赖升级会扩大任务范围时，先说明影响并征得用户同意。
@@ -211,23 +211,22 @@ Desktop 主进程部分目录还有更细规则；修改对应目录时必须继
 
 使用最小但充分的验证范围：
 
-1. 对本次任务文件运行 `bun run check:quick -- <file...>`（变更文件 lint 与相关架构守卫）；只需 lint 时使用 `bun run check:lint -- <file...>`。需要核对整个工作区差异时省略文件参数，不默认扫描全仓。Biome 或 EditorConfig 配置变更会扩大 lint 影响范围。
-2. 优先运行 `bun run test:impact -- <file...>`；它会选择直接测试、已审查的合同映射和依赖相关测试。无法可靠选择时补充回归测试或显式映射，不静默扩大为整包或全仓；`bun run test` / `test:unit` 同样默认按影响范围选择。
-3. 公共合同、删除文件、跨包共享视图（如 `packages/theme-ui`）、多个包或影响范围不明确时，遵循 [`docs/dev/change-test-sync-guide.md`](docs/dev/change-test-sync-guide.md) 同步补齐回归测试、显式映射或包级测试入口，并在推送 `dev` / 提 PR 前运行 `bun run test:changed --base origin/dev` 核对完整分支差异。
-4. 准备发布新版本前（合并 `dev` 到 `main`、打 tag 构建前），必须审查**上一个已发布版本（`v<上一版本>`）到当前准备构建版本（`HEAD`）之间**的全部修改，核对是否存在漏声明的测试、缺失的 `EXPLICIT_SOURCE_TESTS` 显式映射、缺少包级定向测试入口或已删除文件未登记映射等会导致 `quality` 检测流程失败的问题；严格对齐 [`.github/workflows/quality.yml`](.github/workflows/quality.yml) 运行 `bun run check:full`、`bun run test:quality`、`bun run verify:runtime-contract`、`bun run verify:artifact:installed`、`bun run test:changed --dry-run --base v<上一版本>` 与 `bun run test:changed --base v<上一版本>`，确认无 `selectionErrors`、无落空的 `relatedSources` 且全部通过后再进入发布。
-5. 一轮代码任务完成后，确保本次文件的定向测试、lint 和相关守卫通过；按受影响的 TypeScript 合同执行类型检查。通过后只有新修改、失败或未解决风险才需要重跑，不默认执行全量检查。`bun run check` 组合变更 lint、类型检查和全量守卫；`bun run check:full` 与 `bun run check:lint:full` 保留给显式全量核查及 CI/发布。
+1. 对本次任务文件运行 `pnpm run check:quick <file...>`（变更文件 lint 与相关架构守卫）；只需 lint 时使用 `pnpm run check:lint <file...>`。需要核对整个工作区差异时省略文件参数，不默认扫描全仓。Biome 或 EditorConfig 配置变更会扩大 lint 影响范围。
+2. 优先运行 `pnpm run test:impact <file...>`；它会选择直接测试、已审查的合同映射和依赖相关测试。无法可靠选择时补充回归测试或显式映射，不静默扩大为整包或全仓；`pnpm run test` / `test:unit` 同样默认按影响范围选择。
+3. 公共合同、删除文件、跨包共享视图（如 `packages/theme-ui`）、多个包或影响范围不明确时，遵循 [`docs/dev/change-test-sync-guide.md`](docs/dev/change-test-sync-guide.md) 同步补齐回归测试、显式映射或包级测试入口，并在推送 `dev` / 提 PR 前运行 `pnpm run test:changed --base origin/dev` 核对完整分支差异。
+4. 准备发布新版本前（合并 `dev` 到 `main`、打 tag 构建前），必须审查**上一个已发布版本（`v<上一版本>`）到当前准备构建版本（`HEAD`）之间**的全部修改，核对是否存在漏声明的测试、缺失的 `EXPLICIT_SOURCE_TESTS` 显式映射、缺少包级定向测试入口或已删除文件未登记映射等会导致 `quality` 检测流程失败的问题；严格对齐 [`.github/workflows/quality.yml`](.github/workflows/quality.yml) 运行 `pnpm run check:full`、`pnpm run test:quality`、`pnpm run verify:runtime-contract`、`pnpm run verify:artifact:installed`、`pnpm run test:changed --dry-run --base v<上一版本>` 与 `pnpm run test:changed --base v<上一版本>`，确认无 `selectionErrors`、无落空的 `relatedSources` 且全部通过后再进入发布。
+5. 一轮代码任务完成后，确保本次文件的定向测试、lint 和相关守卫通过；按受影响的 TypeScript 合同执行类型检查。通过后只有新修改、失败或未解决风险才需要重跑，不默认执行全量检查。`pnpm run check` 组合变更 lint、类型检查和全量守卫；`pnpm run check:full` 与 `pnpm run check:lint:full` 保留给显式全量核查及 CI/发布。
 
-`bun run check` 不运行测试，不能替代定向行为测试。
+`pnpm run check` 不运行测试，不能替代定向行为测试。
 
 额外约束：
 
-- 不使用裸 `bun test`，避免扫描整个 monorepo。
-- 不使用 `bunx vitest` 或直接 `vitest`：Windows 上 Bun worker 会在收集测试前因非法 file URL 全部失败。统一走 `scripts/quality/run-vitest.mjs`（内部用 Node 启动 Vitest）。
-- 不默认启动长驻的 `bun run dev`。`bun run verify:ui:*` 会启动或附着 Desktop 验证实例，只有用户在当前任务中明确要求使用该流程时才能运行；UI、图标、样式或 Renderer/Main 改动本身不构成授权，也不要仅因改动属于 UI 就询问用户是否运行。获得授权后只使用根目录入口，并按 [`docs/dev/README.md`](docs/dev/README.md) 操作。
+- 使用 `pnpm run test:pkg <name>` 或 `node scripts/quality/run-vitest.mjs --run <test-file>`；Windows 与其他平台统一走 Node 包装器，不直接执行 `vitest`、`pnpm exec vitest` 或 `vp test`，避免绕过版本和工作区选择。
+- 不默认启动长驻的 `pnpm run dev`。`pnpm run verify:ui:*` 会启动或附着 Desktop 验证实例，只有用户在当前任务中明确要求使用该流程时才能运行；UI、图标、样式或 Renderer/Main 改动本身不构成授权，也不要仅因改动属于 UI 就询问用户是否运行。获得授权后只使用根目录入口，并按 [`docs/dev/README.md`](docs/dev/README.md) 操作。
 - 获得 UI 验证授权后，默认使用 `verify:ui:status:dev` / `attach:dev` / `pw:dev` 附着用户已运行的开发环境；只有验证首次启动、空状态、数据迁移、隔离性或用户明确要求新环境时才使用 Fresh。不得仅因 Fresh 是无后缀命令的默认 Profile 就优先启动它。
-- 只有任务或验证明确需要构建产物时才运行相应的 `bun run build:*`，不要把全量构建当作默认反馈循环。
-- 修改 Go 包时，使用该包 README/Makefile 定义的定向测试和检查；根 `bun run check` 不覆盖 Go。
-- 移动端改动同样适用本节全部测试要求，根 `bun run check` 与 Vitest 都不覆盖它们。iOS 修改 `TengenKit` 时运行 `(cd apps/mobile/client-apple/TengenKit && swift test --no-parallel)`，其中 `LocalizationTests` 会拦下缺译文或键不一致；模拟器构建通过即可提交；界面效果由用户在真机上验收，`TengenUITests`（`scripts/ui-test.sh`）不是必做项，除非用户要求不运行。Android 使用 `./gradlew :shared:testAndroidHostTest`。
+- 只有任务或验证明确需要构建产物时才运行相应的 `pnpm run build:*`，不要把全量构建当作默认反馈循环。
+- 修改 Go 包时，使用该包 README/Makefile 定义的定向测试和检查；根 `pnpm run check` 不覆盖 Go。
+- 移动端改动同样适用本节全部测试要求，根 `pnpm run check` 与 Vitest 都不覆盖它们。iOS 修改 `TengenKit` 时运行 `(cd apps/mobile/client-apple/TengenKit && swift test --no-parallel)`，其中 `LocalizationTests` 会拦下缺译文或键不一致；模拟器构建通过即可提交；界面效果由用户在真机上验收，`TengenUITests`（`scripts/ui-test.sh`）不是必做项，除非用户要求不运行。Android 使用 `./gradlew :shared:testAndroidHostTest`。
 - 文档任务至少核对链接、命令和引用路径；文档专用修改不要求为了形式运行完整 TypeScript 检查。
 
 详细质量门禁见 [`docs/dev/quality-gates.md`](docs/dev/quality-gates.md)，Desktop 验证流程见 [`docs/dev/README.md`](docs/dev/README.md)。
@@ -248,7 +247,7 @@ Desktop 主进程部分目录还有更细规则；修改对应目录时必须继
 
 ### 发版期：审查测试声明并一次写成双语定稿
 
-- 合并 `dev` 到 `main`、打 tag 构建前，必须审查**上一个已发布版本（`v<上一版本>`）到当前准备构建版本之间**的全部修改，确认没有漏声明的测试、显式映射或包级测试入口会导致 `quality` 检测流程失败，并严格对齐 [`.github/workflows/quality.yml`](.github/workflows/quality.yml) 跑通 `bun run check:full`、`bun run test:quality`、`bun run verify:runtime-contract`、`bun run verify:artifact:installed`、`bun run test:changed --dry-run --base v<上一版本>` 与 `bun run test:changed --base v<上一版本>`（见 [`docs/dev/change-test-sync-guide.md`](docs/dev/change-test-sync-guide.md) 与 `tengen-release` skill）。
+- 合并 `dev` 到 `main`、打 tag 构建前，必须审查**上一个已发布版本（`v<上一版本>`）到当前准备构建版本之间**的全部修改，确认没有漏声明的测试、显式映射或包级测试入口会导致 `quality` 检测流程失败，并严格对齐 [`.github/workflows/quality.yml`](.github/workflows/quality.yml) 跑通 `pnpm run check:full`、`pnpm run test:quality`、`pnpm run verify:runtime-contract`、`pnpm run verify:artifact:installed`、`pnpm run test:changed --dry-run --base v<上一版本>` 与 `pnpm run test:changed --base v<上一版本>`（见 [`docs/dev/change-test-sync-guide.md`](docs/dev/change-test-sync-guide.md) 与 `tengen-release` skill）。
 - 两段（`## English`、`## 中文`）+ 每段最多 6 条 + 单条长度上限 + 文末 Full Changelog，由 `node scripts/release/release-notes.mjs --check` 机械校验；流水线 quality 阶段跑的就是它，不合规会直接失败。
 - 内部改动（重构、测试、依赖升级、开发文档）不进用户正文；确实整版没有可见变化时，两段各写一句说明。
 - 已发布版本的说明不得修改；发现写错另起一条修订说明。

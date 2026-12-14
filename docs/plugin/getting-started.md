@@ -46,7 +46,7 @@ npx tengen-plugin-cli reload my-plugin   # 提示有 pending 版本时
 
 ## 前置条件
 
-- Node / Bun（仓库统一用 [Bun](https://bun.sh)）。
+- Node.js 和项目使用的包管理器。仓库开发使用 Node.js 24.24.0 LTS 与 [pnpm 12](https://pnpm.io/)，外部插件可直接使用标准 Vite。
 - 一个 Tengen 桌面 App（用于安装调试）。
 - 插件用 React 19 + TypeScript + Vite，经 **Module Federation** 打成 remote。
 
@@ -86,25 +86,25 @@ dist/
   "type": "module",
   "scripts": {
 	"dev": "tengen-plugin dev",
-    "build": "bunx vite build",
-    "check": "bunx tsc --noEmit"
+    "build": "vite build",
+    "check": "tsc --noEmit"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.12",
-    "@types/react": "^19.1.1",
-    "@types/react-dom": "^19.1.1",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "@tengen-agent/plugin-sdk": "workspace:*",
     "@tengen-agent/plugin-vite": "workspace:*",
-    "react": "19.1.1",
-    "react-dom": "19.1.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "tailwindcss": "^4.1.12",
-    "typescript": "^5.9.2",
-    "vite": "^7.1.7"
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
   }
 }
 ```
 
-> `react` / `react-dom` 仅用于类型与本地构建——运行时由**宿主作为共享单例提供**，不会打进你的 bundle（见 [styling-and-pitfalls.md](./styling-and-pitfalls.md)）。`@tengen-agent/plugin-sdk` 同理：构建时被 external 化，运行时由宿主提供。可选 UI primitives `@tengen-agent/ui`（`Button` / `Dialog` / `Switch`…）需要同时设置 `hostUi: true` 并在 `devDependencies` 声明；没有使用时两者都不要添加。仓库内插件用 `workspace:*` 直链源码；仓库外插件改用发布版本号。
+> `react` / `react-dom` 仅用于类型与本地构建——运行时由**宿主作为共享单例提供**，不会打进你的 bundle（见 [styling-and-pitfalls.md](./styling-and-pitfalls.md)）。`@tengen-agent/plugin-sdk` 同理：构建时被 external 化，运行时由宿主提供。可选 UI primitives `@tengen-agent/ui`（`Button` / `Dialog` / `Switch`…）需要同时设置 `hostUi: true` 并在 `devDependencies` 声明；没有使用时两者都不要添加。仓库内插件用 `workspace:*` 直链源码，构建脚本用 `vp build`；仓库外插件把示例中的 `workspace:*` 换成已发布版本号，使用标准 `vite build` 即可。
 
 ## 3. vite.config.ts
 
@@ -192,7 +192,7 @@ export default definePlugin({
 ## 6. 构建与打包
 
 ```bash
-bunx vite build      # 产出 dist/（mf-manifest.json + remoteEntry.js + style.css）
+pnpm run build      # 产出 dist/（mf-manifest.json + remoteEntry.js + style.css）
 ```
 
 发布需要一个 **`.tengenpkg` 插件包**。它使用 ZIP 容器，根目录放 `plugin.json`，其下 `dist/`。两种方式：
@@ -274,13 +274,13 @@ GitHub 能力市场有两种分发合同：schema v1/v2 从 `source.path` 目录
 
 宿主会一直保留安装版或系统插件 staging 作为稳定基线；工程内开发服务器确认 manifest 可访问并完成插件本地入口模块图转换后，才发送版本化 ready 握手并原子切换到源码 overlay。ready 前的依赖编译失败不会替换当前插件，运行中的服务器异常退出会先回退稳定版本并有限重启。React 等宿主共享依赖仍在 Renderer 的真实 share scope 中加载。
 
-`bun run dev` 可单独启动同一个开发服务器并输出 NDJSON 状态，主要用于宿主或工具集成；已经用 `tengen-plugin-cli watch` 开了热更新时不要重复启动。安装更新版本仍会记为 **pending**，直到 `reload` 才切换正式安装态的 `activeVersion`。
+`pnpm run dev` 可单独启动同一个开发服务器并输出 NDJSON 状态，主要用于宿主或工具集成；已经用 `tengen-plugin-cli watch` 开了热更新时不要重复启动。安装更新版本仍会记为 **pending**，直到 `reload` 才切换正式安装态的 `activeVersion`。
 
 开发 Desktop 仓库内的 preset 时，不需要 `watch`。`apps/desktop` 的开发启动器默认会为当前
 `TENGEN_TENANT` 包含的全部 preset 启动开发服务器；直接运行即可：
 
 ```powershell
-bun run --cwd apps/desktop dev
+pnpm -C apps/desktop run dev
 ```
 
 需要缩小启动范围时，可显式指定逗号分隔的插件 id；显式设置为空字符串则关闭插件开发服务器，回落到
@@ -288,7 +288,7 @@ staging 制品：
 
 ```powershell
 $env:TENGEN_PLUGIN_DEV="git,content-creation"
-bun run --cwd apps/desktop dev
+pnpm -C apps/desktop run dev
 ```
 
 仓库外工程使用 `TENGEN_PLUGIN_DEV_ROOTS`，多个绝对路径以当前平台的 PATH 分隔符分开。该入口只在未打包的 Desktop 中生效；显式选择但尚未安装的 external 使用纯内存开发记录，退出 App 后不会写入插件注册表。

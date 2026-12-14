@@ -16,7 +16,7 @@ export function validatePlaywrightArguments(args: string[]): string | null {
     return null;
   }
   if (args.join(" ").length <= inlineRunCodeLimit) return null;
-  return "Inline run-code is too long for the Windows Bun launcher. Save the callback in a file and pass --filename=<path>.";
+  return "Inline run-code is too long for the Windows launcher. Save the callback in a file and pass --filename=<path>.";
 }
 
 export function formatPlaywrightAttachFailure(details: PlaywrightAttachFailureDetails): string {

@@ -44,10 +44,10 @@
 		"README.md"
 	],
 	"scripts": {
-		"clean": "rm -rf dist",
-		"build": "tsgo -p tsconfig.build.json",
-		"test": "bun ../../scripts/quality/run-vitest.mjs --run --config vitest.config.ts",
-		"prepublishOnly": "bun run clean && bun run build"
+		"clean": "shx rm -rf dist",
+		"build": "tsc -p tsconfig.build.json",
+		"test": "node ../../scripts/quality/run-vitest.mjs --run --config vitest.config.ts",
+		"prepublishOnly": "pnpm run clean && pnpm run build"
 	},
 	"dependencies": {
 		"@mariozechner/jiti": "^2.6.2",
@@ -69,13 +69,14 @@
 		"minimatch": "^10.1.1",
 		"proper-lockfile": "^4.1.2",
 		"strip-ansi": "^7.1.0",
-		"typescript": "^5.9.2"
+		"@typescript/typescript6": "catalog:"
 	},
 	"devDependencies": {
 		"@types/diff": "^7.0.2",
-		"@types/node": "^24.3.0",
+		"@types/node": "catalog:",
 		"@types/proper-lockfile": "^4.1.4",
-		"vitest": "^3.2.4"
+		"vitest": "catalog:",
+		"typescript": "catalog:"
 	},
 	"engines": {
 		"node": ">=20.0.0"

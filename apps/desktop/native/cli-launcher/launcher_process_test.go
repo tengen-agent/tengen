@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -147,6 +148,28 @@ func TestLauncherRunsTheBundledCliWithElectronAsNode(t *testing.T) {
 	}
 	if code != 3 {
 		t.Errorf("exit code = %d, want 3", code)
+	}
+}
+
+func TestDevelopmentLauncherRunsPinnedNodeAndEntry(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := filepath.Join(t.TempDir(), "路径 with spaces", "dev-launcher.mjs")
+	launcher := filepath.Join(t.TempDir(), exeName("tengen-dev"))
+	flags := "-X main.devNode=" + base64.StdEncoding.EncodeToString([]byte(self)) +
+		" -X main.devEntry=" + base64.StdEncoding.EncodeToString([]byte(entry))
+	if output, err := exec.Command("go", "build", "-ldflags", flags, "-o", launcher, ".").CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, output)
+	}
+	copyPath := filepath.Join(t.TempDir(), exeName("tengen"))
+	copyExecutable(t, launcher, copyPath)
+	stdout, stderr, code := runLauncher(t, copyPath, baseEnv(t), "rpc stdin", "--exit=4")
+	if code != 4 || !strings.Contains(stdout, "args="+entry+"|--exit=4\n") ||
+		!strings.Contains(stdout, "stdin=rpc stdin\n") || !strings.Contains(stdout, "ELECTRON_RUN_AS_NODE=\n") ||
+		!strings.Contains(stderr, "fake electron stderr") {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
 

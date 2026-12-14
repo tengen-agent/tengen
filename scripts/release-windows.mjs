@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 
 import { execFileSync } from "node:child_process";
 import { createReadStream, existsSync, readFileSync } from "node:fs";
@@ -12,7 +12,7 @@ const repoRoot = resolve(import.meta.dirname, "..");
 const desktopDir = join(repoRoot, "apps", "desktop");
 const releaseDir = join(desktopDir, "release");
 const desktopPackagePath = join(desktopDir, "package.json");
-const bunExecutable = process.platform === "win32" ? "bun.exe" : "bun";
+const pnpmExecutable = process.platform === "win32" ? "pnpm.exe" : "pnpm";
 const requireFromDesktop = createRequire(desktopPackagePath);
 const { parse: parseEnv } = requireFromDesktop("dotenv");
 const stableEnvironmentKeys = [
@@ -27,8 +27,8 @@ const stableEnvironmentKeys = [
 function usage(exitCode = 1) {
 	console.log(`Windows 桌面端构建 + R2 发布：
 
-  bun scripts/release-windows.mjs test --version 0.5.61
-  bun scripts/release-windows.mjs stable
+  node scripts/release-windows.mjs test --version 0.5.61
+  node scripts/release-windows.mjs stable
 
 可选参数：
   --check-only    只执行前置校验，不清理 release/、不构建
@@ -198,9 +198,9 @@ async function readOnlineVersion(updateUrl) {
 	return version;
 }
 
-function runBun(args, environment) {
-	console.log(`$ bun ${args.join(" ")}`);
-	execFileSync(bunExecutable, args, {
+function runPnpm(args, environment) {
+	console.log(`$ pnpm ${args.join(" ")}`);
+	execFileSync(pnpmExecutable, args, {
 		cwd: repoRoot,
 		env: environment,
 		stdio: "inherit",
@@ -343,14 +343,14 @@ async function main() {
 	await rm(releaseDir, { recursive: true, force: true });
 
 	step(`构建 Windows Inno ${version}`);
-	runBun(["run", "--cwd", "apps/desktop", "dist:win:inno"], childEnvironment);
+	runPnpm(["--dir", "apps/desktop", "run", "dist:win:inno"], childEnvironment);
 	if (options.channel === "stable") {
 		step("校验 stable 产物未混入开发环境地址");
 		await verifyPackagedStableEnvironment(version);
 	}
 
 	step("校验 Windows 安装产物");
-	runBun(["run", "--cwd", "apps/desktop", "verify:updates:windows"], childEnvironment);
+	runPnpm(["--dir", "apps/desktop", "run", "verify:updates:windows"], childEnvironment);
 
 	if (options.skipPublish) {
 		step("已跳过 R2 发布（--skip-publish）");
@@ -359,7 +359,7 @@ async function main() {
 	}
 
 	step(`发布到 ${options.channel}：${updateUrl}`);
-	runBun(["run", "--cwd", "apps/desktop", "publish:updates:r2"], childEnvironment);
+	runPnpm(["--dir", "apps/desktop", "run", "publish:updates:r2"], childEnvironment);
 
 	step(`完成：Windows ${version} 已发布到 ${options.channel}`);
 	console.log("下一步：从更低版本安装包完成一次「检查 -> 差分下载 -> 更新并重启」闭环。");

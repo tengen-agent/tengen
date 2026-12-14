@@ -81,7 +81,8 @@ describe("matchCommandMenuEntry", () => {
 	});
 
 	it("returns merged highlight ranges when two tokens cover the same span", () => {
-		const match = matchCommandMenuEntry({ title: "tengen-agent" }, ["open", "openv"]);
+		const match = matchCommandMenuEntry({ title: "tengen-agent" }, ["teng", "tenge"]);
+		expect(matchCommandMenuEntry({ title: "tengen-agent" }, ["open", "openv"])).toBeNull();
 		expect(match?.titleHighlights).toEqual([{ start: 0, end: 5 }]);
 	});
 

@@ -8,7 +8,7 @@
  * - `--retarget x.y.z`：开发到一半决定这一版换个版本号（比如 0.5.70 改叫 0.6.0）。
  *   发布说明改名、改标题，已有条目原样保留；只允许还没发布的版本。
  *
- * 两者都同步改 apps/desktop/package.json 与 bun.lock 里的桌面端版本，并新建或改名
+ * pnpm 的 importer 不记录应用自身的版本。两者只改 apps/desktop/package.json，并新建或改名
  * `.github/release-notes/v<version>.md`。版本号必须比最近一个已发布的 tag 大。
  */
 
@@ -28,7 +28,6 @@ import {
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const DESKTOP_PACKAGE_PATH = "apps/desktop/package.json";
-const LOCKFILE_PATH = "bun.lock";
 const VERSION_PATTERN = /^(\d+)\.(\d+)\.(\d+)$/;
 
 function parts(version) {
@@ -76,24 +75,11 @@ export function latestReleasedVersion(tags) {
 	return versions.sort(compareVersions).at(-1) ?? null;
 }
 
-/** 只改 bun.lock 里 apps/desktop 那一块的 version，其余字节不动。 */
-export function setLockfileDesktopVersion(text, version) {
-	const pattern = /("apps\/desktop": \{\s*"name": "@tengen\/desktop",\s*"version": ")(\d+\.\d+\.\d+)(")/;
-	if (!pattern.test(text)) throw new Error("bun.lock has no apps/desktop workspace entry with a version");
-	return text.replace(pattern, `$1${version}$3`);
-}
-
-export function lockfileDesktopVersion(text) {
-	return /"apps\/desktop": \{\s*"name": "@tengen\/desktop",\s*"version": "(\d+\.\d+\.\d+)"/.exec(text)?.[1] ?? null;
-}
-
 function writeVersion(root, version) {
 	const packagePath = join(root, DESKTOP_PACKAGE_PATH);
 	const manifest = JSON.parse(readFileSync(packagePath, "utf8"));
 	manifest.version = version;
 	writeFileSync(packagePath, `${JSON.stringify(manifest, null, "\t")}\n`);
-	const lockPath = join(root, LOCKFILE_PATH);
-	if (existsSync(lockPath)) writeFileSync(lockPath, setLockfileDesktopVersion(readFileSync(lockPath, "utf8"), version));
 }
 
 function assertNewerThanReleased(version, latestReleased, allowIrregular) {
@@ -171,7 +157,7 @@ function main(argv) {
 		);
 	}
 	console.log(`v${result.from} → v${result.version} (${result.bump}); notes: ${result.notesPath}`);
-	console.log(`Changed: ${DESKTOP_PACKAGE_PATH}, ${LOCKFILE_PATH}, ${result.notesPath}`);
+	console.log(`Changed: ${DESKTOP_PACKAGE_PATH}, ${result.notesPath}`);
 }
 
 function isExecutedDirectly() {

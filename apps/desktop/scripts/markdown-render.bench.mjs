@@ -20,7 +20,7 @@ try {
 	await build({
 		configFile: false, root: desktop, logLevel: "error",
 		resolve: { alias: [{ find: "react-dom/client", replacement: localRequire.resolve("react-dom/profiling") }] },
-		esbuild: { jsx: "automatic" },
+		oxc: { jsx: { runtime: "automatic" } },
 		define: { "process.env.NODE_ENV": '"production"' },
 		build: {
 			outDir: directory, emptyOutDir: false,

@@ -45,7 +45,7 @@ start_harness() {
 	cleanup
 	info="$(mktemp -t tengen-interop).json"
 	local log="$logs/harness-$appearance.log"
-	TENGEN_INTEROP_REPIN=1 bun "$here/interop-desktop.ts" "$info" >"$log" 2>&1 &
+	TENGEN_INTEROP_REPIN=1 pnpm -C "$here/../../../.." exec tsx "$here/interop-desktop.ts" "$info" >"$log" 2>&1 &
 	harness=$!
 	for _ in $(seq 1 100); do [[ -s "$info" ]] && return 0; sleep 0.1; done
 	echo "interop harness did not start"

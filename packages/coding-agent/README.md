@@ -171,9 +171,9 @@ Node 包目录探测、环境目录解析和 manifest 读取位于 `host/node-co
 从仓库根目录运行：
 
 ```bash
-bun run check:quick
-bun run test:pkg coding-agent
-bun run check
+pnpm run check:quick
+pnpm run test:pkg coding-agent
+pnpm run check
 ```
 
 跨宿主会话验证使用仓库提供的 Agent Host 验证脚本。不要通过新增旧执行入口来修复宿主差异。

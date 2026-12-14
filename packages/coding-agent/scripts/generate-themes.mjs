@@ -23,7 +23,7 @@ if (printOnly) {
 	process.stdout.write(content);
 } else if (checkOnly) {
 	if (readFileSync(outputFile, "utf-8") !== content) {
-		throw new Error("[generate-themes] builtin-theme-documents.ts is stale; run bun run generate:themes");
+		throw new Error("[generate-themes] builtin-theme-documents.ts is stale; run pnpm run generate:themes");
 	}
 	console.log("[generate-themes] 2 built-in themes are current");
 } else {

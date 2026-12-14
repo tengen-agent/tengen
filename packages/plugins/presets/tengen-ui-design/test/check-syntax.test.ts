@@ -59,33 +59,14 @@ const BROKEN_FRAME = [
 	"}",
 ].join("\n");
 
-/**
- * 生产链路用的是引擎自己装的那份 esbuild（vite 的直接依赖）。测试环境里没有引擎，
- * 就从 vitest 的依赖链上借一份——bun 的隔离 store 不把 esbuild 提到顶层，直接
- * resolve 是找不到的。
- */
-function resolveEsbuild(): string | null {
-	const here = createRequire(import.meta.url);
-	try {
-		return here.resolve("esbuild");
-	} catch {
-		// 继续往下试
-	}
-	try {
-		return createRequire(here.resolve("vitest")).resolve("esbuild");
-	} catch {
-		return null;
-	}
-}
-
-const esbuildPath = resolveEsbuild();
+const esbuildPath = createRequire(import.meta.url).resolve("esbuild");
 const workDir = mkdtempSync(join(tmpdir(), "vetd-syntax-"));
 
 afterAll(() => {
 	rmSync(workDir, { recursive: true, force: true });
 });
 
-it.skipIf(esbuildPath === null)("reports only the files that do not parse, with the failing line", () => {
+it("reports only the files that do not parse, with the failing line", () => {
 	mkdirSync(join(workDir, "frames"), { recursive: true });
 	mkdirSync(join(workDir, "components"), { recursive: true });
 	writeFileSync(join(workDir, "frames", "overview.tsx"), OK_FRAME);
@@ -114,7 +95,7 @@ it.skipIf(esbuildPath === null)("reports only the files that do not parse, with 
 		"process.stdout.write(JSON.stringify(out));",
 	].join("");
 	const stdout = execFileSync(process.execPath, ["-e", script], {
-		env: { ...process.env, VETD_ESBUILD: esbuildPath as string, VETD_DIR: workDir },
+		env: { ...process.env, VETD_ESBUILD: esbuildPath, VETD_DIR: workDir },
 		encoding: "utf8",
 	});
 

@@ -2,8 +2,8 @@
  * Fail on unresolved git conflict markers in sources.
  *
  * Usage:
- *   bun run scripts/quality/check-conflict-markers.mjs
- *   bun run scripts/quality/check-conflict-markers.mjs --staged
+ *   node scripts/quality/check-conflict-markers.mjs
+ *   node scripts/quality/check-conflict-markers.mjs --staged
  */
 
 import { existsSync } from "node:fs";

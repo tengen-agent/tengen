@@ -1,7 +1,7 @@
 /**
  * Root tsconfig path maps must explicitly point every workspace TypeScript
  * package.json export at source. `check` typechecks a clean tree without dist;
- * Node16 + tsgo will not treat `@scope/pkg/sub` -> `src/sub` as `src/sub/index.ts`,
+ * Node16 + tsc will not treat `@scope/pkg/sub` -> `src/sub` as `src/sub/index.ts`,
  * and package.json exports only name dist/*.d.ts.
  */
 

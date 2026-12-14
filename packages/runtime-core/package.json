@@ -50,16 +50,16 @@
 		"dist"
 	],
 	"scripts": {
-		"clean": "rm -rf dist",
-		"build": "tsgo -p tsconfig.build.json",
-		"test": "bun ../../scripts/quality/run-vitest.mjs --run --config vitest.config.ts"
+		"clean": "shx rm -rf dist",
+		"build": "tsc -p tsconfig.build.json",
+		"test": "node ../../scripts/quality/run-vitest.mjs --run --config vitest.config.ts"
 	},
 	"dependencies": {
 		"@tengen/agent-core": "workspace:*",
 		"@tengen/ai": "workspace:*"
 	},
 	"devDependencies": {
-		"typescript": "^5.9.2",
-		"@types/node": "^24.3.0"
+		"typescript": "catalog:",
+		"@types/node": "catalog:"
 	}
 }

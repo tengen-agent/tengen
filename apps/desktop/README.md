@@ -80,17 +80,17 @@ runtime, speech utility-process entry, microphone permission, or Renderer microp
 
 ```powershell
 $env:TENGEN_SPEECH_INPUT_ENABLED="false"
-bun run dist:opensource
+pnpm run dist:opensource
 ```
 
 The value is a build-wide contract and must be exactly `true` or `false`; it cannot be changed after
 packaging. It switches the whole feature on or off and never selects a model bundling mode.
 
-`bun run build`, `prepare-pack.js` and release packaging never read, download or copy the model.
-`bun run prepare:speech-models` (reads `.env.production`) and `bun run prepare:speech-models:dev`
+`pnpm run build`, `prepare-pack.js` and release packaging never read, download or copy the model.
+`pnpm run prepare:speech-models` (reads `.env.production`) and `pnpm run prepare:speech-models:dev`
 (reads `.env.development`) remain explicit development and real-model smoke entries: they place a
-verified model in the gitignored `resources/speech-models/`. After `bun run build:main`, run
-`bun run verify:speech-host` to exercise the real Electron utility process with the Sherpa runtime and
+verified model in the gitignored `resources/speech-models/`. After `pnpm run build:main`, run
+`pnpm run verify:speech-host` to exercise the real Electron utility process with the Sherpa runtime and
 that model through initialize, start, audio, and stop.
 
 ## Node.js and Python
@@ -113,7 +113,9 @@ See [team task recovery](docs/agent-team-recovery.md) for automatic recovery lim
 
 ## Development
 
-Use Node.js 24.24.0 LTS and the repository-pinned Bun version. Electron 45.7.0 bundles its own Node.js 24 runtime for the main process and packaged CLI; it does not replace the interpreter used by external tools. The app requires macOS 13 or later; developing with the standalone Node.js 24 distribution requires macOS 13.5 or later. Electron downloads its binary on first use. For offline development, run `bun run --cwd apps/desktop install-electron` once while online.
+Use Node.js 24.24.0 LTS and the repository-pinned pnpm version. Electron 45.7.0 bundles its own Node.js 24 runtime for the main process and packaged CLI; it does not replace the interpreter used by external tools. The app requires macOS 13 or later; developing with the standalone Node.js 24 distribution requires macOS 13.5 or later. Electron downloads its binary on first use. For offline development, run `pnpm -C apps/desktop exec install-electron` from the repository root once while online.
+
+The bundled `tengen` command uses the Go launcher and Electron's Node runtime, not the CLI from the user's `PATH`. Desktop builds the CLI and RPC entries locally from the same sources as the [npm package](../cli-host/README.md); no separate CLI installation is needed.
 
 ### Desktop workspaces
 
@@ -195,7 +197,7 @@ and internal query health. Remote export still requires explicit `TENGEN_TRACING
 
 ### Local development
 
-Run `bun dev` from this package after installing the monorepo dependencies. The development startup
+Run `pnpm run dev` from this package after installing the monorepo dependencies. The development startup
 uses the root Turborepo task graph and local cache to build changed workspace prerequisites, stages
 plugin and theme manifests, then starts the renderer, theme server, and Electron process in parallel.
 
@@ -210,8 +212,8 @@ switches the whole environment — data root and browser profile — with no sha
 Two scripts make the common pair explicit:
 
 ```bash
-bun run dev:isolated   # ~/.tengen-dev (same as `bun dev`)
-bun run dev:home       # ~/.tengen
+pnpm run dev:isolated   # ~/.tengen-dev (same as `pnpm run dev`)
+pnpm run dev:home       # ~/.tengen
 ```
 
 Saved credentials are shared too: `safeStorage` derives its master key from the Electron app name, so
@@ -219,7 +221,7 @@ that name is fixed by `src/shared/app-identity.ts` and must stay equal to the na
 packaged `package.json` by `scripts/prepare-pack.js`. Changing it strands every credential already
 encrypted under the old name.
 
-`bun run dev:home` shares `~/.tengen` with packaged builds; do not run both at the same time, since
+`pnpm run dev:home` shares `~/.tengen` with packaged builds; do not run both at the same time, since
 the single-instance lock keys on the Chromium profile and will not stop the second process. The
 project-level `<cwd>/.tengen` directory is intentionally fixed and does not follow `TENGEN_CONFIG_DIR`
 (see `packages/coding-agent/src/config.ts`).
@@ -259,14 +261,14 @@ Uses WebdriverIO + `@wdio/electron-service` (see `wdio.conf.ts`, `e2e/`).
 
 ```bash
 # 1) Build main / preload / renderer artifacts
-bun run build
+pnpm run build
 
 # 2) Unpackaged smoke (default: dist/main/index.js)
-bun run test:e2e
+pnpm run test:e2e
 
 # Or smoke against an open-source electron-builder unpacked binary
-bun run dist:opensource -- --target dir
-bun run test:e2e:packaged
+pnpm run dist:opensource --target dir
+pnpm run test:e2e:packaged
 ```
 
 Runtime sets `TENGEN_E2E=1`, `TENGEN_CONFIG_DIR=.tengen-e2e`, and isolates Chromium profile under `.wdio-electron-user-data`.

@@ -14,7 +14,7 @@
 #
 # local 通道用于快速验证更新链路本身：保留签名（Squirrel.Mac 必需）但跳过公证，
 # 省掉每轮 10~30 分钟的 Apple 排队；产物落到 ~/.tengen/local-updates 并由
-# `bun run serve:updates:local` 分发。多个版本会累积在该目录——差分下载需要读
+# `pnpm run serve:updates:local` 分发。多个版本会累积在该目录——差分下载需要读
 # **旧版本**的 blockmap。未公证产物不可分发，test/stable 的发布门禁会用
 # `stapler validate` 挡住它们。
 #
@@ -224,10 +224,10 @@ for arch in "${ARCH_LIST[@]}"; do
 	else
 		step "构建 ${arch}（签名 + 公证，通常 40~70 分钟）"
 	fi
-	bun run --cwd "${DESKTOP_DIR}" "dist:mac:${arch}"
+	pnpm --dir "${DESKTOP_DIR}" run "dist:mac:${arch}"
 
 	step "校验 ${arch} 产物"
-	bun run --cwd "${DESKTOP_DIR}" verify:updates:mac
+	pnpm --dir "${DESKTOP_DIR}" run verify:updates:mac
 
 	if [[ "${ARCH}" == "both" ]]; then
 		# 两次构建都写同名 latest-mac.yml，后一次会覆盖前一次，先按架构改名
@@ -237,7 +237,7 @@ done
 
 if [[ "${ARCH}" == "both" ]]; then
 	step "合并双架构元数据"
-	bun run --cwd "${DESKTOP_DIR}" merge:updates:mac
+	pnpm --dir "${DESKTOP_DIR}" run merge:updates:mac
 fi
 
 if [[ "${SKIP_PUBLISH}" -eq 1 ]]; then
@@ -260,7 +260,7 @@ if [[ "${CHANNEL}" == "local" ]]; then
 	echo
 	echo "下一步："
 	echo "  1. 起分发服务（另开一个终端，必须保持运行）："
-	echo "       bun run --cwd apps/desktop serve:updates:local"
+	echo "       pnpm --dir apps/desktop run serve:updates:local"
 	echo "  2. 首次：装 release/ 里的 DMG 到 /Applications，然后播种差分基线："
 	echo "       cp release/Tengen-${VERSION}-arm64-mac.zip ~/Library/Caches/tengen-updater/update.zip"
 	echo "  3. 再构建一个更高版本，从终端启动旧版验证更新："
@@ -270,7 +270,7 @@ if [[ "${CHANNEL}" == "local" ]]; then
 fi
 
 step "发布到 ${TENGEN_UPDATE_URL}"
-bun run --cwd "${DESKTOP_DIR}" publish:updates:r2
+pnpm --dir "${DESKTOP_DIR}" run publish:updates:r2
 
 step "完成：${VERSION} 已发布到 ${CHANNEL}"
 echo

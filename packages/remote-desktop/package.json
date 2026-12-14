@@ -19,13 +19,13 @@
 		"dist"
 	],
 	"scripts": {
-		"clean": "rm -rf dist",
-		"build": "tsgo -p tsconfig.build.json",
-		"test": "bun ../../scripts/quality/run-vitest.mjs --run --config vitest.config.ts",
-		"test:e2e": "bun run build && electron scripts/webrtc-e2e-main.cjs"
+		"clean": "shx rm -rf dist",
+		"build": "tsc -p tsconfig.build.json",
+		"test": "node ../../scripts/quality/run-vitest.mjs --run --config vitest.config.ts",
+		"test:e2e": "pnpm run build && electron scripts/webrtc-e2e-main.cjs"
 	},
 	"devDependencies": {
 		"electron": "45.7.0",
-		"typescript": "^5.9.2"
+		"typescript": "catalog:"
 	}
 }

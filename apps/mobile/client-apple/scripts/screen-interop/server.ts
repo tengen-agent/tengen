@@ -15,10 +15,13 @@ import {
 	toBase64Url,
 } from "@tengen/remote-control";
 import { decodeRemoteDesktopSignal } from "@tengen/remote-desktop";
-import type { ServerWebSocket } from "bun";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { WebSocketServer, type WebSocket } from "ws";
+import { build } from "vite";
 
 type SocketData = { role: "lan" | "host" | "viewer"; handlers?: RemoteTransportHandlers };
-type Socket = ServerWebSocket<SocketData>;
+type Socket = WebSocket & { data: SocketData };
 const infoFile = process.argv[2];
 if (!infoFile) throw new Error("Expected an output info file");
 const identity = generateIdentityKeyPair();
@@ -28,9 +31,19 @@ const journal = new RemoteEventJournal();
 let host: Socket | undefined;
 let viewer: Socket | undefined;
 let control: RemoteTransportHandlers | undefined;
-const bundle = await Bun.build({ entrypoints: [join(import.meta.dir, "host.ts")], target: "browser" });
-if (!bundle.success) throw new Error("Screen host bundle failed");
-const hostScript = await bundle.outputs[0].text();
+const result = await build({
+	configFile: false,
+	build: {
+		write: false,
+		target: "esnext",
+		lib: { entry: join(import.meta.dirname, "host.ts"), formats: ["es"] },
+		rolldownOptions: { output: { codeSplitting: false } },
+	},
+});
+const output = Array.isArray(result) ? result[0] : result;
+if (!("output" in output)) throw new Error("Missing screen host output");
+const hostScript = output.output.find((chunk) => chunk.type === "chunk" && chunk.isEntry)?.code;
+if (!hostScript) throw new Error("Screen host bundle failed");
 
 function connect(transport: RemoteTransport) {
 	const connection = new RemoteConnection(transport, {
@@ -47,9 +60,9 @@ function connect(transport: RemoteTransport) {
 		if (event.type === "state" && event.state === "online") {
 			void connection.emitEvent("device.status", {
 				deviceName: "Screen Fixture",
-				lanEndpoints: [`127.0.0.1:${server.port}`],
+				lanEndpoints: [`127.0.0.1:${port}`],
 				relayEnabled: true,
-				relayBaseUrl: `ws://127.0.0.1:${server.port}`,
+				relayBaseUrl: `ws://127.0.0.1:${port}`,
 				screen: true,
 				desktopControl: true,
 				runningSessionCount: 0,
@@ -72,57 +85,50 @@ function connect(transport: RemoteTransport) {
 	void connection.connect();
 }
 
-const server = Bun.serve<SocketData>({
-	hostname: "127.0.0.1",
-	port: 0,
-	fetch(request, server) {
-		const url = new URL(request.url);
-		if (url.pathname === "/")
-			return new Response('<script type="module" src="/host.js"></script>', {
-				headers: { "content-type": "text/html" },
+const server = createServer((request, response) => {
+	const path = request.url?.split("?")[0];
+	if (path === "/")
+		return response
+			.writeHead(200, { "content-type": "text/html" })
+			.end('<script type="module" src="/host.js"></script>');
+	if (path === "/host.js") return response.writeHead(200, { "content-type": "text/javascript" }).end(hostScript);
+	if (path === "/config")
+		return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ pairingId }));
+	response.writeHead(path === "/ready" ? (host ? 200 : 503) : 404).end();
+});
+const sockets = new WebSocketServer({ noServer: true });
+server.on("upgrade", (request, stream, head) => {
+	const url = new URL(request.url ?? "/", "http://127.0.0.1");
+	let role: SocketData["role"] | undefined;
+	if (url.pathname === "/host") role = "host";
+	if (url.pathname === `/v2/lan/${pairingId}`) role = "lan";
+	if (url.pathname === `/v2/desktop/${pairingId}/viewer`) role = "viewer";
+	if (!role) return stream.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
+	const protocols = request.headers["sec-websocket-protocol"]?.split(",").map((value) => value.trim()) ?? [];
+	if (role !== "host" && !protocols.includes(`tengen.pairing.${secret}`))
+		return stream.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+	const data: SocketData = { role };
+	sockets.handleUpgrade(request, stream, head, (ws) => {
+		const socket: Socket = Object.assign(ws, { data });
+		socket.on("error", () => socket.terminate());
+		if (socket.data.role === "host") host = socket;
+		if (socket.data.role === "viewer") viewer = socket;
+		if (host && viewer)
+			host.send(JSON.stringify({ type: "signal", signal: { type: "peer_ready", protocolVersion: 1 } }));
+		if (socket.data.role === "lan")
+			connect({
+				async connect(handlers) {
+					socket.data.handlers = handlers;
+				},
+				async send(frame) {
+					socket.send(encodeRemoteFrame(frame));
+				},
+				async close() {
+					socket.close();
+				},
 			});
-		if (url.pathname === "/host.js")
-			return new Response(hostScript, { headers: { "content-type": "text/javascript" } });
-		if (url.pathname === "/config") return Response.json({ pairingId });
-		if (url.pathname === "/ready") return new Response(null, { status: host ? 200 : 503 });
-		let role: SocketData["role"] | undefined;
-		if (url.pathname === "/host") role = "host";
-		if (url.pathname === `/v2/lan/${pairingId}`) role = "lan";
-		if (url.pathname === `/v2/desktop/${pairingId}/viewer`) role = "viewer";
-		if (!role) return new Response(null, { status: 404 });
-		const protocols =
-			request.headers
-				.get("sec-websocket-protocol")
-				?.split(",")
-				.map((value) => value.trim()) ?? [];
-		if (role !== "host" && !protocols.includes(`tengen.pairing.${secret}`)) return new Response(null, { status: 401 });
-		return server.upgrade(request, {
-			data: { role },
-			headers: protocols.length ? { "sec-websocket-protocol": protocols[0] } : undefined,
-		})
-			? undefined
-			: new Response(null, { status: 400 });
-	},
-	websocket: {
-		open(socket) {
-			if (socket.data.role === "host") host = socket;
-			if (socket.data.role === "viewer") viewer = socket;
-			if (host && viewer)
-				host.send(JSON.stringify({ type: "signal", signal: { type: "peer_ready", protocolVersion: 1 } }));
-			if (socket.data.role === "lan")
-				connect({
-					async connect(handlers) {
-						socket.data.handlers = handlers;
-					},
-					async send(frame) {
-						socket.send(encodeRemoteFrame(frame));
-					},
-					async close() {
-						socket.close();
-					},
-				});
-		},
-		message(socket, data) {
+		socket.on("message", (raw, binary) => {
+			const data = binary ? raw : raw.toString();
 			if (typeof data !== "string") return;
 			try {
 				if (socket.data.role === "lan") {
@@ -164,29 +170,34 @@ const server = Bun.serve<SocketData>({
 				console.error("Invalid screen fixture message");
 				socket.close(1002);
 			}
-		},
-		close(socket) {
+		});
+		socket.on("close", () => {
 			if (socket === viewer) viewer = undefined;
 			if (socket === host) {
 				host = undefined;
 				control?.onClose("host closed");
 			}
 			socket.data.handlers?.onClose("closed");
-		},
-	},
+		});
+	});
 });
+server.listen(0, "127.0.0.1");
+await once(server, "listening");
+const address = server.address();
+if (!address || typeof address === "string") throw new Error("Missing screen port");
+const port = address.port;
 writeFileSync(
 	infoFile,
 	JSON.stringify({
-		port: server.port,
+		port: port,
 		invite: buildPairingUri({
 			version: 2,
 			pairingId,
 			mobileSecret: secret,
 			desktopIdentityKey: toBase64Url(identity.publicKey),
 			desktopName: "Screen Fixture",
-			lanEndpoints: [`127.0.0.1:${server.port}`],
-			relayBaseUrl: `ws://127.0.0.1:${server.port}`,
+			lanEndpoints: [`127.0.0.1:${port}`],
+			relayBaseUrl: `ws://127.0.0.1:${port}`,
 		}),
 	}),
 );

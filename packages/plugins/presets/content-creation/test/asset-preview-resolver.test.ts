@@ -160,6 +160,9 @@ function createStorage(getBlobRef: PluginStorageApi["getBlobRef"]): PluginStorag
 		putBlob: async (input) => ({ id: input.id ?? "blob", url: "", mimeType: input.mimeType }),
 		putBlobFromFile: async (input) => ({ id: input.id ?? "blob", url: "", mimeType: input.mimeType }),
 		readBlob: async () => null,
+		deleteBlob: async () => {
+			throw new Error("Unexpected blob deletion");
+		},
 		getBlobRef,
 	};
 }

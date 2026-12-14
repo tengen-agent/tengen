@@ -29,7 +29,7 @@ export function shouldSkipWorkspaceInstall(options) {
 	const ci = Object.hasOwn(options, "ci") ? options.ci : process.env.CI;
 	if (!workspaceNodeModulesReady) return false;
 	if (cacheInstallHash === installHash) return true;
-	// CI 工作流前置已执行冻结安装，不再对已就绪的 node_modules 重复跑第二次 bun install，
+	// CI 工作流前置已执行冻结安装，不再对已就绪的 node_modules 重复跑第二次 pnpm install，
 	// 避免 Windows isolated linker 重入导致依赖链异常或额外耗时。
 	return ci === true || ci === "true" || ci === "1";
 }
@@ -244,7 +244,7 @@ async function main() {
 	}
 
 	const cache = await readCache();
-	const installHash = await hashFiles([join(monorepoRoot, "package.json"), join(monorepoRoot, "bun.lock")]);
+	const installHash = await hashFiles([join(monorepoRoot, "package.json"), join(monorepoRoot, "pnpm-lock.yaml"), join(monorepoRoot, "pnpm-workspace.yaml")]);
 	const workspaceNodeModulesDirs = [
 		join(monorepoRoot, "node_modules"),
 		...["plugin-sdk", "plugin-vite", "plugin-cli"].map((name) => join(pluginsDir, name, "node_modules")),
@@ -261,7 +261,7 @@ async function main() {
 		const reason = cache.installHash === installHash ? "无变更" : "CI 已完成依赖安装";
 		console.log(`[build-presets] 跳过根 workspace 依赖安装（${reason}）`);
 	} else {
-		await run("bun", ["install", "--frozen-lockfile"], monorepoRoot, "安装根 workspace 依赖");
+		await run("pnpm", ["install", "--frozen-lockfile"], monorepoRoot, "安装根 workspace 依赖");
 		cache.installHash = installHash;
 		await writeCache(cache);
 	}
@@ -270,7 +270,7 @@ async function main() {
 		console.log("[build-presets] 插件工具包已由 workspace 前置构建完成，跳过");
 	} else {
 		for (const name of ["plugin-sdk", "plugin-vite", "plugin-cli"]) {
-			await run("bun", ["run", "build"], join(pluginsDir, name), `构建插件工具包 ${name}`);
+			await run("pnpm", ["run", "build"], join(pluginsDir, name), `构建插件工具包 ${name}`);
 		}
 	}
 
@@ -298,7 +298,7 @@ async function main() {
 
 	await runPresetBuilds(
 		changedEntries,
-		(name, signal) => run("bun", ["run", "build"], join(presetsDir, name), `构建 ${name}`, signal),
+		(name, signal) => run("pnpm", ["run", "build"], join(presetsDir, name), `构建 ${name}`, signal),
 		resolvePresetBuildConcurrency(),
 	);
 

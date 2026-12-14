@@ -37,7 +37,7 @@ if (process.argv.includes("--development")) {
 		: [];
 	for (const name of entries) {
 		const themeDir = join(builtinThemesDir, name);
-		await run("bun", ["run", "build"], themeDir);
+		await run("pnpm", ["run", "build"], themeDir);
 		packageTheme(themeDir);
 	}
 	stageSystemThemesFromArchives(devSystemThemesDir, "build-themes");

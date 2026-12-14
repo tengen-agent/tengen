@@ -25,5 +25,5 @@ Remote Cache 当前保持关闭。仓库侧已经完成以下前置条件：
 8. 更新 ADR-0079 的 Remote Cache 决策、`.github/workflows` 的 secret 接线和故障回退说明，再把
    `remoteCache.enabled` 改为 `true`。
 
-试验应从纯 tsgo 包开始，再扩展到 CLI 和 Vite 插件；Desktop、模型下载、Preset staging、Electron 打包、Go 与
+试验应从纯 tsc 包开始，再扩展到 CLI 和 Vite 插件；Desktop、模型下载、Preset staging、Electron 打包、Go 与
 Kotlin 生命周期不进入首批 Remote Cache 范围。

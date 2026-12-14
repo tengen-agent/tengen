@@ -50,6 +50,9 @@ function createStorage() {
 		putBlob: async () => ({ id: "blob", url: "blob:test", mimeType: "application/octet-stream" }),
 		putBlobFromFile: async (input) => ({ id: input.id ?? "blob", url: "blob:test", mimeType: input.mimeType }),
 		readBlob: async () => null,
+		deleteBlob: async () => {
+			throw new Error("Unexpected blob deletion");
+		},
 		getBlobRef: async () => null,
 	};
 	return { files, storage };

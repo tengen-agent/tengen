@@ -1,14 +1,14 @@
 import { execFile } from "node:child_process";
-import { accessSync, constants } from "node:fs";
-import { access, chmod, copyFile, mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
-import { basename, delimiter, join } from "node:path";
+import { constants } from "node:fs";
+import { access, chmod, copyFile, mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { getAgentDir } from "@tengen/coding-agent/config";
 
 const execFileAsync = promisify(execFile);
 
 const DEV_CLI_DIR = ".desktop-dev";
-const LAUNCHER_SOURCE_NAME = "tengen-dev-cli-launcher.js";
+const LAUNCHER_SOURCE_NAME = "tengen-dev-cli-launcher.mjs";
 const LAUNCHER_BINARY_BASE_NAME = "tengen-dev-cli-launcher";
 const TENGEN_CLI_BINARY_BASE_NAME = "tengen-cli-app";
 const TENGEN_COMMAND_NAMES = process.platform === "win32" ? ["tengen.exe"] : ["tengen"];
@@ -55,30 +55,7 @@ async function copyFileIfChanged(sourcePath: string, targetPath: string): Promis
 	await copyFile(sourcePath, targetPath);
 }
 
-async function needsCompile(sourcePath: string, binaryPath: string, sourceChanged: boolean): Promise<boolean> {
-	if (sourceChanged) return true;
-	try {
-		const [sourceStats, binaryStats] = await Promise.all([stat(sourcePath), stat(binaryPath)]);
-		return sourceStats.mtimeMs > binaryStats.mtimeMs;
-	} catch {
-		return true;
-	}
-}
-
-async function getNewestFileMtimeMs(dir: string): Promise<number> {
-	const entries = await readdir(dir, { withFileTypes: true });
-	const mtimes = await Promise.all(
-		entries.map(async (entry) => {
-			const entryPath = join(dir, entry.name);
-			if (entry.isDirectory()) return await getNewestFileMtimeMs(entryPath);
-			if (!entry.isFile()) return 0;
-			return (await stat(entryPath)).mtimeMs;
-		}),
-	);
-	return Math.max(0, ...mtimes);
-}
-
-function createLauncherSource(options: DevCliShimOptions): string {
+export function createLauncherSource(options: DevCliShimOptions): string {
 	// Use spawn + explicit pipe forwarding instead of spawnSync's "inherit".
 	// On Windows, GUI-subsystem children (Electron) inheriting a Go-created
 	// stdin pipe handle end up with a stream that Node's readline sees as
@@ -103,38 +80,22 @@ child.on("error", (err) => {
 \tprocess.exit(1);
 });
 
-process.stdin.on("error", () => {});
-child.stdin.on("error", () => {});
+// The child may close stdin before its final frame; preserve its exit status on EPIPE.
+function reportStreamError(error) {
+	if (error.code !== "EPIPE") console.error(error.message);
+}
+process.stdin.on("error", reportStreamError);
+child.stdin.on("error", reportStreamError);
 process.stdin.pipe(child.stdin);
 child.stdout.pipe(process.stdout);
 child.stderr.pipe(process.stderr);
 
-child.on("exit", (code, signal) => {
-\tprocess.exit(code ?? (signal ? 1 : 0));
+child.on("close", (code, signal) => {
+\tprocess.stdin.unpipe(child.stdin);
+\tprocess.stdin.pause();
+\tprocess.exitCode = code ?? (signal ? 1 : 0);
 });
 `;
-}
-
-function findOnPath(command: string): string | undefined {
-	const pathValue = process.env.PATH;
-	if (!pathValue) return undefined;
-	const extensions = process.platform === "win32" ? [".exe", ""] : [""];
-	for (const dir of pathValue.split(delimiter)) {
-		for (const extension of extensions) {
-			const candidate = join(dir, `${command}${extension}`);
-			if (pathExistsSync(candidate)) return candidate;
-		}
-	}
-	return undefined;
-}
-
-function pathExistsSync(path: string): boolean {
-	try {
-		accessSync(path, constants.F_OK);
-		return true;
-	} catch {
-		return false;
-	}
 }
 
 function getCurrentPlatformArchId(): string {
@@ -149,22 +110,30 @@ function getTengenCliBinaryName(): string {
 	return process.platform === "win32" ? `${TENGEN_CLI_BINARY_BASE_NAME}.exe` : TENGEN_CLI_BINARY_BASE_NAME;
 }
 
-function resolveBunCommand(): string {
-	const npmExecPath = process.env.npm_execpath;
-	if (npmExecPath && basename(npmExecPath).toLowerCase().startsWith("bun") && pathExistsSync(npmExecPath)) {
-		return npmExecPath;
-	}
-
-	const bunInstall = process.env.BUN_INSTALL;
-	if (bunInstall) {
-		const installedBun = join(bunInstall, "bin", process.platform === "win32" ? "bun.exe" : "bun");
-		if (pathExistsSync(installedBun)) return installedBun;
-	}
-
-	const pathBun = findOnPath("bun");
-	if (pathBun) return pathBun;
-
-	return process.platform === "win32" ? "bun.exe" : "bun";
+async function buildDevLauncher(appRoot: string, entry: string, binaryPath: string): Promise<string> {
+	// Windows 会复制启动器。嵌入绝对路径而非依赖相邻文件；Base64 避免 -ldflags 拆分含空格的路径。
+	const { stdout } = await execFileAsync("node", ["-p", "process.execPath"], { cwd: appRoot, windowsHide: true });
+	const node = Buffer.from(stdout.trim()).toString("base64");
+	const script = Buffer.from(entry).toString("base64");
+	await execFileAsync(
+		"go",
+		[
+			"build",
+			"-trimpath",
+			"-ldflags",
+			`-s -w -X main.devNode=${node} -X main.devEntry=${script}`,
+			"-o",
+			binaryPath,
+			".",
+		],
+		{
+			cwd: join(appRoot, "native", "cli-launcher"),
+			windowsHide: true,
+		},
+	);
+	await ensureMacosAdHocSignature(binaryPath);
+	await assertExecutable(binaryPath);
+	return binaryPath;
 }
 
 interface SignatureDependencies {
@@ -173,8 +142,7 @@ interface SignatureDependencies {
 }
 
 /**
- * `bun build --compile` 在 macOS 上产出的 Mach-O 签名可能与内容对不上（连一个 `console.log` 的
- * 空程序也会），Apple Silicon 对这种文件直接 SIGKILL（退出码 137，没有任何输出）。
+ * Apple Silicon 会直接终止签名无效的 Mach-O 文件（退出码 137，无任何输出）。
  * 开发构建不需要正式签名，ad-hoc 重签即可运行。已经有效的签名不动，只在校验失败时重签。
  *
  * @returns 是否重新签了名
@@ -216,47 +184,22 @@ export async function ensureDevCliShim(options: DevCliShimOptions): Promise<stri
 
 	await mkdir(shimDir, { recursive: true });
 
-	const sourceChanged = await writeFileIfChanged(sourcePath, createLauncherSource(options));
-	if (await needsCompile(sourcePath, binaryPath, sourceChanged)) {
-		const bunCommand = resolveBunCommand();
-		await execFileAsync(bunCommand, ["build", sourcePath, "--compile", "--outfile", binaryPath], {
-			cwd: options.appRoot,
-			windowsHide: true,
-		});
-	}
-
-	// 命中缓存的旧产物也可能是签名无效的，所以不论是否刚编译都校验。
-	await ensureMacosAdHocSignature(binaryPath);
-	await assertExecutable(binaryPath);
-	return binaryPath;
+	await writeFileIfChanged(sourcePath, createLauncherSource(options));
+	return buildDevLauncher(options.appRoot, sourcePath, binaryPath);
 }
 
 export async function ensureDevTengenCliShim(options: DevTengenCliShimOptions): Promise<string> {
 	const shimDir = join(options.appRoot, DEV_CLI_DIR, getCurrentPlatformArchId());
-	const sourceDir = join(options.cliAppRoot, "src");
 	const binaryPath = join(shimDir, getTengenCliBinaryName());
+	const entry = join(shimDir, "tengen-cli.mjs");
 	await mkdir(shimDir, { recursive: true });
-
-	try {
-		const [sourceMtimeMs, binaryStats] = await Promise.all([getNewestFileMtimeMs(sourceDir), stat(binaryPath)]);
-		if (sourceMtimeMs <= binaryStats.mtimeMs) {
-			await ensureMacosAdHocSignature(binaryPath);
-			await assertExecutable(binaryPath);
-			return binaryPath;
-		}
-	} catch {
-		// Missing binary or source stats: compile below.
-	}
-
-	const bunCommand = resolveBunCommand();
+	// 其他工作区也参与 CLI 构建，不能只比较 cli-host 自身的时间戳。
 	const compileScriptPath = join(options.cliAppRoot, "scripts", "compile-standalone.mjs");
-	await execFileAsync(bunCommand, [compileScriptPath, "--outfile", binaryPath], {
+	await execFileAsync("node", [compileScriptPath, "--outfile", entry], {
 		cwd: options.appRoot,
 		windowsHide: true,
 	});
-	await ensureMacosAdHocSignature(binaryPath);
-	await assertExecutable(binaryPath);
-	return binaryPath;
+	return buildDevLauncher(options.appRoot, entry, binaryPath);
 }
 
 function createTengenCommandShim(tengenCliAppPath: string): string {

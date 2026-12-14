@@ -4,13 +4,13 @@
  * 2) read-only Biome check on staged files
  *
  * Formatting stays explicit so a commit hook never stages previously unstaged
- * hunks from a partially staged file. Full typecheck stays in `bun run check`.
+ * hunks from a partially staged file. Full typecheck stays in `pnpm run check`.
  */
 
-import { ok, runBun, stagedFiles } from "./lib.mjs";
+import { ok, runCommand, runPnpm, stagedFiles } from "./lib.mjs";
 
 function runGuard(script, extraArgs = []) {
-	const code = runBun(["run", script, ...extraArgs]);
+	const code = runCommand(process.execPath, [script, ...extraArgs]);
 	if (code !== 0) process.exit(code);
 }
 
@@ -29,16 +29,9 @@ runGuard("scripts/quality/check-conflict-markers.mjs", ["--staged"]);
 runGuard("scripts/quality/check-skill-frontmatter.mjs", ["--staged"]);
 
 console.log("[precommit] biome --staged ...");
-const biomeCode = runBun([
-	"x",
-	"@biomejs/biome",
-	"check",
-	"--error-on-warnings",
-	"--staged",
-	"--no-errors-on-unmatched",
-]);
+const biomeCode = runPnpm(["exec", "biome", "check", "--error-on-warnings", "--staged", "--no-errors-on-unmatched"]);
 if (biomeCode !== 0) {
 	console.error("[precommit] biome failed");
 	process.exit(biomeCode);
 }
-ok("[precommit] passed (staged biome + guards). Before PR run: bun run check && bun run test:unit");
+ok("[precommit] passed (staged biome + guards). Before PR run: pnpm run check && pnpm run test:unit");

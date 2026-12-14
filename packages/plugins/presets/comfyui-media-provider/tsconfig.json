@@ -6,7 +6,6 @@
 		"strict": true,
 		"skipLibCheck": true,
 		"moduleResolution": "bundler",
-		"baseUrl": ".",
 		"paths": {
 			"@tengen-agent/plugin-sdk": ["../../plugin-sdk/src/index.ts"],
 			"@tengen-agent/plugin-sdk/*": ["../../plugin-sdk/src/*"]
@@ -14,6 +13,7 @@
 		"isolatedModules": true,
 		"jsx": "react-jsx",
 		"jsxImportSource": "react",
+		"types": ["vite/client"],
 		"noEmit": true
 	},
 	"include": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts", "test/**/*.tsx"]

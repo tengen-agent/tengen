@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createQuickGuardPlan } from "./check-guards.mjs";
+import { createQuickGuardPlan, runGuardPlan } from "./check-guards.mjs";
 import {
 	findDurablePackageBoundaryViolations,
 	findDurablePackageManifestBoundaryViolations,
@@ -18,22 +18,24 @@ import { findStandaloneCliBuildViolations } from "./check-standalone-cli-build.m
 import { findTurboConfigurationProblems, readTurboConfiguration } from "./check-turbo-config.mjs";
 import { findVitestRunnerViolations } from "./check-vitest-runner.mjs";
 import {
-	buildableTestDependencies,
 	changedFiles,
-	expandTestablePackages,
 	formatElapsedTime,
 	git,
-	packagesFromPaths,
 	parseBaseArgs,
 	parseFileSelectionArgs,
 	repoRoot,
 	stagedFiles,
-	TESTABLE_PACKAGES,
-	WORKSPACE_PACKAGES,
 } from "./lib.mjs";
 import { changedLockfileWorkspaceImpacts, changedLockfileWorkspaceKeys } from "./lockfile-impact.mjs";
 import { createChangedTestPlan, parseArgs } from "./test-changed.mjs";
 import { createImpactTestPlan, parseImpactArgs, runImpactTestPlan, runTargetedTests } from "./test-impact.mjs";
+import {
+	buildableTestDependencies,
+	expandTestablePackages,
+	packagesFromPaths,
+	TESTABLE_PACKAGES,
+	WORKSPACE_PACKAGES,
+} from "./test-impact-workspaces.mjs";
 
 describe("changed file selection", () => {
 	it("combines committed, working tree, and untracked paths", () => {
@@ -112,7 +114,7 @@ describe("standalone CLI 编译入口守卫", () => {
 		expect(
 			findStandaloneCliBuildViolations(
 				"apps/desktop/src/main/example.ts",
-				`spawn("bun", ["build", join(cliAppRoot, "src", "cli.ts"), "--compile"]);`,
+				`spawn("vp", ["pack", join(cliAppRoot, "src", "agent-rpc-cli.ts")]);`,
 			),
 		).toHaveLength(1);
 	});
@@ -121,23 +123,23 @@ describe("standalone CLI 编译入口守卫", () => {
 		expect(
 			findStandaloneCliBuildViolations(
 				"apps/desktop/src/main/example.ts",
-				`spawn("bun", [join(cliAppRoot, "scripts", "compile-standalone.mjs")]);`,
+				`spawn(process.execPath, [join(cliAppRoot, "scripts", "compile-standalone.mjs"), "--package"]);`,
 			),
 		).toEqual([]);
 		expect(
 			findStandaloneCliBuildViolations(
 				"apps/desktop/src/main/dev-cli-shim.ts",
-				`spawn("bun", ["build", launcherEntryPath, "--compile"]);`,
+				`spawn("go", ["build", launcherEntryPath]);`,
 			),
 		).toEqual([]);
 	});
 });
 
 describe("vitest runner 守卫", () => {
-	it("拒绝 bunx vitest 和直接 vitest", () => {
+	it("拒绝 pnpm exec vitest 和直接 vitest", () => {
 		expect(
 			findVitestRunnerViolations("packages/foo/package.json", {
-				scripts: { test: "bunx vitest --run", "test:unit": "vitest --run" },
+				scripts: { test: "pnpm exec vitest --run", "test:unit": "vitest --run" },
 			}),
 		).toHaveLength(2);
 	});
@@ -145,7 +147,7 @@ describe("vitest runner 守卫", () => {
 	it("允许统一 Node 包装器", () => {
 		expect(
 			findVitestRunnerViolations("packages/foo/package.json", {
-				scripts: { test: "bun ../../scripts/quality/run-vitest.mjs --run --coverage" },
+				scripts: { test: "node ../../scripts/quality/run-vitest.mjs --run --coverage" },
 			}),
 		).toEqual([]);
 	});
@@ -153,7 +155,7 @@ describe("vitest runner 守卫", () => {
 	it("忽略不含 vitest 的脚本", () => {
 		expect(
 			findVitestRunnerViolations("packages/foo/package.json", {
-				scripts: { build: "tsgo -p tsconfig.build.json", "test:e2e": "wdio run ./wdio.conf.ts" },
+				scripts: { build: "tsc -p tsconfig.build.json", "test:e2e": "wdio run ./wdio.conf.ts" },
 			}),
 		).toEqual([]);
 	});
@@ -269,6 +271,26 @@ describe("quick check selection", () => {
 		const batches = batchPaths(paths, 20);
 		expect(batches.length).toBeGreaterThan(1);
 		expect(batches.flat()).toEqual(paths);
+	});
+
+	it("默认 lint 分批可经 Windows cmd 转发且不丢失文件", () => {
+		const paths = Array.from({ length: 360 }, (_, i) => `apps/desktop/src/renderer/domains/demo ${i}/index.ts`);
+		const batches = batchPaths(paths);
+		expect(batches.flat()).toEqual(paths);
+		for (const batch of batches) {
+			const length = batch.map((path) => `"${path}"`).join(" ").length;
+			expect(length).toBeLessThan(process.platform === "win32" ? 8191 : 16_000);
+		}
+	});
+
+	it("Node 通过 tsx 执行能力目录生成器并校验两个版本化资源", async () => {
+		const source = "packages/capability-sdk/scripts/generate-catalog.ts";
+		const catalog = createQuickGuardPlan([source]).filter(([id]) => id === "capability-catalog");
+		expect(catalog).toEqual([["capability-catalog", source, "--check"]]);
+		expect(await runGuardPlan(catalog)).toBe(0);
+		const plan = createImpactTestPlan([source]);
+		expect(plan.qualityTests).toEqual(["scripts/quality/quality-gates.test.mjs"]);
+		expect(plan.targets).toEqual([]);
 	});
 
 	it("runs only guards affected by the selected files", () => {
@@ -387,9 +409,23 @@ describe("affected package selection", () => {
 		expect(plan.targets).not.toEqual(expect.arrayContaining([expect.objectContaining({ key: "docs-site" })]));
 	});
 
+	it("源码与锁文件变化都通过子进程合同验证 WebSocket 模拟服务器", () => {
+		const source = "packages/remote-control/scripts/fake-relay-server.ts";
+		const viaLock = createChangedTestPlan(
+			["pnpm-lock.yaml"],
+			[{ key: "remote-control", dependencies: ["ws", "@types/ws"] }],
+		);
+		for (const plan of [createImpactTestPlan([source]), viaLock]) {
+			expect(plan.selectionErrors).toEqual([]);
+			expect(plan.targets).toMatchObject([
+				{ key: "remote-control", directTests: ["test/fake-relay.test.ts"], relatedSources: [] },
+			]);
+		}
+	});
+
 	it("maps lockfile dependency changes back to importing source files and direct tests", () => {
 		const plan = createChangedTestPlan(
-			["bun.lock", "package.json", "turbo.json"],
+			["pnpm-lock.yaml", "package.json", "turbo.json"],
 			[{ key: "presets/tengen-ui-design", dependencies: ["fflate"] }],
 		);
 		expect(plan.lockfileImpacts).toEqual([{ key: "presets/tengen-ui-design", dependencies: ["fflate"] }]);
@@ -403,7 +439,7 @@ describe("affected package selection", () => {
 	});
 
 	it("maps lockfile dependency changes in Next.js app/lib workspaces back to importing source files", () => {
-		const plan = createChangedTestPlan(["bun.lock"], [{ key: "docs-site", dependencies: ["next"] }]);
+		const plan = createChangedTestPlan(["pnpm-lock.yaml"], [{ key: "docs-site", dependencies: ["next"] }]);
 		expect(plan.selectionErrors).toEqual([]);
 		expect(plan.targets).toMatchObject([
 			{
@@ -416,23 +452,23 @@ describe("affected package selection", () => {
 
 	it("allows removed lockfile dependencies when the same workspace already has selected tests, and rejects unimported removals without tests", () => {
 		const covered = createChangedTestPlan(
-			["bun.lock", "packages/plugins/presets/git/src/components/graph/CommitMeta.tsx"],
+			["pnpm-lock.yaml", "packages/plugins/presets/git/src/components/graph/CommitMeta.tsx"],
 			[{ key: "presets/git", dependencies: ["react-markdown", "remark-gfm"] }],
 		);
 		expect(covered.selectionErrors).toEqual([]);
 
 		const uncovered = createChangedTestPlan(
-			["bun.lock"],
+			["pnpm-lock.yaml"],
 			[{ key: "presets/git", dependencies: ["react-markdown", "remark-gfm"] }],
 		);
 		expect(uncovered.selectionErrors).toContain(
-			"bun.lock changed presets/git dependencies react-markdown, remark-gfm without importing source files",
+			"pnpm-lock.yaml changed presets/git dependencies react-markdown, remark-gfm without importing source files",
 		);
 	});
 
 	it("routes desktop WDIO E2E runner lockfile updates to the desktop E2E contract tests without weakening unmapped dependency checks", () => {
 		const wdioOnly = createChangedTestPlan(
-			["bun.lock", "package.json"],
+			["pnpm-lock.yaml", "package.json"],
 			[{ key: "desktop", dependencies: ["@wdio/electron-service", "@wdio/native-utils"] }],
 		);
 		expect(wdioOnly.selectionErrors).toEqual([]);
@@ -446,7 +482,7 @@ describe("affected package selection", () => {
 		expect(wdioOnly.targets).toEqual([]);
 
 		const mixed = createChangedTestPlan(
-			["bun.lock"],
+			["pnpm-lock.yaml"],
 			[{ key: "desktop", dependencies: ["@wdio/native-utils", "electron-updater"] }],
 		);
 		expect(mixed.selectionErrors).toEqual([]);
@@ -459,13 +495,26 @@ describe("affected package selection", () => {
 		]);
 
 		const missingContract = createChangedTestPlan(
-			["bun.lock"],
+			["pnpm-lock.yaml"],
 			[{ key: "desktop", dependencies: ["@wdio/native-utils"] }],
 			() => false,
 		);
 		expect(missingContract.selectionErrors).toContain(
-			"bun.lock dependency desktop:@wdio/native-utils has an invalid explicit test mapping",
+			"pnpm-lock.yaml dependency desktop:@wdio/native-utils has an invalid explicit test mapping",
 		);
+	});
+
+	it("对没有源码导入的编译器和隐式类型依赖执行真实工作区版本合同", () => {
+		const plan = createChangedTestPlan(
+			["pnpm-lock.yaml"],
+			[
+				{ key: "theme-sdk", dependencies: ["@types/react", "typescript"] },
+				{ key: "toolkit", dependencies: ["@types/node", "typescript"] },
+			],
+		);
+		expect(plan.selectionErrors).toEqual([]);
+		expect(plan.qualityTests).toEqual(["scripts/quality/mise-toolchain.test.mjs"]);
+		expect(plan.targets).toEqual([]);
 	});
 
 	it("finds only workspaces whose resolved lockfile dependency closure changed", () => {
@@ -548,7 +597,8 @@ describe("affected package selection", () => {
 	});
 
 	it("fails lockfile impact analysis instead of degrading to every package", () => {
-		expect(() => changedLockfileWorkspaceKeys("not json", "{}", [])).toThrow("cannot parse bun.lock");
+		expect(() => changedLockfileWorkspaceKeys("{not json", "{}", [])).toThrow("cannot parse bun.lock");
+		expect(() => changedLockfileWorkspaceKeys("not yaml", "{}", [])).toThrow("cannot parse pnpm-lock.yaml");
 		expect(() =>
 			changedLockfileWorkspaceKeys('{ "workspaces": {}, "packages": {} }', '{ "workspaces": {}, "packages": {} }', [
 				{ key: "alpha", dir: "packages/alpha", name: "@test/alpha" },
@@ -625,7 +675,7 @@ describe("affected package selection", () => {
 		const implementation = readFileSync(join(repoRoot, "scripts/quality/test-impact.mjs"), "utf8");
 		expect(implementation).not.toContain("full package");
 		expect(implementation).not.toContain("target.full");
-		expect(implementation).not.toMatch(/runBun\(\["run",\s*"test"/u);
+		expect(implementation).not.toMatch(/runPnpm\(\["run",\s*"test"/u);
 		expect(implementation).not.toContain('["run", "test:quality"]');
 		expect(implementation).not.toContain("test-pkg.mjs");
 	});
@@ -978,11 +1028,11 @@ describe("affected package selection", () => {
 		const run = (fail) =>
 			runTargetedTests(target, {
 				logOk: () => {},
-				runBunCommand(args) {
-					direct.push(args);
+				run(command, args) {
+					direct.push([command, ...args]);
 					return 0;
 				},
-				runCapturedBunCommand(args) {
+				runCapturedNodeCommand(args) {
 					related.push(args);
 					return { code: fail && related.length === 2 ? 9 : 0, output: "" };
 				},
@@ -1009,11 +1059,11 @@ describe("affected package selection", () => {
 		};
 		const capturedCalls = [];
 		const coveredCode = runTargetedTests(target, {
-			runBunCommand: () => 0,
-			runCapturedBunCommand: (args) => {
+			run: () => 0,
+			runCapturedNodeCommand: (args) => {
 				capturedCalls.push(args);
 				if (args.includes("--exclude=src/history-panel.test.tsx")) {
-					return { code: 1, output: "No test files found, exiting with code 1" };
+					return { code: 1, output: "No affected test files found, exiting with code 1" };
 				}
 				return { code: 0, output: "1 passed" };
 			},
@@ -1027,8 +1077,8 @@ describe("affected package selection", () => {
 
 		const errors = [];
 		const uncoveredCode = runTargetedTests(target, {
-			runBunCommand: () => 0,
-			runCapturedBunCommand: () => ({ code: 1, output: "No test files found, exiting with code 1" }),
+			run: () => 0,
+			runCapturedNodeCommand: () => ({ code: 1, output: "No test files found, exiting with code 1" }),
 			logOk: () => {},
 			logError: (message) => errors.push(message),
 		});
@@ -1116,15 +1166,24 @@ describe("affected package selection", () => {
 		const commands = [];
 		const code = runImpactTestPlan(plan, {
 			logOk: () => {},
-			runBunCommand: (args) => {
-				commands.push(args);
+			run: (command, args) => {
+				commands.push([command, ...args]);
 				return 0;
 			},
 		});
 
 		expect(code).toBe(0);
 		expect(commands).toHaveLength(2);
-		expect(commands[0]).toEqual(expect.arrayContaining(["turbo", "build", "--filter=@tengen-agent/capability-sdk"]));
+		expect(commands[0]).toEqual([
+			"pnpm",
+			"exec",
+			"turbo",
+			"run",
+			"build",
+			"--summarize",
+			"--filter=@tengen-agent/capability-sdk",
+		]);
+		expect(commands[1][0]).toBe(process.execPath);
 		expect(commands[1]).toEqual(expect.arrayContaining(["--run", "scripts/quality/plugin-manifests.test.mjs"]));
 	});
 
@@ -1133,8 +1192,8 @@ describe("affected package selection", () => {
 		const commands = [];
 		const code = runImpactTestPlan(plan, {
 			logOk: () => {},
-			runBunCommand: (args) => {
-				commands.push(args);
+			run: (command, args) => {
+				commands.push([command, ...args]);
 				return 7;
 			},
 		});
@@ -1181,42 +1240,45 @@ describe("CI unit test coverage", () => {
 		expect(workflow).toContain("command -v fd >/dev/null || command -v fdfind >/dev/null");
 		expect(workflow).toContain("fd-find");
 		expect(workflow).toContain("Get-Command rg -ErrorAction SilentlyContinue");
-		expect(workflow).toContain("bun run test:changed --base");
+		expect(workflow).toContain("pnpm run test:changed --base");
 	});
 
-	it("cancels stale runs, fails the platform matrix fast, and installs Bun packages without Actions caches", () => {
+	it("cancels stale runs, fails the platform matrix fast, and installs pnpm packages without Actions caches", () => {
 		expect(workflow).toContain("cancel-in-progress: true");
 		expect(workflow).toContain("fail-fast: true");
 		expect(workflow.match(/uses: actions\/checkout@v7/g)).toHaveLength(2);
-		expect(workflow.match(/uses: \.\/\.github\/actions\/install-bun-dependencies/g)).toHaveLength(2);
-		const installAction = readFileSync(join(repoRoot, ".github/actions/install-bun-dependencies/action.yml"), "utf8");
+		expect(workflow.match(/uses: \.\/\.github\/actions\/install-pnpm-dependencies/g)).toHaveLength(2);
+		const installAction = readFileSync(
+			join(repoRoot, ".github/actions/install-pnpm-dependencies/action.yml"),
+			"utf8",
+		);
 		expect(installAction).not.toContain("node_modules");
 		expect(installAction).not.toContain("actions/cache");
 	});
 
 	it("defaults to affected tests and keeps explicit full tests sequential and discovery-based", () => {
-		expect(rootManifest.scripts["test:full"]).toBe("bun run scripts/quality/test-pkg.mjs --all");
-		expect(rootManifest.scripts.test).toBe("bun run test:impact");
-		expect(rootManifest.scripts["test:unit"]).toBe("bun run test:impact");
+		expect(rootManifest.scripts["test:full"]).toBe("node scripts/quality/test-pkg.mjs --all");
+		expect(rootManifest.scripts.test).toBe("pnpm run test:impact");
+		expect(rootManifest.scripts["test:unit"]).toBe("pnpm run test:impact");
 	});
 
 	it("keeps full lint explicit for CI and publication while local lint selects changes", () => {
-		expect(rootManifest.scripts["check:lint"]).toBe("bun run scripts/quality/check-lint.mjs");
-		expect(rootManifest.scripts["check:lint:full"]).toBe("bun run scripts/quality/check-lint.mjs --full");
-		expect(rootManifest.scripts["check:full"]).toContain("bun run check:lint:full");
-		expect(rootManifest.scripts["check:full"]).toContain("bun run check:types");
-		expect(rootManifest.scripts["check:full"]).toContain("bun run check:guards");
-		expect(rootManifest.scripts.prepublishOnly).toContain("bun run check:full");
-		expect(workflow).toMatch(/run: bun run check:full\r?\n/);
+		expect(rootManifest.scripts["check:lint"]).toBe("node scripts/quality/check-lint.mjs");
+		expect(rootManifest.scripts["check:lint:full"]).toBe("node scripts/quality/check-lint.mjs --full");
+		expect(rootManifest.scripts["check:full"]).toContain("pnpm run check:lint:full");
+		expect(rootManifest.scripts["check:full"]).toContain("pnpm run check:types");
+		expect(rootManifest.scripts["check:full"]).toContain("pnpm run check:guards");
+		expect(rootManifest.scripts.prepublishOnly).toContain("pnpm run check:full");
+		expect(workflow).toMatch(/run: pnpm run check:full\r?\n/);
 		const release = readFileSync(join(repoRoot, "scripts/release-desktop.mjs"), "utf8");
 		expect(release).toContain('["run", "check:lint:full"]');
 	});
 
 	it("does not duplicate checks already owned by the repository quality workflow", () => {
 		expect(rootManifest.scripts["check:types"]).not.toContain("apps/cli-host typecheck");
-		expect(docsWorkflow).not.toContain("bun run --cwd apps/docs-site check");
-		expect(docsWorkflow).not.toContain("bun run --cwd apps/docs-site test");
-		expect(docsWorkflow).toContain("bun run build:docs");
+		expect(docsWorkflow).not.toContain("pnpm --filter @tengen/docs-site run check");
+		expect(docsWorkflow).not.toContain("pnpm --filter @tengen/docs-site run test");
+		expect(docsWorkflow).toContain("pnpm run build:docs");
 		expect(desktopPackagedWorkflow).not.toContain("node apps/desktop/scripts/verify-packaging-contract.mjs");
 	});
 
@@ -1242,14 +1304,14 @@ describe("CI unit test coverage", () => {
 	});
 
 	it("verifies the standalone remote relay Worker without coupling root workspaces to workerd", () => {
-		expect(rootManifest.workspaces).not.toContain("apps/remote-relay");
+		expect(WORKSPACE_PACKAGES.map(({ dir }) => dir)).not.toContain("apps/remote-relay");
 		expect(remoteRelayWorkflow).toContain('      - "apps/remote-relay/**"');
 		expect(remoteRelayWorkflow).toContain('      - "packages/remote-control/**"');
 		expect(remoteRelayWorkflow).toContain('      - "packages/remote-desktop/**"');
-		expect(remoteRelayWorkflow).toContain("uses: ./.github/actions/install-bun-dependencies");
+		expect(remoteRelayWorkflow).toContain("uses: ./.github/actions/install-pnpm-dependencies");
 		expect(remoteRelayWorkflow).toContain("working-directory: apps/remote-relay");
-		expect(remoteRelayWorkflow).toContain("run: bun run typecheck");
-		expect(remoteRelayWorkflow).toContain("run: bun run test");
+		expect(remoteRelayWorkflow).toContain("run: pnpm run typecheck");
+		expect(remoteRelayWorkflow).toContain("run: pnpm run test");
 	});
 
 	it("resolves linked remote package dependencies from the relay's own node_modules", () => {
@@ -1447,8 +1509,8 @@ describe("Turborepo build orchestration", () => {
 		expect(rootManifest.scripts["build:cli"]).toContain("--filter=@tengen-agent/plugin-vite");
 		expect(rootManifest.scripts["build:cli"]).toContain("build:preset:prebuilt");
 		expect(rootManifest.scripts["build:docs"]).toContain("turbo run build");
-		expect(rootManifest.scripts["build:preset"]).toBe("bun run --cwd apps/desktop build:presets");
-		expect(rootManifest.scripts["build:preset:prebuilt"]).toBe("bun run --cwd apps/desktop build:presets:prebuilt");
+		expect(rootManifest.scripts["build:preset"]).toBe("pnpm -C apps/desktop run build:presets");
+		expect(rootManifest.scripts["build:preset:prebuilt"]).toBe("pnpm -C apps/desktop run build:presets:prebuilt");
 		expect(Object.values(rootManifest.scripts).join("\n")).not.toContain("--env-mode=loose");
 		expect(Object.values(rootManifest.scripts).join("\n")).not.toContain("scripts/build.sh");
 	});
@@ -1457,13 +1519,15 @@ describe("Turborepo build orchestration", () => {
 		const vercelConfig = JSON.parse(readFileSync(join(repoRoot, "apps/docs-site/vercel.json"), "utf8"));
 		const vercelIgnore = readFileSync(join(repoRoot, ".vercelignore"), "utf8");
 		const docsWorkflow = readFileSync(join(repoRoot, ".github/workflows/docs-site.yml"), "utf8");
-		expect(vercelConfig.buildCommand).toContain("build:docs");
+		expect(vercelConfig.installCommand).toContain("pnpm --filter @tengen/docs-site... --filter tengen install");
+		expect(vercelConfig.installCommand).toContain("--frozen-lockfile");
+		expect(vercelConfig.buildCommand).toBe("pnpm -C ../.. run build:docs");
 		expect(vercelConfig.ignoreCommand).toBeUndefined();
 		expect(vercelIgnore).toContain("\n/docs\n");
 		expect(vercelIgnore).not.toMatch(/\ndocs\r?\n/u);
 		expect(docsWorkflow).toContain('"package.json"');
 		expect(docsWorkflow).toContain('"turbo.json"');
-		expect(docsWorkflow).toContain("bun run build:docs");
+		expect(docsWorkflow).toContain("pnpm run build:docs");
 	});
 
 	it("enforces cache safety as an always-on repository contract", () => {

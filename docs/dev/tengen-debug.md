@@ -9,13 +9,13 @@ Tengen Debug 是开发环境专用的会话能力，用于从外层 Agent 驱动
 在仓库根目录启动持久 Debug Profile：
 
 ```powershell
-bun run verify:ui:start:debug
+pnpm run verify:ui:start:debug
 ```
 
 等待实例就绪：
 
 ```powershell
-bun run verify:ui:status:debug
+pnpm run verify:ui:status:debug
 ```
 
 开始调用 Debug 前，状态必须满足：
@@ -30,14 +30,14 @@ Debug Profile 使用当前工作树独立且持久的 Tengen home、Electron use
 所有 Debug CLI 调用统一经过仓库入口：
 
 ```powershell
-bun run verify:ui:debug:debug -- <debug 参数>
+pnpm run verify:ui:debug:debug <debug 参数>
 ```
 
 修改 Renderer 后通常由 Vite HMR 更新。修改 Main 或 Preload 后，需要停止并重新启动验证实例：
 
 ```powershell
-bun run verify:ui:stop:debug
-bun run verify:ui:start:debug
+pnpm run verify:ui:stop:debug
+pnpm run verify:ui:start:debug
 ```
 
 ## Provider 请求观测
@@ -47,7 +47,7 @@ bun run verify:ui:start:debug
 凭据：
 
 ```powershell
-bun run verify:ui:debug:debug -- run provider.models.list '{}'
+pnpm run verify:ui:debug:debug run provider.models.list '{}'
 ```
 
 返回的 `source` 区分 `local` 与 `remote`，`remoteCatalogStatus` 为 `checked` 表示远程目录加载尝试已经完成，
@@ -57,19 +57,19 @@ bun run verify:ui:debug:debug -- run provider.models.list '{}'
 需要验证上下文缓存或检查模型供应商实际请求时，可以在启动 Debug Profile 前启用测试观测中间件：
 
 ```powershell
-bun run verify:ui:stop:debug
-bun run verify:ui:sync:debug
+pnpm run verify:ui:stop:debug
+pnpm run verify:ui:sync:debug
 $env:TENGEN_PROVIDER_OBSERVATION_RUN_ID="cache-baseline-01"
 $env:TENGEN_PROVIDER_OBSERVATION_CAPTURE="metadata"
-bun run verify:ui:start:debug
+pnpm run verify:ui:start:debug
 ```
 
-`runId` 只允许 1 至 64 个字母、数字、下划线或连字符。环境变量只在 Main 进程启动时读取；验证实例已经运行时，先执行 `bun run verify:ui:stop:debug` 再重新启动。
+`runId` 只允许 1 至 64 个字母、数字、下划线或连字符。环境变量只在 Main 进程启动时读取；验证实例已经运行时，先执行 `pnpm run verify:ui:stop:debug` 再重新启动。
 
 `sync` 只证明模型配置和被引用的加密凭据已同步，不证明密钥仍然有效。开始正式实验前，必须对准备使用的精确 `modelKey` 执行认证预检：
 
 ```powershell
-bun run verify:ui:debug:debug -- run provider.preflight '{"modelKey":"provider/model-id","timeoutMs":30000}'
+pnpm run verify:ui:debug:debug run provider.preflight '{"modelKey":"provider/model-id","timeoutMs":30000}'
 ```
 
 预检在 Electron 主进程中使用与真实会话相同的模型目录、凭据解析和 Provider Adapter，发送一次 `cacheRetention: "none"`、`maxTokens: 16` 的最小请求。`timeoutMs` 覆盖模型目录加载、凭据解析和 Provider 调用的完整生命周期。成功结果只返回模型身份、凭据种类、耗时、停止原因和 usage，不返回凭据或模型正文：
@@ -128,15 +128,15 @@ bun run verify:ui:debug:debug -- run provider.preflight '{"modelKey":"provider/m
 先搜索能力，再读取具体输入契约：
 
 ```powershell
-bun run verify:ui:debug -- search "" --category conversation
-bun run verify:ui:debug -- describe conversation.create
-bun run verify:ui:debug -- describe conversation.answer
+pnpm run verify:ui:debug search "" --category conversation
+pnpm run verify:ui:debug describe conversation.create
+pnpm run verify:ui:debug describe conversation.answer
 ```
 
 执行能力：
 
 ```powershell
-bun run verify:ui:debug -- run <debug-id> '<json-input>'
+pnpm run verify:ui:debug run <debug-id> '<json-input>'
 ```
 
 CLI stdout 返回一个 JSON 对象：
@@ -179,7 +179,7 @@ CLI stdout 返回一个 JSON 对象：
 创建会话：
 
 ```powershell
-bun run verify:ui:debug -- run conversation.create '{"cwd":"C:\\develop\\my-project","prompt":"检查当前实现，完成目标功能并运行相关验证。"}'
+pnpm run verify:ui:debug run conversation.create '{"cwd":"C:\\develop\\my-project","prompt":"检查当前实现，完成目标功能并运行相关验证。"}'
 ```
 
 完成结果包含：
@@ -200,13 +200,13 @@ bun run verify:ui:debug -- run conversation.create '{"cwd":"C:\\develop\\my-proj
 保存 `sessionPath`。验证失败时继续同一个会话：
 
 ```powershell
-bun run verify:ui:debug -- run conversation.continue '{"sessionPath":"C:\\path\\to\\session.jsonl","prompt":"实际验证仍然失败。请根据以下证据修复并重新验证：..."}'
+pnpm run verify:ui:debug run conversation.continue '{"sessionPath":"C:\\path\\to\\session.jsonl","prompt":"实际验证仍然失败。请根据以下证据修复并重新验证：..."}'
 ```
 
 需要重新查找会话时使用：
 
 ```powershell
-bun run verify:ui:debug -- run conversation.list '{"cwd":"C:\\develop\\my-project","limit":20}'
+pnpm run verify:ui:debug run conversation.list '{"cwd":"C:\\develop\\my-project","limit":20}'
 ```
 
 ## 手动上下文压缩
@@ -214,7 +214,7 @@ bun run verify:ui:debug -- run conversation.list '{"cwd":"C:\\develop\\my-projec
 自动压缩问题需要与摘要模型、持久化和事件日志分开定位时，可以对同一个持久会话执行一次手动压缩：
 
 ```powershell
-bun run verify:ui:debug -- run conversation.compact '{"sessionPath":"C:\\path\\to\\session.jsonl"}'
+pnpm run verify:ui:debug run conversation.compact '{"sessionPath":"C:\\path\\to\\session.jsonl"}'
 ```
 
 可选的 `customInstructions` 会传给既有压缩摘要链路；返回值只包含 `tokensBefore`、保留边界和摘要字符数，
@@ -254,7 +254,7 @@ bun run verify:ui:debug -- run conversation.compact '{"sessionPath":"C:\\path\\t
 回答问题：
 
 ```powershell
-bun run verify:ui:debug -- run conversation.answer '{"operationId":"...","interactionId":"...","answers":[{"question":"采用哪种兼容方案？","answers":["共享适配层"]}]}'
+pnpm run verify:ui:debug run conversation.answer '{"operationId":"...","interactionId":"...","answers":[{"question":"采用哪种兼容方案？","answers":["共享适配层"]}]}'
 ```
 
 规则：
@@ -268,7 +268,7 @@ bun run verify:ui:debug -- run conversation.answer '{"operationId":"...","intera
 取消当前问题：
 
 ```powershell
-bun run verify:ui:debug -- run conversation.answer '{"operationId":"...","interactionId":"...","cancelled":true}'
+pnpm run verify:ui:debug run conversation.answer '{"operationId":"...","interactionId":"...","cancelled":true}'
 ```
 
 取消问题不会中止整个 Agent 回合。需要停止操作时使用 `conversation.abort`。
@@ -280,7 +280,7 @@ bun run verify:ui:debug -- run conversation.answer '{"operationId":"...","intera
 等待操作状态：
 
 ```powershell
-bun run verify:ui:debug -- run conversation.wait '{"operationId":"..."}'
+pnpm run verify:ui:debug run conversation.wait '{"operationId":"..."}'
 ```
 
 可能返回：
@@ -293,7 +293,7 @@ bun run verify:ui:debug -- run conversation.wait '{"operationId":"..."}'
 中止操作：
 
 ```powershell
-bun run verify:ui:debug -- run conversation.abort '{"operationId":"..."}'
+pnpm run verify:ui:debug run conversation.abort '{"operationId":"..."}'
 ```
 
 中止不会删除持久化会话，之后仍可通过 `sessionPath` 发起新的 `conversation.continue`。

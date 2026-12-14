@@ -4,10 +4,10 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"build:runner": "bunx vite build --config vite.runner.config.ts",
-		"build": "bun run build:runner && bunx vite build",
-		"check": "bunx tsc --noEmit",
-		"test": "bun run build:runner && bun ../../../../scripts/quality/run-vitest.mjs --run"
+		"build:runner": "vp build --config vite.runner.config.ts",
+		"build": "pnpm run build:runner && vp build",
+		"check": "tsc --noEmit",
+		"test": "pnpm run build:runner && node ../../../../scripts/quality/run-vitest.mjs --run"
 	},
 	"dependencies": {
 		"fflate": "^0.8.2",
@@ -15,18 +15,19 @@
 	},
 	"devDependencies": {
 		"@tailwindcss/vite": "^4.1.12",
-		"@types/node": "^24.3.0",
-		"@types/react": "^19.1.1",
-		"@types/react-dom": "^19.1.1",
+		"@types/node": "catalog:",
+		"@types/react": "catalog:",
+		"@types/react-dom": "catalog:",
 		"@tengen-agent/plugin-sdk": "workspace:*",
 		"@tengen-agent/plugin-vite": "workspace:*",
 		"devices.css": "0.2.0",
 		"happy-dom": "^20.11.1",
-		"react": "19.1.1",
-		"react-dom": "19.1.1",
+		"react": "catalog:",
+		"react-dom": "catalog:",
 		"tailwindcss": "^4.1.12",
-		"typescript": "^5.9.2",
-		"vite": "^7.1.7",
-		"vitest": "^3.2.4"
+		"typescript": "catalog:",
+		"vite": "catalog:",
+		"vitest": "catalog:",
+		"esbuild": "0.28.2"
 	}
 }

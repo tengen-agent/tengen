@@ -221,7 +221,7 @@ function createView(
 	available: readonly Model<Api>[],
 	resolve: (model: Model<Api>) => Promise<string | undefined>,
 ): RuntimeSessionModelView & {
-	refreshAvailableModels: ReturnType<typeof vi.fn>;
+	refreshAvailableModels: ReturnType<typeof vi.fn<() => void>>;
 	resolveApiKey: ReturnType<typeof vi.fn>;
 } {
 	return {

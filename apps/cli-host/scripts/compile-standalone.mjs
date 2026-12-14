@@ -1,124 +1,109 @@
-import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createStandaloneEntry } from "./compile-standalone-entry.mjs";
+import { parseArgs } from "node:util";
+import { build } from "tsdown";
+import { createStandaloneEntry, photonWasm } from "./compile-standalone-entry.mjs";
 
-const cliAppRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const repositoryRoot = resolve(cliAppRoot, "../..");
-const codingAgentPackagePath = join(repositoryRoot, "packages", "coding-agent", "package.json");
-
-const options = parseArgs(process.argv.slice(2));
-const packageJson = JSON.parse(await readFile(codingAgentPackagePath, "utf8"));
-if (typeof packageJson.name !== "string" || typeof packageJson.version !== "string") {
-	throw new Error(`Invalid coding-agent package metadata: ${codingAgentPackagePath}`);
-}
-
-const compiledPackageMetadata = {
-	name: packageJson.name,
-	version: packageJson.version,
-	piConfig:
-		typeof packageJson.piConfig?.name === "string"
-			? {
-					name: packageJson.piConfig.name,
-				}
-			: undefined,
-};
-const temporaryRoot = await mkdtemp(join(cliAppRoot, ".standalone-entry-"));
+const cliRoot = resolve(import.meta.dirname, "..");
+const repositoryRoot = resolve(cliRoot, "../..");
+const { values } = parseArgs({
+	options: {
+		entry: { type: "string" },
+		runtime: { type: "string", default: "node" },
+		outfile: { type: "string" },
+		package: { type: "string" },
+		metafile: { type: "string" },
+	},
+});
+if (values.runtime !== "node") throw new Error(`Unsupported standalone runtime: ${values.runtime}`);
+if (Boolean(values.package) === Boolean(values.outfile)) throw new Error("Specify either --outfile or --package");
+if (values.package && values.entry) throw new Error("--package includes all CLI entries; omit --entry");
+const npmDir = values.package && resolve(values.package);
+const outDir = npmDir ? join(npmDir, "dist") : dirname(resolve(values.outfile));
+const agent = JSON.parse(await readFile(join(repositoryRoot, "packages/coding-agent/package.json"), "utf8"));
+if (typeof agent.name !== "string" || typeof agent.version !== "string") throw new Error("Invalid coding-agent metadata");
+const temporaryRoot = await mkdtemp(join(cliRoot, ".standalone-entry-"));
+const outputs = {};
 try {
-	const entryPath = join(temporaryRoot, "standalone-entry.mjs");
-	await writeFile(entryPath, createStandaloneEntry(options.entry, { runtime: options.runtime }), "utf8");
-	const buildArgs = [
-		"build",
-		entryPath,
-		"--define",
-		`TENGEN_COMPILED_PACKAGE_METADATA=${JSON.stringify(compiledPackageMetadata)}`,
-		...(options.runtime === "node"
-			? // 桌面包用 Electron 自带的 Node 运行这份 bundle，不再随包分发一份 Bun 运行时。
-				// Photon wasm 以固定文件名输出到 bundle 旁，由入口按 import.meta.url 解析。
-				[
-					"--target",
-					"node",
-					"--format",
-					"esm",
-					"--outdir",
-					dirname(options.outfile),
-					"--entry-naming",
-					basename(options.outfile),
-					"--asset-naming",
-					"[name].[ext]",
-				]
-			: ["--compile", "--outfile", options.outfile]),
-	];
-	if (options.target) buildArgs.push("--target", options.target);
-	if (options.metafile) buildArgs.push(`--metafile=${options.metafile}`);
-	await run(process.platform === "win32" ? "bun.exe" : "bun", buildArgs);
+	const entry = {};
+	for (const name of npmDir ? ["cli", "agent", "rpc"] : [values.entry ?? "cli"]) {
+		const source = createStandaloneEntry(name);
+		entry[name] = join(temporaryRoot, `${name}.mjs`);
+		await writeFile(entry[name], source);
+	}
+	await build({
+		cwd: cliRoot,
+		config: false,
+		tsconfig: join(repositoryRoot, "tsconfig.json"),
+		entry,
+		outDir,
+		// Desktop 目标目录同时存放其他入口和资源，禁止清空它。
+		clean: false,
+		dts: false,
+		platform: "node",
+		target: "node24",
+		format: "esm",
+		shims: true,
+		deps: { alwaysBundle: [/.*/] },
+		define: {
+			TENGEN_COMPILED_PACKAGE_METADATA: JSON.stringify({
+				name: agent.name,
+				version: agent.version,
+				piConfig: agent.piConfig?.name ? { name: agent.piConfig.name } : undefined,
+			}),
+		},
+		outputOptions: {
+			codeSplitting: Boolean(npmDir),
+			entryFileNames: npmDir ? "[name].mjs" : basename(values.outfile),
+			chunkFileNames: "[name]-[hash].mjs",
+		},
+		plugins: [
+			{
+				name: "cli-artifact-imports",
+				generateBundle(_, bundle) {
+					for (const file of Object.values(bundle)) {
+						if (file.type !== "chunk") continue;
+						outputs[file.fileName] = {
+							imports: [
+								...file.imports.map((path) => ({ path, kind: "import", external: !Object.hasOwn(bundle, path) })),
+								...file.dynamicImports.map((path) => ({ path, kind: "dynamic-import", external: !Object.hasOwn(bundle, path) })),
+							],
+						};
+					}
+				},
+			},
+		],
+	});
+	await copyFile(photonWasm, join(outDir, "photon_rs_bg.wasm"));
+	if (values.metafile) await writeFile(values.metafile, JSON.stringify({ outputs }, null, 2));
+	if (npmDir) await writeNpmPackage(npmDir);
 } finally {
 	await rm(temporaryRoot, { force: true, recursive: true });
 }
 
-
-function parseArgs(args) {
-	let outfile;
-	let target;
-	let metafile;
-	let entry = "cli";
-	let runtime = "bun";
-	for (let index = 0; index < args.length; index += 1) {
-		const arg = args[index];
-		if (arg === "--runtime") {
-			runtime = readValue(args, ++index, arg);
-			if (runtime !== "bun" && runtime !== "node") {
-				throw new Error(`Unsupported standalone runtime: ${runtime}`);
-			}
-			continue;
-		}
-		if (arg === "--outfile") {
-			outfile = readValue(args, ++index, arg);
-			continue;
-		}
-		if (arg === "--target") {
-			target = readValue(args, ++index, arg);
-			continue;
-		}
-		if (arg === "--metafile") {
-			metafile = readValue(args, ++index, arg);
-			continue;
-		}
-		if (arg === "--entry") {
-			entry = readValue(args, ++index, arg);
-			if (entry !== "cli" && entry !== "agent") {
-				throw new Error(`Unsupported standalone entry: ${entry}`);
-			}
-			continue;
-		}
-		throw new Error(`Unknown compile-standalone option: ${arg}`);
-	}
-	if (!outfile) throw new Error("compile-standalone requires --outfile <path>");
-	if (runtime === "node" && target) throw new Error("--target selects a Bun executable target; omit it with --runtime node");
-	return { entry, metafile, outfile: resolve(outfile), runtime, target };
-}
-
-function readValue(args, index, option) {
-	const value = args[index];
-	if (!value) throw new Error(`${option} requires a value`);
-	return value;
-}
-
-async function run(command, args) {
-	await new Promise((resolvePromise, rejectPromise) => {
-		const child = spawn(command, args, {
-			cwd: repositoryRoot,
-			stdio: "inherit",
-			windowsHide: true,
-		});
-		child.once("error", rejectPromise);
-		child.once("exit", (code, signal) => {
-			if (code === 0) {
-				resolvePromise();
-				return;
-			}
-			rejectPromise(new Error(`Standalone CLI compile failed (code=${code ?? "null"}, signal=${signal ?? "null"})`));
-		});
-	});
+async function writeNpmPackage(directory) {
+	const { optionalDependencies } = JSON.parse(await readFile(join(cliRoot, "package.json"), "utf8"));
+	const bin = {
+		tengen: "dist/cli.mjs",
+		"tengen-agent": "dist/agent.mjs",
+		"tengen-cli-app": "dist/cli.mjs",
+		"tengen-agent-rpc": "dist/rpc.mjs",
+	};
+	const manifest = {
+		name: "@tengen-agent/cli",
+		publishConfig: { access: "public", registry: "https://registry.npmjs.org/" },
+		version: agent.version,
+		license: "Apache-2.0",
+		type: "module",
+		engines: { node: ">=24" },
+		bin,
+		// 限定本轮构建输出，避免上次构建的哈希分片进入发行包。
+		files: [...Object.keys(outputs).map((file) => `dist/${file}`), "dist/photon_rs_bg.wasm"],
+		optionalDependencies,
+	};
+	await mkdir(directory, { recursive: true });
+	for (const file of new Set(Object.values(bin))) await chmod(join(directory, file), 0o755);
+	await copyFile(join(repositoryRoot, "LICENSE"), join(directory, "LICENSE"));
+	await copyFile(join(cliRoot, "README.md"), join(directory, "README.md"));
+	await writeFile(join(directory, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
 }

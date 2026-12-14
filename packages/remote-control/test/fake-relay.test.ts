@@ -1,4 +1,8 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
 import { describe, expect, it } from "vitest";
+import WebSocket from "ws";
 import { FakeRelay, generateIdentityKeyPair, RemoteConnection } from "../src/index.js";
 
 const capabilities = { chat: true, sessionRead: true } as const;
@@ -49,4 +53,60 @@ describe("FakeRelay", () => {
 		await transport.connect({ onFrame: () => undefined, onClose: () => undefined });
 		await expect(transport.send({ type: "ack", sequence: 1 })).rejects.toThrow(/plaintext/);
 	});
+});
+
+it("模拟 Relay 在真实 WebSocket 上配对、转发密文、响应心跳并通知离线", async () => {
+	const child = spawn(process.execPath, ["--import", "tsx", "scripts/fake-relay-server.ts"], {
+		env: { ...process.env, TENGEN_FAKE_RELAY_PORT: "0" },
+		stdio: ["ignore", "pipe", "inherit"],
+	});
+	const lines = createInterface({ input: child.stdout });
+	const clients: WebSocket[] = [];
+	try {
+		const [line] = await once(lines, "line");
+		const base = String(line).split(" ").at(-1) ?? "";
+		expect(await (await fetch(`${base}/health`)).json()).toEqual({ ok: true, rooms: 0 });
+		const connect = async (role: string) => {
+			const socket = new WebSocket(`${base.replace("http:", "ws:")}/v2/relay/room/${role}`);
+			clients.push(socket);
+			await once(socket, "open");
+			socket.send(
+				JSON.stringify({
+					type: "hello",
+					protocolVersion: 2,
+					role,
+					deviceId: role,
+					deviceName: role,
+					connectionId: role,
+					identityKey: "A".repeat(43),
+					ephemeralKey: "B".repeat(43),
+					capabilities: { chat: true, sessionRead: true },
+				}),
+			);
+			return socket;
+		};
+		const desktop = await connect("desktop");
+		const ack = once(desktop, "message");
+		const mobile = await connect("mobile");
+		const mobileAck = once(mobile, "message");
+		expect(JSON.parse(String((await ack)[0]))).toMatchObject({ type: "hello_ack", peerDeviceId: "mobile" });
+		expect(JSON.parse(String((await mobileAck)[0]))).toMatchObject({ type: "hello_ack", peerDeviceId: "desktop" });
+		const sealed = { type: "sealed", nonce: "A".repeat(32), ciphertext: "QUJD" };
+		mobile.send(`ping\n${JSON.stringify(sealed)}\n`);
+		const [pong, received] = await Promise.all([once(mobile, "message"), once(desktop, "message")]);
+		expect(String(pong[0])).toBe("pong");
+		expect(JSON.parse(String(received[0]))).toEqual(sealed);
+		mobile.send("invalid");
+		const [closed, status] = await Promise.all([once(mobile, "close"), once(desktop, "message")]);
+		expect(closed[0]).toBe(1003);
+		expect(JSON.parse(String(status[0]))).toEqual({ type: "peer_status", online: false });
+	} finally {
+		lines.close();
+		for (const client of clients) client.terminate();
+		if (child.exitCode === null && child.signalCode === null) {
+			const exit = once(child, "exit");
+			child.kill();
+			await exit;
+		}
+	}
 });

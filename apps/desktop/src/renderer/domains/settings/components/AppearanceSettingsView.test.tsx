@@ -54,6 +54,7 @@ function model(
 		actions?: Partial<AppearanceSettingsModel["actions"]>;
 	} = {},
 ): AppearanceSettingsModel {
+	const { actions, ...fields } = overrides;
 	return {
 		actions: Object.assign(
 			{
@@ -73,7 +74,7 @@ function model(
 				resetUiFontSize: vi.fn(),
 				resetUiZoom: vi.fn(),
 			},
-			overrides.actions,
+			actions,
 		),
 		activeUiThemeId: "default",
 		appIconOptions: [
@@ -152,7 +153,7 @@ function model(
 		},
 		uiThemes: [],
 		uiZoom: { default: 1, factor: 1, stepIndex: 2, steps: [0.75, 0.9, 1, 1.1, 1.25, 1.5] },
-		...overrides,
+		...fields,
 	};
 }
 

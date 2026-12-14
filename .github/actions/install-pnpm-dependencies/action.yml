@@ -1,9 +1,9 @@
-name: Install Bun dependencies
+name: Install pnpm dependencies
 description: Install the frozen workspace dependencies with bounded retries for transient registry failures.
 
 inputs:
   working-directory:
-    description: Optional relative directory containing the package.json and bun.lock to install.
+    description: Optional relative directory containing the package.json and pnpm-lock.yaml to install.
     required: false
     default: "."
 
@@ -14,7 +14,9 @@ runs:
       with:
         node-version-file: package.json
         package-manager-cache: false
+    - uses: pnpm/action-setup@v6
     - shell: bash
+      working-directory: ${{ github.workspace }}
       env:
         CI_INSTALL_WORKING_DIRECTORY: ${{ inputs.working-directory }}
       run: node scripts/quality/install-ci-dependencies.mjs
