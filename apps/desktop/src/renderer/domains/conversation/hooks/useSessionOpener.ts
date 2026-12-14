@@ -179,8 +179,8 @@ export function useSessionOpener(): SessionOpenerController {
 			// Cancel any in-flight flush timer and drop pending deltas — otherwise the
 			// prior session's accumulated delta text gets flushed into the new session's atom.
 			resetEventBuffers();
-			// 切会话时清掉本地 streaming 信号；若新会话仍在跑，下面 state.isStreaming
-			// 分支 + runningSessionPathsAtom 派生兜底会把 TypingIndicator 重新拉回来。
+			// 回复状态由 attach 回放的 conversation.turn.started 恢复。
+			// getState().isStreaming 也包含没有对话回合的手动压缩，不能用它恢复回复状态。
 			setActiveSessionStreaming(false);
 			setIsCompacting(false);
 			setRetryProgress(null);
@@ -686,9 +686,6 @@ export function useSessionOpener(): SessionOpenerController {
 				...(sessionPath !== undefined && backendModelKey ? { selectedModel: backendModelKey } : {}),
 			});
 
-			// The running Turn's messages come from the attach replay; only the busy state is set here.
-			if (state.isStreaming) setActiveSessionStreaming(true);
-
 			// 现有会话到这里才一次性发布完整 Runtime identity；新会话若血缘等字段
 			// 未变化则复用早期 identity，不制造第二次全局订阅更新。
 			{
@@ -771,7 +768,6 @@ export function useSessionOpener(): SessionOpenerController {
 			setActiveSession,
 			setPendingSessionCreation,
 			setPendingSessionOpen,
-			setActiveSessionStreaming,
 			navigate,
 			loadSessions,
 			ensureLocalSession,
