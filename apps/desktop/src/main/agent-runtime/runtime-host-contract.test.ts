@@ -219,6 +219,9 @@ describe("Desktop RuntimeHost production contract", () => {
 				const sessionPath = fixture.runtime.getSessionPath(created.sessionId);
 				if (!sessionPath) throw new Error(`${backend} did not persist the Tool Loop session`);
 				const messagesBeforeResume = fixture.runtime.getMessages(created.sessionId);
+				const toolEnd = events.find((event) => event.type === "tool.end");
+				if (!toolEnd) throw new Error("Missing tool completion event");
+				expect(JSON.stringify(server.requests[1]?.body.input)).not.toContain("tengen.tool_timing");
 				const initial = observeTurn(events, messagesBeforeResume, cwd);
 
 				await fixture.dispose();
@@ -233,6 +236,17 @@ describe("Desktop RuntimeHost production contract", () => {
 					executionMode: "full-access",
 				});
 				const restoredMessages = restartedFixture.runtime.getMessages(resumed.sessionId);
+				const timings = restartedFixture.runtime
+					.getFullHistory(resumed.sessionId)
+					.filter((entry) => entry.type === "tool_timing");
+				expect(timings).toMatchObject([
+					{
+						toolCallId: toolEnd.toolCallId,
+						toolName: "read",
+						startedAt: toolEnd.startedAt,
+						durationMs: toolEnd.durationMs,
+					},
+				]);
 				const resumedEvents: SessionEvent[] = [];
 				const unsubscribeResumed = restartedFixture.runtime.subscribe(resumed.sessionId, (event) =>
 					resumedEvents.push(event),
@@ -244,6 +258,7 @@ describe("Desktop RuntimeHost production contract", () => {
 					{ modelCallIndex: 0 },
 				]);
 				const resumedProviderInput = JSON.stringify(server.requests[2]?.body.input);
+				expect(resumedProviderInput).not.toContain("tengen.tool_timing");
 				observations[backend] = {
 					initial,
 					resumed: observeTurn(resumedEvents, restartedFixture.runtime.getMessages(resumed.sessionId), cwd),
@@ -314,6 +329,8 @@ describe("Desktop RuntimeHost production contract", () => {
 			"session.extension",
 			"conversation.message.appended",
 			"session.context.state",
+			// 工具结果后的隐藏计时记录也会触发待办扩展的文档变更通知。
+			"session.extension",
 			"model.request.started",
 			"session.context.state",
 			"session.lifecycle",
