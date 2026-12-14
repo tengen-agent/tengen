@@ -28,6 +28,14 @@ describe("injectHostThemeBridge", () => {
 		).toBeUndefined();
 	});
 
+	it("injects the current bridge at most once even across repeated transforms", () => {
+		const source = '@import "tailwindcss";';
+		const once = injectHostThemeBridge(source);
+		expect(once).toBe(`${source}\n@import "${HOST_THEME_STYLESHEET_ID}";`);
+		expect(injectHostThemeBridge(once ?? source)).toBeUndefined();
+		expect(injectHostThemeBridge(`${source}\n@import  '${HOST_THEME_STYLESHEET_ID}'  ;`)).toBeUndefined();
+	});
+
 	it("resolves the theme contract from the public plugin-sdk export", async () => {
 		const stylesheetPath = createRequire(import.meta.url).resolve(
 			HOST_THEME_STYLESHEET_ID,

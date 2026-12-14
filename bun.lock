@@ -655,7 +655,6 @@
         "@tailwindcss/vite": "^4.1.12",
         "@tengen-agent/plugin-sdk": "workspace:*",
         "@tengen-agent/plugin-vite": "workspace:*",
-        "@tengen-agent/ui": "workspace:*",
         "@types/node": "^24.3.0",
         "@types/react": "^19.1.1",
         "@types/react-dom": "^19.1.1",

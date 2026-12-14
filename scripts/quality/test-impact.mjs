@@ -929,6 +929,30 @@ function runCapturedBun(args, cwd) {
 	};
 }
 
+// Windows CreateProcess 限制为 32767 个 UTF-16 码元。为 Bun、Node 和包装器路径留出空间。
+const VITEST_ARGUMENT_BUDGET = 30_000;
+
+function argumentSize(args) {
+	return args.reduce((size, arg) => size + arg.length + 3, 0);
+}
+
+function* vitestBatches(files, fixedArgs) {
+	const budget = VITEST_ARGUMENT_BUDGET - argumentSize(fixedArgs);
+	let batch = [];
+	let used = 0;
+	for (const file of files) {
+		const size = file.length + 3;
+		if (batch.length && used + size > budget) {
+			yield batch;
+			batch = [];
+			used = 0;
+		}
+		batch.push(file);
+		used += size;
+	}
+	if (batch.length) yield batch;
+}
+
 export function runTargetedTests(
 	target,
 	{ runBunCommand = runBun, runCapturedBunCommand = runCapturedBun, logOk = ok, logError = console.error } = {},
@@ -940,41 +964,39 @@ export function runTargetedTests(
 		const prerequisiteCode = runBunCommand(prerequisite, { cwd });
 		if (prerequisiteCode !== 0) return prerequisiteCode;
 	}
-	if (target.directTests.length > 0) {
-		logOk(`[test:impact] ${target.key}: direct tests ${target.directTests.join(", ")}`);
-		const directCode = runBunCommand([runner, "--run", ...target.vitestArgs, ...target.directTests], { cwd });
-		if (directCode !== 0) return directCode;
+	const directArgs = [runner, "--run", ...target.vitestArgs];
+	for (const batch of vitestBatches(target.directTests, directArgs)) {
+		logOk(`[test:impact] ${target.key}: direct tests ${batch.join(", ")}`);
+		const code = runBunCommand([...directArgs, ...batch], { cwd });
+		if (code !== 0) return code;
 	}
 	if (target.relatedSources.length === 0) return 0;
 
-	logOk(`[test:impact] ${target.key}: tests related to ${target.relatedSources.join(", ")}`);
-	const relatedBaseArgs = [
-		runner,
-		"related",
-		...target.relatedSources,
-		"--run",
-		"--passWithNoTests=false",
-		...target.vitestArgs,
-	];
-	const related = runCapturedBunCommand(
-		[...relatedBaseArgs, ...target.directTests.map((test) => `--exclude=${test}`)],
-		cwd,
-	);
-	if (related.code === 0) return 0;
-	if (!/No test files found|No test suite found/i.test(related.output)) return related.code;
+	const flags = ["--run", "--passWithNoTests=false", ...target.vitestArgs];
+	const excludes = target.directTests.map((test) => `--exclude=${test}`);
+	// 排重参数本身过长时宁可重跑直接用例，也不能截掉待测源码。
+	const dedupe = argumentSize(excludes) > 20_000 ? [] : excludes;
+	const fixedArgs = [runner, "related", ...flags, ...dedupe];
+	for (const batch of vitestBatches(target.relatedSources, fixedArgs)) {
+		logOk(`[test:impact] ${target.key}: tests related to ${batch.join(", ")}`);
+		const relatedBaseArgs = [runner, "related", ...batch, ...flags];
+		const related = runCapturedBunCommand([...relatedBaseArgs, ...dedupe], cwd);
+		if (related.code === 0) continue;
+		if (!/No test files found|No test suite found/i.test(related.output)) return related.code;
 
-	// 当变更源码的唯一关联测试恰好已在同批次 directTests 中运行并被 --exclude 排除时，
-	// 用不带 --exclude 的 vitest related 复核依赖图；若仍找不到关联测试则继续失败。
-	if (target.directTests.length > 0) {
-		const verifyDirectCoverage = runCapturedBunCommand(relatedBaseArgs, cwd);
-		if (verifyDirectCoverage.code === 0) return 0;
-		if (!/No test files found|No test suite found/i.test(verifyDirectCoverage.output)) {
-			return verifyDirectCoverage.code;
+		// 当变更源码的唯一关联测试恰好已在同批次 directTests 中运行并被 --exclude 排除时，
+		// 用不带 --exclude 的 vitest related 复核依赖图；若仍找不到关联测试则继续失败。
+		if (dedupe.length > 0) {
+			const verifyDirectCoverage = runCapturedBunCommand(relatedBaseArgs, cwd);
+			if (verifyDirectCoverage.code === 0) continue;
+			if (!/No test files found|No test suite found/i.test(verifyDirectCoverage.output)) {
+				return verifyDirectCoverage.code;
+			}
 		}
+		logError(`[test:impact] ${target.key}: no related tests found; add a regression test or explicit test mapping`);
+		return 1;
 	}
-
-	logError(`[test:impact] ${target.key}: no related tests found; add a regression test or explicit test mapping`);
-	return 1;
+	return 0;
 }
 
 function printPlan(plan, selection) {

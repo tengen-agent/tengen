@@ -52,7 +52,11 @@ async function loadPluginProjects(): Promise<PluginProject[]> {
 	const projects = await Promise.all(
 		pluginDirectories.map(async (directory) => {
 			const directoryPath = resolve(pluginsRoot, directory);
-			const entries = await readdir(directoryPath, { withFileTypes: true });
+			const entries = await readdir(directoryPath, { withFileTypes: true }).catch((error: unknown) => {
+				// 开源检出不一定带外置插件；预设目录缺失或其他读取错误仍必须失败。
+				if (directory === "externals" && (error as NodeJS.ErrnoException).code === "ENOENT") return [];
+				throw error;
+			});
 			return Promise.all(
 				entries
 					.filter((entry) => entry.isDirectory())

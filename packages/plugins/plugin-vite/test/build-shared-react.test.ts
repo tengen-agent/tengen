@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { build } from "vite";
+import { installSharedDependencies } from "../fixtures/shared-dependencies.js";
 import { tengenPluginFederation } from "../src/index.js";
 
 const temporaryDirectories: string[] = [];
@@ -13,8 +14,6 @@ const contentCreationRequire = createRequire(
 );
 const xyflowRequire = createRequire(contentCreationRequire.resolve("@xyflow/react/package.json"));
 const zustandRequire = createRequire(xyflowRequire.resolve("zustand/package.json"));
-const pluginSdkRoot = fileURLToPath(new URL("../../plugin-sdk", import.meta.url));
-const tengenUiRoot = fileURLToPath(new URL("../../../ui", import.meta.url));
 
 beforeEach(() => {
 	process.env.MFE_VITE_NO_TEST_ENV_CHECK = "true";
@@ -64,9 +63,10 @@ describe("tengenPluginFederation production build", () => {
 		async () => {
 			const rootDir = await createCommonJsReactFixture();
 			const originalCwd = process.cwd();
+			let entryPath: string | undefined;
 			process.chdir(rootDir);
 			try {
-				await build({
+				const result = await build({
 					root: rootDir,
 					configFile: false,
 					logLevel: "silent",
@@ -76,14 +76,16 @@ describe("tengenPluginFederation production build", () => {
 						package: false,
 					}),
 				});
+				// 联邦运行时也会生成 index-*.js，不能按文件名排序推断插件入口。
+				for (const bundle of Array.isArray(result) ? result : [result]) {
+					if (!("output" in bundle)) continue;
+					const chunk = bundle.output.find((part) => part.type === "chunk" && part.exports.includes("capturedUseState"));
+					if (chunk) entryPath = join(rootDir, "dist", chunk.fileName);
+				}
 			} finally {
 				process.chdir(originalCwd);
 			}
-
-			const assetsDir = join(rootDir, "dist", "assets");
-			const entryFile = (await readdir(assetsDir)).find((file) => /^index-.*\.js$/u.test(file));
-			expect(entryFile).toBeDefined();
-			const entryPath = join(assetsDir, entryFile ?? "");
+			if (!entryPath) throw new Error("Missing plugin chunk exporting capturedUseState");
 			const entrySource = await readFile(entryPath, "utf8");
 			expect(entrySource).not.toMatch(/\b(?:var|let|const)\s+[\w$]+\s*=\s*\$s\b/u);
 
@@ -117,7 +119,7 @@ describe("tengenPluginFederation production build", () => {
 async function createLegacyUiFixture(): Promise<string> {
 	const rootDir = await mkdtemp(join(fileURLToPath(new URL(".", import.meta.url)), "tmp-legacy-ui-"));
 	temporaryDirectories.push(rootDir);
-	await Promise.all([mkdir(join(rootDir, "src"), { recursive: true }), installDefaultSharedDependencies(rootDir)]);
+	await Promise.all([mkdir(join(rootDir, "src"), { recursive: true }), installSharedDependencies(rootDir, true)]);
 	await Promise.all([
 		writeFile(join(rootDir, "package.json"), JSON.stringify({ private: true, type: "module" })),
 		writeFile(
@@ -148,8 +150,7 @@ async function createCommonJsReactFixture(): Promise<string> {
 	temporaryDirectories.push(rootDir);
 	await Promise.all([
 		mkdir(join(rootDir, "src"), { recursive: true }),
-		mkdir(join(rootDir, "node_modules"), { recursive: true }),
-		installDefaultSharedDependencies(rootDir),
+		installSharedDependencies(rootDir),
 	]);
 	await Promise.all([
 		symlink(
@@ -182,18 +183,4 @@ export default { activate() {} };
 		),
 	]);
 	return rootDir;
-}
-
-async function installDefaultSharedDependencies(rootDir: string): Promise<void> {
-	await mkdir(join(rootDir, "node_modules", "@tengen-org"), { recursive: true });
-	await Promise.all([
-		symlink(dirname(contentCreationRequire.resolve("react/package.json")), join(rootDir, "node_modules", "react"), "junction"),
-		symlink(
-			dirname(contentCreationRequire.resolve("react-dom/package.json")),
-			join(rootDir, "node_modules", "react-dom"),
-			"junction",
-		),
-		symlink(pluginSdkRoot, join(rootDir, "node_modules", "@tengen-org", "plugin-sdk"), "junction"),
-		symlink(tengenUiRoot, join(rootDir, "node_modules", "@tengen-org", "ui"), "junction"),
-	]);
 }

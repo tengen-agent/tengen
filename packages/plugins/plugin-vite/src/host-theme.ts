@@ -5,11 +5,13 @@ import type { Plugin } from "vite";
 export const HOST_THEME_STYLESHEET_ID = "@tengen-agent/plugin-sdk/tailwind-theme.css";
 
 const HOST_THEME_IMPORT = `@import "${HOST_THEME_STYLESHEET_ID}";`;
-const HOST_THEME_IMPORT_PATTERN = /@import\s+["']@tengen-org\/plugin-sdk\/tailwind-theme\.css["']\s*;/u;
+const STYLESHEET_IMPORT_PATTERN = /@import\s+(["'])([^"']+)\1\s*;/gu;
 const TAILWIND_IMPORT_PATTERN = /@import\s+["']tailwindcss(?:\/(?:theme|utilities)\.css)?["'](?:\s+layer\([^)]*\))?\s*;/u;
 
 export function injectHostThemeBridge(css: string): string | undefined {
-	if (HOST_THEME_IMPORT_PATTERN.test(css)) return;
+	for (const [, , stylesheet] of css.matchAll(STYLESHEET_IMPORT_PATTERN)) {
+		if (stylesheet === HOST_THEME_STYLESHEET_ID) return;
+	}
 	const tailwindImport = TAILWIND_IMPORT_PATTERN.exec(css);
 	if (!tailwindImport || tailwindImport.index === undefined) return;
 	const insertionIndex = tailwindImport.index + tailwindImport[0].length;

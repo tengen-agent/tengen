@@ -963,6 +963,41 @@ describe("affected package selection", () => {
 		]);
 	});
 
+	it("bounds long Vitest commands without dropping selected files or hiding later failures", () => {
+		const paths = Array.from({ length: 800 }, (_, i) => `src/features/long-windows-workspace-path/module-${i}`);
+		const target = {
+			key: "desktop",
+			dir: "apps/desktop",
+			prerequisites: [],
+			vitestArgs: ["--config", "vitest.config.ts"],
+			directTests: paths.map((file) => `${file}.test.ts`),
+			relatedSources: paths.map((file) => `${file}.ts`),
+		};
+		const direct = [];
+		const related = [];
+		const run = (fail) =>
+			runTargetedTests(target, {
+				logOk: () => {},
+				runBunCommand(args) {
+					direct.push(args);
+					return 0;
+				},
+				runCapturedBunCommand(args) {
+					related.push(args);
+					return { code: fail && related.length === 2 ? 9 : 0, output: "" };
+				},
+			});
+		expect(run(false)).toBe(0);
+		for (const args of [...direct, ...related]) {
+			expect(args.join(" ").length).toBeLessThan(32767);
+			expect(args).toContain("vitest.config.ts");
+		}
+		expect(direct.flat().filter((arg) => arg.startsWith("src/"))).toEqual(target.directTests);
+		expect(related.flat().filter((arg) => arg.startsWith("src/"))).toEqual(target.relatedSources);
+		related.length = 0;
+		expect(run(true)).toBe(9);
+	});
+
 	it("accepts related sources whose only covering test already ran as a direct test, while still failing truly uncovered sources", () => {
 		const target = {
 			key: "presets/image-gen",
