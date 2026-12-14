@@ -164,6 +164,17 @@ const SSH_PROMPT_BROKER_TEST = "src/main/ssh/ssh-prompt-broker.test.ts";
 const SSH_PROMPT_DIALOG_TEST = "src/renderer/shared/components/SshPromptDialog.test.tsx";
 const SSH_SETTINGS_TEST = "src/renderer/domains/settings/components/useSshHostsSettingsModel.test.tsx";
 const EXPLICIT_SOURCE_TESTS = new Map([
+	// 协议适配器迁入 runtime-node，Desktop 的集成测试仍覆盖模型绑定、协议请求和产物写入。
+	...[
+		"image-protocol-types.ts",
+		"image-provider-http.ts",
+		"protocols/google-gemini-adapter.ts",
+		"protocols/openai-images-adapter.ts",
+		"protocols/openai-responses-adapter.ts",
+	].map((source) => [
+		`apps/desktop/src/main/media-generation/${source}`,
+		desktopTests("src/main/media-generation/image-protocols.test.ts"),
+	]),
 	["apps/desktop/src/main/codemode-worker.ts", desktopTests("src/main/codemode-worker.test.ts")],
 	["packages/coding-agent/src/public-api/codemode.ts", desktopTests("src/main/agent-runtime/codemode-assets.test.ts")],
 	[

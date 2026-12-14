@@ -733,6 +733,20 @@ describe("affected package selection", () => {
 		]);
 	});
 
+	it("keeps the Desktop integration suite for image protocols moved into runtime-node", () => {
+		const plan = createImpactTestPlan([
+			"apps/desktop/src/main/media-generation/image-protocol-types.ts",
+			"apps/desktop/src/main/media-generation/image-provider-http.ts",
+			"apps/desktop/src/main/media-generation/protocols/google-gemini-adapter.ts",
+			"apps/desktop/src/main/media-generation/protocols/openai-images-adapter.ts",
+			"apps/desktop/src/main/media-generation/protocols/openai-responses-adapter.ts",
+		]);
+		expect(plan.selectionErrors).toEqual([]);
+		expect(plan.targets).toMatchObject([
+			{ key: "desktop", directTests: ["src/main/media-generation/image-protocols.test.ts"], relatedSources: [] },
+		]);
+	});
+
 	it("selects Node lifecycle and tool tests for the background command service contract", () => {
 		const plan = createImpactTestPlan(["packages/runtime-tools/src/coding/host/background-command-service.ts"]);
 		expect(plan.selectionErrors).toEqual([]);

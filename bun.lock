@@ -895,6 +895,7 @@
         "@modelcontextprotocol/sdk": "^1.29.0",
         "@silvia-odwyer/photon-node": "^0.3.4",
         "@sinclair/typebox": "^0.34.41",
+        "@tengen-agent/capability-sdk": "workspace:*",
         "@tengen/action-rpc": "workspace:*",
         "@tengen/ai": "workspace:*",
         "@tengen/runtime-core": "workspace:*",

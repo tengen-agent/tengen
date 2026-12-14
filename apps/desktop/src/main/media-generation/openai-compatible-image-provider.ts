@@ -1,4 +1,12 @@
 import { randomUUID } from "node:crypto";
+import {
+	type CustomImageFetch,
+	DEFAULT_IMAGE_GENERATION_PROTOCOL,
+	getImageProtocolAdapter,
+	type ImageGenerationProtocol,
+	type ResolvedImageAsset,
+	redactImageError,
+} from "@tengen/runtime-node/image-generation";
 import type {
 	MediaFailure,
 	MediaGenerationMode,
@@ -6,34 +14,14 @@ import type {
 	MediaProviderJob,
 } from "@tengen-agent/capability-sdk";
 import { MEDIA_PROTOCOL_VERSION } from "@tengen-agent/capability-sdk";
-import {
-	type CustomImageFetch,
-	DEFAULT_IMAGE_GENERATION_PROTOCOL,
-	type ImageGenerationProtocol,
-	type ImageProtocolAdapter,
-	type ResolvedImageAsset,
-} from "./image-protocol-types.js";
-import { redact } from "./image-provider-http.js";
 import type { MediaArtifactStore } from "./media-artifact-store.js";
 import type { MediaHostProviderSubmitInput, MediaProviderRegistration } from "./media-provider-registry.js";
-import { googleGeminiProtocolAdapter } from "./protocols/google-gemini-adapter.js";
-import { openAiImagesProtocolAdapter } from "./protocols/openai-images-adapter.js";
-import { openAiResponsesImageProtocolAdapter } from "./protocols/openai-responses-adapter.js";
 
 /**
- * 用户自配的多协议图片服务工厂（ADR-0151 修订）。
- *
- * 支持 3 套主流协议：
- * - `openai-images`：`POST {baseUrl}/images/generations` 与 `POST {baseUrl}/images/edits`
- * - `google-gemini`：`POST {baseUrl}/models/{model}:generateContent`（`responseModalities: ["IMAGE"]`）
- * - `openai-responses`：`POST {baseUrl}/responses`（内置 `image_generation` 工具）
- *
- * API Key 只在发请求的这一刻从 `getApiKey` 取出，不进描述符、不进日志、不进错误信息。
+ * Desktop 负责模型绑定、输入解析和产物存储。请求协议由共享 Node 适配器处理。
+ * API Key 只在提交时从 `getApiKey` 取出，不进描述符、日志或错误信息。
  */
-
 export const MAX_IMAGE_EDIT_REFERENCES = 16;
-
-export type { CustomImageFetch, ImageGenerationProtocol } from "./image-protocol-types.js";
 
 export interface OpenAiCompatibleImageModelConfig {
 	readonly id: string;
@@ -57,12 +45,6 @@ export interface OpenAiCompatibleMultiModelProviderConfig {
 }
 
 type GenerateInput = Extract<MediaHostProviderSubmitInput, { readonly operation: "generate" }>;
-
-const PROTOCOL_ADAPTERS: Readonly<Record<ImageGenerationProtocol, ImageProtocolAdapter>> = {
-	"openai-images": openAiImagesProtocolAdapter,
-	"google-gemini": googleGeminiProtocolAdapter,
-	"openai-responses": openAiResponsesImageProtocolAdapter,
-};
 
 function failedJob(error: MediaFailure): MediaProviderJob {
 	return { id: randomUUID(), status: "failed", error };
@@ -198,7 +180,7 @@ async function runGenerate(
 	if ("error" in resolvedInputs) return failedJob(resolvedInputs.error);
 
 	const { upstreamModel, protocol } = resolveModelBinding(config, input.modelId);
-	const adapter = PROTOCOL_ADAPTERS[protocol];
+	const adapter = getImageProtocolAdapter(protocol);
 	const outcome = await adapter.generate({
 		baseUrl: config.baseUrl,
 		model: upstreamModel,
@@ -300,7 +282,7 @@ export function createOpenAiCompatibleMultiModelImageProvider(
 				const timedOut = error instanceof Error && error.name === "TimeoutError";
 				return failedJob({
 					code: timedOut ? "provider-timeout" : "provider-failed",
-					message: redact(timedOut ? "Image request timed out" : message, apiKey),
+					message: redactImageError(timedOut ? "Image request timed out" : message, apiKey),
 					retryable: true,
 				});
 			}

@@ -171,6 +171,10 @@ export default defineConfig({
 				replacement: resolve(__dirname, "../../packages/runtime-node/src/host/index.ts"),
 			},
 			{
+				find: "@tengen/runtime-node/image-generation",
+				replacement: resolve(__dirname, "../../packages/runtime-node/src/image-generation/index.ts"),
+			},
+			{
 				find: "@tengen/runtime-node/sandbox",
 				replacement: resolve(__dirname, "../../packages/runtime-node/src/sandbox/index.ts"),
 			},

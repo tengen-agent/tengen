@@ -1,16 +1,16 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { getTengenHomePath } from "@tengen/action-rpc";
+import {
+	DEFAULT_IMAGE_GENERATION_PROTOCOL,
+	type ImageGenerationProtocol,
+	isImageGenerationProtocol,
+} from "@tengen/runtime-node/image-generation";
 import { type DesktopConfigUpdater, updateDesktopConfig } from "../config/desktop-config-store.js";
 import type { CredentialVault } from "../credentials/credential-vault.js";
 import { getDesktopCredentialVault } from "../credentials/desktop-credential-vault.js";
 import { getAppLogger } from "../logger.js";
 import type { ModelSettingsService, ModelsConfig, ProviderConfig } from "../models/model-settings-service.js";
-import {
-	DEFAULT_IMAGE_GENERATION_PROTOCOL,
-	type ImageGenerationProtocol,
-	isImageGenerationProtocol,
-} from "./image-protocol-types.js";
 import { modelConfigImageProviderId } from "./model-config-image-provider-bridge.js";
 
 /**

@@ -9,6 +9,7 @@ export default defineConfig({
 				new URL("./src/conversation/legacy.ts", import.meta.url),
 			),
 			"@tengen/runtime-node/host": fileURLToPath(new URL("./src/host/index.ts", import.meta.url)),
+			"@tengen/runtime-node/image-generation": fileURLToPath(new URL("./src/image-generation/index.ts", import.meta.url)),
 			"@tengen/runtime-node/sandbox": fileURLToPath(new URL("./src/sandbox/index.ts", import.meta.url)),
 			"@tengen/runtime-node/coding": fileURLToPath(new URL("./src/coding/index.ts", import.meta.url)),
 			"@tengen/runtime-node/mcp": fileURLToPath(new URL("./src/mcp/index.ts", import.meta.url)),
