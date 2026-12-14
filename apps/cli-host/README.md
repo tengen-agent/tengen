@@ -2,7 +2,9 @@
 
 独立 CLI 包名为 `@tengen-agent/cli`，运行需要 Node.js 24 或更高版本。Desktop 另带同源 CLI 和 Go 启动器，使用 Electron 自带的 Node，不需要安装全局 CLI。独立 Agent 不要求运行 Desktop；GUI Action 和开发调试命令需要对应的宿主。
 
-发行目标是 npm 官方公共仓库（`https://registry.npmjs.org/`），与插件 SDK 共用 `@tengen-agent` 组织。打包不会自动发布；正式发布后才能用 `npm install -g @tengen-agent/cli` 安装。
+发行目标是 npm 官方公共仓库（`https://registry.npmjs.org/`），与插件 SDK 共用 `@tengen-agent` 组织。打包不会自动发布；可用 `npm install -g @tengen-agent/cli` 安装。
+
+发布版本由 CLI Host 清单指定，独立于内部 Coding Agent 及 Desktop 应用版本。
 
 ## 本地打包与安装
 

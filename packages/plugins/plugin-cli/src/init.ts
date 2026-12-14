@@ -4,8 +4,8 @@ import { readAgentsGuideRevision, renderAgentsGuide } from "./agents-template.js
 import { renderHubAgentsGuide, renderHubReadme, renderHubWorkflow } from "./hub-template.js";
 
 /** 与脚手架一同落地的依赖范围；两个包各自独立发布，不要合成一个版本。 */
-export const DEFAULT_SDK_RANGE = "^0.3.2";
-export const DEFAULT_VITE_RANGE = "^0.2.0";
+export const DEFAULT_SDK_RANGE = "^0.1.1";
+export const DEFAULT_VITE_RANGE = "^0.1.1";
 
 const PLUGIN_ID_PATTERN = /^[a-z][a-z0-9-]{0,62}$/;
 
@@ -67,16 +67,18 @@ export function initPluginProject(input: InitPluginInput): InitPluginResult {
 			name: input.pluginId,
 			version: "0.1.0",
 			private: true,
+			packageManager: "pnpm@12.29.0",
+			engines: { node: "24.24.0" },
 			type: "module",
 			scripts: {
 				dev: "tengen-plugin dev",
-				build: "vite build",
+				build: "vp build",
 				check: "tsc --noEmit",
 				pack: "tengen-plugin pack",
 				validate: "tengen-plugin validate",
 				docs: "tengen-plugin-cli docs",
 				// 一条命令走完「构建 → 打包 → 装进正在运行的 Tengen」。
-				"install:tengen": "vite build && tengen-plugin pack && tengen-plugin-cli add .",
+				"install:tengen": "vp build && tengen-plugin pack && tengen-plugin-cli add .",
 			},
 			devDependencies: {
 				"@tailwindcss/vite": "^4.1.12",
@@ -88,8 +90,9 @@ export function initPluginProject(input: InitPluginInput): InitPluginResult {
 				react: "19.3.1",
 				"react-dom": "19.3.1",
 				tailwindcss: "^4.1.12",
-				typescript: "^7.0.2",
-				vite: "^8.4.2",
+				typescript: "7.0.2",
+				vite: "npm:@voidzero-dev/vite-plus-core@8.4.2000",
+				"vite-plus": "1.10.0",
 			},
 		}),
 		"tsconfig.json": json({

@@ -4,6 +4,10 @@ All notable changes to `@tengen-agent/plugin-sdk` are documented in this file.
 
 ## [Unreleased]
 
+## [0.1.1] — @tengen-agent
+
+- 修正脚手架默认依赖范围，避免引用未在此组织发布的版本；默认使用 Node 24、pnpm 12 与 Vite+，保留标准 Vite 7/8 插件兼容。
+
 - 新建插件使用 Vite 8、TypeScript 7 与 React 19.3，仍可使用标准 npm 命令。构建工具继续兼容 Vite 7；换用 Rolldown 后，权限校验同样识别压缩器生成的反引号字符串，避免漏报未声明的工具控制权限。
 
 - 离屏截图新增可选的 `exactPixelRatio`，允许显式请求比显示器倍率更低的输出，降低大画布的截图开销。默认行为不变，请按返回的 `scaleFactor` 换算实际像素。

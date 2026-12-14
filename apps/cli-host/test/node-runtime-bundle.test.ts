@@ -69,7 +69,9 @@ describe("tengen CLI bundle for Electron's Node runtime", () => {
 		expect(action.code, action.stderr).toBe(0);
 		expect(action.stdout).toContain("tengen action search [query]");
 
-		const { version } = JSON.parse(await readFile(codingAgentPackageJson, "utf8")) as { version: string };
+		const { version } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as {
+			version: string;
+		};
 		const versionResult = await runProcess(process.execPath, [bundle, "--version"], elsewhere);
 		expect(versionResult.code, versionResult.stderr).toBe(0);
 		expect(versionResult.stdout.trim()).toBe(version);

@@ -43,7 +43,7 @@
 2. **`packages/plugins/plugin-sdk/CHANGELOG.md`**——追加到 `[Unreleased]` 或新版本段，说明**为什么**，
    不是罗列改了什么。破坏性改动要给迁移路径。
 3. **`plugin-sdk/package.json` 的 `version`**——同一批未发布的对外合同变更只提升一次版本：源码版本仍等于已发布版本时提升一次，已有待发布版本则沿用。后续修改、测试、构建和联调不再递增，发布前也不额外加号。纯增量走 patch。注意 `plugin-vite` 的 peer 范围
-   （当前 `>=0.3.0 <0.4.0`），跨 minor 要连它一起改、一起发。
+   （当前 `>=0.1.0 <1.0.0`），跨 minor 要连它一起改、一起发。
 4. **`PLUGIN_API_VERSION`**（`apps/desktop/src/main/plugins/plugin-api-version.ts`）——**只要新增了清单字段就必须推**。
    清单校验对未知字段 fail-closed，用了新字段的插件装到旧宿主上是整份清单被拒、插件根本装不上；
    推了版本号，作者声明 `^<新版本>` 之后旧宿主给出的才是「Unsupported plugin API version」这种
@@ -175,7 +175,7 @@ Preset 纳入根 `pnpm-workspace.yaml` 定义的工作区。仓库内
 
 - 使用 `workspace:*` 时，两个开发包修改后无需发布，下一次 preset 构建直接
   使用本地源码。
-- `linkWorkspacePackages: false` 下普通 semver 不会自动链接本地包。仓库外插件改用可从 registry 安装的正式版本及标准 `vite build`，不引用根 `catalog:`。
+- `linkWorkspacePackages: false` 下普通 semver 不会自动链接本地包。仓库外插件改用可从 registry 安装的正式版本及 `vp build`（第三方仍兼容标准 Vite），不引用根 `catalog:`。
 - 不要使用 `file:`、相对路径或手工复制开发包，避免插件与仓库目录结构绑定。
 - 修改插件依赖后重新生成根 workspace 锁文件。
 - React、React DOM 及其类型版本应与根 workspace 保持兼容。

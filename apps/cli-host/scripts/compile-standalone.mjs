@@ -21,7 +21,8 @@ if (values.package && values.entry) throw new Error("--package includes all CLI 
 const npmDir = values.package && resolve(values.package);
 const outDir = npmDir ? join(npmDir, "dist") : dirname(resolve(values.outfile));
 const agent = JSON.parse(await readFile(join(repositoryRoot, "packages/coding-agent/package.json"), "utf8"));
-if (typeof agent.name !== "string" || typeof agent.version !== "string") throw new Error("Invalid coding-agent metadata");
+const { version, optionalDependencies } = JSON.parse(await readFile(join(cliRoot, "package.json"), "utf8"));
+if (typeof agent.name !== "string" || typeof version !== "string") throw new Error("Invalid CLI metadata");
 const temporaryRoot = await mkdtemp(join(cliRoot, ".standalone-entry-"));
 const outputs = {};
 try {
@@ -48,7 +49,7 @@ try {
 		define: {
 			TENGEN_COMPILED_PACKAGE_METADATA: JSON.stringify({
 				name: agent.name,
-				version: agent.version,
+				version,
 				piConfig: agent.piConfig?.name ? { name: agent.piConfig.name } : undefined,
 			}),
 		},
@@ -82,7 +83,6 @@ try {
 }
 
 async function writeNpmPackage(directory) {
-	const { optionalDependencies } = JSON.parse(await readFile(join(cliRoot, "package.json"), "utf8"));
 	const bin = {
 		tengen: "dist/cli.mjs",
 		"tengen-agent": "dist/agent.mjs",
@@ -92,7 +92,8 @@ async function writeNpmPackage(directory) {
 	const manifest = {
 		name: "@tengen-agent/cli",
 		publishConfig: { access: "public", registry: "https://registry.npmjs.org/" },
-		version: agent.version,
+		version,
+		repository: { type: "git", url: "git+https://github.com/tengen-agent/tengen.git", directory: "apps/cli-host" },
 		license: "Apache-2.0",
 		type: "module",
 		engines: { node: ">=24" },
