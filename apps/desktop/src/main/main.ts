@@ -26,6 +26,7 @@ import { parseAgentRpcCommand, runAgentRpcCommand } from "./cli/agent-rpc-comman
 import { parseHelpCliCommand, runHelpCliCommand } from "./cli/help-command.js";
 import { parseOcrCliCommand, runOcrCliCommand } from "./cli/ocr-command.js";
 import { parsePdfCliCommand, runPdfCliCommand } from "./cli/pdf-command.js";
+import { shutdownApiKeyClipboard } from "./clipboard/api-key-clipboard.js";
 import { ensureDevCliShim, ensureDevTengenCliShim, ensureTengenCommandShim } from "./dev-cli-shim.js";
 import {
 	getDiagnosticsLogPath,
@@ -913,6 +914,7 @@ setQuitCleanup(async () => {
 	disposeBuiltinBrowserHost();
 
 	const consumerShutdownResults = await Promise.allSettled([
+		shutdownApiKeyClipboard(),
 		shutdownScheduler(),
 		shutdownBatchTaskExecutor(),
 		shutdownBrowserAutomationService(),

@@ -77,6 +77,8 @@ export async function mergePerArchUpdateMetadata({
 	const platforms = collectPlatforms(documents, perArchPattern, platformFamily);
 	const merged = {
 		...documents[0].document,
+		// electron-updater 比较的是 os.release()；macOS 13 对应 Darwin 22，而不是 13。
+		...(platformFamily === "darwin" ? { minimumSystemVersion: "22.0.0" } : {}),
 		...(platforms.length > 0 ? { platforms } : {}),
 		files,
 		path: primary.url,

@@ -24,7 +24,7 @@
 	},
 	"devDependencies": {
 		"typescript": "^5.9.2",
-		"@types/node": "^22.10.5"
+		"@types/node": "^24.3.0"
 	},
 	"dependencies": {
 		"@tengen/agent-core": "workspace:*",

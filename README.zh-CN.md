@@ -62,7 +62,7 @@ Tengen 把模型、项目文件、本机工具和可复用能力放进同一个�
 
 ### 从源码运行
 
-需要 **Bun 1.3+** 与 **Node.js 20+**。
+需要 **Bun 1.3+** 与 **Node.js 24.24.0 LTS**。
 
 ```bash
 git clone https://github.com/tengen-agent/tengen.git

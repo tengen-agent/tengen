@@ -35,7 +35,7 @@ For profile updates, update this checkout and run `nix profile upgrade tengen`. 
 
 ## Develop from source
 
-Requires **Bun 1.3+** and **Node 20+**. macOS, Windows, and Linux are supported.
+Requires **Bun 1.3+** and **Node.js 24.24.0 LTS**. macOS 13.5+, Windows, and Linux are supported for development.
 
 If you use [mise](https://mise.jdx.dev), run `mise install` in the repository root to get the exact versions pinned in `mise.toml` (Bun, Node, Go, JDK, and XcodeGen on macOS).
 

@@ -109,7 +109,7 @@ bun run vitest --run <test-file>
 bun run test:pkg <name>
 ```
 
-包装器会查找 Node 20+（可用 `TENGEN_TEST_NODE` 指定 `node.exe`），再执行仓库里的 `node_modules/vitest/vitest.mjs`。不要使用 `bunx vitest`、`npx vitest` 或包脚本里的裸 `vitest`。`check-vitest-runner.mjs` 会扫描 workspace `package.json` 并拒绝这些入口。
+包装器会查找与根 `package.json#engines.node` 一致的 Node 版本（可用 `TENGEN_TEST_NODE` 指定 `node.exe`），再执行仓库里的 `node_modules/vitest/vitest.mjs`。不要使用 `bunx vitest`、`npx vitest` 或包脚本里的裸 `vitest`。`check-vitest-runner.mjs` 会扫描 workspace `package.json` 并拒绝这些入口。
 
 ## 测试卫生规则（`check-test-hygiene`）
 

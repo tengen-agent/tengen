@@ -30,7 +30,7 @@ function isUserMessageClipboardWriteRequest(value: unknown): value is UserMessag
 export function registerClipboardIpc(): () => void {
 	ipcMain.handle("tengen:clipboard:write-image", async (_event, dataUrl: unknown): Promise<void> => {
 		if (typeof dataUrl !== "string") throw new Error("Invalid image data URL");
-		writeClipboardImage(dataUrl);
+		await writeClipboardImage(dataUrl);
 	});
 	ipcMain.handle("tengen:clipboard:write-user-message", async (_event, request: unknown): Promise<void> => {
 		if (!isUserMessageClipboardWriteRequest(request)) {

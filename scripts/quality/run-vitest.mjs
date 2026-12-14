@@ -8,7 +8,7 @@
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,13 +18,12 @@ const repoRoot = join(scriptDir, "..", "..");
 const localVitestEntry = join(process.cwd(), "node_modules", "vitest", "vitest.mjs");
 const rootVitestEntry = join(repoRoot, "node_modules", "vitest", "vitest.mjs");
 const vitestEntry = existsSync(localVitestEntry) ? localVitestEntry : rootVitestEntry;
-const minimumNodeMajor = 20;
+const requiredNode = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")).engines.node;
 
 function versionOf(command) {
 	try {
 		const output = execFileSync(command, ["--version"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-		const match = output.trim().match(/v?(\d+)(?:\.|$)/);
-		return match ? Number(match[1]) : undefined;
+		return output.trim().replace(/^v/, "");
 	} catch {
 		return undefined;
 	}
@@ -45,12 +44,11 @@ function candidateNodeCommands() {
 function findNode() {
 	for (const candidate of candidateNodeCommands()) {
 		if (candidate !== "node" && !existsSync(candidate)) continue;
-		const major = versionOf(candidate);
-		if (major !== undefined && major >= minimumNodeMajor) return candidate;
+		if (versionOf(candidate) === requiredNode) return candidate;
 	}
 	throw new Error(
-		`Vitest requires Node.js ${minimumNodeMajor}+. Node was not found. ` +
-			"Install Node.js or set TENGEN_TEST_NODE to the absolute path of node executable.",
+		`Vitest requires Node.js ${requiredNode}. Run mise install and mise exec -- bun run test, ` +
+			"or set TENGEN_TEST_NODE to the absolute path of the matching node executable.",
 	);
 }
 

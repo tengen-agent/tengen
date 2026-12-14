@@ -35,7 +35,7 @@ environment.systemPackages = [ inputs.tengen.packages.x86_64-linux.tengen ];
 
 ## 从源码开发
 
-需要 **Bun 1.3+** 和 **Node 20+**。支持 macOS、Windows、Linux。
+需要 **Bun 1.3+** 和 **Node.js 24.24.0 LTS**。开发环境支持 macOS 13.5 及以上、Windows、Linux。
 
 使用 [mise](https://mise.jdx.dev) 的话，在仓库根目录运行 `mise install` 即可装好 `mise.toml` 固定的版本（Bun、Node、Go、JDK，macOS 上还有 XcodeGen）。
 

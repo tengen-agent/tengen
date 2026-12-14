@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import plugin from "../src/index";
 
 interface Manifest {
 	readonly id: string;
@@ -36,7 +37,7 @@ async function readLocale(locale: string): Promise<Record<string, string>> {
 }
 
 describe("Preset agent manifest", () => {
-	it("contributes exactly the three host personas and asks for no permission", async () => {
+	it("contributes the host personas without using runtime permissions", async () => {
 		const manifest = await readManifest();
 		expect(manifest.id).toBe("preset-agent");
 		expect(manifest.agent?.agents?.map((agent) => agent.id)).toEqual([
@@ -48,6 +49,8 @@ describe("Preset agent manifest", () => {
 		]);
 		// 纯人设插件：拿到任何权限都说明有别的东西混了进来。
 		expect(manifest.permissions).toBeUndefined();
+		const noCapabilities = Object.freeze({}) as Parameters<typeof plugin.activate>[0];
+		expect(await plugin.activate(noCapabilities)).toBeUndefined();
 	});
 
 	it("ships a readable prompt and avatar for every agent", async () => {

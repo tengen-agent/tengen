@@ -62,7 +62,7 @@ It is more than a chat interface: Tengen can inspect a workspace, use tools with
 
 ### Run from source
 
-Requires **Bun 1.3+** and **Node.js 20+**.
+Requires **Bun 1.3+** and **Node.js 24.24.0 LTS**.
 
 ```bash
 git clone https://github.com/tengen-agent/tengen.git

@@ -26,7 +26,7 @@
 
 - bin 名 `tengen` / `tengen-agent` / `tengen-cli-app` / `tengen-agent-rpc` 与包名解耦，改包名不要跟着改 bin
 - 打包后 sidecar 落在 `<Resources>/cli-app/`，该目录名是打包布局约定，与本包目录名无关
-- Desktop 包里的 `tengen` 是 Go 启动器 + `compile-standalone.mjs --runtime node` 产出的 bundle，在 Electron 自带的 Node 20 上运行（ADR-0174）；入口代码不得依赖 Bun 专有运行时 API
+- Desktop 包里的 `tengen` 是 Go 启动器 + `compile-standalone.mjs --runtime node` 产出的 bundle，在 Electron 自带的 Node 24 上运行（ADR-0174）；入口代码不得依赖 Bun 专有运行时 API
 - 依赖 `@tengen/coding-agent`、`@tengen/runtime-*`；不得反向依赖 `@tengen/desktop`
 
 ## 测试要求

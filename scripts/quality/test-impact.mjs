@@ -48,6 +48,10 @@ const DESKTOP_MAC_PACKAGING_TEST = "scripts/quality/desktop-mac-packaging.test.m
 const DESKTOP_WINDOWS_PACKAGING_TEST = "scripts/quality/desktop-windows-packaging.test.mjs";
 const DESKTOP_PACKAGED_RESOURCES_TEST = "scripts/quality/desktop-packaged-resources.test.mjs";
 const EXPLICIT_LOCKFILE_DEPENDENCY_TESTS = new Map([
+	// Node 类型由 TS 隐式加载，不会作为 @types/node 出现在源码 import 中。
+	...WORKSPACE_PACKAGES.map(({ key }) => [`${key}:@types/node`, ["scripts/quality/mise-toolchain.test.mjs"]]),
+	// remote-desktop 仅在独立 Chromium E2E 脚本中加载 Electron，不属于 Vitest 入口。
+	["remote-desktop:electron", [DESKTOP_E2E_CONTRACT_TEST]],
 	// WDIO E2E 运行器与 Electron service 在打包 E2E 时由 wdio CLI 动态加载，
 	// 不被 apps/desktop 源码静态 import；改由 E2E 依赖/配置契约测试和打包范围守卫覆盖。
 	...[
@@ -69,6 +73,9 @@ const REPOSITORY_CONTRACT_TESTS = new Map([
 		"desktop-build-environment.test.mjs",
 		"mac-packaging-contract.mjs",
 		"mac-signing-config.mjs",
+		"merge-mac-update-metadata.mjs",
+		"merge-mac-update-metadata.node-test.mjs",
+		"merge-per-arch-update-metadata.mjs",
 		"prepare-pack.js",
 		"run-electron-builder.js",
 		"run-electron-builder.node-test.mjs",

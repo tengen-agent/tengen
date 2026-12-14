@@ -33,7 +33,7 @@ test("turns the ad-hoc build request into a signed manual-update DMG with no upd
 		arch: "arm64",
 	});
 	const config = resolveMacPackagingConfig(macSigning, updateConfig, "/staging/repair.app");
-	assert.deepEqual(config.mac, { target: ["dmg"], identity: "-", notarize: false, hardenedRuntime: false });
+	assert.deepEqual(config.mac, { minimumSystemVersion: "13.0.0", target: ["dmg"], identity: "-", notarize: false, hardenedRuntime: false });
 	assert.equal(config.publish, null);
 	assert.equal(config.dmg.writeUpdateInfo, false);
 	assert.equal(config.includeRepairHelper, false);
@@ -57,6 +57,7 @@ test("keeps official Mac update outputs and the unsigned DMG helper layout uncha
 	const provider = { provider: "github", owner: "example", repo: "desktop" };
 	const signed = resolveMacPackagingConfig({ mode: "developer-id", notarize: true }, provider, "/staging/repair.app");
 	assert.deepEqual(signed.publish, [provider]);
+	assert.equal(signed.mac.minimumSystemVersion, "13.0.0");
 	assert.deepEqual(signed.mac.target, ["dmg", "zip"]);
 	assert.equal(signed.mac.identity, undefined);
 	assert.equal(signed.mac.notarize, true);

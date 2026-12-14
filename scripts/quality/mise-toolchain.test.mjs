@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { WORKSPACE_PACKAGES } from "./lib.mjs";
 
 /**
  * `mise.toml` 固定了本地开发工具链，但每个版本的事实源都在别处：
@@ -30,11 +32,21 @@ describe("mise.toml 工具链版本", () => {
 		expect(packageJson.packageManager).toBe(`bun@${tools.get("bun")}`);
 	});
 
-	it("Node 是精确版本且满足 engines 下限", () => {
+	it("本地与 CI 使用相同的 Node LTS 精确版本", () => {
 		const node = tools.get("node");
 		expect(node).toMatch(/^\d+\.\d+\.\d+$/);
-		const minimumMajor = Number(/>=\s*(\d+)/.exec(packageJson.engines.node)?.[1]);
-		expect(Number(node.split(".")[0])).toBeGreaterThanOrEqual(minimumMajor);
+		expect(packageJson.engines.node).toBe(node);
+		expect(read(".github/actions/install-bun-dependencies/action.yml")).toContain("node-version-file: package.json");
+	});
+
+	it("各工作区实际加载的 Node 类型与项目 Node 主版本一致", () => {
+		const major = tools.get("node").split(".")[0];
+		for (const dir of [".", ...WORKSPACE_PACKAGES.map((workspace) => workspace.dir)]) {
+			const path = join(repositoryRoot, dir, "package.json");
+			if (!JSON.parse(readFileSync(path, "utf8")).devDependencies?.["@types/node"]) continue;
+			const require = createRequire(path);
+			expect(require("@types/node/package.json").version.split(".")[0], dir).toBe(major);
+		}
 	});
 
 	it("Go 与各 Go 模块声明的 go 版本一致", () => {

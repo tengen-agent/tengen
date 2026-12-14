@@ -3,24 +3,25 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
 	handlers: new Map<string, (...args: unknown[]) => unknown>(),
 	removeHandler: vi.fn(),
-	write: vi.fn(),
-	writeImage: vi.fn(),
-	readHTML: vi.fn(
-		() =>
-			'<div data-tengen-user-message="1"><img data-tengen-clipboard-image src="data:image/png;base64,AQID"></div>',
-	),
-	readText: vi.fn(() => "hello"),
+	write: vi.fn(async (_items: unknown[]) => {}),
 	persistImageCache: vi.fn(async () => [
 		{ path: "C:/cache/copied.png", format: "png", sizeBytes: 3, width: 1, height: 1 },
 	]),
 }));
 
 vi.mock("electron", () => ({
+	ClipboardItem: class {
+		readonly types: string[];
+		constructor(readonly data: Record<string, string | Blob>) {
+			this.types = Object.keys(data);
+		}
+		async getType(type: string) {
+			return new Blob([this.data[type]]);
+		}
+	},
 	clipboard: {
 		write: mocks.write,
-		writeImage: mocks.writeImage,
-		readHTML: mocks.readHTML,
-		readText: mocks.readText,
+		read: async () => mocks.write.mock.lastCall?.[0] ?? [],
 	},
 	ipcMain: {
 		handle: (channel: string, handler: (...args: unknown[]) => unknown) => mocks.handlers.set(channel, handler),
@@ -30,6 +31,7 @@ vi.mock("electron", () => ({
 		createFromDataURL: (dataUrl: string) => ({
 			isEmpty: () => false,
 			toDataURL: () => dataUrl,
+			toPNG: () => Buffer.from([1, 2, 3]),
 		}),
 	},
 }));
@@ -46,8 +48,16 @@ describe("clipboard IPC", () => {
 		mocks.handlers.clear();
 		mocks.removeHandler.mockClear();
 		mocks.write.mockClear();
-		mocks.writeImage.mockClear();
 		mocks.persistImageCache.mockClear();
+	});
+
+	it("waits for the native image write and propagates failures", async () => {
+		const teardown = registerClipboardIpc();
+		mocks.write.mockRejectedValueOnce(new Error("clipboard busy"));
+		await expect(
+			mocks.handlers.get("tengen:clipboard:write-image")?.({}, "data:image/png;base64,AQID"),
+		).rejects.toThrow("clipboard busy");
+		teardown();
 	});
 
 	it("validates and forwards the rich user-message clipboard contract", async () => {
@@ -59,11 +69,7 @@ describe("clipboard IPC", () => {
 			"Invalid user message clipboard request",
 		);
 		await handler?.({}, { text: "hello", images: [{ kind: "data-url", dataUrl: "data:image/png;base64,AQID" }] });
-		expect(mocks.write).toHaveBeenCalledWith({
-			text: "hello",
-			html: expect.stringContaining('data-tengen-user-message="1"'),
-			image: expect.objectContaining({ isEmpty: expect.any(Function) }),
-		});
+		expect(mocks.write).toHaveBeenCalledOnce();
 		await expect(mocks.handlers.get("tengen:clipboard:paste-user-message")?.({}, "session-1")).resolves.toEqual({
 			text: "hello",
 			images: [{ path: "C:/cache/copied.png", format: "png", sizeBytes: 3, width: 1, height: 1 }],

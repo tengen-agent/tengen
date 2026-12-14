@@ -40,7 +40,7 @@
 		"@sinclair/typebox": "^0.34.41"
 	},
 	"devDependencies": {
-		"@types/node": "^22.10.5",
+		"@types/node": "^24.3.0",
 		"typescript": "^5.9.2"
 	},
 	"license": "Apache-2.0",

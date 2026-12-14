@@ -9,10 +9,27 @@ import {
 	writeUserMessageClipboard,
 } from "./user-message-clipboard";
 
+vi.mock("electron", () => ({
+	clipboard: {},
+	nativeImage: {},
+	ClipboardItem: class {
+		constructor(readonly data: Record<string, Blob | string>) {}
+	},
+}));
+
+function richClipboard(html: string, text: string) {
+	const item = {
+		types: ["text/html", "text/plain"],
+		getType: async (type: string) => new Blob([type === "text/html" ? html : text]),
+	};
+	return { read: async () => [item as Electron.ClipboardItem] };
+}
+
 function fakeImage(dataUrl: string): NativeImage {
 	return {
 		isEmpty: () => false,
 		toDataURL: vi.fn(() => dataUrl),
+		toPNG: () => Buffer.from([1, 2, 3]),
 	} as unknown as NativeImage;
 }
 
@@ -66,11 +83,15 @@ describe("user message clipboard", () => {
 		);
 
 		expect(write).toHaveBeenCalledOnce();
-		expect(write).toHaveBeenCalledWith({
-			text: "hello",
-			html: expect.stringContaining("data:image/png;base64,second"),
-			image: first,
-		});
+		expect(write).toHaveBeenCalledWith([
+			{
+				data: {
+					"text/plain": "hello",
+					"text/html": expect.stringContaining("data:image/png;base64,second"),
+					"image/png": expect.any(Blob),
+				},
+			},
+		]);
 		expect(first.toDataURL).not.toHaveBeenCalled();
 		expect(second.toDataURL).not.toHaveBeenCalled();
 	});
@@ -91,11 +112,7 @@ describe("user message clipboard", () => {
 
 		expect(assertPathReadable).toHaveBeenCalledWith("C:/images/copied.png");
 		expect(readFile).toHaveBeenCalledWith("C:/images/copied.png");
-		expect(write).toHaveBeenCalledWith({
-			text: "image",
-			html: expect.stringContaining("data:image/png;base64,AQID"),
-			image: expect.any(Object),
-		});
+		expect(write.mock.calls[0][0][0].data["text/html"]).toContain("data:image/png;base64,AQID");
 	});
 
 	it("normalizes markup-capable image formats before embedding them in clipboard HTML", async () => {
@@ -110,21 +127,14 @@ describe("user message clipboard", () => {
 		);
 
 		expect(image.toDataURL).toHaveBeenCalledOnce();
-		expect(write).toHaveBeenCalledWith({
-			text: "svg",
-			html: expect.stringContaining("data:image/png;base64,normalized"),
-			image,
-		});
+		expect(write.mock.calls[0][0][0].data["text/html"]).toContain("data:image/png;base64,normalized");
 	});
 
-	it("reads only marked Tengen rich messages", () => {
-		expect(readUserMessageClipboard({ readHTML: () => "<p>ordinary</p>", readText: () => "ordinary" })).toBeNull();
-		expect(
-			readUserMessageClipboard({
-				readHTML: () => '<div data-tengen-user-message="1"></div>',
-				readText: () => "hello",
-			}),
-		).toEqual({ text: "hello", html: '<div data-tengen-user-message="1"></div>' });
+	it("reads only marked Tengen rich messages from the same clipboard item", async () => {
+		await expect(readUserMessageClipboard({ read: async () => [] })).resolves.toBeNull();
+		await expect(readUserMessageClipboard(richClipboard("<p>ordinary</p>", "ordinary"))).resolves.toBeNull();
+		const html = '<div data-tengen-user-message="1"></div>';
+		await expect(readUserMessageClipboard(richClipboard(html, "hello"))).resolves.toEqual({ text: "hello", html });
 	});
 
 	it("persists rich clipboard images in main and returns only lightweight metadata", async () => {
@@ -132,11 +142,10 @@ describe("user message clipboard", () => {
 			{ path: "C:/cache/copied.png", format: "png", sizeBytes: 3, width: 10, height: 20 },
 		]);
 		const result = await pasteUserMessageClipboard("session-1", {
-			clipboard: {
-				readHTML: () =>
-					'<div data-tengen-user-message="1"><img data-tengen-clipboard-image src="data:image/png;base64,AQID"></div>',
-				readText: () => "before @C:/old/copied.png after",
-			},
+			clipboard: richClipboard(
+				'<div data-tengen-user-message="1"><img data-tengen-clipboard-image src="data:image/png;base64,AQID"></div>',
+				"before @C:/old/copied.png after",
+			),
 			persistImages,
 			createId: () => "generated-id",
 		});

@@ -95,6 +95,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+
       - name: Match workflow event to desktop version
         id: scope
         shell: bash
@@ -497,6 +502,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+
       - name: Download the verified Apple silicon DMG
         uses: actions/download-artifact@v4
         with:
@@ -528,6 +538,11 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
 
       - name: Set up Java
         uses: actions/setup-java@v4

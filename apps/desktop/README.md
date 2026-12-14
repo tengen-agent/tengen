@@ -113,6 +113,8 @@ See [team task recovery](docs/agent-team-recovery.md) for automatic recovery lim
 
 ## Development
 
+Use Node.js 24.24.0 LTS and the repository-pinned Bun version. Electron 45.7.0 bundles its own Node.js 24 runtime for the main process and packaged CLI; it does not replace the interpreter used by external tools. The app requires macOS 13 or later; developing with the standalone Node.js 24 distribution requires macOS 13.5 or later. Electron downloads its binary on first use. For offline development, run `bun run --cwd apps/desktop install-electron` once while online.
+
 ### Desktop workspaces
 
 Open **Settings → Workspaces** to create, rename, reorder, or remove a workspace. Use the workspace icons at the bottom of the sidebar or **Ctrl+1** through **Ctrl+9** to switch. Right-click a project or standalone conversation and choose **Move to workspace**. Moving a project also moves its conversations. Search results include their workspace and open in that workspace.

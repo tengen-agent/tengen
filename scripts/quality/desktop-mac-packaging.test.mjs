@@ -8,6 +8,8 @@ it("runs the Node contracts for macOS signing, builder options, and DMG verifica
 		[
 			"--test",
 			"scripts/desktop-build-environment.test.mjs",
+			"scripts/merge-mac-update-metadata.node-test.mjs",
+			"scripts/merge-windows-update-metadata.node-test.mjs",
 			"scripts/run-electron-builder.node-test.mjs",
 			"scripts/verify-mac-adhoc-dmg.node-test.mjs",
 		],
