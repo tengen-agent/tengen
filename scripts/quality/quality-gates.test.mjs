@@ -466,6 +466,22 @@ describe("affected package selection", () => {
 		);
 	});
 
+	it("checks the static AI image and preset federation builds when canvas leaves the lockfile", () => {
+		const plan = createChangedTestPlan(
+			["pnpm-lock.yaml", "packages/ai/scripts/generate-test-image.ts", "packages/ai/test/data/red-circle.png"],
+			[
+				{ key: "ai", dependencies: ["canvas"] },
+				...["image-gen", "media-viewer", "office-viewer", "svg-viewer"].map((preset) => ({
+					key: `presets/${preset}`,
+					dependencies: ["@tengen-agent/plugin-vite"],
+				})),
+			],
+		);
+		expect(plan.selectionErrors).toEqual([]);
+		expect(plan.qualityTests).toContain("scripts/quality/mise-toolchain.test.mjs");
+		expect(plan.qualityTests).toContain("packages/plugins/plugin-vite/test/build-shared-react.test.ts");
+	});
+
 	it("routes desktop WDIO E2E runner lockfile updates to the desktop E2E contract tests without weakening unmapped dependency checks", () => {
 		const wdioOnly = createChangedTestPlan(
 			["pnpm-lock.yaml", "package.json"],

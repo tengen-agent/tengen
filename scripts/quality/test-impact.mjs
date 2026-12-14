@@ -49,6 +49,12 @@ const EXPLICIT_LOCKFILE_DEPENDENCY_TESTS = new Map([
 			["scripts/quality/mise-toolchain.test.mjs"],
 		]),
 	),
+	["ai:canvas", ["scripts/quality/mise-toolchain.test.mjs"]],
+	// 这些插件只在根 vite.config.ts 中启用 hostUi，常规源码导入扫描不包含该配置。
+	...["image-gen", "media-viewer", "office-viewer", "svg-viewer"].map((preset) => [
+		`presets/${preset}:@tengen-agent/plugin-vite`,
+		["packages/plugins/plugin-vite/test/build-shared-react.test.ts"],
+	]),
 	// remote-desktop 仅在独立 Chromium E2E 脚本中加载 Electron，不属于 Vitest 入口。
 	["remote-desktop:electron", [DESKTOP_E2E_CONTRACT_TEST]],
 	// WDIO E2E 运行器与 Electron service 在打包 E2E 时由 wdio CLI 动态加载，
@@ -66,6 +72,8 @@ const EXPLICIT_LOCKFILE_DEPENDENCY_TESTS = new Map([
 	].map((dependency) => [`desktop:${dependency}`, [DESKTOP_E2E_CONTRACT_TEST, DESKTOP_PACKAGING_SCOPE_TEST]]),
 ]);
 const REPOSITORY_CONTRACT_TESTS = new Map([
+	["packages/ai/scripts/generate-test-image.ts", ["scripts/quality/mise-toolchain.test.mjs"]],
+	["packages/ai/test/data/red-circle.png", ["scripts/quality/mise-toolchain.test.mjs"]],
 	[".github/workflows/npm-release.yml", ["scripts/release/npm-release.test.mjs", QUALITY_GATES_TEST]],
 	["scripts/release/npm-consumer.mjs", ["scripts/release/npm-release.test.mjs"]],
 	["scripts/release/npm-scheduler.mjs", ["scripts/release/npm-release.test.mjs"]],

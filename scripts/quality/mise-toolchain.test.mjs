@@ -77,6 +77,19 @@ describe("mise.toml 工具链版本", () => {
 		}
 	});
 
+	it("Windows ARM64 冻结安装无需编译原生 canvas", () => {
+		// jsdom 可声明可选 peer，但锁文件中不能出现需要 Cairo 的实际安装项。
+		const resolved = read("pnpm-lock.yaml").match(/^ {2}['"]?canvas@[^:\r\n]+:/gm) ?? [];
+		expect(resolved).toEqual([]);
+		expect(parse(read("pnpm-workspace.yaml")).allowBuilds).not.toHaveProperty("canvas");
+	});
+
+	it("AI 图片测试在干净检出中可直接读取 200×200 的 PNG，无需运行原生生成器", () => {
+		const png = readFileSync(join(repositoryRoot, "packages/ai/test/data/red-circle.png"));
+		expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+		expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([200, 200]);
+	});
+
 	it("Go 与各 Go 模块声明的 go 版本一致", () => {
 		for (const module of [
 			"apps/im-gateway/go.mod",

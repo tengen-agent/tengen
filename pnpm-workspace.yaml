@@ -43,7 +43,6 @@ linkWorkspacePackages: false
 strictDepBuilds: true
 allowBuilds:
   "@google/genai": false
-  canvas: true
   edgedriver: false
   electron-winstaller: true
   esbuild: true
