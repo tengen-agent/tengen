@@ -8,6 +8,18 @@ describe("桌宠默认配置", () => {
 		expect(normalizePetConfig({}).enabled).toBe(false);
 	});
 
+	it("旧版 v4 配置或未知点击方式都不会意外打开主窗口", () => {
+		expect(DEFAULT_PET_CONFIG.openMainWindowMode).toBe("off");
+		for (const openMainWindowMode of [undefined, null, true, "click"]) {
+			const config = normalizePetConfig({ schemaVersion: 4, enabled: true, autoMode: false, openMainWindowMode });
+			expect(config).toMatchObject({ enabled: true, autoMode: false, openMainWindowMode: "off" });
+		}
+	});
+
+	it.each(["off", "single-click", "double-click"])("保留打开方式 %s", (openMainWindowMode) => {
+		expect(normalizePetConfig({ openMainWindowMode }).openMainWindowMode).toBe(openMainWindowMode);
+	});
+
 	it("已经打开过桌宠的用户保留自己的选择", () => {
 		expect(normalizePetConfig({ enabled: true }).enabled).toBe(true);
 	});

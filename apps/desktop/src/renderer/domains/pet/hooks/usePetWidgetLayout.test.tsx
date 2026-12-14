@@ -43,6 +43,7 @@ describe("usePetWidgetLayout", () => {
 		setVideoHitbox = vi.fn().mockResolvedValue(undefined);
 		window.tengenPet = {
 			onCommand: () => () => undefined,
+			reportClick: async () => undefined,
 			resizeByWheel: async () => undefined,
 			resizeVideoByWheel: async () => undefined,
 			beginWindowMove: async () => undefined,

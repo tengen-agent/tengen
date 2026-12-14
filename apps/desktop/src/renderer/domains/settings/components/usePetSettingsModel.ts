@@ -1,6 +1,7 @@
 import type {
 	PetActionGalleryViewLabels,
 	PetActionGroupView,
+	PetSettingsViewProps,
 	PetSizeControlView,
 } from "@tengen-agent/theme-ui/settings";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -9,10 +10,12 @@ import type { PetActionVideo, PetDecoration } from "../../../../preload/api-type
 import { getPetActionsByGroup, PET_ACTION_GROUPS } from "../../../../shared/pet-actions";
 import {
 	DEFAULT_PET_CONFIG,
+	isPetOpenMainWindowMode,
 	normalizePetVideoScale,
 	PET_VIDEO_SCALE_MAX,
 	PET_VIDEO_SCALE_MIN,
 	type PetConfig,
+	type PetOpenMainWindowMode,
 } from "../../../../shared/pet-config";
 import { SETTINGS_SECTION } from "../registry";
 import { recordSettingsUsage } from "./recordSettingsUsage";
@@ -35,12 +38,15 @@ export interface PetSettingsModel {
 	config: PetConfig;
 	decorations: PetDecoration[];
 	size: PetSizeControlView;
+	openMainWindow: PetSettingsViewProps["openMainWindow"];
 	labels: {
 		actionsSectionDescription: string;
 		alwaysOnTop: string;
 		alwaysOnTopDescription: string;
 		autoMode: string;
 		autoModeDescription: string;
+		openMainWindow: string;
+		openMainWindowDescription: string;
 		debugFrame: string;
 		debugFrameDescription: string;
 		decorationAvailable: string;
@@ -67,6 +73,8 @@ export function usePetSettingsModel(): PetSettingsModel {
 	const { t } = useTranslation("pet");
 	const { t: tSettings } = useTranslation("settings");
 	const [config, setConfig] = useState<PetConfig>(DEFAULT_PET_CONFIG);
+	const [pendingMode, setPendingMode] = useState<PetOpenMainWindowMode>();
+	const [modeSaveFailed, setModeSaveFailed] = useState(false);
 	const [decorations, setDecorations] = useState<PetDecoration[]>([]);
 	const [actionVideos, setActionVideos] = useState<PetActionVideo[]>([]);
 	const sizeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -122,6 +130,23 @@ export function usePetSettingsModel(): PetSettingsModel {
 		},
 		[persist],
 	);
+
+	const handleOpenMainWindowMode = async (mode: string) => {
+		if (!isPetOpenMainWindowMode(mode) || pendingMode || mode === config.openMainWindowMode) return;
+		// 草稿与已确认配置分开，写入失败时保留最新广播的值。
+		setPendingMode(mode);
+		setModeSaveFailed(false);
+		try {
+			const next = await window.tengen.pet.setConfig({ openMainWindowMode: mode });
+			setConfig(next);
+			recordSettingsUsage({ tab: "pet", action: "changed", target: "open-main-window-mode", value: mode });
+		} catch (error) {
+			console.error("Failed to save desktop pet click mode", error);
+			setModeSaveFailed(true);
+		} finally {
+			setPendingMode(undefined);
+		}
+	};
 
 	const handleDebugFrame = useCallback(
 		(checked: boolean) => {
@@ -201,6 +226,8 @@ export function usePetSettingsModel(): PetSettingsModel {
 			alwaysOnTopDescription: t("settings.alwaysOnTopDesc"),
 			autoMode: t("settings.autoMode"),
 			autoModeDescription: t("settings.autoModeDesc"),
+			openMainWindow: t("settings.openMainWindow"),
+			openMainWindowDescription: t("settings.openMainWindowDesc"),
 			debugFrame: t("settings.debugFrame"),
 			debugFrameDescription: t("settings.debugFrameDesc"),
 			decorationAvailable: t("settings.decoration.available"),
@@ -236,6 +263,17 @@ export function usePetSettingsModel(): PetSettingsModel {
 		actionLabels,
 		config,
 		decorations: localizedDecorations,
+		openMainWindow: {
+			value: pendingMode ?? config.openMainWindowMode,
+			options: [
+				{ value: "off", label: t("settings.openMainWindowModes.off") },
+				{ value: "single-click", label: t("settings.openMainWindowModes.singleClick") },
+				{ value: "double-click", label: t("settings.openMainWindowModes.doubleClick") },
+			],
+			onValueChange: handleOpenMainWindowMode,
+			disabled: pendingMode !== undefined,
+			error: modeSaveFailed ? t("settings.openMainWindowSaveFailed") : undefined,
+		},
 		labels,
 		size,
 	};

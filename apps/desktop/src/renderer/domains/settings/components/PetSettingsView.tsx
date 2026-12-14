@@ -20,6 +20,7 @@ export function PetSettingsView({ model }: { model: PetSettingsModel }): JSX.Ele
 			enabled={model.config.enabled}
 			alwaysOnTop={model.config.alwaysOnTop}
 			autoMode={model.config.autoMode}
+			openMainWindow={model.openMainWindow}
 			debugFrame={model.config.debugFrame}
 			size={model.size}
 			actionGallery={

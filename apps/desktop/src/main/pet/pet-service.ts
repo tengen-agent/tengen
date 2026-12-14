@@ -1,7 +1,7 @@
 import type { PetActionVideo, PetDecoration } from "../../preload/api-types/pet.js";
 import type { PetActionId } from "../../shared/pet-actions.js";
 import { normalizePetConfig, type PetConfig } from "../../shared/pet-config.js";
-import type { PetContentSize, PetResizeCorner, PetVideoHitbox } from "../../shared/pet-ipc.js";
+import type { PetClickGesture, PetContentSize, PetResizeCorner, PetVideoHitbox } from "../../shared/pet-ipc.js";
 import { readPetConfig, writePetConfig } from "../pet-config-store.js";
 import {
 	applyPetConfig,
@@ -9,6 +9,8 @@ import {
 	beginPetWindowResize,
 	endPetWindowMove,
 	endPetWindowResize,
+	getPetConfig,
+	getPetWindow,
 	listPetActionVideos,
 	movePetWindow,
 	resizePetVideoByWheel,
@@ -21,6 +23,7 @@ import {
 	setPetWindowSize,
 	showPetWindow,
 } from "../pet-window.js";
+import { showMainWindow } from "../window-manager.js";
 import { getPetDecorations } from "./pet-decorations.js";
 
 const USER_ACTION_HOLD_MS = 10_000;
@@ -69,6 +72,14 @@ export async function resizeDesktopPetWindowByWheel(deltaY: number): Promise<voi
 
 export async function resizeDesktopPetVideoByWheel(actionId: PetActionId, deltaY: number): Promise<void> {
 	await resizePetVideoByWheel(actionId, deltaY);
+}
+
+export function handleDesktopPetClick(gesture: PetClickGesture): void {
+	const config = getPetConfig();
+	const win = getPetWindow();
+	if (!config.enabled || config.openMainWindowMode !== gesture) return;
+	if (!win || win.isDestroyed() || !win.isVisible()) return;
+	showMainWindow();
 }
 
 export function beginDesktopPetWindowMove(): void {
