@@ -7,6 +7,7 @@ import { mkdir, readFile, readdir, readlink, rename, rm, writeFile } from "node:
 import { availableParallelism as getAvailableParallelism } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolvePnpmCommand } from "../../../scripts/quality/lib.mjs";
 import { loadBuildEnv } from "./load-build-env.mjs";
 import {
 	devSystemPluginsDir,
@@ -183,14 +184,15 @@ async function hashPlugin(name, toolingHash, siblingWorkspacePackages) {
 	return hash.digest("hex");
 }
 
-function run(command, args, cwd, label, signal) {
+export function runPresetPnpm(args, cwd, label, signal) {
 	return new Promise((resolvePromise, reject) => {
 		if (signal?.aborted) {
 			resolvePromise();
 			return;
 		}
 		console.log(`[build-presets] ${label} …`);
-		const child = spawn(command, args, { cwd, stdio: "inherit" });
+		const invocation = resolvePnpmCommand(args);
+		const child = spawn(invocation.command, invocation.args, { cwd, stdio: "inherit" });
 		const onAbort = () => {
 			if (!child.killed) child.kill();
 		};
@@ -261,7 +263,7 @@ async function main() {
 		const reason = cache.installHash === installHash ? "无变更" : "CI 已完成依赖安装";
 		console.log(`[build-presets] 跳过根 workspace 依赖安装（${reason}）`);
 	} else {
-		await run("pnpm", ["install", "--frozen-lockfile"], monorepoRoot, "安装根 workspace 依赖");
+		await runPresetPnpm(["install", "--frozen-lockfile"], monorepoRoot, "安装根 workspace 依赖");
 		cache.installHash = installHash;
 		await writeCache(cache);
 	}
@@ -270,7 +272,7 @@ async function main() {
 		console.log("[build-presets] 插件工具包已由 workspace 前置构建完成，跳过");
 	} else {
 		for (const name of ["plugin-sdk", "plugin-vite", "plugin-cli"]) {
-			await run("pnpm", ["run", "build"], join(pluginsDir, name), `构建插件工具包 ${name}`);
+			await runPresetPnpm(["run", "build"], join(pluginsDir, name), `构建插件工具包 ${name}`);
 		}
 	}
 
@@ -298,7 +300,7 @@ async function main() {
 
 	await runPresetBuilds(
 		changedEntries,
-		(name, signal) => run("pnpm", ["run", "build"], join(presetsDir, name), `构建 ${name}`, signal),
+		(name, signal) => runPresetPnpm(["run", "build"], join(presetsDir, name), `构建 ${name}`, signal),
 		resolvePresetBuildConcurrency(),
 	);
 

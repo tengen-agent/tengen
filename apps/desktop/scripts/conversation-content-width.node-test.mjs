@@ -14,6 +14,14 @@ const repoRequire = createRequire(join(repo, "package.json"));
 const playwrightRequire = createRequire(repoRequire.resolve("@playwright/cli/package.json"));
 const { _electron: electron } = playwrightRequire("playwright");
 
+async function conversationWindow(application) {
+	const page = await application.firstWindow();
+	// Runner 的工作区和窗口边框可能压缩原生窗口；固定 CSS 视口，确保打开 420px 面板后仍为 820px。
+	await page.setViewportSize({ width: 1240, height: 860 });
+	assert.deepEqual(await page.evaluate(() => [innerWidth, innerHeight]), [1240, 860]);
+	return page;
+}
+
 async function contentGeometry(page) {
 	return page.evaluate(() => {
 		const list = document.querySelector('[data-message-feed-layout-part="list"]').getBoundingClientRect();
@@ -74,12 +82,12 @@ test("Electron: resize an open conversation, keep its history, temporarily compr
 		const main = join(directory, "main.cjs");
 		await writeFile(main, `const {app,BrowserWindow}=require('electron');
 app.setPath('userData',${JSON.stringify(join(directory, "profile"))});
-app.whenReady().then(()=>{const window=new BrowserWindow({show:false,width:1240,height:860,useContentSize:true,webPreferences:{sandbox:true}});window.loadFile(${JSON.stringify(join(directory, "dist", directory.slice(repo.length + 1), "index.html"))});});`);
+app.whenReady().then(()=>{const window=new BrowserWindow({show:false,width:1024,height:720,useContentSize:true,webPreferences:{sandbox:true}});window.loadFile(${JSON.stringify(join(directory, "dist", directory.slice(repo.length + 1), "index.html"))});});`);
 		const env = { ...process.env };
 		delete env.ELECTRON_RUN_AS_NODE;
 		const launch = () => electron.launch({ executablePath: desktopRequire("electron"), args: ["--force-device-scale-factor=1", main], env });
 		application = await launch();
-		const page = await application.firstWindow();
+		const page = await conversationWindow(application);
 		page.setDefaultTimeout(10_000);
 		const handle = page.getByRole("separator", { name: "Resize conversation content (right)" });
 		const scroller = page.locator("[data-virtuoso-scroller]");
@@ -129,7 +137,7 @@ app.whenReady().then(()=>{const window=new BrowserWindow({show:false,width:1240,
 		assert.ok((await viewPosition(page)).bottom > 500, "Returning at another width must not open at the tail");
 		await application.close();
 		application = await launch();
-		const reopened = await application.firstWindow();
+		const reopened = await conversationWindow(application);
 		const reopenedHandle = reopened.getByRole("separator", { name: "Resize conversation content (right)" });
 		await reopenedHandle.waitFor();
 		await assertBand(reopened, 896);

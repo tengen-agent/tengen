@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
+import { resolvePnpmCommand } from "../../../scripts/quality/lib.mjs";
 
 // 拉下大批改动后依赖清单常常变了，dev 只编译不装包会直接起不来。
 // 这里按依赖清单指纹判断是否需要 pnpm install，无变化时跳过，避免每次启动多等数秒。
@@ -59,7 +60,8 @@ export async function isInstallFresh(repoRoot = defaultRepoRoot) {
 
 function runInstall(repoRoot) {
 	return new Promise((resolve, reject) => {
-		const child = spawn("pnpm", ["install"], { cwd: repoRoot, stdio: "inherit" });
+		const { command, args } = resolvePnpmCommand(["install"]);
+		const child = spawn(command, args, { cwd: repoRoot, stdio: "inherit" });
 		child.once("error", reject);
 		child.once("exit", (code) =>
 			code === 0 ? resolve() : reject(new Error(`pnpm install 失败（code=${code}）`)),

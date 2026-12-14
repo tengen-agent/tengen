@@ -181,6 +181,11 @@ const SSH_PROMPT_BROKER_TEST = "src/main/ssh/ssh-prompt-broker.test.ts";
 const SSH_PROMPT_DIALOG_TEST = "src/renderer/shared/components/SshPromptDialog.test.tsx";
 const SSH_SETTINGS_TEST = "src/renderer/domains/settings/components/useSshHostsSettingsModel.test.tsx";
 const EXPLICIT_SOURCE_TESTS = new Map([
+	["apps/desktop/vite.main.config.ts", desktopTests("scripts/main-esm-build.test.ts")],
+	...["build-presets.d.mts", "build-presets.mjs", "build-themes.mjs", "run-open-source-build.mjs"].map((file) => [
+		`apps/desktop/scripts/${file}`,
+		desktopTests("scripts/build-presets.test.ts"),
+	]),
 	["packages/plugins/plugin-cli/vite.config.ts", { workspaceKey: "plugin-cli", tests: ["test/build-entry.test.ts"] }],
 	// 协议适配器迁入 runtime-node，Desktop 的集成测试仍覆盖模型绑定、协议请求和产物写入。
 	...[

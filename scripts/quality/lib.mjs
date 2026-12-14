@@ -186,14 +186,19 @@ export function rel(filePath) {
 	return toPosix(relative(repoRoot, filePath));
 }
 
+// Windows 的 PATH 可能只含 .cmd，不能直接 spawn；优先复用当前 pnpm 的真实入口。
+export function resolvePnpmCommand(args, launcher = process.env.npm_execpath) {
+	if (launcher && isAbsolute(launcher)) {
+		const name = basename(launcher);
+		if (/^pnpm(?:\.exe)?$/iu.test(name)) return { command: launcher, args };
+		if (/^pnpm\.[cm]?js$/iu.test(name)) return { command: process.execPath, args: [launcher, ...args] };
+	}
+	return { command: "pnpm", args };
+}
+
 export function runCommand(command, args, { cwd = repoRoot, env } = {}) {
-	// pnpm 12 在 Windows 下可能只向 PATH 暴露 .cmd。复用启动脚本的原生入口，避免经 shell 二次解析路径。
-	const launcher = process.env.npm_execpath;
-	const executable =
-		command === "pnpm" && launcher && isAbsolute(launcher) && /^pnpm(?:\.exe)?$/iu.test(basename(launcher))
-			? launcher
-			: command;
-	const result = spawnSync(executable, args, {
+	const invocation = command === "pnpm" ? resolvePnpmCommand(args) : { command, args };
+	const result = spawnSync(invocation.command, invocation.args, {
 		cwd,
 		env: env ? { ...process.env, ...env } : process.env,
 		stdio: "inherit",

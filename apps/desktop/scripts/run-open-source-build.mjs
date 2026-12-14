@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { resolvePnpmCommand } from "../../../scripts/quality/lib.mjs";
 import { createOpenSourceBuildEnvironment } from "./desktop-build-environment.mjs";
 import { loadBuildEnv } from "./load-build-env.mjs";
 
@@ -10,7 +11,8 @@ const environment = createOpenSourceBuildEnvironment(loadedEnvironment);
 const forwardedArguments = process.argv.slice(2);
 if (forwardedArguments[0] === "--") forwardedArguments.shift();
 
-const result = spawnSync("pnpm", ["run", "dist:desktop", ...forwardedArguments], {
+const { command, args } = resolvePnpmCommand(["run", "dist:desktop", ...forwardedArguments]);
+const result = spawnSync(command, args, {
 	cwd: projectRoot,
 	env: environment,
 	stdio: "inherit",

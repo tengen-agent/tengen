@@ -1,7 +1,12 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	resolvePresetBuildConcurrency,
 	runPresetBuilds,
+	runPresetPnpm,
 	shouldSkipWorkspaceInstall,
 } from "./build-presets.mjs";
 
@@ -10,6 +15,41 @@ afterEach(() => {
 });
 
 describe("Desktop preset build orchestration", () => {
+	it("builds a preset with the inherited pnpm launcher when PATH has no native pnpm executable", async () => {
+		const directory = mkdtempSync(join(tmpdir(), "preset pnpm "));
+		try {
+			const launcher = join(directory, "pnpm.cjs");
+			writeFileSync(join(directory, "pnpm.cmd"), "@exit /b 70\r\n");
+			writeFileSync(launcher, `require('node:fs').writeFileSync('built.json', JSON.stringify(process.argv.slice(2)));`);
+			vi.stubEnv("npm_execpath", launcher);
+			vi.stubEnv("PATH", directory);
+			await runPresetPnpm(["run", "build"], directory, "构建插件");
+			expect(JSON.parse(readFileSync(join(directory, "built.json"), "utf8"))).toEqual(["run", "build"]);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	it("runs the parent pnpm entry even when PATH only provides a Windows shim", () => {
+		const directory = mkdtempSync(join(tmpdir(), "desktop pnpm "));
+		try {
+			const launcher = join(directory, "pnpm.cjs");
+			writeFileSync(join(directory, "pnpm.cmd"), "@exit /b 70\r\n");
+			writeFileSync(launcher, "console.log(JSON.stringify(process.argv.slice(2))); process.exitCode = 19;");
+			const args = ["--target", "dir", "--output", "folder & other"];
+			// Windows 的子进程环境不区分大小写，不能继承外层测试进程里可能同名的 pnpm 入口。
+			const env = { SystemRoot: process.env.SystemRoot, TEMP: directory, TMP: directory, npm_execpath: launcher };
+			const result = spawnSync(process.execPath, [join(import.meta.dirname, "run-open-source-build.mjs"), "--", ...args], {
+				encoding: "utf8",
+				env: { ...env, PATH: directory },
+			});
+			expect(result.status, result.stderr).toBe(19);
+			expect(result.stdout).toContain(JSON.stringify(["run", "dist:desktop", ...args]));
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
 	it("skips redundant workspace install in CI when workspace node_modules are already present", () => {
 		expect(
 			shouldSkipWorkspaceInstall({

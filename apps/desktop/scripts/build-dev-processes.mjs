@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, readlink, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
+import { resolvePnpmCommand } from "../../../scripts/quality/lib.mjs";
 
 const desktopRoot = join(import.meta.dirname, "..");
 const repoRoot = join(desktopRoot, "..", "..");
@@ -170,7 +171,10 @@ const activeChildren = new Set();
 function runTask(task) {
 	return new Promise((resolve, reject) => {
 		console.log(`[build-dev-processes] 构建 ${task.name} …`);
-		const child = spawn(task.command[0] === "run" ? "pnpm" : process.execPath, task.command, {
+		const { command, args } = task.command[0] === "run"
+			? resolvePnpmCommand(task.command)
+			: { command: process.execPath, args: task.command };
+		const child = spawn(command, args, {
 			cwd: desktopRoot,
 			env: task.env,
 			stdio: "inherit",
