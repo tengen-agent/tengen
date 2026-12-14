@@ -1,11 +1,29 @@
 // @vitest-environment jsdom
 
 import { TabBar } from "@shared/components/ui/tab-bar";
-import { act, createElement, useState } from "react";
+import { act, type ComponentPropsWithRef, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("motion/react", () => ({ motion: { span: () => null } }));
+// 面板调宽时只关闭布局动画；保留同一节点和真实 ref，让挂载测量与轮廓绘制仍可观察。
+vi.mock("motion/react", () => ({
+	motion: {
+		span({
+			layoutId,
+			transition,
+			...props
+		}: ComponentPropsWithRef<"span"> & {
+			layoutId?: string;
+			transition?: { duration?: number; type?: string };
+		}) {
+			return createElement("span", {
+				...props,
+				"data-layout-id": layoutId,
+				"data-transition": transition?.type ?? transition?.duration,
+			});
+		},
+	},
+}));
 
 class ResizeObserverStub {
 	disconnect(): void {}
@@ -91,47 +109,42 @@ describe("TabBar pointer drag", () => {
 		document.querySelector<HTMLElement>("[data-tab-drag-overlay]")?.remove();
 	});
 
-	it("uses a static active indicator while layout animation is suppressed", () => {
+	function renderActiveTab(suppressLayoutAnimation: boolean) {
 		act(() => {
 			root.render(
 				createElement(TabBar, {
 					items: [{ key: "a", label: "A" }],
 					value: "a",
 					onChange: vi.fn(),
-					suppressLayoutAnimation: true,
+					suppressLayoutAnimation,
 				}),
 			);
 		});
-		expect(container.querySelector("[data-active-tab-indicator]")).not.toBeNull();
+	}
 
-		act(() => {
-			root.render(
-				createElement(TabBar, {
-					items: [{ key: "a", label: "A" }],
-					value: "a",
-					onChange: vi.fn(),
-					suppressLayoutAnimation: false,
-				}),
-			);
-		});
-		expect(container.querySelector("[data-active-tab-indicator]")).toBeNull();
+	it("uses a static active indicator while layout animation is suppressed", () => {
+		renderActiveTab(true);
+		const indicator = container.querySelector("[data-active-tab-indicator]");
+		expect(indicator).not.toBeNull();
+		expect(indicator?.hasAttribute("data-layout-id")).toBe(false);
+		expect(indicator?.getAttribute("data-transition")).toBe("0");
+
+		renderActiveTab(false);
+		expect(container.querySelector("[data-active-tab-indicator]")).toBe(indicator);
+		expect(indicator?.getAttribute("data-layout-id")).toBeTruthy();
+		expect(indicator?.getAttribute("data-transition")).toBe("spring");
 	});
 
-	it("does not synchronously read the active indicator width", () => {
+	it("measures the active indicator on mount but does not remeasure on animation changes", () => {
 		const offsetWidth = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(80);
 
 		try {
-			act(() => {
-				root.render(
-					createElement(TabBar, {
-						items: [{ key: "a", label: "A" }],
-						value: "a",
-						onChange: vi.fn(),
-						suppressLayoutAnimation: true,
-					}),
-				);
-			});
+			renderActiveTab(true);
+			expect(container.querySelector("[data-connected-tab-outline]")).not.toBeNull();
+			offsetWidth.mockClear();
+			renderActiveTab(false);
 			expect(offsetWidth).not.toHaveBeenCalled();
+			expect(container.querySelector("[data-connected-tab-outline]")).not.toBeNull();
 		} finally {
 			offsetWidth.mockRestore();
 		}

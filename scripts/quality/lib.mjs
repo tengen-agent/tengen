@@ -1,93 +1,14 @@
 /**
  * Shared helpers for quality-gate scripts.
- * Keep these dependency-free (Node/Bun built-ins only).
+ * Keep these dependency-free (Node built-ins only).
  */
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const repoRoot = process.cwd();
-
-function workspaceKey(directory) {
-	const parts = directory.replaceAll("\\", "/").split("/");
-	if (parts[0] === "packages" && parts[1] === "plugins") {
-		if ((parts[2] === "presets" || parts[2] === "externals") && parts[3]) {
-			return `${parts[2]}/${parts[3]}`;
-		}
-		return parts[2];
-	}
-	if (parts[0] === "packages" && parts[1] === "themes" && parts[2] === "builtin" && parts[3]) {
-		return `themes/${parts[3]}`;
-	}
-	return parts.length > 2 ? parts.slice(1).join("/") : parts[1];
-}
-
-function expandWorkspacePattern(pattern, root = repoRoot) {
-	const normalized = pattern.replaceAll("\\", "/");
-	if (!normalized.includes("*")) return [normalized];
-	const segments = normalized.split("/");
-	let directories = [""];
-	for (const segment of segments) {
-		if (segment !== "*") {
-			directories = directories.map((directory) => (directory ? `${directory}/${segment}` : segment));
-			continue;
-		}
-		directories = directories.flatMap((directory) => {
-			const absolute = join(root, directory);
-			if (!existsSync(absolute)) return [];
-			return readdirSync(absolute, { withFileTypes: true })
-				.filter((entry) => entry.isDirectory())
-				.map((entry) => `${directory}/${entry.name}`)
-				.sort();
-		});
-	}
-	return directories;
-}
-
-/** Workspace manifests are the single source of truth for package discovery and dependency propagation. */
-export function discoverWorkspacePackages(root = repoRoot) {
-	const rootManifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-	const packages = [];
-	const keys = new Set();
-	for (const pattern of rootManifest.workspaces ?? []) {
-		for (const dir of expandWorkspacePattern(pattern, root)) {
-			const packagePath = join(root, dir, "package.json");
-			if (!existsSync(packagePath)) continue;
-			const manifest = JSON.parse(readFileSync(packagePath, "utf8"));
-			const key = workspaceKey(dir);
-			if (!key || keys.has(key)) throw new Error(`duplicate or invalid workspace key for ${dir}: ${key ?? ""}`);
-			keys.add(key);
-			packages.push({
-				key,
-				dir,
-				name: manifest.name,
-				scripts: manifest.scripts ?? {},
-				dependencies: {
-					...manifest.dependencies,
-					...manifest.devDependencies,
-					...manifest.optionalDependencies,
-					...manifest.peerDependencies,
-				},
-			});
-		}
-	}
-	return packages;
-}
-
-export const WORKSPACE_PACKAGES = discoverWorkspacePackages();
-
-/** Every workspace that declares a `test` script, derived rather than manually registered. */
-export const TESTABLE_PACKAGES = Object.fromEntries(
-	WORKSPACE_PACKAGES.filter((pkg) => Boolean(pkg.scripts.test)).map((pkg) => [pkg.key, pkg.dir]),
-);
-
-/** Short name → directory for common workspace packages. */
-export const PACKAGE_DIRS = {
-	...Object.fromEntries(WORKSPACE_PACKAGES.map((pkg) => [pkg.key, pkg.dir])),
-	"im-gateway": "apps/im-gateway",
-};
 
 export function fail(message) {
 	console.error(message);
@@ -210,62 +131,6 @@ export function parseFileSelectionArgs(args, defaultBase = "origin/dev", root = 
 	return { base, files: [...new Set(files)].sort() };
 }
 
-export function packagesFromPaths(paths) {
-	const found = new Set();
-	const workspacesBySpecificity = [...WORKSPACE_PACKAGES].sort((left, right) => right.dir.length - left.dir.length);
-	for (const file of paths) {
-		const norm = file.replaceAll("\\", "/");
-		if (!norm.startsWith("packages/") && !norm.startsWith("apps/")) continue;
-		const workspace = workspacesBySpecificity.find(({ dir }) => norm === dir || norm.startsWith(`${dir}/`));
-		if (workspace) found.add(workspace.key);
-	}
-	return [...found].sort();
-}
-
-/** Include testable packages that transitively depend on any selected workspace package. */
-export function expandTestablePackages(names) {
-	const metadata = Object.fromEntries(WORKSPACE_PACKAGES.map((pkg) => [pkg.key, pkg]));
-	const selected = new Set(names.filter((name) => name in metadata));
-
-	let changed = true;
-	while (changed) {
-		changed = false;
-		const selectedPackageNames = new Set([...selected].map((name) => metadata[name].name));
-		for (const [name, pkg] of Object.entries(metadata)) {
-			if (selected.has(name)) continue;
-			if (Object.keys(pkg.dependencies).some((dependency) => selectedPackageNames.has(dependency))) {
-				selected.add(name);
-				changed = true;
-			}
-		}
-	}
-
-	return Object.keys(TESTABLE_PACKAGES).filter((name) => selected.has(name));
-}
-
-/** Buildable workspace dependencies whose package exports may be consumed by the selected tests. */
-export function buildableTestDependencies(names, packages = WORKSPACE_PACKAGES) {
-	const byKey = new Map(packages.map((pkg) => [pkg.key, pkg]));
-	const byPackageName = new Map(packages.map((pkg) => [pkg.name, pkg]));
-	const queue = names.map((name) => byKey.get(name)).filter(Boolean);
-	const traversed = new Set(queue.map((pkg) => pkg.key));
-	const required = new Set();
-
-	for (let index = 0; index < queue.length; index += 1) {
-		const pkg = queue[index];
-		for (const dependencyName of Object.keys(pkg.dependencies)) {
-			const dependency = byPackageName.get(dependencyName);
-			if (!dependency) continue;
-			required.add(dependency.key);
-			if (traversed.has(dependency.key)) continue;
-			traversed.add(dependency.key);
-			queue.push(dependency);
-		}
-	}
-
-	return packages.filter((pkg) => required.has(pkg.key) && Boolean(pkg.scripts.build)).map((pkg) => pkg.name);
-}
-
 export function walkFiles(dir, { extensions = [".ts", ".tsx", ".js", ".mjs", ".cjs"] } = {}) {
 	const results = [];
 	if (!existsSync(dir)) return results;
@@ -321,18 +186,30 @@ export function rel(filePath) {
 	return toPosix(relative(repoRoot, filePath));
 }
 
+// Windows 的 PATH 可能只含 .cmd，不能直接 spawn；优先复用当前 pnpm 的真实入口。
+export function resolvePnpmCommand(args, launcher = process.env.npm_execpath) {
+	if (launcher && isAbsolute(launcher)) {
+		const name = basename(launcher);
+		if (/^pnpm(?:\.exe)?$/iu.test(name)) return { command: launcher, args };
+		if (/^pnpm\.[cm]?js$/iu.test(name)) return { command: process.execPath, args: [launcher, ...args] };
+	}
+	return { command: "pnpm", args };
+}
+
 export function runCommand(command, args, { cwd = repoRoot, env } = {}) {
-	const result = spawnSync(command, args, {
+	const invocation = command === "pnpm" ? resolvePnpmCommand(args) : { command, args };
+	const result = spawnSync(invocation.command, invocation.args, {
 		cwd,
 		env: env ? { ...process.env, ...env } : process.env,
 		stdio: "inherit",
 		shell: false,
 	});
+	if (result.error) console.error(result.error.message);
 	return result.status ?? 1;
 }
 
-export function runBun(args, options) {
-	return runCommand("bun", args, options);
+export function runPnpm(args, options) {
+	return runCommand("pnpm", args, options);
 }
 
 export function packageHasTestScript(pkgDir) {

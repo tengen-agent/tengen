@@ -4,8 +4,8 @@
 // 打包后基于 __dirname 的 readdirSync 会落到错误目录、读不到 md（同 photon-node 的
 // __dirname 失效问题）。构建期内联成字面量后运行时零文件系统依赖，任何打包场景都稳。
 //
-// 触发：coding-agent 的 `bun run build` 会先跑本脚本（见 package.json `build`）。
-// 手改 md 后想立即生效，单独跑 `bun run generate:personas`。
+// 触发：coding-agent 的 `pnpm run build` 会先跑本脚本（见 package.json `build`）。
+// 手改 md 后想立即生效，单独跑 `pnpm run generate:personas`。
 
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -63,7 +63,7 @@ export const FILE_PERSONAS: RawPersona[] = ${JSON.stringify(personas, null, "\t"
 
 if (checkOnly) {
 	if (readFileSync(outFile, "utf-8") !== content) {
-		throw new Error("[generate-personas] personas-data.ts 已过期，请运行 bun run generate:personas");
+		throw new Error("[generate-personas] personas-data.ts 已过期，请运行 pnpm run generate:personas");
 	}
 	console.log(`[generate-personas] ${personas.length} personas 与 personas-data.ts 一致`);
 } else {

@@ -4,11 +4,7 @@ import { fileURLToPath } from "node:url";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const canonicalCompilerPath = "apps/cli-host/scripts/compile-standalone.mjs";
-const governedConsumers = [
-	"scripts/build-binaries.sh",
-	"apps/desktop/scripts/prepare-pack.js",
-	"apps/desktop/src/main/dev-cli-shim.ts",
-];
+const governedConsumers = ["apps/desktop/scripts/prepare-pack.js", "apps/desktop/src/main/dev-cli-shim.ts"];
 const scanRoots = ["apps/cli-host/src", "apps/desktop/scripts", "apps/desktop/src/main"];
 const sourceExtensions = new Set([".js", ".mjs", ".ts", ".tsx"]);
 
@@ -28,13 +24,13 @@ export function findStandaloneCliBuildViolations(filePath, source) {
 	}
 
 	const compactSource = source.replace(/\s+/g, " ");
-	if (!compactSource.includes("--compile")) {
+	if (!/(?:--compile|\b(?:build|pack|tsdown|rolldown)\b)/u.test(compactSource)) {
 		return [];
 	}
 
 	const referencesCliEntry =
-		/apps[\\/]+cli-host[\\/]+src[\\/]+(?:agent-)?cli\.ts/i.test(compactSource) ||
-		/(?:cliAppDir|cliAppRoot|cliAppPackageDir).{0,160}["']src["'].{0,120}["'](?:agent-)?cli\.ts["']/i.test(
+		/cli-host[\\/]+src[\\/]+(?:agent-(?:rpc-)?)?cli\.ts/i.test(compactSource) ||
+		/(?:cliAppDir|cliAppRoot|cliAppPackageDir).{0,160}["']src["'].{0,120}["'](?:agent-(?:rpc-)?)?cli\.ts["']/i.test(
 			compactSource,
 		);
 	if (!referencesCliEntry) {
@@ -69,6 +65,15 @@ export async function checkStandaloneCliBuild(rootPath = repositoryRoot) {
 		}
 	}
 
+	const manifest = JSON.parse(await readFile(join(rootPath, "apps/cli-host/package.json"), "utf8"));
+	const distributor = await readFile(join(rootPath, "scripts/build-binaries.sh"), "utf8");
+	if (
+		!manifest.scripts["build:npm"]?.includes("scripts/compile-standalone.mjs --package") ||
+		!manifest.scripts["pack:npm"]?.includes("run build:npm") ||
+		!distributor.includes("@tengen/cli-host run pack:npm")
+	) {
+		violations.push(`npm CLI 产物必须通过 ${canonicalCompilerPath} 构建`);
+	}
 	for (const consumerPath of governedConsumers) {
 		const source = await readFile(join(rootPath, consumerPath), "utf8");
 		if (!source.includes("compile-standalone.mjs")) {

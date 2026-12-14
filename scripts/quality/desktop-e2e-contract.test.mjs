@@ -19,6 +19,17 @@ describe("Desktop WDIO packaged E2E contracts", () => {
 		expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
 	});
 
+	it("uses the exact Desktop Electron release for the isolated WebRTC test host", () => {
+		const remoteDir = join(repoRoot, "packages/remote-desktop");
+		const version = JSON.parse(readFileSync(join(desktopDir, "package.json"), "utf8")).devDependencies.electron;
+		expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+		for (const dir of [desktopDir, remoteDir]) {
+			const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+			expect(manifest.devDependencies.electron).toBe(version);
+			expect(createRequire(join(dir, "package.json"))("electron/package.json").version).toBe(version);
+		}
+	});
+
 	it("keeps @wdio/native-utils aligned with @wdio/electron-service and loadable by Node", async () => {
 		const electronServiceManifest = JSON.parse(
 			readFileSync(join(desktopDir, "node_modules/@wdio/electron-service/package.json"), "utf8"),

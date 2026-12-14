@@ -16,7 +16,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { summarizeReleaseNotes, validateReleaseNotes } from "./release-notes-format.mjs";
 import { desktopVersion, inspectReleaseImages, parseReleaseStatus, releaseNotesPath } from "./release-notes.mjs";
-import { classifyBump, latestReleasedVersion, lockfileDesktopVersion } from "./release-version.mjs";
+import { classifyBump, latestReleasedVersion } from "./release-version.mjs";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -34,7 +34,7 @@ export function evaluatePreflight(facts) {
 	if (facts.packageVersion !== version) {
 		problems.push(`apps/desktop/package.json 是 ${facts.packageVersion}，要打的 tag 是 ${facts.tag}（流水线会静默跳过）`);
 	}
-	if (facts.lockVersion !== version) problems.push(`bun.lock 里桌面端版本是 ${facts.lockVersion ?? "（没找到）"}，应为 ${version}`);
+	if (facts.lockfileError) problems.push(facts.lockfileError);
 	if (!facts.notes) {
 		problems.push(`缺少发布说明 ${releaseNotesPath(version)}`);
 	} else {
@@ -112,6 +112,17 @@ function pluginChanges(root, previousTag) {
 	return changes;
 }
 
+// pnpm 不在 importer 里重复保存工作区的版本。通过冻结校验核对完整依赖图，不改锁、不安装包。
+export function checkReleaseLockfile(root, run = execFileSync) {
+	try {
+		run("pnpm", ["install", "--frozen-lockfile", "--lockfile-only"], { cwd: root, stdio: "pipe" });
+		return null;
+	} catch (error) {
+		const reason = error.code ?? `exit ${error.status ?? "unknown"}`;
+		return `pnpm-lock.yaml 冻结校验失败（${reason}），请运行 pnpm install --frozen-lockfile --lockfile-only 排查。`;
+	}
+}
+
 export function collectFacts({ root = repositoryRoot, tag, allowIrregular = false }) {
 	git(root, ["fetch", "--tags", "--quiet", "origin"], true);
 	const packageVersion = desktopVersion(root);
@@ -136,7 +147,7 @@ export function collectFacts({ root = repositoryRoot, tag, allowIrregular = fals
 	return {
 		tag: resolvedTag,
 		packageVersion,
-		lockVersion: lockfileDesktopVersion(readFileSync(join(root, "bun.lock"), "utf8")),
+		lockfileError: checkReleaseLockfile(root),
 		notes,
 		imageProblems,
 		localTagExists: tags.includes(resolvedTag),

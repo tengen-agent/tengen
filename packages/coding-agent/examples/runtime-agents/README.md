@@ -21,7 +21,7 @@
 从仓库根目录执行：
 
 ```bash
-bun packages/coding-agent/examples/runtime-agents/run.ts
+pnpm exec tsx packages/coding-agent/examples/runtime-agents/run.ts
 ```
 
 输出包含两条 Skill 调用诊断和最后的三个确定性 JSON 场景，不需要 API Key，也不会启动 MCP 子进程。

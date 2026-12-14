@@ -26,17 +26,17 @@ describe("Desktop packaging contract", () => {
 
 	it("rejects default build and package scripts that prepare speech models or vendor runtimes", () => {
 		const scripts = {
-			build: "bun run build:main",
-			"build:main": "vite build",
-			"prepare:desktop-pack": "bun run build:pack && bun run prepare:pack",
-			"build:pack": "bun run prepare:speech-models && bun run build",
+			build: "pnpm run build:main",
+			"build:main": "vp build",
+			"prepare:desktop-pack": "pnpm run build:pack && pnpm run prepare:pack",
+			"build:pack": "pnpm run prepare:speech-models && pnpm run build",
 			"prepare:pack": "node scripts/prepare-pack.js",
 			"prepare:speech-models": "node scripts/fetch-speech-models.mjs",
-			"dist:desktop": "bun run prepare:desktop-pack && node scripts/run-electron-builder.js",
-			"package:win": "bun run dist:desktop -- --platform win",
-			"package:legacy": "node scripts/fetch-vendor-runtimes.mjs && bun run dist:desktop",
+			"dist:desktop": "pnpm run prepare:desktop-pack && node scripts/run-electron-builder.js",
+			"package:win": "pnpm run dist:desktop --platform win",
+			"package:legacy": "node scripts/fetch-vendor-runtimes.mjs && pnpm run dist:desktop",
 		};
-		// 递归跟随 `bun run`：被默认链路调用的模型准备脚本本身也算违规。
+		// 递归跟随 `pnpm run`：被默认链路调用的模型准备脚本本身也算违规。
 		expect(findDefaultPackageScriptViolations(scripts)).toEqual([
 			'default packaging script "build:pack" must not run prepare:speech-models',
 			'default packaging script "package:legacy" must not run fetch-vendor-runtimes',
@@ -46,7 +46,7 @@ describe("Desktop packaging contract", () => {
 
 	it("keeps OCR download out of the build and packaging script chain", () => {
 		expect(findDefaultPackageScriptViolations({
-			"build:ocr-runner:dev": "bun run prepare:ocr-models && bun run build:ocr-runner",
+			"build:ocr-runner:dev": "pnpm run prepare:ocr-models && pnpm run build:ocr-runner",
 			"prepare:ocr-models": "node scripts/fetch-ocr-models.js",
 		})).toEqual([
 			'default packaging script "build:ocr-runner:dev" must not run the build-time OCR model download',
@@ -57,8 +57,8 @@ describe("Desktop packaging contract", () => {
 	it("keeps the explicit speech model preparation entries outside the default chain", () => {
 		expect(
 			findDefaultPackageScriptViolations({
-				build: "bun run build:main",
-				"build:main": "vite build",
+				build: "pnpm run build:main",
+				"build:main": "vp build",
 				"prepare:speech-models": "node scripts/fetch-speech-models.mjs",
 				"prepare:speech-models:dev": "cross-env TENGEN_BUILD_ENV=development node scripts/fetch-speech-models.mjs",
 				"verify:speech-host": "electron scripts/verify-speech-input-host.cjs",

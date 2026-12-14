@@ -4,7 +4,8 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fail, isDirectRun, ok, repoRoot, WORKSPACE_PACKAGES } from "./lib.mjs";
+import { fail, isDirectRun, ok, repoRoot } from "./lib.mjs";
+import { WORKSPACE_PACKAGES } from "./test-impact-workspaces.mjs";
 
 const REQUIRED_GLOBAL_DEPENDENCIES = ["tsconfig.base.json", ".env", ".env.*"];
 const REQUIRED_BUILD_INPUTS = ["$TURBO_DEFAULT$", "!test/**", "!tests/**", "!README*", "!CHANGELOG*"];

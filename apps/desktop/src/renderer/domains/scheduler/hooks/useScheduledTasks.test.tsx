@@ -10,7 +10,7 @@ import { useScheduledTasks } from "./useScheduledTasks";
 
 describe("useScheduledTasks", () => {
 	let emitTaskEvent: (event: { type: "tasks.changed" }) => void;
-	let unsubscribe: ReturnType<typeof vi.fn>;
+	let unsubscribe: ReturnType<typeof vi.fn<() => void>>;
 	let scheduler: DesktopApi["scheduler"];
 
 	beforeEach(() => {

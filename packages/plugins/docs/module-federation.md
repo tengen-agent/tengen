@@ -15,7 +15,7 @@
 | `@tengen-agent/plugin-sdk` | `devDependencies` 必须声明 | Desktop 宿主 shim/share scope |
 
 依赖版本应与仓库其他插件保持一致。当前仓库使用 `react` / `react-dom`
-`19.1.1`，本地包使用 `workspace:*`。
+`19.3.1`，本地包使用 `workspace:*`。
 
 最小声明示例：
 
@@ -24,8 +24,8 @@
   "devDependencies": {
     "@tengen-agent/plugin-sdk": "workspace:*",
     "@tengen-agent/plugin-vite": "workspace:*",
-    "react": "19.1.1",
-    "react-dom": "19.1.1"
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }
 ```

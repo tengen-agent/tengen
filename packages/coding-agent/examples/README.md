@@ -12,7 +12,7 @@
 
 ```bash
 cd packages/coding-agent
-bun examples/sdk/01-minimal.ts
+pnpm exec tsx examples/sdk/01-minimal.ts
 ```
 
 详见 [sdk/README.md](sdk/README.md) 与 [docs/sdk.md](../docs/sdk.md)。

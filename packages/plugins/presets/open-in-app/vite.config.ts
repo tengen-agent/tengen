@@ -8,11 +8,7 @@ export default defineConfig({
 		tengenPluginFederation({
 			name: "open_in_app",
 			entry: "./src/index.tsx",
-			hostUi: true,
 		}),
 	],
-	esbuild: {
-		jsx: "automatic",
-		jsxImportSource: "react",
-	},
+	oxc: { jsx: { runtime: "automatic", importSource: "react" } },
 });

@@ -10,6 +10,7 @@ export function resolveMacPackagingConfig(macSigning, updateConfig, repairHelper
 		// null also disables electron-builder's automatic CI/repository provider detection.
 		publish: adhoc ? null : [updateConfig],
 		mac: {
+			minimumSystemVersion: "13.0.0",
 			target: resolveMacReleaseTargets(adhoc),
 			...(macSigning.mode === "developer-id"
 				? {

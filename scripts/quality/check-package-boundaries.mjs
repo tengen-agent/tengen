@@ -9,12 +9,12 @@
  * - runtime-core production code must not import coding-agent adapters
  *
  * Usage:
- *   bun run scripts/quality/check-package-boundaries.mjs
+ *   node scripts/quality/check-package-boundaries.mjs
  */
 
 import { existsSync } from "node:fs";
 import { extname, join } from "node:path";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { fail, isDirectRun, ok, readText, rel, repoRoot, walkFiles } from "./lib.mjs";
 
 /** Reusable package prefixes that must not depend on concrete applications. */

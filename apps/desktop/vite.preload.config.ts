@@ -24,10 +24,10 @@ export default defineConfig((): UserConfig => {
 			outDir: resolve(process.cwd(), "dist/preload"),
 			emptyOutDir: preloadEntryName === "index",
 			sourcemap: false,
-			rollupOptions: {
+			rolldownOptions: {
 				external: ["electron"],
 				output: {
-					inlineDynamicImports: true,
+					codeSplitting: false,
 				},
 			},
 		},

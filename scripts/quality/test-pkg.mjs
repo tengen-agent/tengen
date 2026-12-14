@@ -2,24 +2,15 @@
  * Run tests for one or more packages by short name.
  *
  * Usage:
- *   bun run test:pkg ai
- *   bun run test:pkg coding-agent ecosystem-adapter
- *   bun run test:pkg --list
+ *   pnpm run test:pkg ai
+ *   pnpm run test:pkg coding-agent ecosystem-adapter
+ *   pnpm run test:pkg --list
  */
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import {
-	buildableTestDependencies,
-	fail,
-	formatElapsedTime,
-	ok,
-	PACKAGE_DIRS,
-	packageHasTestScript,
-	repoRoot,
-	runBun,
-	TESTABLE_PACKAGES,
-} from "./lib.mjs";
+import { fail, formatElapsedTime, ok, packageHasTestScript, repoRoot, runPnpm } from "./lib.mjs";
+import { buildableTestDependencies, PACKAGE_DIRS, TESTABLE_PACKAGES } from "./test-impact-workspaces.mjs";
 
 const args = process.argv.slice(2).filter((a) => a !== "--");
 const runAll = args.includes("--all");
@@ -29,7 +20,7 @@ if (args.includes("--list") || args.includes("-l") || (args.length === 0 && !run
 	for (const [name, dir] of Object.entries(TESTABLE_PACKAGES)) {
 		console.log(`  ${name.padEnd(22)} ${dir}`);
 	}
-	console.log("\nUsage: bun run test:pkg <name> [name...]");
+	console.log("\nUsage: pnpm run test:pkg <name> [name...]");
 	if (args.length === 0) process.exit(args.includes("--list") || args.includes("-l") ? 0 : 1);
 	process.exit(0);
 }
@@ -43,8 +34,8 @@ const buildDependencies = buildableTestDependencies(names);
 if (buildDependencies.length > 0) {
 	const buildStartedAt = performance.now();
 	ok(`[test:pkg] building workspace dependencies: ${buildDependencies.join(", ")}`);
-	const buildCode = runBun([
-		"x",
+	const buildCode = runPnpm([
+		"exec",
 		"turbo",
 		"run",
 		"build",
@@ -75,7 +66,7 @@ for (const name of names) {
 	}
 	ok(`[test:pkg] ${name} → ${dir}`);
 	const packageStartedAt = performance.now();
-	const code = runBun(["run", "test"], { cwd: abs });
+	const code = runPnpm(["run", "test"], { cwd: abs });
 	const elapsedMs = performance.now() - packageStartedAt;
 	results.push({ name, code, elapsedMs });
 	ok(`[test:pkg] ${name} ${code === 0 ? "passed" : "failed"} in ${formatElapsedTime(elapsedMs)}`);

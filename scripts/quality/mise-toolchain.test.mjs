@@ -1,10 +1,13 @@
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
+import { WORKSPACE_PACKAGES } from "./test-impact-workspaces.mjs";
 
 /**
  * `mise.toml` 固定了本地开发工具链，但每个版本的事实源都在别处：
- * Bun 在 `package.json#packageManager`，Go 在各 `go.mod`，JDK 在 Kotlin CI。
+ * pnpm 在 `package.json#packageManager`，Go 在各 `go.mod`，JDK 在 Kotlin CI。
  * 只改一边不会有任何报错——开发者本地跑着与 CI 不同的工具链，问题要到 CI 才暴露。
  */
 const repositoryRoot = join(import.meta.dirname, "../..");
@@ -26,15 +29,52 @@ const packageJson = JSON.parse(read("package.json"));
 const tools = readMiseTools();
 
 describe("mise.toml 工具链版本", () => {
-	it("Bun 与 packageManager 一致", () => {
-		expect(packageJson.packageManager).toBe(`bun@${tools.get("bun")}`);
+	it("pnpm 与 packageManager 一致", () => {
+		expect(packageJson.packageManager).toBe(`pnpm@${tools.get("pnpm")}`);
 	});
 
-	it("Node 是精确版本且满足 engines 下限", () => {
+	it("本地与 CI 使用相同的 Node LTS 精确版本", () => {
 		const node = tools.get("node");
 		expect(node).toMatch(/^\d+\.\d+\.\d+$/);
-		const minimumMajor = Number(/>=\s*(\d+)/.exec(packageJson.engines.node)?.[1]);
-		expect(Number(node.split(".")[0])).toBeGreaterThanOrEqual(minimumMajor);
+		expect(packageJson.engines.node).toBe(node);
+		expect(read(".github/actions/install-pnpm-dependencies/action.yml")).toContain("node-version-file: package.json");
+	});
+
+	it("各工作区实际加载的 Node 类型与项目 Node 主版本一致", () => {
+		const major = tools.get("node").split(".")[0];
+		for (const dir of [".", ...WORKSPACE_PACKAGES.map((workspace) => workspace.dir)]) {
+			const path = join(repositoryRoot, dir, "package.json");
+			if (!JSON.parse(readFileSync(path, "utf8")).devDependencies?.["@types/node"]) continue;
+			const require = createRequire(path);
+			expect(require("@types/node/package.json").version.split(".")[0], dir).toBe(major);
+		}
+	});
+
+	it("各工作区使用 Catalog 中固定的编译器、React 和测试工具，不混入旧编译器或另一套 Vite", () => {
+		const { catalog } = parse(read("pnpm-workspace.yaml"));
+		for (const dir of [".", ...WORKSPACE_PACKAGES.map((workspace) => workspace.dir)]) {
+			const path = join(repositoryRoot, dir, "package.json");
+			const manifest = JSON.parse(readFileSync(path, "utf8"));
+			const installed = createRequire(path);
+			const direct = { ...manifest.dependencies, ...manifest.devDependencies };
+			expect(direct, dir).not.toHaveProperty("@typescript/native-preview");
+			for (const name of [
+				"typescript",
+				"react",
+				"react-dom",
+				"@types/react",
+				"@types/react-dom",
+				"vite",
+				"vite-plus",
+				"vitest",
+				"@vitest/coverage-v8",
+			]) {
+				if (!Object.hasOwn(direct, name)) continue;
+				const pkg = installed(`${name}/package.json`);
+				const resolution = name === "vite" ? `npm:${pkg.name}@${pkg.version}` : pkg.version;
+				expect(resolution, `${dir}: ${name}`).toBe(catalog[name]);
+			}
+		}
 	});
 
 	it("Go 与各 Go 模块声明的 go 版本一致", () => {

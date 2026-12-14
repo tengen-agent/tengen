@@ -71,8 +71,20 @@ describe("scaffolding a project", () => {
 		};
 		// 一条命令走完构建到安装，Agent 不需要记住产物路径。
 		expect(pkg.scripts["install:tengen"]).toContain("tengen-plugin-cli add .");
-		expect(pkg.devDependencies["@tengen-agent/plugin-sdk"]).toMatch(/^\^\d/);
-
+		expect(pkg).toMatchObject({
+			packageManager: "pnpm@12.29.0",
+			engines: { node: "24.24.0" },
+			scripts: { build: "vp build", dev: "tengen-plugin dev" },
+			devDependencies: {
+				"@tengen-agent/plugin-sdk": "^0.1.1",
+				"@tengen-agent/plugin-vite": "^0.1.1",
+				"vite-plus": "1.10.0",
+				vite: "npm:@voidzero-dev/vite-plus-core@8.4.2000",
+				typescript: "7.0.2",
+				react: "19.3.1",
+				"react-dom": "19.3.1",
+			},
+		});
 		const brief = readFileSync(join(result.root, "AGENTS.md"), "utf8");
 		// 说明书只指路，不复述合同——手册才是真源，而且随 SDK 版本走。
 		expect(brief).toContain("tengen-plugin-cli docs");
@@ -363,7 +375,7 @@ describe("the brief stays thin", () => {
 		for (const rule of ["Tailwind", "notify", "agent_mode", "workspace:*"]) {
 			expect(guide).not.toContain(rule);
 		}
-		const manual = readFileSync(join(__dirname, "..", "..", "..", "..", "docs", "plugin", "README.md"), "utf8");
+		const manual = readFileSync(join(import.meta.dirname, "..", "..", "..", "..", "docs", "plugin", "README.md"), "utf8");
 		expect(manual).toContain("## 不可违反的红线");
 		for (const rule of ["Tailwind", "notify", "agent_mode", "workspace:*"]) {
 			expect(manual).toContain(rule);

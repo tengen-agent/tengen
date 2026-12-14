@@ -60,7 +60,7 @@ export default defineConfig({
 		emptyOutDir: true,
 		assetsInlineLimit: 0,
 		target: "esnext",
-		rollupOptions: {
+		rolldownOptions: {
 			input: resolve(process.cwd(), "src/renderer-ocr/index.html"),
 		},
 	},

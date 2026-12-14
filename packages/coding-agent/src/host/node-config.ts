@@ -12,17 +12,15 @@ declare const TENGEN_COMPILED_PACKAGE_METADATA: unknown;
 const moduleFilename = fileURLToPath(import.meta.url);
 const moduleDirectory = dirname(moduleFilename);
 
-/** Whether the current Node-compatible host is running from a Bun compiled binary. */
-export const isBunBinary =
-	import.meta.url.includes("$bunfs") || import.meta.url.includes("~BUN") || import.meta.url.includes("%7EBUN");
+/** npm 和 Desktop 使用同源 CLI Bundle，扩展必须引用同一份宿主模块。 */
+export const isCliBundle = typeof TENGEN_COMPILED_PACKAGE_METADATA !== "undefined";
 
 /** Whether Bun is the current JavaScript runtime. */
 export const isBunRuntime = Boolean(process.versions.bun);
 
-export type InstallMethod = "bun-binary" | "npm" | "pnpm" | "yarn" | "bun" | "unknown";
+export type InstallMethod = "npm" | "pnpm" | "yarn" | "bun" | "unknown";
 
 export function detectInstallMethod(): InstallMethod {
-	if (isBunBinary) return "bun-binary";
 	const resolvedPath = `${moduleDirectory}\0${process.execPath || ""}`.toLowerCase();
 	if (resolvedPath.includes("/pnpm/") || resolvedPath.includes("/.pnpm/") || resolvedPath.includes("\\pnpm\\")) {
 		return "pnpm";
@@ -39,8 +37,6 @@ export function detectInstallMethod(): InstallMethod {
 
 export function getUpdateInstruction(packageName: string): string {
 	switch (detectInstallMethod()) {
-		case "bun-binary":
-			return "Update via your internal release channel";
 		case "pnpm":
 			return `Run: pnpm install -g ${packageName}`;
 		case "yarn":
@@ -56,7 +52,6 @@ export function getUpdateInstruction(packageName: string): string {
 export function getPackageDir(): string {
 	const configuredDirectory = process.env[ENV_PACKAGE_DIR] || process.env.PI_PACKAGE_DIR;
 	if (configuredDirectory) return expandHomeDirectory(configuredDirectory);
-	if (isBunBinary) return dirname(process.execPath);
 
 	let directory = moduleDirectory;
 	while (directory !== dirname(directory)) {
@@ -67,14 +62,12 @@ export function getPackageDir(): string {
 }
 
 export function getThemesDir(): string {
-	if (isBunBinary) return join(dirname(process.execPath), "theme");
 	const packageDirectory = getPackageDir();
 	const sourceDirectory = existsSync(join(packageDirectory, "src")) ? "src" : "dist";
 	return join(packageDirectory, sourceDirectory, "modes", "interactive", "theme");
 }
 
 export function getExportTemplateDir(): string {
-	if (isBunBinary) return join(dirname(process.execPath), "export-html");
 	const packageDirectory = getPackageDir();
 	return existsSync(join(packageDirectory, "src"))
 		? join(packageDirectory, "src", "export-html", "assets")
@@ -128,6 +121,8 @@ export function resolveCodingAgentVersion(manifest: unknown): string {
 }
 
 function loadPackageManifest(): unknown {
+	// npm 包清单属于 @tengen-agent/cli，不是 coding-agent；不能用它覆盖构建时版本。
+	if (isCliBundle) return TENGEN_COMPILED_PACKAGE_METADATA;
 	const packageJsonPath = getPackageJsonPath();
 	if (existsSync(packageJsonPath)) {
 		try {
@@ -136,7 +131,6 @@ function loadPackageManifest(): unknown {
 			return undefined;
 		}
 	}
-	if (isBunBinary && typeof TENGEN_COMPILED_PACKAGE_METADATA !== "undefined") return TENGEN_COMPILED_PACKAGE_METADATA;
 	return undefined;
 }
 

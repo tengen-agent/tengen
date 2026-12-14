@@ -42,6 +42,15 @@ describe("plugin permission contract", () => {
 		expect(() => assertPluginPermissionContract(manifest(["agent.tools.control"]), chunks)).not.toThrow();
 	});
 
+	it("checks static template strings emitted by Rolldown without matching other directives", () => {
+		const chunks = [{ fileName: "entry.js", code: "[{type:`setToolEnabled`},{type:`requestContinuation`}]" }];
+		expect(findPluginPermissionContractViolations(manifest(), chunks).map((item) => item.missingPermissions)).toEqual([
+			["agent.tools.control"],
+			["agent.continuation.register"],
+		]);
+		expect(findPluginPermissionContractViolations(manifest(), [{ fileName: "entry.js", code: "[{type:`setToolEnabledLater`}]" }])).toEqual([]);
+	});
+
 	it("checks Agent registrations and action helpers", () => {
 		const chunks = [
 			{

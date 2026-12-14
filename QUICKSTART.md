@@ -35,37 +35,41 @@ For profile updates, update this checkout and run `nix profile upgrade tengen`. 
 
 ## Develop from source
 
-Requires **Bun 1.3+** and **Node 20+**. macOS, Windows, and Linux are supported.
+Requires **pnpm 12.29.0** and **Node.js 24.24.0 LTS**. macOS 13.5+, Windows, and Linux are supported for development.
 
-If you use [mise](https://mise.jdx.dev), run `mise install` in the repository root to get the exact versions pinned in `mise.toml` (Bun, Node, Go, JDK, and XcodeGen on macOS).
+If you use [mise](https://mise.jdx.dev), run `mise install` in the repository root to get the exact versions pinned in `mise.toml` (pnpm, Node, Go, JDK, and XcodeGen on macOS).
 
 ```bash
 git clone https://github.com/tengen-agent/tengen.git
 cd tengen
 git checkout dev
-bun install
+pnpm install --frozen-lockfile
 ```
 
 ### Desktop app
 
 ```bash
 cd apps/desktop
-bun run dev
+pnpm run dev
 ```
 
 That starts the Vite renderer, the theme dev server, and Electron together. The process uses `~/.tengen-dev`, so your installed-app data in `~/.tengen` is left alone.
 
 | Command | Data root | When to use it |
 |---|---|---|
-| `bun run dev` | `~/.tengen-dev` | Default sandbox |
-| `bun run dev:home` | `~/.tengen` | You want the dev build to read and write real user data |
+| `pnpm run dev` | `~/.tengen-dev` | Default sandbox |
+| `pnpm run dev:home` | `~/.tengen` | You want the dev build to read and write real user data |
 
-`bun run dev` **at the repository root** only watches core libraries. It does not launch the app.
+`pnpm run dev` **at the repository root** only watches core libraries. It does not launch the app.
+
+### Local CLI package
+
+From the repository root, `pnpm -C apps/cli-host run pack:npm` builds the CLI and creates a local npm tarball without publishing it. It runs on Node.js 24 or newer. Desktop includes its own matching CLI, so you do not need a global install. See [CLI Host](apps/cli-host/README.md).
 
 ### Documentation site
 
 ```bash
-bun run --cwd apps/docs-site dev
+pnpm -C apps/docs-site run dev
 ```
 
 Opens on `http://127.0.0.1:4321`. Public docs live in `apps/docs-site/content/docs/`.
@@ -73,11 +77,11 @@ Opens on `http://127.0.0.1:4321`. Public docs live in `apps/docs-site/content/do
 ### Checks you will actually run
 
 ```bash
-bun run check:quick        # Biome + architecture guards on changed files
-bun run check              # lint + types + guards, before a PR
-bun run test:pkg ai        # one package; `bun run test:pkg --list` shows names
+pnpm run check:quick        # Biome + architecture guards on changed files
+pnpm run check              # lint + types + guards, before a PR
+pnpm run test:pkg ai        # one package; `pnpm run test:pkg --list` shows names
 ```
 
-Do not run bare `bun test`. On Windows it is the wrong runner; use `bun scripts/quality/run-vitest.mjs --run <file>` or `bun run test:pkg`.
+Run these checks from the repository root. On all platforms, including Windows, use `node scripts/quality/run-vitest.mjs --run <file>` or `pnpm run test:pkg <name>`.
 
 Packaging, environment variables, and the lite/full flag: [Build Modes](docs/desktop/build-modes.en.md). Contribution map and PR bar: [CONTRIBUTING.md](CONTRIBUTING.md).

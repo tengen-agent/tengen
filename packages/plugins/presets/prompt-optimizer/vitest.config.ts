@@ -1,7 +1,7 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-	esbuild: { jsx: "automatic" },
+	oxc: { jsx: { runtime: "automatic", importSource: "react" } },
 	resolve: {
 		// 宿主组件（SegmentedControl 等）依赖 motion，它自带一份 React 解析路径；
 		// 不一起去重会拿到第二个 React 实例，渲染时 useContext 为 null。

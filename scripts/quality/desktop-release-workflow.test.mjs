@@ -26,7 +26,7 @@ function actionSteps(name) {
 
 describe("Desktop release workflow contracts", () => {
 	it("downloads packaging inputs directly instead of restoring Actions caches", () => {
-		expect(actionSteps("install-bun-dependencies").some((step) => step.uses?.startsWith("actions/cache"))).toBe(
+		expect(actionSteps("install-pnpm-dependencies").some((step) => step.uses?.startsWith("actions/cache"))).toBe(
 			false,
 		);
 		expect(workflow).not.toContain("actions/cache");
@@ -240,12 +240,12 @@ describe("Desktop release workflow contracts", () => {
 
 	it("runs quality and packaging tests before the platform matrix", () => {
 		expect(workflow).toContain("  quality:");
-		expect(workflow).toMatch(/run: bun run check:full\r?\n/);
-		expect(workflow).toContain("run: bun run test:quality");
-		expect(workflow).toContain("run: bun run verify:desktop:contracts");
-		expect(workflow).toContain("run: bun run test:desktop:packaging");
+		expect(workflow).toMatch(/run: pnpm run check:full\r?\n/);
+		expect(workflow).toContain("run: pnpm run test:quality");
+		expect(workflow).toContain("run: pnpm run verify:desktop:contracts");
+		expect(workflow).toContain("run: pnpm run test:desktop:packaging");
 		expect(jobs.quality.steps.find((step) => step.name === "Test macOS ad-hoc pre-release publishing").run).toBe(
-			"bun scripts/quality/run-vitest.mjs --run scripts/release/publish-macos-adhoc-release.test.mjs",
+			"node scripts/quality/run-vitest.mjs --run scripts/release/publish-macos-adhoc-release.test.mjs",
 		);
 		expect(workflow).toContain("needs: [prepare, quality]");
 	});
@@ -267,13 +267,15 @@ describe("Desktop release workflow contracts", () => {
 			const sandbox = buildSteps.findIndex((step) => step.uses === "./.github/actions/prepare-windows-sandbox");
 			expect(sandbox).toBeGreaterThanOrEqual(0);
 			expect(buildSteps[sandbox].if).toBe("runner.os == 'Windows'");
-			expect(sandbox).toBeLessThan(buildSteps.findIndex((step) => step.name === "Set up Bun"));
+			expect(sandbox).toBeLessThan(
+				buildSteps.findIndex((step) => step.uses === "./.github/actions/install-pnpm-dependencies"),
+			);
 		}
 	});
 
 	it("runs packaged E2E on the resolved runners, with xvfb for Linux", () => {
 		expect(packagedJobs.smoke["runs-on"]).toBe(`\${{ matrix.runner }}`);
-		expect(packagedWorkflow).toContain("bun run test:e2e:packaged");
+		expect(packagedWorkflow).toContain("pnpm run test:e2e:packaged");
 		expect(packagedWorkflow).toContain("xvfb-run --auto-servernum");
 	});
 
@@ -297,7 +299,7 @@ describe("Desktop release workflow contracts", () => {
 	});
 
 	it("keeps pull-request Linux packaging on the AppImage smoke target", () => {
-		expect(packagedJobs.smoke.steps.some((step) => step.run === `bun run \${{ matrix.build-command }}`)).toBe(true);
+		expect(packagedJobs.smoke.steps.some((step) => step.run === `pnpm run \${{ matrix.build-command }}`)).toBe(true);
 		const desktopPackage = JSON.parse(
 			readFileSync(join(import.meta.dirname, "../../apps/desktop/package.json"), "utf8"),
 		);
@@ -313,7 +315,7 @@ describe("Desktop release workflow contracts", () => {
 		const desktopPackage = JSON.parse(
 			readFileSync(join(import.meta.dirname, "../../apps/desktop/package.json"), "utf8"),
 		);
-		expect(desktopPackage.scripts["dist:win"]).toBe("bun run package:win");
+		expect(desktopPackage.scripts["dist:win"]).toBe("pnpm run package:win");
 		expect(desktopPackage.scripts["package:win"]).toMatch(/--platform win$/);
 	});
 
@@ -358,7 +360,7 @@ describe("Desktop release workflow contracts", () => {
 	});
 
 	// im-gateway 的 sidecar 由 prepare-pack.js 交叉编译进发布包，但它的 Go 测试
-	// 既不在 `bun run check` 里，im-gateway.yml 也不 gate 本流水线。少了这道门禁，
+	// 既不在 `pnpm run check` 里，im-gateway.yml 也不 gate 本流水线。少了这道门禁，
 	// 测试失败的 sidecar 会被静默打包发布。
 	it("gates the release on the IM gateway Go tests", () => {
 		const qualityJob = workflow.slice(workflow.indexOf("\n  quality:"), workflow.indexOf("\n  build:"));
@@ -468,7 +470,7 @@ describe("Desktop release workflow contracts", () => {
 		expect(upgradeWorkflow).toContain("baseline_version:");
 		expect(upgradeWorkflow).toContain("candidate_version:");
 		expect(upgradeWorkflow).toContain("environment: desktop-test");
-		expect(upgradeWorkflow).toContain("bun run test:e2e:upgrade");
+		expect(upgradeWorkflow).toContain("pnpm run test:e2e:upgrade");
 		expect(upgradeWorkflow).toContain("xvfb-run --auto-servernum");
 		expect(upgradeWorkflow).toContain("upgrade-e2e-diagnostics");
 	});

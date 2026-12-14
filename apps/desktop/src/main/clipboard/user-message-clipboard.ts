@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
-import { type Clipboard, clipboard, type NativeImage, nativeImage } from "electron";
+import { type Clipboard, ClipboardItem, clipboard, type NativeImage, nativeImage } from "electron";
 import {
 	extractTengenUserMessageClipboardImages,
 	isTengenUserMessageClipboardHtml,
@@ -104,27 +104,33 @@ export async function writeUserMessageClipboard(
 	dependencies: UserMessageClipboardDependencies = DEFAULT_DEPENDENCIES,
 ): Promise<void> {
 	const decodedImages = await Promise.all(request.images.map((source) => resolveImageSource(source, dependencies)));
-	dependencies.clipboard.write({
-		text: request.text,
-		html: createUserMessageClipboardHtml(
+	const item = new ClipboardItem({
+		"text/plain": request.text,
+		"text/html": createUserMessageClipboardHtml(
 			request.text,
 			decodedImages.map(({ dataUrl }) => dataUrl),
 		),
-		...(decodedImages[0] ? { image: decodedImages[0].image } : {}),
+		...(decodedImages[0]
+			? { "image/png": new Blob([new Uint8Array(decodedImages[0].image.toPNG())], { type: "image/png" }) }
+			: {}),
 	});
+	await dependencies.clipboard.write([item]);
 }
 
-/** Read only Tengen-authored rich messages; arbitrary clipboard HTML stays in main. */
-export function readUserMessageClipboard(
-	dependencies: Pick<Clipboard, "readHTML" | "readText"> = clipboard,
-): UserMessageClipboardReadResult | null {
-	const html = dependencies.readHTML();
+/** 从同一项读取文本与标记，外部 HTML 不传给渲染进程。 */
+export async function readUserMessageClipboard(
+	dependencies: Pick<Clipboard, "read"> = clipboard,
+): Promise<UserMessageClipboardReadResult | null> {
+	const item = (await dependencies.read()).find((entry) => entry.types.includes("text/html"));
+	if (!item) return null;
+	const html = await (await item.getType("text/html")).text();
 	if (!isTengenUserMessageClipboardHtml(html)) return null;
-	return { text: dependencies.readText(), html };
+	const text = item.types.includes("text/plain") ? await (await item.getType("text/plain")).text() : "";
+	return { text, html };
 }
 
 export interface UserMessageClipboardPasteDependencies {
-	clipboard: Pick<Clipboard, "readHTML" | "readText">;
+	clipboard: Pick<Clipboard, "read">;
 	persistImages: typeof persistImageCache;
 	createId(): string;
 }
@@ -139,7 +145,7 @@ export async function pasteUserMessageClipboard(
 	sessionId: string,
 	dependencies: UserMessageClipboardPasteDependencies = DEFAULT_PASTE_DEPENDENCIES,
 ): Promise<UserMessageClipboardPasteResult | null> {
-	const richMessage = readUserMessageClipboard(dependencies.clipboard);
+	const richMessage = await readUserMessageClipboard(dependencies.clipboard);
 	if (!richMessage) return null;
 	const encodedImages = extractTengenUserMessageClipboardImages(richMessage.html);
 	if (encodedImages.length === 0) return null;

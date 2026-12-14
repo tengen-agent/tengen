@@ -44,7 +44,7 @@ describe("tengen CLI bundle for Electron's Node runtime", () => {
 		await copyFile(codingAgentPackageJson, join(root, "package.json"));
 		bundle = join(root, "dist", "tengen-cli.mjs");
 		const build = await runProcess(
-			process.platform === "win32" ? "bun.exe" : "bun",
+			process.execPath,
 			[compileScriptPath, "--runtime", "node", "--outfile", bundle],
 			root,
 		);
@@ -69,19 +69,21 @@ describe("tengen CLI bundle for Electron's Node runtime", () => {
 		expect(action.code, action.stderr).toBe(0);
 		expect(action.stdout).toContain("tengen action search [query]");
 
-		const { version } = JSON.parse(await readFile(codingAgentPackageJson, "utf8")) as { version: string };
+		const { version } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as {
+			version: string;
+		};
 		const versionResult = await runProcess(process.execPath, [bundle, "--version"], elsewhere);
 		expect(versionResult.code, versionResult.stderr).toBe(0);
 		expect(versionResult.stdout.trim()).toBe(version);
 	}, 60_000);
 
-	it("refuses a Bun executable target in Node mode", async () => {
+	it("rejects obsolete native executable targets", async () => {
 		const result = await runProcess(
-			process.platform === "win32" ? "bun.exe" : "bun",
-			[compileScriptPath, "--runtime", "node", "--target", "bun-linux-x64", "--outfile", join(root, "x.mjs")],
+			process.execPath,
+			[compileScriptPath, "--target", "linux-x64", "--outfile", join(root, "x.mjs")],
 			root,
 		);
 		expect(result.code).not.toBe(0);
-		expect(result.stderr).toContain("omit it with --runtime node");
+		expect(result.stderr).toContain("--target");
 	});
 });

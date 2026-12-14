@@ -28,19 +28,19 @@ HMR、插件重新激活或 `runtime reconfigure`，就应把对应调用标记�
 在仓库根目录确认目标 Profile 已就绪：
 
 ```powershell
-bun run verify:ui:status:debug
+pnpm run verify:ui:status:debug
 # 或附着普通开发应用
-bun run verify:ui:status:dev
-bun run verify:ui:attach:dev
+pnpm run verify:ui:status:dev
+pnpm run verify:ui:attach:dev
 ```
 
 不要凭记忆构造 Debug 输入。先发现能力并读取当前 Schema：
 
 ```powershell
-bun run verify:ui:debug:debug -- search "" --category conversation
-bun run verify:ui:debug:debug -- describe conversation.create
-bun run verify:ui:debug:debug -- describe conversation.continue
-bun run verify:ui:debug:debug -- describe conversation.answer
+pnpm run verify:ui:debug:debug search "" --category conversation
+pnpm run verify:ui:debug:debug describe conversation.create
+pnpm run verify:ui:debug:debug describe conversation.continue
+pnpm run verify:ui:debug:debug describe conversation.answer
 ```
 
 Debug Profile 在正式实验前还应执行精确模型的认证预检，并按
@@ -68,14 +68,14 @@ Debug Profile 在正式实验前还应执行精确模型的认证预检，并按
 创建会话并保存返回的 `sessionPath`：
 
 ```powershell
-bun run verify:ui:debug:debug -- run conversation.create `
+pnpm run verify:ui:debug:debug run conversation.create `
   '{"cwd":"C:\\path\\to\\isolated-workspace","prompt":"<首轮 Prompt>","modelKey":"provider/model-id","timeoutMs":300000}'
 ```
 
 继续会话时只提供正常用户会提供的新信息，不要重复整个历史：
 
 ```powershell
-bun run verify:ui:debug:debug -- run conversation.continue `
+pnpm run verify:ui:debug:debug run conversation.continue `
   '{"sessionPath":"C:\\path\\to\\session.jsonl","prompt":"我决定使用 VitePress，并部署到 GitHub Pages。请据此更新计划。","timeoutMs":300000}'
 ```
 

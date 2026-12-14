@@ -40,7 +40,7 @@ describe("plugin logger production binding", () => {
 		}
 
 		const output = await readJavaScriptOutput(join(rootDir, "dist"));
-		expect(output).toContain('{id:"logger-fixture",version:"1.2.3"}');
+		expect(output).toMatch(/\{id:(["'`])logger-fixture\1,version:(["'`])1\.2\.3\2\}/u);
 		expect(output).toContain('from"tengen-host://plugin-sdk"');
 		expect(output).not.toContain("Plugin logger is not bound");
 	});

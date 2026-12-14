@@ -1,11 +1,11 @@
 /**
  * Fast local gate for every file changed from a base ref, including committed,
- * staged, unstaged, and untracked files. Type checking remains in `bun run check`.
+ * staged, unstaged, and untracked files. Type checking remains in `pnpm run check`.
  *
  * Usage:
- *   bun run check:quick
- *   bun run check:quick --base origin/main
- *   bun run check:quick -- packages/ai/src/index.ts
+ *   pnpm run check:quick
+ *   pnpm run check:quick --base origin/main
+ *   pnpm run check:quick -- packages/ai/src/index.ts
  */
 
 import { createQuickGuardPlan, runGuardPlan } from "./check-guards.mjs";

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import type {
 	McpResource,
 	McpServerCatalog,
@@ -11,6 +12,23 @@ import type {
 } from "@tengen/runtime-mcp";
 
 const CATALOG_FILE_VERSION = 1;
+
+// Windows 上两个会话同时替换同一目录文件时，短暂的共享冲突也会返回 EPERM。
+// 仅重试原子替换，不先删除旧文件；重试耗尽后仍由调用方清理临时文件并报告错误。
+async function publishCatalog(temporaryPath: string, path: string): Promise<void> {
+	for (let attempt = 0; ; attempt++) {
+		try {
+			await rename(temporaryPath, path);
+			return;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (process.platform !== "win32" || attempt >= 4 || !["EPERM", "EBUSY", "EACCES"].includes(code ?? "")) {
+				throw error;
+			}
+			await delay(10 * 2 ** attempt);
+		}
+	}
+}
 
 export interface FileMcpServerCatalogCacheOptions {
 	/** Explicit cache directory; product-specific directory resolution stays in the caller. */
@@ -51,7 +69,7 @@ export class FileMcpServerCatalogCache implements McpServerCatalogCache {
 		};
 		try {
 			await writeFile(temporaryPath, `${JSON.stringify(payload)}\n`, "utf-8");
-			await rename(temporaryPath, path);
+			await publishCatalog(temporaryPath, path);
 		} catch (error) {
 			await rm(temporaryPath, { force: true }).catch(() => undefined);
 			throw error;

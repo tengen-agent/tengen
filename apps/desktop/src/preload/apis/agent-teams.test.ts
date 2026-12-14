@@ -18,6 +18,13 @@ describe("createAgentTeamsApi", () => {
 		expect(removeListener).toHaveBeenCalledWith(channel, handler);
 	});
 
+	it("distinguishes workspace removal from an ordinary session deletion", async () => {
+		const invoke = vi.fn(async () => undefined);
+		const api = createAgentTeamsApi({ invoke } as unknown as IpcRenderer).agentTeams;
+		await api.deleteSession("session", "workspace-removal");
+		expect(invoke.mock.calls).toEqual([["tengen:agent-teams:delete-session", "session", "workspace-removal"]]);
+	});
+
 	it("forwards team configuration and session operations to their dedicated channels", async () => {
 		const invoke = vi.fn(async () => undefined);
 		const api = createAgentTeamsApi({ invoke } as unknown as IpcRenderer).agentTeams;
@@ -86,10 +93,12 @@ describe("createAgentTeamsApi", () => {
 			},
 			"Renamed",
 		);
-		expect(invoke).toHaveBeenNthCalledWith(11, "tengen:agent-teams:delete-session", {
-			id: "session",
-			coordinationSessionPath: "C:/sessions/team.jsonl",
-		});
+		expect(invoke).toHaveBeenNthCalledWith(
+			11,
+			"tengen:agent-teams:delete-session",
+			{ id: "session", coordinationSessionPath: "C:/sessions/team.jsonl" },
+			undefined,
+		);
 		expect(invoke).toHaveBeenNthCalledWith(12, "tengen:agent-teams:update-model-settings", "session", {
 			modelKey: "openai/gpt-5",
 			reasoning: "high",

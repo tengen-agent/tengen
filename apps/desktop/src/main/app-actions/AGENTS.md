@@ -37,4 +37,4 @@ App Action 是 agent 调用 Tengen Desktop 能力的受控 RPC 边界。主进�
 - 插件激活后 `tengen action search` 能列出对应 id。
 - 两个插件抢同一 `publicId` 时，后者只打日志，前者仍可 run。
 - 插件热更新 activation 失败时，旧版本仍可 search/describe/run；成功时同一时刻切换整组 Action。
-- 修改 desktop 代码后：`bun run check`。
+- 修改 desktop 代码后：`pnpm run check`。

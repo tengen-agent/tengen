@@ -44,10 +44,13 @@ func TestRealAgent_IMToolLoopAndResume(t *testing.T) {
 	defer provider.Close()
 	writeRealAgentConfiguration(t, agentDir, provider.URL)
 
+	prefix := []string{"agent"}
+	if bundle := os.Getenv("TENGEN_TEST_AGENT_BUNDLE"); bundle != "" {
+		prefix = append([]string{bundle}, prefix...)
+	}
 	client := New(Options{
 		Bin: binaryPath,
-		BinPrefixArgs: []string{
-			"agent",
+		BinPrefixArgs: append(prefix,
 			"--provider", "test",
 			"--model", "test-model",
 			"--offline",
@@ -56,7 +59,7 @@ func TestRealAgent_IMToolLoopAndResume(t *testing.T) {
 			"--no-prompt-templates",
 			"--no-themes",
 			"--scenario", "im-claw",
-		},
+		),
 		EnableHostBridge: true,
 		SessionDir:       sessionDir,
 		HandshakeTimeout: 30 * time.Second,

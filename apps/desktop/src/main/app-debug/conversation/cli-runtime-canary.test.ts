@@ -463,7 +463,7 @@ async function runTengenDebug(endpointFilePath: string, debugId: string, input: 
 
 async function runCli(args: readonly string[], env: NodeJS.ProcessEnv): Promise<CliResult> {
 	return await new Promise<CliResult>((resolve, reject) => {
-		const child = spawn("bun", [debugCliPath, ...args], {
+		const child = spawn(process.execPath, ["--import", "tsx", debugCliPath, ...args], {
 			cwd: repositoryRoot,
 			env,
 			stdio: ["ignore", "pipe", "pipe"],

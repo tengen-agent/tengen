@@ -149,7 +149,7 @@ export function createQuickGuardPlan(inputFiles) {
 	}
 	if (
 		matchesAny(files, [
-			/^(?:package\.json|turbo\.json|vercel\.json)$/u,
+			/^(?:package\.json|pnpm-workspace\.yaml|turbo\.json|vercel\.json)$/u,
 			/^apps\/docs-site\/(?:package\.json|vercel\.json)$/u,
 		])
 	) {
@@ -164,12 +164,15 @@ export function fullGuardPlan() {
 
 function runStep([, ...args]) {
 	return new Promise((resolve) => {
-		const child = spawn("bun", ["run", ...args], {
+		const child = spawn(process.execPath, args[0].endsWith(".ts") ? ["--import", "tsx", ...args] : args, {
 			cwd: repoRoot,
 			stdio: "inherit",
 			shell: false,
 		});
-		child.once("error", () => resolve(1));
+		child.once("error", (error) => {
+			console.error(error.message);
+			resolve(1);
+		});
 		child.once("exit", (code) => resolve(code ?? 1));
 	});
 }

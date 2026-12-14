@@ -1,8 +1,9 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
-import { delimiter, isAbsolute, join, relative, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isWindowsPowerShellShell, resolveNodeCommandToolName, resolveNodeShell } from "@tengen/runtime-node/coding";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -42,14 +43,6 @@ const DYNAMIC_SKILL_V2 = "INSTALLED_ARTIFACT_DYNAMIC_SKILL_V2";
 const RPC_BASH_MARKER = "INSTALLED_ARTIFACT_GREENFIELD_RPC_BASH";
 const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const compileScriptPath = fileURLToPath(new URL("../scripts/compile-standalone.mjs", import.meta.url));
-const compileTargetByPlatform = {
-	"darwin-arm64": "bun-darwin-arm64",
-	"darwin-x64": "bun-darwin-x64",
-	"linux-arm64": "bun-linux-arm64",
-	"linux-x64": "bun-linux-x64",
-	"win32-arm64": "bun-windows-arm64",
-	"win32-x64": "bun-windows-x64",
-} as const;
 
 const MetafileSchema = z
 	.object({
@@ -99,7 +92,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(async () => {
-	await artifact.dispose();
+	await artifact?.dispose();
 });
 
 afterEach(async () => {
@@ -111,7 +104,7 @@ afterEach(async () => {
 	providerServer = undefined;
 });
 
-describe("installed standalone CLI artifact", () => {
+describe("installed npm CLI artifact", () => {
 	it("preserves the exact im-claw Provider frame through the production entry", async () => {
 		await expectStandaloneArtifact(artifact);
 
@@ -1047,26 +1040,29 @@ async function buildInstalledCliArtifact(): Promise<InstalledCliArtifact> {
 	const root = await mkdtemp(join(tmpdir(), "tengen-installed-cli-artifact-"));
 	const buildDir = join(root, "build");
 	const installDir = join(root, "install");
-	const binaryName = process.platform === "win32" ? "tengen.exe" : "tengen";
-	const buildBinaryPath = join(buildDir, binaryName);
-	const binaryPath = join(installDir, binaryName);
 	const buildMetafilePath = join(buildDir, "metafile.json");
-	const platformTag = `${process.platform}-${process.arch}` as keyof typeof compileTargetByPlatform;
-	const compileTarget = compileTargetByPlatform[platformTag];
-	if (!compileTarget) throw new Error(`Unsupported installed-artifact test platform: ${platformTag}`);
+	const binaryPath = join(installDir, "node_modules", "@tengen-agent", "cli", "dist", "cli.mjs");
 	try {
 		await Promise.all([mkdir(buildDir, { recursive: true }), mkdir(installDir, { recursive: true })]);
-		await runCommand("bun", [
-			compileScriptPath,
-			"--target",
-			compileTarget,
-			"--outfile",
-			buildBinaryPath,
-			"--metafile",
-			buildMetafilePath,
-		]);
-		await copyFile(buildBinaryPath, binaryPath);
-		if (process.platform !== "win32") await chmod(binaryPath, 0o755);
+		await runCommand(process.execPath, [compileScriptPath, "--package", buildDir, "--metafile", buildMetafilePath]);
+		await runCommand("npm", ["pack", "--offline", "--ignore-scripts"], buildDir);
+		const tarballs = (await readdir(buildDir)).filter((file) => file.endsWith(".tgz"));
+		expect(tarballs).toHaveLength(1);
+		// 不使用 workspace link，不下载原生剪贴板可选包，证明核心 CLI 本身可离线安装。
+		await writeFile(join(installDir, "package.json"), '{"private":true}');
+		await runCommand(
+			"npm",
+			[
+				"install",
+				"--offline",
+				"--no-audit",
+				"--no-fund",
+				"--ignore-scripts",
+				"--omit=optional",
+				`../build/${tarballs[0]}`,
+			],
+			installDir,
+		);
 		return {
 			binaryPath,
 			buildMetafilePath,
@@ -1081,12 +1077,36 @@ async function buildInstalledCliArtifact(): Promise<InstalledCliArtifact> {
 }
 
 async function expectStandaloneArtifact(installed: InstalledCliArtifact): Promise<void> {
-	expect(await readdir(installed.installDir)).toEqual([process.platform === "win32" ? "tengen.exe" : "tengen"]);
+	const modules = join(installed.installDir, "node_modules");
+	const packageDir = join(modules, "@tengen-agent", "cli");
+	const manifest = z
+		.object({
+			name: z.string(),
+			bin: z.record(z.string(), z.string()),
+			publishConfig: z.object({ access: z.literal("public"), registry: z.literal("https://registry.npmjs.org/") }),
+		})
+		.parse(JSON.parse(await readFile(join(packageDir, "package.json"), "utf8")));
+	expect(isOutside(repositoryRoot, await realpath(installed.binaryPath))).toBe(true);
+	expect(manifest.name).toBe("@tengen-agent/cli");
+	expect(manifest.bin).toEqual({
+		tengen: "dist/cli.mjs",
+		"tengen-agent": "dist/agent.mjs",
+		"tengen-cli-app": "dist/cli.mjs",
+		"tengen-agent-rpc": "dist/rpc.mjs",
+	});
+	for (const [name, path] of Object.entries(manifest.bin)) {
+		expect((await readFile(join(packageDir, path), "utf8")).startsWith("#!/usr/bin/env node")).toBe(true);
+		expect(
+			(await stat(join(modules, ".bin", process.platform === "win32" ? `${name}.cmd` : name))).size,
+		).toBeGreaterThan(0);
+	}
+	expect((await stat(join(packageDir, "dist", "photon_rs_bg.wasm"))).size).toBeGreaterThan(0);
 	expect((await stat(installed.binaryPath)).size).toBeGreaterThan(0);
 	const metafile = MetafileSchema.parse(JSON.parse(await readFile(installed.buildMetafilePath, "utf8")));
+	expect(Object.keys(metafile.outputs)).toEqual(expect.arrayContaining(["cli.mjs", "agent.mjs", "rpc.mjs"]));
 	const externalImports = Object.values(metafile.outputs)
 		.flatMap(({ imports }) => imports)
-		.filter(({ external }) => external === true);
+		.filter(({ external, path }) => external && !isBuiltin(path));
 	expect(externalImports).toEqual([]);
 }
 
@@ -1233,8 +1253,9 @@ function startInstalledCli(
 	options: StartInstalledCliOptions = {},
 ): AgentRpcProcess {
 	const child: ChildProcessWithoutNullStreams = spawn(
-		binaryPath,
+		process.execPath,
 		[
+			binaryPath,
 			"agent",
 			"--mode",
 			"rpc",
@@ -1441,10 +1462,13 @@ function isOutside(parent: string, candidate: string): boolean {
 	return pathFromParent.startsWith("..") || isAbsolute(pathFromParent);
 }
 
-async function runCommand(command: string, args: readonly string[]): Promise<void> {
+async function runCommand(command: string, args: readonly string[], cwd = repositoryRoot): Promise<void> {
 	await new Promise<void>((resolvePromise, rejectPromise) => {
-		const child = spawn(command, args, {
-			cwd: repositoryRoot,
+		// Windows 的 npm.cmd 不能直接 spawn，使用 Node 自带的 npm，不经过 shell 拼接参数。
+		const npmOnWindows = command === "npm" && process.platform === "win32";
+		const npmEntry = join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
+		const child = spawn(npmOnWindows ? process.execPath : command, npmOnWindows ? [npmEntry, ...args] : args, {
+			cwd,
 			stdio: ["ignore", "pipe", "pipe"],
 			windowsHide: true,
 		});

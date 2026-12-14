@@ -19,9 +19,9 @@
 		"dist"
 	],
 	"scripts": {
-		"clean": "rm -rf dist",
-		"build": "tsgo -p tsconfig.build.json",
-		"test": "bun ../../scripts/quality/run-vitest.mjs --run --config vitest.config.ts"
+		"clean": "shx rm -rf dist",
+		"build": "tsc -p tsconfig.build.json",
+		"test": "node ../../scripts/quality/run-vitest.mjs --run --config vitest.config.ts"
 	},
 	"dependencies": {
 		"@sinclair/typebox": "^0.34.41",
@@ -29,8 +29,8 @@
 		"@tengen/runtime-core": "workspace:*"
 	},
 	"devDependencies": {
-		"@types/node": "^22.10.5",
-		"typescript": "^5.9.2",
-		"vitest": "^3.2.4"
+		"@types/node": "catalog:",
+		"typescript": "catalog:",
+		"vitest": "catalog:"
 	}
 }

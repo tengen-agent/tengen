@@ -57,12 +57,12 @@ describe("temporary client build profile in auxiliary workflows", () => {
 
 	it("builds the Toolkit workspace export before running the Git SSH bridge test", () => {
 		const { steps } = workflow("desktop-packaged").jobs.smoke;
-		const installIndex = steps.findIndex((step) => step.uses === "./.github/actions/install-bun-dependencies");
+		const installIndex = steps.findIndex((step) => step.uses === "./.github/actions/install-pnpm-dependencies");
 		const testIndex = steps.findIndex((step) => step.run?.includes("src/main/ssh/git-ssh-transport.test.ts"));
 		expect(installIndex).toBeGreaterThanOrEqual(0);
 		expect(testIndex).toBeGreaterThan(installIndex);
 		expect(steps.slice(installIndex + 1, testIndex).map((step) => step.run)).toContain(
-			"bun run --filter @tengen/toolkit build",
+			"pnpm --filter @tengen/toolkit run build",
 		);
 	});
 

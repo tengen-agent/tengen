@@ -13,6 +13,7 @@ export interface ResolvePresetBuildConcurrencyOptions {
 
 export declare function shouldSkipWorkspaceInstall(options: ShouldSkipWorkspaceInstallOptions): boolean;
 export declare function resolvePresetBuildConcurrency(options?: ResolvePresetBuildConcurrencyOptions): number;
+export declare function runPresetPnpm(args: readonly string[], cwd: string, label: string, signal?: AbortSignal): Promise<void>;
 export declare function runPresetBuilds<T>(
 	entries: readonly T[],
 	buildEntry: (entry: T, signal: AbortSignal) => Promise<void> | void,

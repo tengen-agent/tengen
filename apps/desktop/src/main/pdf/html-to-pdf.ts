@@ -34,15 +34,7 @@ export async function renderHtmlFileToPdf(input: HtmlToPdfInput): Promise<void> 
 			printBackground: true,
 			displayHeaderFooter: false,
 			preferCSSPageSize: true,
-			margins: input.margins
-				? {
-						marginType: "custom",
-						top: input.margins.top,
-						right: input.margins.right,
-						bottom: input.margins.bottom,
-						left: input.margins.left,
-					}
-				: undefined,
+			margins: input.margins,
 		});
 		await writeFile(input.outputPath, pdf);
 	} finally {

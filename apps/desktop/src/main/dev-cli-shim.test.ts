@@ -1,5 +1,38 @@
+import { spawnSync } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ensureMacosAdHocSignature } from "./dev-cli-shim";
+import { createLauncherSource, ensureMacosAdHocSignature } from "./dev-cli-shim";
+
+it("forwards the RPC handshake, last frame, stderr and exit status across the dev launcher", async () => {
+	const appRoot = await mkdtemp(join(tmpdir(), "tengen dev shim-"));
+	try {
+		const mainEntryPath = join(appRoot, "fake-electron.mjs");
+		const entry = join(appRoot, "launcher.mjs");
+		await writeFile(
+			mainEntryPath,
+			`
+			let input = "";
+			for await (const chunk of process.stdin) input += chunk;
+			console.error("diagnostic");
+			console.log(JSON.stringify({ input, arg: process.argv[2] }));
+			process.exitCode = 3;
+		`,
+		);
+		await writeFile(entry, createLauncherSource({ appRoot, mainEntryPath, electronPath: process.execPath }));
+		const result = spawnSync(process.execPath, [entry, "arg with spaces"], {
+			encoding: "utf8",
+			input: "hello\n",
+			timeout: 5000,
+		});
+		expect(result.status, result.stderr).toBe(3);
+		expect(result.stderr.trim()).toBe("diagnostic");
+		expect(JSON.parse(result.stdout)).toEqual({ input: "hello\n", arg: "arg with spaces" });
+	} finally {
+		await rm(appRoot, { recursive: true, force: true });
+	}
+});
 
 function recordingExec(failures: ReadonlySet<string> = new Set()) {
 	const calls: string[][] = [];

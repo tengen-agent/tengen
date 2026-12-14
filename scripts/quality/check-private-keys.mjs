@@ -3,8 +3,8 @@
  * Inspired by pre-commit detect-private-key; scoped to text-ish sources.
  *
  * Usage:
- *   bun run scripts/quality/check-private-keys.mjs
- *   bun run scripts/quality/check-private-keys.mjs --staged
+ *   node scripts/quality/check-private-keys.mjs
+ *   node scripts/quality/check-private-keys.mjs --staged
  */
 
 import { existsSync } from "node:fs";

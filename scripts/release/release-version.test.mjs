@@ -2,29 +2,15 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-	classifyBump,
-	latestReleasedVersion,
-	lockfileDesktopVersion,
-	nextVersion,
-	retarget,
-	setLockfileDesktopVersion,
-	startNext,
-} from "./release-version.mjs";
+import { classifyBump, latestReleasedVersion, nextVersion, retarget, startNext } from "./release-version.mjs";
 
-const LOCK = `{
-  "workspaces": {
-    "apps/desktop": {
-      "name": "@tengen/desktop",
-      "version": "VERSION",
-      "dependencies": {},
-    },
-    "apps/other": {
-      "name": "@tengen/other",
-      "version": "9.9.9",
-    },
-  },
-}
+const LOCK = `lockfileVersion: '9.0'
+importers:
+  apps/desktop:
+    dependencies:
+      electron-updater:
+        specifier: 6.8.12
+        version: 6.8.12
 `;
 
 const roots = [];
@@ -34,7 +20,7 @@ function repo(version, notes) {
 	roots.push(root);
 	mkdirSync(join(root, "apps/desktop"), { recursive: true });
 	writeFileSync(join(root, "apps/desktop/package.json"), `${JSON.stringify({ name: "@tengen/desktop", version }, null, "\t")}\n`);
-	writeFileSync(join(root, "bun.lock"), LOCK.replace("VERSION", version));
+	writeFileSync(join(root, "pnpm-lock.yaml"), LOCK);
 	mkdirSync(join(root, ".github/release-notes"), { recursive: true });
 	writeFileSync(join(root, ".github/release-notes", `v${version}.md`), notes);
 	return root;
@@ -73,22 +59,15 @@ describe("version arithmetic", () => {
 		expect(latestReleasedVersion(["v0.5.9", "v0.5.69", "v0.5.100", "vscode-1", "v1.0.0-rc.1"])).toBe("0.5.100");
 		expect(latestReleasedVersion([])).toBeNull();
 	});
-
-	it("edits only the desktop entry of bun.lock", () => {
-		const updated = setLockfileDesktopVersion(LOCK.replace("VERSION", "0.5.69"), "0.6.0");
-		expect(lockfileDesktopVersion(updated)).toBe("0.6.0");
-		expect(updated).toContain('"version": "9.9.9"');
-		expect(() => setLockfileDesktopVersion("{}", "0.6.0")).toThrow(/no apps\/desktop/);
-	});
 });
 
 describe("start the next version", () => {
-	it("bumps package.json and bun.lock and opens an unreleased notes file", () => {
+	it("bumps package.json and opens unreleased notes without rewriting the pnpm dependency graph", () => {
 		const root = repo("0.5.69", released("0.5.69"));
 		const result = startNext({ root, latestReleased: "0.5.69" });
 		expect(result).toMatchObject({ from: "0.5.69", version: "0.5.70", bump: "patch" });
 		expect(JSON.parse(read(root, "apps/desktop/package.json")).version).toBe("0.5.70");
-		expect(lockfileDesktopVersion(read(root, "bun.lock"))).toBe("0.5.70");
+		expect(read(root, "pnpm-lock.yaml")).toBe(LOCK);
 		// 骨架给结构和 Full Changelog，条目留到发版日写；空骨架过不了定稿门禁。
 		const notes = read(root, ".github/release-notes/v0.5.70.md");
 		expect(notes).toMatch(/^# Tengen 0\.5\.70\n<!-- release-status: unreleased -->/);
@@ -138,7 +117,7 @@ describe("retarget the version in development", () => {
 		expect(notes).toMatch(/^# Tengen 0\.6\.0\n<!-- release-status: unreleased -->/);
 		expect(notes).toContain("- 正在做的");
 		expect(JSON.parse(read(root, "apps/desktop/package.json")).version).toBe("0.6.0");
-		expect(lockfileDesktopVersion(read(root, "bun.lock"))).toBe("0.6.0");
+		expect(read(root, "pnpm-lock.yaml")).toBe(LOCK);
 	});
 
 	it("moves image addresses and the staged image folder along with the version", () => {

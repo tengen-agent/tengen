@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { summarizeReleaseNotes } from "./release-notes-format.mjs";
-import { evaluatePreflight } from "./release-preflight.mjs";
+import { checkReleaseLockfile, evaluatePreflight } from "./release-preflight.mjs";
 
 const NOTES = [
 	"# Tengen 0.5.70",
@@ -39,7 +39,7 @@ const notesFor = (version, previous) => NOTES.replaceAll("0.5.70", version).repl
 const facts = (overrides = {}) => ({
 	tag: "v0.5.70",
 	packageVersion: "0.5.70",
-	lockVersion: "0.5.70",
+	lockfileError: null,
 	notes: NOTES,
 	localTagExists: false,
 	remoteTagExists: false,
@@ -67,12 +67,21 @@ describe("release preflight", () => {
 	});
 
 	// desktop-release 对版本号不符的 tag 只会静默跳过，这一项必须在推 tag 前拦住。
-	it("blocks a tag that does not match the package, lockfile or notes", () => {
+	it("checks the pnpm graph without installing dependencies and blocks lockfile drift", () => {
+		let command;
+		const error = checkReleaseLockfile("/repo", (program, args, options) => {
+			command = { program, args, cwd: options.cwd };
+			throw Object.assign(new Error("outdated lockfile"), { status: 1 });
+		});
+		expect(command).toEqual({ program: "pnpm", args: ["install", "--frozen-lockfile", "--lockfile-only"], cwd: "/repo" });
+		expect(evaluatePreflight(facts({ lockfileError: error })).problems.join()).toContain("pnpm-lock.yaml 冻结校验失败（exit 1）");
+	});
+
+	it("blocks a tag that does not match the package or notes", () => {
 		const { problems } = evaluatePreflight(
-			facts({ packageVersion: "0.5.69", lockVersion: "0.5.69", notes: NOTES.replace("# Tengen 0.5.70", "# Tengen 0.5.69") }),
+			facts({ packageVersion: "0.5.69", notes: NOTES.replace("# Tengen 0.5.70", "# Tengen 0.5.69") }),
 		);
 		expect(problems.join("\n")).toMatch(/package\.json 是 0\.5\.69.*静默跳过/);
-		expect(problems.join("\n")).toMatch(/bun\.lock 里桌面端版本是 0\.5\.69/);
 		expect(problems.join("\n")).toMatch(/标题是「# Tengen 0\.5\.69」/);
 	});
 
@@ -93,16 +102,16 @@ describe("release preflight", () => {
 	});
 
 	it("accepts patch, minor and major steps, holds back skips until confirmed", () => {
-		const minor = facts({ tag: "v0.6.0", packageVersion: "0.6.0", lockVersion: "0.6.0", notes: notesFor("0.6.0", "0.5.69") });
+		const minor = facts({ tag: "v0.6.0", packageVersion: "0.6.0", notes: notesFor("0.6.0", "0.5.69") });
 		expect(evaluatePreflight(minor).problems).toEqual([]);
-		const skipped = facts({ tag: "v0.5.72", packageVersion: "0.5.72", lockVersion: "0.5.72", notes: notesFor("0.5.72", "0.5.69") });
+		const skipped = facts({ tag: "v0.5.72", packageVersion: "0.5.72", notes: notesFor("0.5.72", "0.5.69") });
 		expect(evaluatePreflight(skipped).problems.join()).toMatch(/跳了号.*--allow-irregular/);
 		expect(evaluatePreflight({ ...skipped, allowIrregular: true }).problems).toEqual([]);
 		expect(evaluatePreflight(facts({ latestReleased: "0.5.70" })).problems.join()).toMatch(/不比最近一个已发布的 v0\.5\.70 大/);
 	});
 
 	it("requires a merged main that matches dev and a clean worktree", () => {
-		const { problems } = evaluatePreflight(facts({ branch: "dev", devMerged: false, treeDiffersFromDev: " a.ts | 2 +-", dirty: " M bun.lock" }));
+		const { problems } = evaluatePreflight(facts({ branch: "dev", devMerged: false, treeDiffersFromDev: " a.ts | 2 +-", dirty: " M pnpm-lock.yaml" }));
 		expect(problems).toHaveLength(4);
 	});
 

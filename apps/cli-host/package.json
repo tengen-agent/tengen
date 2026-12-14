@@ -1,6 +1,7 @@
 {
 	"name": "@tengen/cli-host",
-	"version": "0.1.0",
+	"private": true,
+	"version": "0.1.1",
 	"type": "module",
 	"main": "./dist/index.js",
 	"types": "./dist/index.d.ts",
@@ -14,12 +15,14 @@
 		"dist"
 	],
 	"scripts": {
-		"clean": "rm -rf dist",
-		"build": "tsgo -p tsconfig.build.json",
-		"typecheck": "tsgo --noEmit -p tsconfig.json",
-		"test": "bun ../../scripts/quality/run-vitest.mjs --run",
-		"verify:artifact:installed": "bun ../../scripts/quality/run-vitest.mjs --run test/installed-artifact-runtime.test.ts",
-		"verify:runtime-contract": "bun ../../scripts/quality/run-vitest.mjs --run --maxWorkers=4 contract.test.ts test/runtime-host.test.ts test/agent-runtime-selection.test.ts test/rpc-session-adapter.test.ts test/session-resource-close.test.ts test/agent-runtime-initialization-failure.test.ts test/agent-print-mode.test.ts"
+		"clean": "shx rm -rf dist",
+		"build": "tsc -p tsconfig.build.json",
+		"typecheck": "tsc --noEmit -p tsconfig.json",
+		"test": "node ../../scripts/quality/run-vitest.mjs --run",
+		"verify:artifact:installed": "node ../../scripts/quality/run-vitest.mjs --run test/installed-artifact-runtime.test.ts",
+		"verify:runtime-contract": "node ../../scripts/quality/run-vitest.mjs --run --maxWorkers=4 contract.test.ts test/runtime-host.test.ts test/agent-runtime-selection.test.ts test/rpc-session-adapter.test.ts test/session-resource-close.test.ts test/agent-runtime-initialization-failure.test.ts test/agent-print-mode.test.ts",
+		"build:npm": "node scripts/compile-standalone.mjs --package dist/npm",
+		"pack:npm": "pnpm run build:npm && npm pack ./dist/npm"
 	},
 	"dependencies": {
 		"@tengen/ai": "workspace:*",
@@ -38,7 +41,8 @@
 		"@mariozechner/clipboard": "^0.3.2"
 	},
 	"devDependencies": {
-		"typescript": "^5.9.2",
-		"@types/node": "^22.10.5"
+		"typescript": "catalog:",
+		"@types/node": "catalog:",
+		"tsdown": "0.23.9"
 	}
 }

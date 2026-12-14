@@ -6,7 +6,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../../.." && pwd)"
 info="$(mktemp -t tengen-interop).json"
 log="$(mktemp -t tengen-interop-log)"
-bun "$here/interop-desktop.ts" "$info" >"$log" 2>&1 &
+pnpm -C "$here/../../../.." exec tsx "$here/interop-desktop.ts" "$info" >"$log" 2>&1 &
 harness=$!
 trap 'kill $harness 2>/dev/null || true; rm -f "$info"' EXIT
 for _ in $(seq 1 100); do

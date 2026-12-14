@@ -20,7 +20,8 @@ export default defineConfig({
 			formats: ["es"],
 			fileName: () => "runner.mjs",
 		},
-		rollupOptions: {
+		rolldownOptions: {
+			output: { codeSplitting: false },
 			external: [...builtinModules, ...builtinModules.map((name) => `node:${name}`)],
 		},
 	},

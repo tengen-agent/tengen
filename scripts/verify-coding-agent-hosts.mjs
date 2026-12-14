@@ -8,51 +8,41 @@ const repositoryRoot = dirname(fileURLToPath(new URL("../package.json", import.m
 const compileScript = join(repositoryRoot, "apps", "cli-host", "scripts", "compile-standalone.mjs");
 const packageDir = join(repositoryRoot, "packages", "coding-agent");
 const imGatewayDir = join(repositoryRoot, "apps", "im-gateway");
-const compileTargets = {
-	"darwin-arm64": "bun-darwin-arm64",
-	"darwin-x64": "bun-darwin-x64",
-	"linux-arm64": "bun-linux-arm64",
-	"linux-x64": "bun-linux-x64",
-	"win32-arm64": "bun-windows-arm64",
-	"win32-x64": "bun-windows-x64",
-};
 
 const suites = [
 	{
 		name: "coding-agent functional suite",
 		command: process.execPath,
-		args: ["run", "test", "--silent"],
+		args: ["--run", "test", "--", "--silent"],
 		cwd: join(repositoryRoot, "packages", "coding-agent"),
 	},
 	{
 		name: "CLI host functional suite",
 		command: process.execPath,
-		args: ["run", "test", "--silent"],
+		args: ["--run", "test", "--", "--silent"],
 		cwd: join(repositoryRoot, "apps", "cli-host"),
 	},
 	{
 		name: "Desktop host functional suite",
 		command: process.execPath,
-		args: ["run", "test", "--silent"],
+		args: ["--run", "test", "--", "--silent"],
 		cwd: join(repositoryRoot, "apps", "desktop"),
 	},
 ];
 
-const platformTag = `${process.platform}-${process.arch}`;
-const compileTarget = compileTargets[platformTag];
-if (!compileTarget) throw new Error(`Unsupported host acceptance platform: ${platformTag}`);
 
 const artifactRoot = await mkdtemp(join(tmpdir(), "tengen-agent-host-acceptance-"));
-const binaryPath = join(artifactRoot, process.platform === "win32" ? "tengen.exe" : "tengen");
+const bundlePath = join(artifactRoot, "tengen.mjs");
 try {
 	await run(
-		"standalone Tengen CLI compilation",
+		"Tengen CLI Bundle",
 		process.execPath,
-		[compileScript, "--target", compileTarget, "--outfile", binaryPath],
+		[compileScript, "--runtime", "node", "--outfile", bundlePath],
 		repositoryRoot,
 	);
 	await run("IM Gateway and real Agent suite", "go", ["test", "./...", "-count=1"], imGatewayDir, {
-		TENGEN_TEST_AGENT_BIN: binaryPath,
+		TENGEN_TEST_AGENT_BIN: process.execPath,
+		TENGEN_TEST_AGENT_BUNDLE: bundlePath,
 		TENGEN_TEST_PACKAGE_DIR: packageDir,
 	});
 } finally {

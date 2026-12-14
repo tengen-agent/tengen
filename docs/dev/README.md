@@ -26,10 +26,10 @@ Tengen Debug 的会话操作参数见 [Tengen Debug](./tengen-debug.md)；真实
 Fresh 标准流程：
 
 ```powershell
-bun run verify:ui:start:fresh
-bun run verify:ui:status
-bun run verify:ui:pw -- snapshot
-bun run verify:ui:stop
+pnpm run verify:ui:start:fresh
+pnpm run verify:ui:status
+pnpm run verify:ui:pw snapshot
+pnpm run verify:ui:stop
 ```
 
 `verify:ui:start`、`status`、`pw`、`attach`、`debug`、`stop` 继续作为 Fresh 的兼容别名。`start` 会在后台启动实例，等待主 Renderer 的 CDP target 可用并完成 Playwright 附着后才返回；失败会在 120 秒内退出并给出 `logPath`，不再无限等待。
@@ -37,17 +37,17 @@ bun run verify:ui:stop
 Debug 首次启动时，从 `~/.tengen-dev` 白名单播种模型配置；之后使用自己的持久数据：
 
 ```powershell
-bun run verify:ui:start:debug
-bun run verify:ui:status:debug
-bun run verify:ui:pw:debug -- snapshot
-bun run verify:ui:debug:debug -- <Debug CLI 参数>
-bun run verify:ui:stop:debug
+pnpm run verify:ui:start:debug
+pnpm run verify:ui:status:debug
+pnpm run verify:ui:pw:debug snapshot
+pnpm run verify:ui:debug:debug <Debug CLI 参数>
+pnpm run verify:ui:stop:debug
 ```
 
 Debug 停止后，可以显式同步开发环境当前的模型配置和相关凭据：
 
 ```powershell
-bun run verify:ui:sync:debug
+pnpm run verify:ui:sync:debug
 ```
 
 播种和同步只写入净化后的 `agent/models.json`，并复制其中 `credentialRef` 实际引用的 `models/api-key` 加密记录。模型参数和环境变量取密引用会保留，内联明文 key 与命令型取密配置会删除；凭据保持 Electron `safeStorage` 密文，不解密、不输出。首次播种还会生成一份关闭通知、知识库和 Appshot 后台能力的安全桌面配置，并只注册当前仓库。以下内容不会复制：会话、锁、Action RPC endpoint、登录态、项目历史、插件、MCP、Skill、调度器、批处理、IM/Webhook 数据和缓存。后续同步不会覆盖 Debug 中已经修改的桌面配置。
@@ -55,11 +55,11 @@ bun run verify:ui:sync:debug
 要附着已经运行的普通开发应用，先在另一个终端启动 Desktop，再使用 Dev 命令：
 
 ```powershell
-bun run --cwd apps/desktop dev
-bun run verify:ui:status:dev
-bun run verify:ui:attach:dev
-bun run verify:ui:pw:dev -- snapshot
-bun run verify:ui:debug:dev -- <Debug CLI 参数>
+pnpm -C apps/desktop run dev
+pnpm run verify:ui:status:dev
+pnpm run verify:ui:attach:dev
+pnpm run verify:ui:pw:dev snapshot
+pnpm run verify:ui:debug:dev <Debug CLI 参数>
 ```
 
 Dev 是 attach-only Profile，没有对应的 `start` 或 `stop`。如果普通开发应用没有运行，命令会在有界超时后失败，不会挂起。
@@ -68,8 +68,8 @@ Dev 是 attach-only Profile，没有对应的 `start` 或 `stop`。如果普通�
 
 ```powershell
 $env:TENGEN_CONFIG_DIR = ".tengen-dev"
-bun packages/plugins/plugin-cli/src/cli.ts add C:\path\to\plugin.zip --json
-bun packages/plugins/plugin-cli/src/cli.ts reload plugin-id --json
+pnpm exec tsx packages/plugins/plugin-cli/src/cli.ts add C:\path\to\plugin.zip --json
+pnpm exec tsx packages/plugins/plugin-cli/src/cli.ts reload plugin-id --json
 ```
 
 两条命令都会在 Desktop 中显示确认界面。读取当前页面上的确认按钮并完成审批后，命令才会返回。
@@ -78,7 +78,7 @@ bun packages/plugins/plugin-cli/src/cli.ts reload plugin-id --json
 
 ## 验证闭环
 
-1. 修改代码后运行 `bun run check`（Biome + 类型 + 架构守卫）。逻辑变更再跑 `bun run test:pkg <包名>` 或 `bun run test:changed`。门禁分层见 [quality-gates.md](./quality-gates.md)。
+1. 修改代码后运行 `pnpm run check`（Biome + 类型 + 架构守卫）。逻辑变更再跑 `pnpm run test:pkg <包名>` 或 `pnpm run test:changed`。门禁分层见 [quality-gates.md](./quality-gates.md)。
 2. Renderer 改动由 Vite HMR 更新；Main 或 Preload 改动需要执行 `verify:ui:stop` 后重新 `verify:ui:start`。
 3. 用 `snapshot` 读取当前页面状态，再执行点击或输入。
 4. 等待具体业务状态出现或消失，不使用固定长时间 sleep。
@@ -86,10 +86,10 @@ bun packages/plugins/plugin-cli/src/cli.ts reload plugin-id --json
 6. 用 `console error` 检查本次操作引入的错误，并按需保存 screenshot 或 snapshot。
 7. 验证失败时根据页面证据继续修改，再重复以上步骤。
 
-短操作可以直接使用 `run-code`。较长的检查逻辑不要全部塞进 Windows 命令行；Bun 启动器在超长内联参数下可能先于 Playwright 失败。把 Playwright callback 保存为临时 `.js` 文件并使用 CLI 自带的文件入口：
+短操作可以直接使用 `run-code`。较长的检查逻辑不要全部塞进 Windows 命令行；超长参数可能在 Playwright 启动前就超出系统限制。把 Playwright callback 保存为临时 `.js` 文件并使用 CLI 自带的文件入口：
 
 ```powershell
-bun run verify:ui:pw:dev -- run-code --filename=C:\path\to\ui-probe.js
+pnpm run verify:ui:pw:dev run-code --filename=C:\path\to\ui-probe.js
 ```
 
 临时脚本应保持短小、作用域明确，并在验证结束后删除；只操作当前验证所需的页面状态。页面导航、HMR 或抽屉重开后，旧 snapshot ref 可能失效，应重新 snapshot 后再定位。
@@ -99,7 +99,7 @@ bun run verify:ui:pw:dev -- run-code --filename=C:\path\to\ui-probe.js
 需要通过 Tengen Debug 创建或继续真实 Agent 会话时，统一经仓库入口调用：
 
 ```powershell
-bun run verify:ui:debug -- <Debug CLI 参数>
+pnpm run verify:ui:debug <Debug CLI 参数>
 ```
 
 Debug 返回值用于验证业务执行结果，Playwright 用于验证结果是否正确呈现在 UI 中，两者不能互相替代。
@@ -109,9 +109,9 @@ Debug 返回值用于验证业务执行结果，Playwright 用于验证结果是
 需要验证真实 Desktop 主进程中的生产 Runtime 时，使用隔离 Canary 模式启动：
 
 ```powershell
-bun run verify:ui:start -- --runtime-canary
-bun run verify:ui:status
-bun run verify:ui:debug -- runtime-canary
+pnpm run verify:ui:start --runtime-canary
+pnpm run verify:ui:status
+pnpm run verify:ui:debug runtime-canary
 ```
 
 `runtime-canary` 会等待 Desktop 把单文件 Tengen CLI 安装到仓库外，再由该产物完成交互会话创建、

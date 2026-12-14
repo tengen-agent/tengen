@@ -95,6 +95,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+
       - name: Match workflow event to desktop version
         id: scope
         shell: bash
@@ -177,15 +182,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-
       - name: Install dependencies
-        uses: ./.github/actions/install-bun-dependencies
+        uses: ./.github/actions/install-pnpm-dependencies
 
-      # im-gateway 的 Go 测试不在 `bun run check` 覆盖范围内，而 im-gateway.yml
+      # im-gateway 的 Go 测试不在 `pnpm run check` 覆盖范围内，而 im-gateway.yml
       # 只在改动命中 apps/im-gateway/** 时触发、且与本流水线没有 needs 依赖。
       # 缺了这一步，一个测试失败的 sidecar 依然会被 prepare-pack.js 交叉编译进
       # 发布包。lint 留在 im-gateway.yml 管：风格问题不该拦发版，行为回归该拦。
@@ -199,7 +199,7 @@ jobs:
         working-directory: apps/im-gateway
         run: go test ./...
 
-      # 安装包里的 `tengen` 命令就是这个启动器，同样不在 `bun run check` 覆盖范围内。
+      # 安装包里的 `tengen` 命令就是这个启动器，同样不在 `pnpm run check` 覆盖范围内。
       - name: Test tengen CLI launcher
         working-directory: apps/desktop/native/cli-launcher
         run: go test ./...
@@ -216,22 +216,22 @@ jobs:
         run: node scripts/release/release-notes.mjs --check
 
       - name: Run repository checks
-        run: bun run check:full
+        run: pnpm run check:full
 
       - name: Test quality and release configuration
-        run: bun run test:quality
+        run: pnpm run test:quality
 
       - name: Test Android release and GitHub installer publishing
-        run: bun scripts/quality/run-vitest.mjs --run scripts/release/prepare-android-release.test.mjs scripts/release/publish-github-installers.test.mjs
+        run: node scripts/quality/run-vitest.mjs --run scripts/release/prepare-android-release.test.mjs scripts/release/publish-github-installers.test.mjs
 
       - name: Test macOS ad-hoc pre-release publishing
-        run: bun scripts/quality/run-vitest.mjs --run scripts/release/publish-macos-adhoc-release.test.mjs
+        run: node scripts/quality/run-vitest.mjs --run scripts/release/publish-macos-adhoc-release.test.mjs
 
       - name: Verify Desktop packaging contract
-        run: bun run verify:desktop:contracts
+        run: pnpm run verify:desktop:contracts
 
       - name: Test Desktop packaging helpers
-        run: bun run test:desktop:packaging
+        run: pnpm run test:desktop:packaging
 
   build:
     name: build ${{ matrix.platform }}
@@ -258,11 +258,6 @@ jobs:
         if: runner.os == 'Windows'
         uses: ./.github/actions/prepare-windows-sandbox
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-
       - name: Set up Go for IM gateway
         uses: actions/setup-go@v5
         with:
@@ -270,7 +265,7 @@ jobs:
           cache: false
 
       - name: Install dependencies
-        uses: ./.github/actions/install-bun-dependencies
+        uses: ./.github/actions/install-pnpm-dependencies
 
       - name: Install Linux packaging dependencies
         if: runner.os == 'Linux'
@@ -390,7 +385,7 @@ jobs:
           TENGEN_UPDATE_GITHUB_REPO: ${{ github.event.repository.name }}
           TENGEN_MAC_SIGNING_MODE: ${{ matrix.macSigningMode }}
           BUILD_COMMAND: ${{ matrix.command }}
-        run: bun run "${BUILD_COMMAND}"
+        run: pnpm run "${BUILD_COMMAND}"
 
       - name: Verify and name the ad-hoc macOS DMG
         if: matrix.macSigningMode == 'adhoc'
@@ -497,6 +492,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+
       - name: Download the verified Apple silicon DMG
         uses: actions/download-artifact@v4
         with:
@@ -528,6 +528,11 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -638,13 +643,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-
       - name: Install dependencies
-        uses: ./.github/actions/install-bun-dependencies
+        uses: ./.github/actions/install-pnpm-dependencies
 
       - name: Download update metadata
         uses: actions/download-artifact@v4

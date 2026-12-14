@@ -98,7 +98,7 @@ SHA-256 由 `src/main/ocr/engine-manifest.json` 维护。
 
 ```powershell
 $env:TENGEN_SPEECH_INPUT_ENABLED="false"
-bun run dist:win
+pnpm run dist:win
 ```
 
 关闭时整个功能不进入产物：
@@ -109,8 +109,8 @@ bun run dist:win
 `build` / `prepare:desktop-pack` / `dist:*` 命令之前设置变量；不能只在 electron-builder 阶段设置，
 否则编译产物与打包资源可能不一致。
 
-`bun run prepare:speech-models:dev`（读取 `.env.development`）与 `bun run prepare:speech-models`
-（读取 `.env.production`）只用于开发调试和实模型 smoke（例如 `bun run verify:speech-host`）。它们把校验过的
+`pnpm run prepare:speech-models:dev`（读取 `.env.development`）与 `pnpm run prepare:speech-models`
+（读取 `.env.production`）只用于开发调试和实模型 smoke（例如 `pnpm run verify:speech-host`）。它们把校验过的
 模型放进被忽略的 `resources/speech-models/`，不会被打包链路调用。
 
 ## 默认包资源合同
@@ -124,8 +124,8 @@ bun run dist:win
 - electron-builder `afterPack`（`after-pack.mjs`，在 Windows 版本目录重排之前）检查真实产物：Resources
   下不得出现 `speech-models/` 或 `vendor/`；任何产物的 `app.asar` 或 `app.asar.unpacked` 中出现
   `sherpa-onnx-win-x64` 即失败。
-- `verify-packaging-contract.mjs`（`bun run verify:desktop:contracts`）静态检查 `build` / `dist` /
-  `package` / `pack` / `prepare:desktop-pack` 及其递归调用的 `bun run` 脚本不运行模型或 vendor 准备脚本，
+- `verify-packaging-contract.mjs`（`pnpm run verify:desktop:contracts`）静态检查 `build` / `dist` /
+  `package` / `pack` / `prepare:desktop-pack` 及其递归调用的 `pnpm run` 脚本不运行模型或 vendor 准备脚本，
   并检查 `prepare-pack.js` 接入了上述两层检查。
 
 `TENGEN_VENDOR_PLATFORM` 仍是目标平台标签之一（见上方 IM gateway 优先级），继续供 CLI、IM gateway、原生依赖
@@ -172,20 +172,20 @@ Node.js / Python 已不随包分发；用户为 Tengen 安装的私有版本使�
 - 修改影响发布包内容的脚本后，至少运行：
 
 ```bash
-bun run check
-cd apps/desktop && bunx tsc --noEmit
+pnpm run check
+cd apps/desktop && pnpm exec tsc --noEmit
 ```
 
 针对具体构建路径还应运行对应的定向构建命令，例如：
 
 ```bash
-cd apps/desktop && bun run build:ocr-runner
-cd apps/desktop && bun run build:main
+pnpm -C apps/desktop run build:ocr-runner
+pnpm -C apps/desktop run build:main
 ```
 
 ## 构建环境前置检查
 
-所有 `dist:*` / `pack:*` 命令都会先执行 `bun run validate:pack-env`，而且检查发生在清理旧产物、准备原生依赖和编译之前。`prepare-pack.js` 还会复用同一校验器做第二道防线。检查覆盖：
+所有 `dist:*` / `pack:*` 命令都会先执行 `pnpm run validate:pack-env`，而且检查发生在清理旧产物、准备原生依赖和编译之前。`prepare-pack.js` 还会复用同一校验器做第二道防线。检查覆盖：
 
 - 不再接受 `TENGEN_SERVER_URL` / `TENGEN_SITE_URL`：tengen 服务端已下线（ADR-0156），配置这些变量会直接报错；
 - 两种版本均注册内置 Tengen 官方 GitHub Marketplace；发行方可通过环境变量替换仓库与 ref，配置必须通过 GitHub URL 校验；
@@ -196,9 +196,9 @@ cd apps/desktop && bun run build:main
 开源版在三种宿主系统上统一执行：
 
 ```bash
-bun run dist:opensource
+pnpm run dist:opensource
 # 仅生成 unpacked 目录
-bun run dist:opensource -- --target dir
+pnpm run dist:opensource --target dir
 ```
 
 该入口读取 `.env.opensource`，固定使用 GitHub provider，并为客户端更新仓库提供默认值；fork 可在文件或 shell 中覆盖更新 owner、repo。能力 Marketplace 未配置 `TENGEN_OPEN_MARKETPLACE_REPOSITORY` 时内置 Tengen 官方源并读取 `gh-pages` 分发；fork 可用该变量替换成自己的仓库，未显式配置 ref 时仍默认读取 `main`。
@@ -206,26 +206,26 @@ bun run dist:opensource -- --target dir
 需要只生成某一种 Linux 格式时，在 `apps/desktop` 使用独立的 `package:*` 入口；不带格式的入口一次生成正式发布使用的 AppImage、DEB 和 RPM：
 
 ```bash
-bun run package:linux
-bun run package:linux:appimage
-bun run package:linux:deb
-bun run package:linux:rpm
-bun run package:linux:tar.gz
+pnpm run package:linux
+pnpm run package:linux:appimage
+pnpm run package:linux:deb
+pnpm run package:linux:rpm
+pnpm run package:linux:tar.gz
 ```
 
-每个入口都有对应的 `:test` 变体，例如 `bun run package:linux:deb:test`。原有 `dist:linux:*` 命令保留为兼容别名。单格式构建只会在 `latest-linux.yml` 中登记该次生成的目标；正式发布仍必须使用 `package:linux`，由发布门禁要求 AppImage、DEB 和 RPM 同时存在。
+每个入口都有对应的 `:test` 变体，例如 `pnpm run package:linux:deb:test`。原有 `dist:linux:*` 命令保留为兼容别名。单格式构建只会在 `latest-linux.yml` 中登记该次生成的目标；正式发布仍必须使用 `package:linux`，由发布门禁要求 AppImage、DEB 和 RPM 同时存在。
 
 Windows 同样提供单独打包入口；不带格式的入口会一次生成自定义 Inno 安装器、MSI 和 ZIP，`portable` 保留为按需构建格式：
 
 ```bash
-bun run package:win
-bun run package:win:inno
-bun run package:win:msi
-bun run package:win:zip
-bun run package:win:portable
+pnpm run package:win
+pnpm run package:win:inno
+pnpm run package:win:msi
+pnpm run package:win:zip
+pnpm run package:win:portable
 ```
 
-Windows ARM64 用 `bun run package:win:arm64`，同样一次生成 Inno、MSI 和 ZIP，产物名带 `win-arm64`。它必须在 ARM64 Windows 主机上原生构建：node-pty 等原生依赖只按主机架构安装，跨架构构建会悄悄缺包。ARM64 包不带语音输入（`sherpa-onnx` 只有 x64 版），Windows 沙箱目前只发布了 x64 二进制，在 ARM64 上靠系统的 x64 仿真运行。
+Windows ARM64 用 `pnpm run package:win:arm64`，同样一次生成 Inno、MSI 和 ZIP，产物名带 `win-arm64`。它必须在 ARM64 Windows 主机上原生构建：node-pty 等原生依赖只按主机架构安装，跨架构构建会悄悄缺包。ARM64 包不带语音输入（`sherpa-onnx` 只有 x64 版），Windows 沙箱目前只发布了 x64 二进制，在 ARM64 上靠系统的 x64 仿真运行。
 
 这些入口也都有 `:test` 变体，原有 `dist:win:*` 是兼容别名。`latest.yml` 始终只引用支持现有版本目录切换和差分更新的 Inno 安装器；MSI 与 ZIP 是同版本的补充分发制品，不会改写自动更新清单。
 
@@ -271,17 +271,17 @@ electron-builder 会随各平台产物生成更新清单：
 在 `apps/desktop` 下先完成对应平台的 `dist:*`，再从 CI 或发布机上传 `release/` 中的更新文件：
 
 ```bash
-bun run publish:updates:r2
+pnpm run publish:updates:r2
 ```
 
 发布前会按当前目录中的平台清单执行门禁：Windows 在 Windows 上校验 Inno 版本，并分别解包 MSI/ZIP 检查启动器、`current.json` 与版本目录；macOS 校验 `latest-mac.yml`、ZIP、大小、SHA-512 和 blockmap；Linux 普通校验命令兼容只生成 AppImage 的开发/PR 构建，正式发布命令还要求清单同时引用 AppImage、DEB 和 RPM，并检查两个原生包的名称、版本、架构、可执行文件、desktop entry、图标与 `package-type`。在 macOS 正式签名构建中还应设置 `TENGEN_REQUIRE_MAC_SIGNATURE=1`，此时会解压 ZIP 并执行 `codesign`、`spctl` 与 `stapler` 校验。也可以单独执行：
 
 ```bash
-bun run verify:updates:windows
-bun run verify:packages:windows
-bun run verify:updates:mac
-bun run verify:updates:linux
-bun run verify:updates:linux:release
+pnpm run verify:updates:windows
+pnpm run verify:packages:windows
+pnpm run verify:updates:mac
+pnpm run verify:updates:linux
+pnpm run verify:updates:linux:release
 ```
 
 当前 DEB/RPM 是通过 HTTPS Release 或 R2 直接分发的未签名单包，不是 APT/DNF 仓库；构建和发布不需要 GPG 私钥。RPM 手动安装时需要 `dnf --nogpgcheck`。若未来提供软件源，再为 APT Release 元数据和 RPM/仓库元数据引入独立签名与密钥轮换流程。
@@ -306,7 +306,7 @@ TENGEN_UPDATE_URL=https://releases.tengen.dev/desktop/stable
 开源构建使用专用入口。仓库工作流默认将 GitHub Releases 与开源版配对；官方仓库设置 `TENGEN_RELEASE_TARGET=r2` 后切到商业版与 R2：
 
 ```bash
-bun run dist:opensource
+pnpm run dist:opensource
 ```
 
 Windows 的 Inno Setup 安装包是自定义产物，应由仓库的 release workflow（或 `gh release upload`）连同 `latest.yml`、blockmap、MSI 和 ZIP 上传。各操作系统仍应在对应系统的 CI runner 上构建；它们可以共同上传到同一个 GitHub Release。

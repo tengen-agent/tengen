@@ -56,10 +56,10 @@ test("Electron：聊天、新会话、列表滚动与侧栏切换不改变侧边
 			logLevel: "error",
 			base: "./",
 			plugins: [tailwindcss()],
-			esbuild: { jsx: "automatic" },
+			oxc: { jsx: { runtime: "automatic" } },
 			build: {
 				outDir: join(directory, "dist"),
-				rollupOptions: { input: entry },
+				rolldownOptions: { input: entry },
 			},
 		});
 		const main = join(directory, "main.cjs");

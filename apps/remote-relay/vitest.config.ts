@@ -1,21 +1,16 @@
-import { defineWorkersConfig } from "@cloudflare/vitest-pool-workers/config";
+import { cloudflareTest } from "@cloudflare/vitest-plugin";
+import { defineConfig } from "vitest/config";
 import { resolve } from "node:path";
 
-export default defineWorkersConfig({
-	test: {
-		poolOptions: {
-			workers: {
-				isolatedStorage: false,
-				singleWorker: true,
-				wrangler: { configPath: "./wrangler.jsonc" },
-			},
-		},
-	},
+export default defineConfig({
+	plugins: [cloudflareTest({ wrangler: { configPath: "./wrangler.jsonc" } })],
+	test: { maxWorkers: 1, isolate: false },
 	resolve: {
 		alias: {
-			"@tengen/remote-control": resolve(__dirname, "../../packages/remote-control/src/index.ts"),
-			"@tengen/remote-desktop/protocol": resolve(__dirname, "../../packages/remote-desktop/src/protocol-entry.ts"),
-			"@tengen/remote-desktop": resolve(__dirname, "../../packages/remote-desktop/src/index.ts"),
+			"@noble": resolve(import.meta.dirname, "node_modules/@noble"),
+			"@tengen/remote-control": resolve(import.meta.dirname, "../../packages/remote-control/src/index.ts"),
+			"@tengen/remote-desktop/protocol": resolve(import.meta.dirname, "../../packages/remote-desktop/src/protocol-entry.ts"),
+			"@tengen/remote-desktop": resolve(import.meta.dirname, "../../packages/remote-desktop/src/index.ts"),
 		},
 	},
 });

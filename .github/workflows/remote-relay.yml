@@ -1,6 +1,6 @@
 # CI for apps/remote-relay (Cloudflare Worker + Durable Object).
 #
-# Kept outside root Bun workspaces so Desktop/CLI/cross-platform installs
+# Kept outside root pnpm workspace so Desktop/CLI/cross-platform installs
 # (including windows-11-arm) do not pull Cloudflare's workerd toolchain.
 # Triggered whenever the relay app or its shared remote-control/remote-desktop
 # protocol packages change.
@@ -15,16 +15,20 @@ on:
       - "apps/remote-relay/**"
       - "packages/remote-control/**"
       - "packages/remote-desktop/**"
+      - "package.json"
+      - "scripts/quality/install-ci-dependencies.mjs"
       - "scripts/quality/run-vitest.mjs"
-      - ".github/actions/install-bun-dependencies/**"
+      - ".github/actions/install-pnpm-dependencies/**"
       - ".github/workflows/remote-relay.yml"
   pull_request:
     paths:
       - "apps/remote-relay/**"
       - "packages/remote-control/**"
       - "packages/remote-desktop/**"
+      - "package.json"
+      - "scripts/quality/install-ci-dependencies.mjs"
       - "scripts/quality/run-vitest.mjs"
-      - ".github/actions/install-bun-dependencies/**"
+      - ".github/actions/install-pnpm-dependencies/**"
       - ".github/workflows/remote-relay.yml"
   workflow_dispatch:
 
@@ -44,20 +48,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-
       - name: Install dependencies
-        uses: ./.github/actions/install-bun-dependencies
+        uses: ./.github/actions/install-pnpm-dependencies
         with:
           working-directory: apps/remote-relay
 
       - name: Typecheck
         working-directory: apps/remote-relay
-        run: bun run typecheck
+        run: pnpm run typecheck
 
       - name: Run Workers tests
         working-directory: apps/remote-relay
-        run: bun run test
+        run: pnpm run test

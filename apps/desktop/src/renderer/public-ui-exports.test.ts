@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
-import { createServer } from "vite";
+import ts from "@typescript/typescript6";
+import { createServer, normalizePath } from "vite";
 import { describe, expect, it } from "vitest";
 
 const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -25,13 +25,13 @@ describe("source UI package public entrypoints", () => {
 				const packageRoot = resolve(repoRoot, "packages", directory);
 				const manifest = JSON.parse(await readFile(resolve(packageRoot, "package.json"), "utf8")) as SourcePackage;
 				for (const [subpath, entry] of Object.entries(manifest.exports)) {
-					if (typeof entry === "string" || (subpath !== "." && entry.import.endsWith("/index.ts"))) continue;
+					if (typeof entry === "string") continue;
 					const specifier = `${manifest.name}${subpath === "." ? "" : subpath.slice(1)}`;
 					const result = await server.environments.client.pluginContainer.resolveId(
 						specifier,
 						resolve(repoRoot, "apps/desktop/src/renderer/main.tsx"),
 					);
-					expect(result?.id, specifier).toBe(resolve(packageRoot, entry.import));
+					expect(result?.id, specifier).toBe(normalizePath(resolve(packageRoot, entry.import)));
 				}
 			}
 		} finally {
@@ -74,7 +74,9 @@ it("keeps remote themes and hidden global views outside the initial application 
 				continue;
 			imports.add(node.moduleSpecifier.text);
 			const target = ts.resolveModuleName(node.moduleSpecifier.text, file, options, ts.sys).resolvedModule;
-			if (target?.resolvedFileName.startsWith(repoRoot)) pending.push(target.resolvedFileName);
+			if (target && normalizePath(target.resolvedFileName).startsWith(normalizePath(repoRoot))) {
+				pending.push(target.resolvedFileName);
+			}
 		}
 	}
 	expect(imports.has("three")).toBe(false);

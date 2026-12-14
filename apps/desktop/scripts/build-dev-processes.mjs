@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, readlink, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
+import { resolvePnpmCommand } from "../../../scripts/quality/lib.mjs";
 
 const desktopRoot = join(import.meta.dirname, "..");
 const repoRoot = join(desktopRoot, "..", "..");
@@ -10,7 +11,8 @@ const cachePath = join(desktopRoot, ".desktop-dev", "dev-process-build-cache.jso
 const force = process.argv.includes("--force");
 
 const commonInputs = [
-	join(repoRoot, "bun.lock"),
+	join(repoRoot, "pnpm-lock.yaml"),
+	join(repoRoot, "pnpm-workspace.yaml"),
 	join(repoRoot, "tsconfig.base.json"),
 	join(desktopRoot, "package.json"),
 	join(desktopRoot, "tsconfig.json"),
@@ -169,7 +171,10 @@ const activeChildren = new Set();
 function runTask(task) {
 	return new Promise((resolve, reject) => {
 		console.log(`[build-dev-processes] 构建 ${task.name} …`);
-		const child = spawn("bun", task.command, {
+		const { command, args } = task.command[0] === "run"
+			? resolvePnpmCommand(task.command)
+			: { command: process.execPath, args: task.command };
+		const child = spawn(command, args, {
 			cwd: desktopRoot,
 			env: task.env,
 			stdio: "inherit",

@@ -1,6 +1,6 @@
 {
 	"name": "@tengen-agent/plugin-sdk",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"type": "module",
 	"main": "./dist/index.js",
 	"types": "./dist/index.d.ts",
@@ -29,14 +29,14 @@
 		"src/tailwind-theme.css"
 	],
 	"scripts": {
-		"clean": "rm -rf dist docs",
+		"clean": "shx rm -rf dist docs",
 		"bundle-docs": "node scripts/bundle-docs.mjs",
-		"build": "tsgo -p tsconfig.build.json && node scripts/bundle-docs.mjs",
-		"test": "bun ../../../scripts/quality/run-vitest.mjs --run",
+		"build": "tsc -p tsconfig.build.json && node scripts/bundle-docs.mjs",
+		"test": "node ../../../scripts/quality/run-vitest.mjs --run",
 		"prepack": "node scripts/bundle-docs.mjs"
 	},
 	"dependencies": {
-		"@tengen-agent/capability-sdk": "^0.1.0",
+		"@tengen-agent/capability-sdk": "workspace:^",
 		"@sinclair/typebox": "^0.34.41"
 	},
 	"peerDependencies": {
@@ -48,8 +48,8 @@
 		}
 	},
 	"devDependencies": {
-		"@types/react": "^19.1.1",
-		"typescript": "^5.9.2"
+		"@types/react": "catalog:",
+		"typescript": "catalog:"
 	},
 	"publishConfig": {
 		"access": "public",

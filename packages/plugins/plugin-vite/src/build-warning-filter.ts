@@ -8,8 +8,9 @@ export function isIgnorableThirdPartyClientDirective(warning: Rollup.RollupLog):
 	const normalizedId = warning.id.replaceAll("\\", "/");
 	return (
 		THIRD_PARTY_MODULE_PATH.test(normalizedId) &&
-		warning.message.includes("Module level directives cause errors when bundled") &&
-		warning.message.includes('"use client"')
+		((warning.message.includes("Module level directives cause errors when bundled") &&
+			warning.message.includes('"use client"')) ||
+			warning.message.includes('The semantics of the module level directive "use client" in '))
 	);
 }
 

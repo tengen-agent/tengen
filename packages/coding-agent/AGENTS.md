@@ -147,12 +147,12 @@ Runtime 和应用提供产品 Feature、策略、默认配置和稳定产品 API
 从仓库根目录执行：
 
 ```bash
-bun run check:quick
-bun scripts/quality/run-vitest.mjs --run <相关测试文件>
-bun run check
+pnpm run check:quick
+node scripts/quality/run-vitest.mjs --run <相关测试文件>
+pnpm run check
 ```
 
-`bun run check` 不运行测试；定向测试和完整质量门禁都必须单独执行。文档或注释修改无需为了形式新增测试，但必须运行适当的格式和链接检查。
+`pnpm run check` 不运行测试；定向测试和完整质量门禁都必须单独执行。文档或注释修改无需为了形式新增测试，但必须运行适当的格式和链接检查。
 
 ## 完成前审查
 
@@ -164,6 +164,6 @@ bun run check
 - 是否引入重复事实源、隐藏全局状态、万能 Options 或新的大文件职责混合。
 - 是否保持原有功能、动态能力语义和数据兼容性。
 - 测试是否覆盖本次决策和失败路径，而不只是覆盖代码行。
-- `bun run check:quick`、相关测试和代码变更后的 `bun run check` 是否全部通过。
+- `pnpm run check:quick`、相关测试和代码变更后的 `pnpm run check` 是否全部通过。
 
 固定重写目标见 [`REWRITE-CHARTER.md`](../../docs/agent/coding-agent/05-greenfield-rewrite/08-implementation-log/REWRITE-CHARTER.md)，三层所有权以 ADR-0077 为准。架构守卫以 `scripts/quality/check-coding-agent-architecture.mjs` 和包边界守卫为准。

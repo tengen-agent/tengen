@@ -151,8 +151,8 @@ beforeEach(() => {
 
 function renderSheet(
 	overrides: {
-		onSave?: ReturnType<typeof vi.fn>;
-		onOpenMember?: ReturnType<typeof vi.fn>;
+		onSave?: Parameters<typeof TeamSettingsSheet>[0]["onSave"];
+		onOpenMember?: (agentId: string) => void;
 		team?: TeamDefinition;
 	} = {},
 ) {

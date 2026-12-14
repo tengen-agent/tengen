@@ -10,7 +10,7 @@ export default defineConfig({
 		},
 		outDir: resolve(process.cwd(), "dist/ocr-preload"),
 		emptyOutDir: true,
-		rollupOptions: {
+		rolldownOptions: {
 			external: ["electron"],
 		},
 	},

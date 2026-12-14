@@ -10,8 +10,5 @@ export default defineConfig({
 			entry: "./src/index.tsx",
 		}),
 	],
-	esbuild: {
-		jsx: "automatic",
-		jsxImportSource: "react",
-	},
+	oxc: { jsx: { runtime: "automatic", importSource: "react" } },
 });

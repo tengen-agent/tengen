@@ -3,30 +3,24 @@
  * CI uses the same file-level selection through test:changed on each supported platform.
  *
  * Usage:
- *   bun run test:impact
- *   bun run test:impact -- packages/ai/src/provider.ts packages/ai/test/provider.test.ts
- *   bun run test:impact --dry-run -- packages/ai/src/provider.ts
+ *   pnpm run test:impact
+ *   pnpm run test:impact -- packages/ai/src/provider.ts packages/ai/test/provider.test.ts
+ *   pnpm run test:impact --dry-run -- packages/ai/src/provider.ts
  */
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import ts from "typescript";
-import {
-	buildableTestDependencies,
-	changedFiles,
-	isDirectRun,
-	ok,
-	parseFileSelectionArgs,
-	repoRoot,
-	runBun,
-	WORKSPACE_PACKAGES,
-	walkFiles,
-} from "./lib.mjs";
+import ts from "@typescript/typescript6";
+import { changedFiles, isDirectRun, ok, parseFileSelectionArgs, repoRoot, runCommand, walkFiles } from "./lib.mjs";
+import { changedDependencyImpacts } from "./lockfile-impact.mjs";
+import { buildableTestDependencies, WORKSPACE_PACKAGES } from "./test-impact-workspaces.mjs";
 
 const ROOT_GLOBAL_TEST_FILES = new Set([
 	"biome.json",
 	"biome.jsonc",
+	"pnpm-lock.yaml",
+	"pnpm-workspace.yaml",
 	"bun.lock",
 	"package.json",
 	"turbo.json",
@@ -48,6 +42,15 @@ const DESKTOP_MAC_PACKAGING_TEST = "scripts/quality/desktop-mac-packaging.test.m
 const DESKTOP_WINDOWS_PACKAGING_TEST = "scripts/quality/desktop-windows-packaging.test.mjs";
 const DESKTOP_PACKAGED_RESOURCES_TEST = "scripts/quality/desktop-packaged-resources.test.mjs";
 const EXPLICIT_LOCKFILE_DEPENDENCY_TESTS = new Map([
+	// CLI 编译器和隐式加载的类型依赖没有源码 import，验证每个工作区实际解析到的版本。
+	...WORKSPACE_PACKAGES.flatMap(({ key }) =>
+		["typescript", "@types/node", "@types/react", "@types/react-dom"].map((name) => [
+			`${key}:${name}`,
+			["scripts/quality/mise-toolchain.test.mjs"],
+		]),
+	),
+	// remote-desktop 仅在独立 Chromium E2E 脚本中加载 Electron，不属于 Vitest 入口。
+	["remote-desktop:electron", [DESKTOP_E2E_CONTRACT_TEST]],
 	// WDIO E2E 运行器与 Electron service 在打包 E2E 时由 wdio CLI 动态加载，
 	// 不被 apps/desktop 源码静态 import；改由 E2E 依赖/配置契约测试和打包范围守卫覆盖。
 	...[
@@ -63,12 +66,25 @@ const EXPLICIT_LOCKFILE_DEPENDENCY_TESTS = new Map([
 	].map((dependency) => [`desktop:${dependency}`, [DESKTOP_E2E_CONTRACT_TEST, DESKTOP_PACKAGING_SCOPE_TEST]]),
 ]);
 const REPOSITORY_CONTRACT_TESTS = new Map([
+	[".github/workflows/npm-release.yml", ["scripts/release/npm-release.test.mjs", QUALITY_GATES_TEST]],
+	["scripts/release/npm-consumer.mjs", ["scripts/release/npm-release.test.mjs"]],
+	["scripts/sync-versions.js", ["scripts/release.test.mjs"]],
+	[
+		"apps/desktop/scripts/packaged-native-dependencies.mjs",
+		["apps/desktop/scripts/packaged-jsx-parser.test.ts", "apps/desktop/scripts/verify-packaging-contract.test.mjs"],
+	],
+	["apps/desktop/scripts/installed-package-root.mjs", ["apps/desktop/scripts/installed-package-root.test.ts"]],
+	["apps/desktop/scripts/ensure-workspace-install.mjs", ["apps/desktop/scripts/ensure-workspace-install.test.ts"]],
+	["scripts/quality/lockfile-impact.mjs", ["scripts/quality/lockfile-impact.test.mjs", QUALITY_GATES_TEST]],
 	// Packaging tests use node:test and are not included in Desktop's source-only Vitest config.
 	...[
 		"desktop-build-environment.mjs",
 		"desktop-build-environment.test.mjs",
 		"mac-packaging-contract.mjs",
 		"mac-signing-config.mjs",
+		"merge-mac-update-metadata.mjs",
+		"merge-mac-update-metadata.node-test.mjs",
+		"merge-per-arch-update-metadata.mjs",
 		"prepare-pack.js",
 		"run-electron-builder.js",
 		"run-electron-builder.node-test.mjs",
@@ -109,7 +125,7 @@ const REPOSITORY_CONTRACT_TESTS = new Map([
 	[".github/workflows/desktop-promote.yml", [DESKTOP_RELEASE_WORKFLOW_TEST]],
 	[".github/workflows/desktop-upgrade-e2e.yml", [CLIENT_PROFILE_TEST, DESKTOP_RELEASE_WORKFLOW_TEST]],
 	[
-		".github/actions/install-bun-dependencies/action.yml",
+		".github/actions/install-pnpm-dependencies/action.yml",
 		["scripts/quality/ci-dependency-install.test.mjs", QUALITY_GATES_TEST],
 	],
 	[".github/workflows/kotlin.yml", [CLIENT_PROFILE_TEST, QUALITY_GATES_TEST]],
@@ -117,6 +133,9 @@ const REPOSITORY_CONTRACT_TESTS = new Map([
 	[".github/workflows/remote-relay.yml", ["scripts/quality/ci-dependency-install.test.mjs", QUALITY_GATES_TEST]],
 	["scripts/quality/install-ci-dependencies.mjs", ["scripts/quality/ci-dependency-install.test.mjs"]],
 	["mise.toml", ["scripts/quality/mise-toolchain.test.mjs"]],
+	["pnpm-workspace.yaml", ["scripts/quality/mise-toolchain.test.mjs", QUALITY_GATES_TEST]],
+	["scripts/quality/test-impact-workspaces.mjs", ["scripts/quality/mise-toolchain.test.mjs", QUALITY_GATES_TEST]],
+	["packages/capability-sdk/scripts/generate-catalog.ts", [QUALITY_GATES_TEST]],
 	["scripts/quality/resolve-client-check-matrix.mjs", [CLIENT_PROFILE_TEST]],
 	[
 		"scripts/release/client-build-profile.mjs",
@@ -164,6 +183,12 @@ const SSH_PROMPT_BROKER_TEST = "src/main/ssh/ssh-prompt-broker.test.ts";
 const SSH_PROMPT_DIALOG_TEST = "src/renderer/shared/components/SshPromptDialog.test.tsx";
 const SSH_SETTINGS_TEST = "src/renderer/domains/settings/components/useSshHostsSettingsModel.test.tsx";
 const EXPLICIT_SOURCE_TESTS = new Map([
+	["apps/desktop/vite.main.config.ts", desktopTests("scripts/main-esm-build.test.ts")],
+	...["build-presets.d.mts", "build-presets.mjs", "build-themes.mjs", "run-open-source-build.mjs"].map((file) => [
+		`apps/desktop/scripts/${file}`,
+		desktopTests("scripts/build-presets.test.ts"),
+	]),
+	["packages/plugins/plugin-cli/vite.config.ts", { workspaceKey: "plugin-cli", tests: ["test/build-entry.test.ts"] }],
 	// 协议适配器迁入 runtime-node，Desktop 的集成测试仍覆盖模型绑定、协议请求和产物写入。
 	...[
 		"image-protocol-types.ts",
@@ -232,6 +257,16 @@ const EXPLICIT_SOURCE_TESTS = new Map([
 			"src/renderer/domains/settings/components/OcrEngineSettings.test.tsx",
 		),
 	],
+	// 模拟服务由测试子进程启动，不会出现在 Vitest 的静态依赖图中。
+	[
+		"packages/remote-control/scripts/fake-relay-server.ts",
+		{ workspaceKey: "remote-control", tests: ["test/fake-relay.test.ts"] },
+	],
+	// 此 Electron 集成脚本不是 Vitest 测试，常规门禁用组件侧 HTML 与 Mermaid 隔离合同。
+	...["markdown-isolation.fixture.ts", "markdown-isolation.test.mjs"].map((name) => [
+		`apps/desktop/scripts/${name}`,
+		desktopTests("src/renderer/domains/conversation/components/blocks/MarkdownRichContent.test.tsx"),
+	]),
 	// Chromium builds the fixture and its real styles with Vite, outside Vitest's dependency graph.
 	...[
 		"apps/desktop/scripts/markdown-link-icon.fixture.tsx",
@@ -658,14 +693,14 @@ function workspaceForFile(file) {
 		.find((pkg) => file === pkg.dir || file.startsWith(`${pkg.dir}/`));
 }
 
-function parseBunCommand(command) {
-	const match = command.trim().match(/^bun\s+(.+)$/u);
+function parsePnpmCommand(command) {
+	const match = command.trim().match(/^pnpm\s+(.+)$/u);
 	return match ? match[1].trim().split(/\s+/u).filter(Boolean) : null;
 }
 
 function staticVitestArgs(command) {
 	const normalized = command.replaceAll("\\", "/");
-	const match = normalized.match(/^bun\s+\S*scripts\/quality\/run-vitest\.mjs(?:\s+(.*))?$/);
+	const match = normalized.match(/^node\s+\S*scripts\/quality\/run-vitest\.mjs(?:\s+(.*))?$/);
 	if (!match) return null;
 	return (match[1] ?? "")
 		.trim()
@@ -679,7 +714,7 @@ function targetedTestConfiguration(testScript) {
 	const commands = testScript.split(/\s*&&\s*/u);
 	const vitestArgs = staticVitestArgs(commands.at(-1) ?? "");
 	if (!vitestArgs) return null;
-	const prerequisites = commands.slice(0, -1).map(parseBunCommand);
+	const prerequisites = commands.slice(0, -1).map(parsePnpmCommand);
 	if (prerequisites.some((command) => !command)) return null;
 	return { prerequisites, vitestArgs };
 }
@@ -808,45 +843,46 @@ export function createImpactTestPlan(
 	const selectionErrors = [];
 
 	const grouped = new Map();
-	for (const file of normalizedFiles) {
-		if (file.startsWith("scripts/") || ROOT_GLOBAL_TEST_FILES.has(file) || REPOSITORY_CONTRACT_TESTS.has(file))
-			continue;
-		const workspace = workspaceForFile(file);
-		if (!workspace) continue;
-		const relativeFile = file.slice(workspace.dir.length + 1);
+	// 锁文件反查到的 importer 也可能是由测试子进程启动的入口，必须复用已有显式合同。
+	function addSource(workspace, relativeFile) {
+		const file = `${workspace.dir}/${relativeFile}`;
+		const contracts = REPOSITORY_CONTRACT_TESTS.get(file);
+		if (contracts) {
+			for (const test of contracts) qualityTestsSet.add(test);
+			return;
+		}
 		const mapped = EXPLICIT_SOURCE_TESTS.get(file);
 		if (mapped) {
 			const testWorkspace = WORKSPACE_PACKAGES.find((candidate) => candidate.key === mapped.workspaceKey);
 			const missingTests = mapped.tests.filter((test) => !pathExists(`${testWorkspace?.dir ?? ""}/${test}`));
 			if (!testWorkspace?.scripts.test || missingTests.length > 0) {
 				selectionErrors.push(`${file} has an invalid explicit test mapping`);
-				continue;
+				return;
 			}
 			const target = targetForWorkspace(grouped, testWorkspace, selectionErrors);
 			target?.directTests.push(...mapped.tests);
-			continue;
+			return;
 		}
 		if (!pathExists(file)) {
 			selectionErrors.push(`${file} was deleted; add an explicit regression test or mapping`);
-			continue;
+			return;
 		}
-		if (RUNTIME_CONTRACT_PATTERN.test(file)) {
-			continue;
-		}
-		if (PACKAGE_CONFIG_PATTERN.test(relativeFile)) {
-			continue;
-		}
-		if (!CODE_FILE_PATTERN.test(relativeFile)) continue;
-		addTargetFile(grouped, workspace, relativeFile, selectionErrors);
+		if (RUNTIME_CONTRACT_PATTERN.test(file) || PACKAGE_CONFIG_PATTERN.test(relativeFile)) return;
+		if (CODE_FILE_PATTERN.test(relativeFile)) addTargetFile(grouped, workspace, relativeFile, selectionErrors);
+	}
+	for (const file of normalizedFiles) {
+		if (file.startsWith("scripts/") || ROOT_GLOBAL_TEST_FILES.has(file)) continue;
+		const workspace = workspaceForFile(file);
+		if (workspace) addSource(workspace, file.slice(workspace.dir.length + 1));
 	}
 	for (const impact of lockfileImpacts) {
 		const workspace = WORKSPACE_PACKAGES.find((candidate) => candidate.key === impact.key);
 		if (!workspace) {
-			selectionErrors.push(`bun.lock changed unknown workspace ${impact.key}`);
+			selectionErrors.push(`pnpm-lock.yaml changed unknown workspace ${impact.key}`);
 			continue;
 		}
 		if (impact.dependencies.length === 0) {
-			selectionErrors.push(`bun.lock changed ${impact.key} without an identifiable direct dependency`);
+			selectionErrors.push(`pnpm-lock.yaml changed ${impact.key} without an identifiable direct dependency`);
 			continue;
 		}
 		const unmappedDependencies = [];
@@ -859,7 +895,7 @@ export function createImpactTestPlan(
 			const missingTests = explicitTests.filter((test) => !pathExists(test));
 			if (missingTests.length > 0) {
 				selectionErrors.push(
-					`bun.lock dependency ${impact.key}:${dependency} has an invalid explicit test mapping`,
+					`pnpm-lock.yaml dependency ${impact.key}:${dependency} has an invalid explicit test mapping`,
 				);
 				continue;
 			}
@@ -872,11 +908,11 @@ export function createImpactTestPlan(
 			const allRemoved = unmappedDependencies.every((dep) => !declared.has(dep));
 			if (allRemoved && grouped.has(workspace.key)) continue;
 			selectionErrors.push(
-				`bun.lock changed ${impact.key} dependencies ${unmappedDependencies.join(", ")} without importing source files`,
+				`pnpm-lock.yaml changed ${impact.key} dependencies ${unmappedDependencies.join(", ")} without importing source files`,
 			);
 			continue;
 		}
-		for (const relativeFile of importers) addTargetFile(grouped, workspace, relativeFile, selectionErrors);
+		for (const relativeFile of importers) addSource(workspace, relativeFile);
 	}
 
 	const qualityTests = [...qualityTestsSet].sort();
@@ -905,8 +941,8 @@ export function createImpactTestPlan(
 	};
 }
 
-function runCapturedBun(args, cwd) {
-	const result = spawnSync("bun", args, {
+function runCapturedNode(args, cwd) {
+	const result = spawnSync(process.execPath, args, {
 		cwd,
 		encoding: "utf8",
 		env: process.env,
@@ -922,52 +958,76 @@ function runCapturedBun(args, cwd) {
 	};
 }
 
+// Windows CreateProcess 限制为 32767 个 UTF-16 码元。为 Node 和包装器路径留出空间。
+const VITEST_ARGUMENT_BUDGET = 30_000;
+// Vitest 5 的 related 空匹配提示多了 affected。不能把真实失败当成排重后的空测试重试。
+const NO_RELATED_TESTS = /No (?:affected )?test (?:files|suite) found/iu;
+
+function argumentSize(args) {
+	return args.reduce((size, arg) => size + arg.length + 3, 0);
+}
+
+function* vitestBatches(files, fixedArgs) {
+	const budget = VITEST_ARGUMENT_BUDGET - argumentSize(fixedArgs);
+	let batch = [];
+	let used = 0;
+	for (const file of files) {
+		const size = file.length + 3;
+		if (batch.length && used + size > budget) {
+			yield batch;
+			batch = [];
+			used = 0;
+		}
+		batch.push(file);
+		used += size;
+	}
+	if (batch.length) yield batch;
+}
+
 export function runTargetedTests(
 	target,
-	{ runBunCommand = runBun, runCapturedBunCommand = runCapturedBun, logOk = ok, logError = console.error } = {},
+	{ run = runCommand, runCapturedNodeCommand = runCapturedNode, logOk = ok, logError = console.error } = {},
 ) {
 	const cwd = join(repoRoot, target.dir);
 	const runner = join(repoRoot, "scripts/quality/run-vitest.mjs");
 	for (const prerequisite of target.prerequisites) {
-		logOk(`[test:impact] ${target.key}: prerequisite bun ${prerequisite.join(" ")}`);
-		const prerequisiteCode = runBunCommand(prerequisite, { cwd });
+		logOk(`[test:impact] ${target.key}: prerequisite pnpm ${prerequisite.join(" ")}`);
+		const prerequisiteCode = run("pnpm", prerequisite, { cwd });
 		if (prerequisiteCode !== 0) return prerequisiteCode;
 	}
-	if (target.directTests.length > 0) {
-		logOk(`[test:impact] ${target.key}: direct tests ${target.directTests.join(", ")}`);
-		const directCode = runBunCommand([runner, "--run", ...target.vitestArgs, ...target.directTests], { cwd });
-		if (directCode !== 0) return directCode;
+	const directArgs = [runner, "--run", ...target.vitestArgs];
+	for (const batch of vitestBatches(target.directTests, directArgs)) {
+		logOk(`[test:impact] ${target.key}: direct tests ${batch.join(", ")}`);
+		const code = run(process.execPath, [...directArgs, ...batch], { cwd });
+		if (code !== 0) return code;
 	}
 	if (target.relatedSources.length === 0) return 0;
 
-	logOk(`[test:impact] ${target.key}: tests related to ${target.relatedSources.join(", ")}`);
-	const relatedBaseArgs = [
-		runner,
-		"related",
-		...target.relatedSources,
-		"--run",
-		"--passWithNoTests=false",
-		...target.vitestArgs,
-	];
-	const related = runCapturedBunCommand(
-		[...relatedBaseArgs, ...target.directTests.map((test) => `--exclude=${test}`)],
-		cwd,
-	);
-	if (related.code === 0) return 0;
-	if (!/No test files found|No test suite found/i.test(related.output)) return related.code;
+	const flags = ["--run", "--passWithNoTests=false", ...target.vitestArgs];
+	const excludes = target.directTests.map((test) => `--exclude=${test}`);
+	// 排重参数本身过长时宁可重跑直接用例，也不能截掉待测源码。
+	const dedupe = argumentSize(excludes) > 20_000 ? [] : excludes;
+	const fixedArgs = [runner, "related", ...flags, ...dedupe];
+	for (const batch of vitestBatches(target.relatedSources, fixedArgs)) {
+		logOk(`[test:impact] ${target.key}: tests related to ${batch.join(", ")}`);
+		const relatedBaseArgs = [runner, "related", ...batch, ...flags];
+		const related = runCapturedNodeCommand([...relatedBaseArgs, ...dedupe], cwd);
+		if (related.code === 0) continue;
+		if (!NO_RELATED_TESTS.test(related.output)) return related.code;
 
-	// 当变更源码的唯一关联测试恰好已在同批次 directTests 中运行并被 --exclude 排除时，
-	// 用不带 --exclude 的 vitest related 复核依赖图；若仍找不到关联测试则继续失败。
-	if (target.directTests.length > 0) {
-		const verifyDirectCoverage = runCapturedBunCommand(relatedBaseArgs, cwd);
-		if (verifyDirectCoverage.code === 0) return 0;
-		if (!/No test files found|No test suite found/i.test(verifyDirectCoverage.output)) {
-			return verifyDirectCoverage.code;
+		// 当变更源码的唯一关联测试恰好已在同批次 directTests 中运行并被 --exclude 排除时，
+		// 用不带 --exclude 的 vitest related 复核依赖图；若仍找不到关联测试则继续失败。
+		if (dedupe.length > 0) {
+			const verifyDirectCoverage = runCapturedNodeCommand(relatedBaseArgs, cwd);
+			if (verifyDirectCoverage.code === 0) continue;
+			if (!NO_RELATED_TESTS.test(verifyDirectCoverage.output)) {
+				return verifyDirectCoverage.code;
+			}
 		}
+		logError(`[test:impact] ${target.key}: no related tests found; add a regression test or explicit test mapping`);
+		return 1;
 	}
-
-	logError(`[test:impact] ${target.key}: no related tests found; add a regression test or explicit test mapping`);
-	return 1;
+	return 0;
 }
 
 function printPlan(plan, selection) {
@@ -990,14 +1050,14 @@ function printPlan(plan, selection) {
 	}
 }
 
-export function runImpactTestPlan(plan, { runBunCommand = runBun, logOk = ok } = {}) {
+export function runImpactTestPlan(plan, { run = runCommand, logOk = ok } = {}) {
 	if (plan.selectionErrors.length > 0) return 1;
 
 	// Build before quality tests too: they may import workspace sources whose dependencies resolve to `dist/**`.
 	if (plan.buildDependencies.length > 0) {
 		logOk(`[test:impact] building workspace dependencies: ${plan.buildDependencies.join(", ")}`);
-		const buildCode = runBunCommand([
-			"x",
+		const buildCode = run("pnpm", [
+			"exec",
 			"turbo",
 			"run",
 			"build",
@@ -1008,7 +1068,7 @@ export function runImpactTestPlan(plan, { runBunCommand = runBun, logOk = ok } =
 	}
 
 	if (plan.runQuality) {
-		const qualityCode = runBunCommand([
+		const qualityCode = run(process.execPath, [
 			join(repoRoot, "scripts/quality/run-vitest.mjs"),
 			"--run",
 			...plan.qualityTests,
@@ -1021,7 +1081,7 @@ export function runImpactTestPlan(plan, { runBunCommand = runBun, logOk = ok } =
 	}
 
 	for (const target of plan.targets) {
-		const code = runTargetedTests(target, { runBunCommand, logOk });
+		const code = runTargetedTests(target, { run, logOk });
 		if (code !== 0) return code;
 	}
 	return 0;
@@ -1031,19 +1091,10 @@ export function main(args = process.argv.slice(2)) {
 	try {
 		const selection = parseImpactArgs(args);
 		const files = selection.files.length > 0 ? selection.files : changedFiles(selection.base);
-		if (files.some((file) => file.replaceAll("\\", "/") === "bun.lock")) {
-			return runBun([
-				"run",
-				"test:changed",
-				...(selection.dryRun ? ["--dry-run"] : []),
-				"--base",
-				selection.base,
-				"--",
-				...files,
-			]);
-		}
-		const plan = createImpactTestPlan(files);
+		const lockfileImpacts = changedDependencyImpacts(files, selection.base);
+		const plan = createImpactTestPlan(files, undefined, { lockfileImpacts });
 		printPlan(plan, selection);
+		if (plan.selectionErrors.length > 0) return 1;
 		if (files.length === 0 || selection.dryRun) return 0;
 		return runImpactTestPlan(plan);
 	} catch (error) {

@@ -4,7 +4,7 @@ import { readdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { resolveNodeConfigurationValue } from "@tengen/runtime-node/host";
 import { isSshProjectUri } from "@tengen/ssh-transport";
-import { BrowserWindow, clipboard, ipcMain } from "electron";
+import { BrowserWindow, ipcMain } from "electron";
 import type {
 	McpConfigData,
 	McpHttpServerConfigData,
@@ -24,6 +24,7 @@ import { FS_READ_TEXT_PREVIEW_CHANNEL } from "../../preload/fs-types.js";
 import { isRemoteMcpServer } from "../../shared/mcp-server-kind.js";
 import { normalizeNotificationPreferences } from "../../shared/notification-preferences.js";
 import { normalizeTerminalShell } from "../../shared/terminal-ipc.js";
+import { clearCopiedApiKey, copyApiKey } from "../clipboard/api-key-clipboard.js";
 import {
 	type AppshotConfig,
 	type AppshotGesture,
@@ -209,13 +210,6 @@ export function registerFsIpc(): () => void {
 		}
 	});
 	const shortcuts = getDesktopShortcutService();
-	let apiKeyClipboardClearTimer: ReturnType<typeof setTimeout> | undefined;
-	let copiedApiKey: string | undefined;
-	const clearCopiedApiKey = (): void => {
-		if (copiedApiKey && clipboard.readText() === copiedApiKey) clipboard.clear();
-		copiedApiKey = undefined;
-		apiKeyClipboardClearTimer = undefined;
-	};
 	ipcMain.handle(CHANNELS.READ_DIR, async (_event, dirPath: unknown): Promise<FsEntry[]> => {
 		assertNonEmptyString(dirPath, "dirPath");
 		return readFilesystemDirectory(dirPath);
@@ -551,10 +545,7 @@ export function registerFsIpc(): () => void {
 		const apiKey = keyConfig ? resolveNodeConfigurationValue(keyConfig) : undefined;
 		if (!apiKey) return false;
 
-		clipboard.writeText(apiKey);
-		if (apiKeyClipboardClearTimer) clearTimeout(apiKeyClipboardClearTimer);
-		copiedApiKey = apiKey;
-		apiKeyClipboardClearTimer = setTimeout(clearCopiedApiKey, 30_000);
+		await copyApiKey(apiKey);
 		return true;
 	});
 
@@ -704,8 +695,7 @@ export function registerFsIpc(): () => void {
 		watchers.clear();
 		for (const timer of debounceTimers.values()) clearTimeout(timer);
 		debounceTimers.clear();
-		if (apiKeyClipboardClearTimer) clearTimeout(apiKeyClipboardClearTimer);
-		clearCopiedApiKey();
+		void clearCopiedApiKey();
 
 		ipcMain.removeHandler(CHANNELS.READ_DIR);
 		ipcMain.removeHandler(CHANNELS.READ_FILE);

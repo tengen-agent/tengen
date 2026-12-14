@@ -21,25 +21,20 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-
       - name: Install dependencies
-        uses: ./.github/actions/install-bun-dependencies
+        uses: ./.github/actions/install-pnpm-dependencies
 
       - name: Run quality checks
-        run: bun run check:full
+        run: pnpm run check:full
 
       - name: Test quality scripts
-        run: bun run test:quality
+        run: pnpm run test:quality
 
       - name: Verify runtime contract
-        run: bun run verify:runtime-contract
+        run: pnpm run verify:runtime-contract
 
       - name: Verify installed runtime artifact
-        run: bun run verify:artifact:installed
+        run: pnpm run verify:artifact:installed
 
   unit-tests:
     name: affected unit tests (${{ matrix.os }})
@@ -59,11 +54,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-
       - name: Install ripgrep on Linux
         if: runner.os == 'Linux'
         run: command -v rg >/dev/null || { sudo apt-get update && sudo apt-get install --yes ripgrep; }
@@ -77,10 +67,10 @@ jobs:
         run: if (-not (Get-Command rg -ErrorAction SilentlyContinue)) { choco install ripgrep --yes --no-progress }
 
       - name: Install dependencies
-        uses: ./.github/actions/install-bun-dependencies
+        uses: ./.github/actions/install-pnpm-dependencies
 
       - name: Test affected workspaces
-        run: bun run test:changed --base "${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}"
+        run: pnpm run test:changed --base "${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}"
 
       - name: Upload Turbo run summaries
         if: always()

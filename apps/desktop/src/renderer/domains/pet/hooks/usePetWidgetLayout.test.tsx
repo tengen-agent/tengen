@@ -33,14 +33,14 @@ function mockRect(element: HTMLElement, rect: { left: number; top: number; width
 }
 
 describe("usePetWidgetLayout", () => {
-	let setContentSize: ReturnType<typeof vi.fn>;
-	let setVideoHitbox: ReturnType<typeof vi.fn>;
+	let setContentSize: ReturnType<typeof vi.fn<() => Promise<void>>>;
+	let setVideoHitbox: ReturnType<typeof vi.fn<() => Promise<void>>>;
 
 	beforeEach(() => {
 		observerCallback = undefined;
 		vi.stubGlobal("ResizeObserver", FakeResizeObserver);
-		setContentSize = vi.fn().mockResolvedValue(undefined);
-		setVideoHitbox = vi.fn().mockResolvedValue(undefined);
+		setContentSize = vi.fn(async () => undefined as void);
+		setVideoHitbox = vi.fn(async () => undefined as void);
 		window.tengenPet = {
 			onCommand: () => () => undefined,
 			reportClick: async () => undefined,

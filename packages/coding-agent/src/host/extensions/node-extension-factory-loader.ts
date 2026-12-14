@@ -12,7 +12,7 @@ import * as piValue from "typebox/value";
 import type { ExtensionFactory } from "../../extensions/api-contracts.js";
 import type { ExtensionFactoryLoader } from "../../extensions/host-contracts.js";
 import * as bundledCodingAgent from "../../index.js";
-import { isBunBinary } from "../node-config.js";
+import { isCliBundle } from "../node-config.js";
 
 const NATIVE_VIRTUAL_MODULES: Readonly<Record<string, unknown>> = {
 	"@sinclair/typebox": bundledTypebox,
@@ -65,7 +65,7 @@ export function createCodingAgentNodeExtensionFactoryLoader(): ExtensionFactoryL
 }
 
 function optionalAliases(): Readonly<Record<string, string>> | undefined {
-	if (isBunBinary) return undefined;
+	if (isCliBundle) return undefined;
 	try {
 		return resolveAliases();
 	} catch {

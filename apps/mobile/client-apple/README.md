@@ -45,8 +45,8 @@ open Tengen.xcodeproj
 cd apps/mobile/client-apple
 (cd TengenKit && swift test --no-parallel)   # 单元测试：加密兼容、协议、连接、双通道、配对、转写、缓存、AppModel
 xcodebuild test -project Tengen.xcodeproj -scheme Tengen -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -only-testing:TengenRTCTests # 视频帧时间戳、Metal 绘制尺寸/刷新率与 UIKit 远程手势测试
-scripts/screen-test.sh                      # 真实 WebRTC 视频：画面变化、点击回传、关闭后重新打开（需 bun install）
-scripts/interop.sh                          # 与 apps/desktop 的真实 LAN 服务器和假中继对跑（需 bun install）
+scripts/screen-test.sh                      # 真实 WebRTC 视频：画面变化、点击回传、关闭后重新打开（需 pnpm install）
+scripts/interop.sh                          # 与 apps/desktop 的真实 LAN 服务器和假中继对跑（需 pnpm install）
 scripts/ui-test.sh                          # 模拟器（默认 iPhone 17 Pro）上跑 UI 测试，深浅色各截一套图到 build/ui-shots
 ```
 
@@ -60,10 +60,10 @@ scripts/ui-test.sh                          # 模拟器（默认 iPhone 17 Pro�
 
 UI 测试只构建一次，再按外观各跑一遍。每个用例都是一部新手机、自己完成配对（夹具在 UI 测试里允许新手机顶替旧配对），彼此独立，按界面划分：工作列表、聊天与模型菜单、失败的一轮、新会话与附件及提问、设置。改哪块界面就只跑那块：`scripts/ui-test.sh --fast --only testChatMergesRepliesAndSwitchesModel`（逗号分隔可跑多个），只跑深色、不截图；一批界面改动完成时再完整跑一次深浅两套并看截图。
 
-`scripts/interop-desktop.ts` 也可以单独运行，作为模拟器调试用的"桌面端"：它打印配对链接，把链接通过 Debug 启动参数交给 App 即可跳过系统的"在 Tengen 中打开"确认：
+也可从仓库根目录单独启动 `scripts/interop-desktop.ts` 作为模拟器调试用的桌面端。配对信息写入临时文件，不打印到日志。保持夹具运行，在另一个终端执行第二条命令，将配对链接作为 Debug 启动参数交给 App：
 
 ```bash
-bun scripts/interop-desktop.ts /tmp/tengen-interop.json
+pnpm exec tsx apps/mobile/client-apple/scripts/interop-desktop.ts /tmp/tengen-interop.json
 xcrun simctl launch booted com.tengen.mobile -TengenPairURI "$(jq -r .invite /tmp/tengen-interop.json)"
 ```
 

@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -72,6 +72,32 @@ describe("FileMcpServerCatalogCache", () => {
 		expect(await readdir(directory)).toHaveLength(1);
 		const read = await cache.read("docs", secretConfig);
 		expect([catalog.savedAt, updated.savedAt]).toContain(read?.savedAt);
+	});
+
+	it("publishes one complete catalog when independent sessions refresh the same key concurrently", async () => {
+		const { cache, directory } = await createCache();
+		const other = new FileMcpServerCatalogCache({ directory });
+		await cache.write("docs", secretConfig, catalog);
+		for (let round = 1; round <= 40; round++) {
+			const updated = { ...catalog, savedAt: catalog.savedAt + round, resources: [] };
+			await Promise.all([cache.write("docs", secretConfig, catalog), other.write("docs", secretConfig, updated)]);
+			expect([catalog, updated]).toContainEqual(await cache.read("docs", secretConfig));
+		}
+		expect(await readdir(directory)).toHaveLength(1);
+	});
+
+	it("reports a permanent replacement failure, cleans up and permits a subsequent write", async () => {
+		const { cache, directory } = await createCache();
+		await cache.write("docs", secretConfig, catalog);
+		const [file] = await readdir(directory);
+		const target = join(directory, file ?? "");
+		await rm(target);
+		await mkdir(target);
+		await expect(cache.write("docs", secretConfig, catalog)).rejects.toMatchObject({ syscall: "rename" });
+		expect(await readdir(directory)).toEqual([file]);
+		await rm(target, { recursive: true });
+		await cache.write("docs", secretConfig, catalog);
+		expect(await cache.read("docs", secretConfig)).toEqual(catalog);
 	});
 
 	it("treats corrupt, malformed and unknown-version files as a miss", async () => {

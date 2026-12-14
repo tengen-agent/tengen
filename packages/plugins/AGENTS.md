@@ -1,6 +1,6 @@
 # Plugin Development Rules
 
-本目录中的包统一属于仓库根 workspace。创建或修改以下内容时，必须遵守本文件：
+本目录中加入主工作区的包以根 `pnpm-workspace.yaml` 为准。创建或修改以下内容时，必须遵守本文件：
 
 - `plugin-sdk/`：插件运行时 API 和类型契约。
 - `plugin-vite/`：插件 Vite、Module Federation 和 zip 打包工具。
@@ -43,7 +43,7 @@
 2. **`packages/plugins/plugin-sdk/CHANGELOG.md`**——追加到 `[Unreleased]` 或新版本段，说明**为什么**，
    不是罗列改了什么。破坏性改动要给迁移路径。
 3. **`plugin-sdk/package.json` 的 `version`**——同一批未发布的对外合同变更只提升一次版本：源码版本仍等于已发布版本时提升一次，已有待发布版本则沿用。后续修改、测试、构建和联调不再递增，发布前也不额外加号。纯增量走 patch。注意 `plugin-vite` 的 peer 范围
-   （当前 `>=0.3.0 <0.4.0`），跨 minor 要连它一起改、一起发。
+   （当前 `>=0.1.0 <1.0.0`），跨 minor 要连它一起改、一起发。
 4. **`PLUGIN_API_VERSION`**（`apps/desktop/src/main/plugins/plugin-api-version.ts`）——**只要新增了清单字段就必须推**。
    清单校验对未知字段 fail-closed，用了新字段的插件装到旧宿主上是整份清单被拒、插件根本装不上；
    推了版本号，作者声明 `^<新版本>` 之后旧宿主给出的才是「Unsupported plugin API version」这种
@@ -97,10 +97,10 @@
 ```bash
 # dev：仅构建并 staging 当前租户的系统插件
 cd apps/desktop
-TENGEN_TENANT=common bun run dev
+TENGEN_TENANT=common pnpm run dev
 
 # 打包 App：build:presets 与 prepare-pack 都读取同一 TENGEN_TENANT
-TENGEN_TENANT=common bun run dist:win
+TENGEN_TENANT=common pnpm run dist:win
 ```
 
 `build-presets.mjs` 只构建/staging 当前 profile + 租户的插件，切换组合时会自动清理
@@ -113,10 +113,10 @@ profile + 租户的 zip 制品打入 `Resources/system-plugins`。同一次构�
 | 项目 | Preset 系统插件 | 外置插件 |
 | --- | --- | --- |
 | 源码位置 | `packages/plugins/presets/<id>/` | `packages/plugins/externals/<id>/` |
-| 仓库内依赖管理 | 根 workspace 和根 `bun.lock` | 当前仓库示例同样属于根 workspace |
-| Tengen 开发包依赖 | 可使用 `workspace:*` 或与本地包匹配的 semver | 仓库内同左；移出仓库后必须使用已发布版本 |
+| 仓库内依赖管理 | 根 workspace 和根 `pnpm-lock.yaml` | 仅显式纳入根 workspace 时共用根锁文件 |
+| Tengen 开发包依赖 | 使用 `workspace:*` 显式链接 | 仓库内同左；移出仓库后必须使用已发布版本 |
 | 安装方式 | 随 Desktop 发布，不需要用户安装 | 构建 zip 后由用户安装 |
-| 开发加载 | 构建 zip 后解压到 Desktop `.artifacts/system-plugins`；`bun dev` 默认叠加当前租户全部 preset 的内存 dev 链接 | 从 `~/.tengen/plugins` 读取已安装版本；显式 dev 链接可覆盖 |
+| 开发加载 | 构建 zip 后解压到 Desktop `.artifacts/system-plugins`；`pnpm run dev` 默认叠加当前租户全部 preset 的内存 dev 链接 | 从 `~/.tengen/plugins` 读取已安装版本；显式 dev 链接可覆盖 |
 | App 打包 | 从 `release/<id>-<version>.tengenpkg` 解压到 `Resources/system-plugins` | 不随 App 打包 |
 | 插件制品 | `@tengen-agent/plugin-vite` 在构建后生成 zip | `@tengen-agent/plugin-vite` 在构建后生成安装 zip |
 | 权限 | manifest 中声明的权限自动授予，不可撤销 | 安装后由用户授权 |
@@ -124,8 +124,7 @@ profile + 租户的 zip 制品打入 `Resources/system-plugins`。同一次构�
 
 Preset 不进入 `~/.tengen/plugins`，也不写 `plugins-manifest.json`。
 
-`plugin-sdk`、`plugin-vite`、`presets/*` 与 `externals/*` 都列在根 workspace
-中，共用根依赖图与锁文件；各插件仍保留独立的 `package.json` 和构建制品。
+`plugin-sdk`、`plugin-vite` 与 `presets/*` 列在根 `pnpm-workspace.yaml`。外置插件只有明确登记后才共享根锁文件；各插件仍保留独立的 `package.json` 和构建制品。
 
 ## 创建插件
 
@@ -142,12 +141,11 @@ packages/plugins/<presets|externals>/<id>/
     index.tsx
 ```
 
-Preset 可参考 `presets/svg-viewer`；外置插件可
-参考 `externals/global-slot-demo` 和 `externals/mobile-ui-preview`。
+Preset 可参考 `presets/svg-viewer`；仓库外插件参考 `docs/plugin/getting-started.md`。
 
 ### package.json
 
-Preset 和 external 插件直接纳入根 `package.json` 定义的 workspace。仓库内
+Preset 纳入根 `pnpm-workspace.yaml` 定义的工作区。仓库内
 需要持续跟随 SDK、构建包或其它本地包源码时，使用 `workspace:*`：
 
 ```json
@@ -157,16 +155,18 @@ Preset 和 external 插件直接纳入根 `package.json` 定义的 workspace。�
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "bunx vite build",
-    "check": "bunx tsc --noEmit"
+    "build": "vp build",
+    "check": "tsc --noEmit"
   },
   "devDependencies": {
-    "@types/react": "^19.1.1",
-    "@types/react-dom": "^19.1.1",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
     "@tengen-agent/plugin-sdk": "workspace:*",
     "@tengen-agent/plugin-vite": "workspace:*",
-    "react": "19.1.1",
-    "react-dom": "19.1.1"
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:"
   }
 }
 ```
@@ -175,11 +175,7 @@ Preset 和 external 插件直接纳入根 `package.json` 定义的 workspace。�
 
 - 使用 `workspace:*` 时，两个开发包修改后无需发布，下一次 preset 构建直接
   使用本地源码。
-- 也可使用与本地包版本匹配的 semver，例如当前版本可写
-  `^0.0.1`。在根 workspace 内安装时，Bun 会链接满足该版本范围的本地
-  workspace 包；插件移出本仓库后，同一声明会从 registry 安装已发布版本。
-- 使用 semver 前必须确认 `plugin-sdk`、`plugin-vite` 的本地版本满足范围；
-  独立构建或发布外置插件前，还必须确认对应版本已经发布到可访问的 registry。
+- `linkWorkspacePackages: false` 下普通 semver 不会自动链接本地包。仓库外插件改用可从 registry 安装的正式版本及 `vp build`（第三方仍兼容标准 Vite），不引用根 `catalog:`。
 - 不要使用 `file:`、相对路径或手工复制开发包，避免插件与仓库目录结构绑定。
 - 修改插件依赖后重新生成根 workspace 锁文件。
 - React、React DOM 及其类型版本应与根 workspace 保持兼容。
@@ -195,10 +191,10 @@ Preset 和 external 插件直接纳入根 `package.json` 定义的 workspace。�
 
 ### 锁文件
 
-- 全仓库统一提交根目录 `bun.lock`，不再维护 `packages/plugins/bun.lock`。
-- 修改插件依赖后，在仓库根目录执行 `bun install`。
-- preset 和 external 插件不提交自己的 `bun.lock`。
-- 根 `bun.lock` 包含 `plugin-sdk`、`plugin-vite`、preset、external 示例插件
+- 主工作区统一提交根目录 `pnpm-lock.yaml`；不改变独立设计引擎的 npm 安装合同。
+- 修改插件依赖后，在仓库根目录执行 `pnpm install`。
+- 已纳入工作区的插件不提交自己的 `pnpm-lock.yaml`。
+- 根 `pnpm-lock.yaml` 包含 `plugin-sdk`、`plugin-vite`、preset
   及其第三方依赖。
 
 ### plugin.json
@@ -271,25 +267,24 @@ Tailwind 或业务 CSS，不要手写插件 id 前缀，也不要依赖修改 `b
 在仓库根 workspace 安装依赖，再进入目标插件目录构建：
 
 ```bash
-bun install
+pnpm install
 
 cd packages/plugins/<presets|externals>/<id>
-bun run build
+pnpm run build
 ```
 
 验证当前 profile + 租户选中的 Preset 和仓库：
 
 ```bash
 cd apps/desktop
-bun run build:presets
-bunx tsc --noEmit
+pnpm run build:presets
+pnpm exec tsc --noEmit
 
 cd ../..
-bun run check
+pnpm run check
 ```
 
-`build:presets` 会先按根 `bun.lock` 为根 workspace
-执行一次 `bun install --frozen-lockfile`，构建根 workspace 中的 SDK/构建包，
+`build:presets` 在需要时按根 `pnpm-lock.yaml` 执行 `pnpm install --frozen-lockfile`，构建根 workspace 中的 SDK/构建包，
 再遍历 `presets/` 构建。每个插件构建会生成 `dist/` 和
 `release/<id>-<version>.tengenpkg`，随后插件包会经过路径、manifest 和入口校验，
 解压到 `apps/desktop/.artifacts/system-plugins/<id>/` 供开发加载。
@@ -298,14 +293,13 @@ bun run check
 
 - 系统插件位于 `packages/plugins/presets/<id>/`，外置插件位于
   `packages/plugins/externals/<id>/`。
-- preset 和 external 插件已纳入根 workspace。
-- 根 `bun.lock` 已更新。
-- `@tengen-agent/plugin-sdk` 和 `@tengen-agent/plugin-vite` 使用 `workspace:*`，或使用
-  可由当前本地包满足且已按发布场景验证的 semver。
+- preset 和需要参与工作区构建的 external 插件已纳入根 workspace。
+- 根 `pnpm-lock.yaml` 已更新。
+- `@tengen-agent/plugin-sdk` 和 `@tengen-agent/plugin-vite` 在工作区内显式使用 `workspace:*`；仓库外使用已发布的 semver。
 - `dist/`、`release/`、`node_modules/` 已加入 `.gitignore`，没有提交。
 - `plugin.json` 的入口与实际构建产物一致。
 - `release/<id>-<version>.tengenpkg` 的 ZIP 容器根目录包含 `plugin.json` 和完整运行时文件。
-- `bun run build:presets`、`bun run check` 和 Desktop TypeScript 检查通过。
+- `pnpm run build:presets`、`pnpm run check` 和 Desktop TypeScript 检查通过。
 - 改动了对外合同（`plugin-sdk` 公开类型 / manifest Schema、`plugin-vite` 构建约定、宿主对清单字段的
   解析、`plugin-cli` 命令）时，已按「改动对外合同时必须同步文档」逐项核对：手册、CHANGELOG、
   SDK 版本、`PLUGIN_API_VERSION`、文档站结论句、合同测试。

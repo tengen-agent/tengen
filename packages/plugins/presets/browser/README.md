@@ -35,9 +35,9 @@ Agent CLI 使用 upstream 的完整命令面和配置；Browser Plugin 不再用
 
 ```bash
 cd packages/plugins/presets/browser
-bun run test
-bun run check
-bun run build
+pnpm run test
+pnpm run check
+pnpm run build
 ```
 
 单元测试使用 fake `ctx.browser`，不启动真实浏览器、不读取用户 profile。

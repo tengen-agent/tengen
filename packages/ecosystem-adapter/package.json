@@ -30,17 +30,17 @@
 	],
 	"scripts": {
 		"clean": "shx rm -rf dist",
-		"build": "tsgo -p tsconfig.build.json",
-		"test": "bun ../../scripts/quality/run-vitest.mjs --run"
+		"build": "tsc -p tsconfig.build.json",
+		"test": "node ../../scripts/quality/run-vitest.mjs --run"
 	},
 	"dependencies": {
 		"@tengen/runtime-node": "workspace:*",
 		"zod": "^4.4.3"
 	},
 	"devDependencies": {
-		"@types/node": "^22.10.5",
+		"@types/node": "catalog:",
 		"shx": "^0.4.0",
-		"typescript": "^5.9.2"
+		"typescript": "catalog:"
 	},
 	"license": "MIT",
 	"engines": {

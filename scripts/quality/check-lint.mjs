@@ -4,9 +4,10 @@
 
 import { existsSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
-import { changedFiles, isDirectRun, parseFileSelectionArgs, repoRoot, runBun } from "./lib.mjs";
+import { changedFiles, isDirectRun, parseFileSelectionArgs, repoRoot, runPnpm } from "./lib.mjs";
 
-const MAX_BATCH_CHARS = 16_000;
+// Windows 上 pnpm exec 可能经过 biome.cmd，cmd.exe 的上限为 8191 字符。
+const MAX_BATCH_CHARS = process.platform === "win32" ? 6_000 : 16_000;
 
 const PACKAGE_SUBDIRS = ["src", "test"];
 const ROOT_TARGETS = [
@@ -77,12 +78,12 @@ export function parseLintArgs(args) {
 	return { ...selection, full, write };
 }
 
-export function runLintPlan(plan, { write = false, run = runBun } = {}) {
+export function runLintPlan(plan, { write = false, run = runPnpm } = {}) {
 	let failed = 0;
 	for (const batch of plan.biomeBatches) {
 		const code = run([
-			"x",
-			"@biomejs/biome",
+			"exec",
+			"biome",
 			"check",
 			"--error-on-warnings",
 			"--no-errors-on-unmatched",
@@ -94,7 +95,7 @@ export function runLintPlan(plan, { write = false, run = runBun } = {}) {
 	return failed;
 }
 
-export function main(args = process.argv.slice(2), { getChangedFiles = changedFiles, pathExists, run = runBun } = {}) {
+export function main(args = process.argv.slice(2), { getChangedFiles = changedFiles, pathExists, run = runPnpm } = {}) {
 	const started = performance.now();
 	try {
 		const selection = parseLintArgs(args);

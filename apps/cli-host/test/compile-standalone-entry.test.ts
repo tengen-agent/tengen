@@ -17,10 +17,13 @@ describe("standalone CLI HTML export wiring", () => {
 });
 
 describe("standalone CLI Photon wasm wiring", () => {
-	it("uses the embedded path inside a Bun executable", () => {
-		const entry = createStandaloneEntry("cli");
-		expect(entry).toContain("installPhotonWasmPath(photonWasmAsset);");
-		expect(entry).not.toContain("import.meta.url");
+	it("keeps the Agent and guarded RPC commands independent from top-level command dispatch", () => {
+		const agent = createStandaloneEntry("agent");
+		expect(agent).toContain("await runAgentCli(process.argv.slice(2), { htmlExporter });");
+		const rpc = createStandaloneEntry("rpc");
+		expect(rpc).toContain('await import("../src/agent-rpc-cli.ts")');
+		expect(rpc).not.toContain("runCli(");
+		expect(rpc).toContain("installPhotonWasmPath(");
 	});
 
 	it("resolves the emitted wasm next to a Node bundle regardless of the working directory", () => {

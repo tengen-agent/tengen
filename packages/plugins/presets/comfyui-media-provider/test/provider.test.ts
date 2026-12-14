@@ -129,7 +129,11 @@ describe("ComfyUI media provider", () => {
 			uploadInputMock(inputId, request);
 			return response({ name: "input.png", subfolder: "uploads" }) as PluginMediaTransferResponse<T>;
 		};
-		const context: PluginMediaProviderHandlerContext = { invocationId: "invocation-1", uploadInput };
+		const context: PluginMediaProviderHandlerContext = {
+			invocationId: "invocation-1",
+			uploadInput,
+			readInput: vi.fn<PluginMediaProviderHandlerContext["readInput"]>(),
+		};
 		const provider = createComfyUiProvider(ctx);
 		expect(provider.capabilities[0]).toMatchObject({
 			modes: ["text-to-video", "image-to-video", "reference-to-video"],
@@ -228,18 +232,24 @@ describe("ComfyUI media provider", () => {
 		const uploadInput = vi.fn();
 		const provider = createComfyUiProvider(ctx);
 
-		await expect(provider.submit(
-			{
-				operation: "generate",
-				kind: "video",
-				mode: "text-to-video",
-				prompt: "a quiet city at dawn",
-				aspectRatio: "16:9",
-				durationSeconds: 5,
-				inputs: [],
-			},
-			{ invocationId: "invocation-text", uploadInput },
-		)).resolves.toEqual({ id: "text-job", status: "queued" });
+		await expect(
+			provider.submit(
+				{
+					operation: "generate",
+					kind: "video",
+					mode: "text-to-video",
+					prompt: "a quiet city at dawn",
+					aspectRatio: "16:9",
+					durationSeconds: 5,
+					inputs: [],
+				},
+				{
+					invocationId: "invocation-text",
+					uploadInput,
+					readInput: vi.fn<PluginMediaProviderHandlerContext["readInput"]>(),
+				},
+			),
+		).resolves.toEqual({ id: "text-job", status: "queued" });
 
 		expect(uploadInput).not.toHaveBeenCalled();
 		expect(submittedPrompt?.generate.inputs.prompt).toBe("a quiet city at dawn");
@@ -267,7 +277,11 @@ describe("ComfyUI media provider", () => {
 					resolution: "8k",
 					inputs: [],
 				},
-				{ invocationId: "invalid-resolution", uploadInput },
+				{
+					invocationId: "invalid-resolution",
+					uploadInput,
+					readInput: vi.fn<PluginMediaProviderHandlerContext["readInput"]>(),
+				},
 			),
 		).resolves.toMatchObject({
 			status: "failed",

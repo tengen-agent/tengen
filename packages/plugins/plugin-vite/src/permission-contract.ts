@@ -21,34 +21,34 @@ const BUNDLE_CAPABILITY_RULES: readonly BundleCapabilityRule[] = [
 	{
 		capability: "dynamic system prompt provider registration",
 		permissions: ["agent.systemPrompt.write"],
-		patterns: [/(?:\.|\[\s*["'])registerSystemPromptProvider(?:["']\s*\])?\s*\(/u],
+		patterns: [/(?:\.|\[\s*["'`])registerSystemPromptProvider(?:["'`]\s*\])?\s*\(/u],
 	},
 	{
 		capability: "dynamic runtime tool availability",
 		permissions: ["agent.tools.control"],
 		patterns: [
-			/(?:\btype|["']type["'])\s*:\s*["']setToolEnabled["']/u,
-			/(?:\.tools|\[\s*["']tools["']\s*\])(?:\.(?:setEnabled|enable|disable)|\[\s*["'](?:setEnabled|enable|disable)["']\s*\])\s*\(/u,
+			/(?:\btype|["'`]type["'`])\s*:\s*["'`]setToolEnabled["'`]/u,
+			/(?:\.tools|\[\s*["'`]tools["'`]\s*\])(?:\.(?:setEnabled|enable|disable)|\[\s*["'`](?:setEnabled|enable|disable)["'`]\s*\])\s*\(/u,
 		],
 	},
 	{
 		capability: "Agent continuation",
 		permissions: ["agent.continuation.register"],
 		patterns: [
-			/(?:\.|\[\s*["'])registerContinuationProvider(?:["']\s*\])?\s*\(/u,
-			/(?:\btype|["']type["'])\s*:\s*["']requestContinuation["']/u,
-			/(?:\.continuation|\[\s*["']continuation["']\s*\])(?:\.request|\[\s*["']request["']\s*\])\s*\(/u,
+			/(?:\.|\[\s*["'`])registerContinuationProvider(?:["'`]\s*\])?\s*\(/u,
+			/(?:\btype|["'`]type["'`])\s*:\s*["'`]requestContinuation["'`]/u,
+			/(?:\.continuation|\[\s*["'`]continuation["'`]\s*\])(?:\.request|\[\s*["'`]request["'`]\s*\])\s*\(/u,
 		],
 	},
 	{
 		capability: "Agent tool registration",
 		permissions: ["agent.tools.register", "agent.toolHandler.execute"],
-		patterns: [/(?:\.|\[\s*["'])registerTool(?:["']\s*\])?\s*\(/u],
+		patterns: [/(?:\.|\[\s*["'`])registerTool(?:["'`]\s*\])?\s*\(/u],
 	},
 	{
 		capability: "Agent hook registration",
 		permissions: ["agent.hooks.register", "agent.hookHandler.execute"],
-		patterns: [/(?:\.|\[\s*["'])registerHook(?:["']\s*\])?\s*\(/u],
+		patterns: [/(?:\.|\[\s*["'`])registerHook(?:["'`]\s*\])?\s*\(/u],
 	},
 ];
 

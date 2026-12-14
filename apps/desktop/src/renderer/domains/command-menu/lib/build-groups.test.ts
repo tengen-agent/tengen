@@ -127,7 +127,7 @@ describe("buildCommandMenuGroups", () => {
 
 	it("carries merged highlight ranges through to the rendered item", () => {
 		const entries = [entry("p1", "projects", "tengen-agent")];
-		const { groups } = buildCommandMenuGroups({ entries, tokens: ["open", "tengen"], labels });
+		const { groups } = buildCommandMenuGroups({ entries, tokens: ["tengen", "gen-ag"], labels });
 
 		expect(groups[0].items[0].titleHighlights).toEqual([{ start: 0, end: 9 }]);
 	});

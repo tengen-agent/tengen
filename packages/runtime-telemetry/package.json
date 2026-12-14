@@ -18,13 +18,13 @@
 		"dist"
 	],
 	"scripts": {
-		"clean": "rm -rf dist",
-		"build": "tsgo -p tsconfig.build.json",
-		"test": "bun ../../scripts/quality/run-vitest.mjs --run"
+		"clean": "shx rm -rf dist",
+		"build": "tsc -p tsconfig.build.json",
+		"test": "node ../../scripts/quality/run-vitest.mjs --run"
 	},
 	"devDependencies": {
-		"typescript": "^5.9.2",
-		"@types/node": "^22.10.5"
+		"typescript": "catalog:",
+		"@types/node": "catalog:"
 	},
 	"dependencies": {
 		"@tengen/agent-core": "workspace:*",

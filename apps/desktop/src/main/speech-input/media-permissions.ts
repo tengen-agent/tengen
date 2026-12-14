@@ -1,34 +1,6 @@
-import type {
-	MediaAccessPermissionRequest,
-	PermissionCheckHandlerHandlerDetails,
-	Session,
-	WebContents,
-} from "electron";
-
-interface MediaPermissionContext {
-	stage: "check" | "request";
-	mainWebContentsMatches: boolean;
-	remoteDesktopWebContentsMatches: boolean;
-	isMainFrame: boolean;
-	mediaTypes: readonly ("audio" | "video" | "unknown")[];
-}
+import type { Session, WebContents } from "electron";
 
 const remoteDesktopVideoWebContentsIds = new Set<number>();
-
-export function isAllowedDesktopMediaRequest(context: MediaPermissionContext): boolean {
-	if (!context.isMainFrame) return false;
-	// Electron 34 checks getDisplayMedia as video, then sends an empty mediaTypes
-	// array for the matching permission request. The registered host needs both.
-	if (
-		context.remoteDesktopWebContentsMatches &&
-		((context.stage === "check" && context.mediaTypes.length === 1 && context.mediaTypes[0] === "video") ||
-			(context.stage === "request" && context.mediaTypes.length === 0))
-	)
-		return true;
-	if (context.mediaTypes.length !== 1) return false;
-	const [mediaType] = context.mediaTypes;
-	return context.mainWebContentsMatches && mediaType === "audio";
-}
 
 export function registerRemoteDesktopVideoPermission(webContentsId: number): () => void {
 	remoteDesktopVideoWebContentsIds.add(webContentsId);
@@ -37,29 +9,28 @@ export function registerRemoteDesktopVideoPermission(webContentsId: number): () 
 
 export function configureMainWindowMediaPermissions(session: Session, mainWebContents: WebContents): void {
 	session.setPermissionCheckHandler((webContents, permission, _origin, details) => {
-		if (permission !== "media") return true;
-		const context: MediaPermissionContext = {
-			stage: "check",
-			mainWebContentsMatches: webContents?.id === mainWebContents.id,
-			remoteDesktopWebContentsMatches: webContents !== null && remoteDesktopVideoWebContentsIds.has(webContents.id),
-			isMainFrame: details.isMainFrame,
-			mediaTypes: [(details as PermissionCheckHandlerHandlerDetails).mediaType ?? "unknown"],
-		};
-		return isAllowedDesktopMediaRequest(context);
+		if (permission !== "media" && permission !== "display-capture") return true;
+		if (!webContents || !details.isMainFrame) return false;
+		const remote = remoteDesktopVideoWebContentsIds.has(webContents.id);
+		if (permission === "display-capture") return remote && details.mediaType !== "audio";
+		// Electron 45 的设备预检仍可能报告 media/video，实际授权则必须是 display-capture。
+		if (details.mediaType === "video") return remote;
+		return webContents.id === mainWebContents.id && details.mediaType === "audio";
 	});
 	session.setPermissionRequestHandler((webContents, permission, callback, details) => {
-		if (permission !== "media") {
+		if (permission !== "media" && permission !== "display-capture") {
 			callback(true);
 			return;
 		}
-		const request = details as MediaAccessPermissionRequest;
-		const context: MediaPermissionContext = {
-			stage: "request",
-			mainWebContentsMatches: webContents.id === mainWebContents.id,
-			remoteDesktopWebContentsMatches: remoteDesktopVideoWebContentsIds.has(webContents.id),
-			isMainFrame: request.isMainFrame,
-			mediaTypes: request.mediaTypes ?? [],
-		};
-		callback(isAllowedDesktopMediaRequest(context));
+		const mediaTypes = "mediaTypes" in details ? details.mediaTypes : undefined;
+		if (!details.isMainFrame || mediaTypes?.length !== 1) {
+			callback(false);
+			return;
+		}
+		if (permission === "display-capture") {
+			callback(remoteDesktopVideoWebContentsIds.has(webContents.id) && mediaTypes[0] === "video");
+			return;
+		}
+		callback(webContents.id === mainWebContents.id && mediaTypes[0] === "audio");
 	});
 }

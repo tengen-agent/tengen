@@ -59,7 +59,7 @@ make cross-build  # 四个远端平台 → dist/<os>-<arch>/tengen-ssh-helper
 make clean        # 清 bin/；dist/ 用 make dist-clean
 ```
 
-根目录的 `bun run check` 不覆盖 Go；改动本目录后请运行 `make vet test`。
+根目录的 `pnpm run check` 不覆盖 Go；改动本目录后请运行 `make vet test`。
 
 `cross-build` 的产物是给**开发态**用的：Desktop 会按 `dist/<os>-<arch>/tengen-ssh-helper`
 这个布局找 helper（也可以用 `TENGEN_SSH_HELPER_DIR` 指向别处）。安装包里的那份由

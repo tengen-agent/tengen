@@ -64,7 +64,7 @@ base64（GNU 的 `-d` 与 BSD 的 `-D` 不兼容）。
 命令引用、URI 往返和失败分类是本包的核心风险，各有定向测试：
 
 ```bash
-bun run --filter @tengen/ssh-transport test
+pnpm --filter @tengen/ssh-transport run test
 ```
 
 包内 `test` 脚本走仓库统一的 Vitest 入口，变更影响选择也依赖它。

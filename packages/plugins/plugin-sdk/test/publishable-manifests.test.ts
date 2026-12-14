@@ -1,22 +1,10 @@
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-/**
- * 发布到 npm 的包不能把 `workspace:` 协议留在运行时依赖里。
- *
- * 那是 bun/pnpm 的协议，npm 不认；`npm publish` 也不会像 `bun publish` 那样把它重写成真实
- * 版本号。发出去的后果是该版本在任何地方都装不上，而且 npm 报错时经常只留一行日志路径，
- * 排查成本很高——这一条已经让 capability-sdk 和 theme-ui 各踩过一次。
- *
- * 仓库内用 registry semver 同样解析到本地包（版本匹配即软链），所以这条限制没有代价。
- */
-
-const here = dirname(fileURLToPath(import.meta.url));
-const repoRoot = join(here, "..", "..", "..", "..");
-
-/** 会发到 npm 的包；新增可发布包时加进来。 */
+const repoRoot = resolve(import.meta.dirname, "../../../..");
 const PUBLISHABLE = [
 	"packages/capability-sdk",
 	"packages/ui",
@@ -27,31 +15,47 @@ const PUBLISHABLE = [
 	"packages/plugins/plugin-cli",
 ] as const;
 
-function readManifest(relativePath: string): Record<string, unknown> {
-	return JSON.parse(readFileSync(join(repoRoot, relativePath, "package.json"), "utf8")) as Record<string, unknown>;
+type Manifest = {
+	publishConfig?: { access?: string };
+	dependencies?: Record<string, string>;
+	peerDependencies?: Record<string, string>;
+	optionalDependencies?: Record<string, string>;
+};
+
+function readManifest(relativePath: string): Manifest {
+	return JSON.parse(readFileSync(join(repoRoot, relativePath, "package.json"), "utf8"));
 }
 
-function workspaceRanges(manifest: Record<string, unknown>, field: string): string[] {
-	const deps = manifest[field];
-	if (typeof deps !== "object" || deps === null || Array.isArray(deps)) return [];
-	return Object.entries(deps as Record<string, string>)
-		.filter(([, range]) => typeof range === "string" && range.startsWith("workspace:"))
-		.map(([name]) => name);
+// pnpm pack 负责把 workspace: 和 catalog: 转换为外部 npm 用户实际安装的版本。
+function packedManifest(relativePath: string): Manifest {
+	const destination = mkdtempSync(join(tmpdir(), "tengen-plugin-pack-"));
+	try {
+		const filename = join(destination, "package.tgz");
+		execFileSync("pnpm", ["pack", "--out", filename], { cwd: join(repoRoot, relativePath) });
+		return JSON.parse(
+			execFileSync("tar", ["-xOf", "package.tgz", "package/package.json"], { cwd: destination, encoding: "utf8" }),
+		);
+	} finally {
+		rmSync(destination, { recursive: true, force: true });
+	}
 }
 
 describe("publishable package manifests", () => {
 	it.each(PUBLISHABLE)("%s ships resolvable dependency ranges", (relativePath) => {
-		const manifest = readManifest(relativePath);
-
-		// devDependencies 不进 tarball，随便写；dependencies 与 peerDependencies 会跟着发出去。
-		expect(workspaceRanges(manifest, "dependencies")).toEqual([]);
-		expect(workspaceRanges(manifest, "peerDependencies")).toEqual([]);
+		const manifest = packedManifest(relativePath);
+		const source = readManifest(relativePath);
+		for (const field of ["dependencies", "peerDependencies", "optionalDependencies"] as const) {
+			const original = source[field] ?? {};
+			const shipped = manifest[field] ?? {};
+			expect(Object.keys(shipped).sort()).toEqual(Object.keys(original).sort());
+			for (const [name, range] of Object.entries(shipped)) {
+				expect(range).not.toMatch(/^(workspace|catalog|link|file):/u);
+				if (original[name] === "workspace:^") expect(range).toMatch(/^\^\d+\.\d+\.\d+/u);
+			}
+		}
 	});
 
 	it.each(PUBLISHABLE)("%s declares public publish access", (relativePath) => {
-		const manifest = readManifest(relativePath);
-
-		// scoped 包不声明就会按 restricted 发布，对开源包等于发不出去。
-		expect((manifest.publishConfig as { access?: string } | undefined)?.access).toBe("public");
+		expect(readManifest(relativePath).publishConfig?.access).toBe("public");
 	});
 });

@@ -87,7 +87,9 @@ describe("resolveSessionSpace", () => {
 	});
 
 	it("matches project paths case- and separator-insensitively like project identity", () => {
-		expect(resolveSessionSpace(MIRROR, ACTIVE, { cwd: "/WORK/Tengen/" })?.spaceId).toBe("product");
+		const cwd = `${CODE.path.toUpperCase().replaceAll("/", "\\")}\\`;
+		expect(resolveSessionSpace(MIRROR, ACTIVE, { cwd })?.spaceId).toBe("product");
+		expect(resolveSessionSpace(MIRROR, ACTIVE, { cwd: "/WORK/Tengen/" })).toBeUndefined();
 	});
 
 	it("treats a project in the main space as having no space", () => {

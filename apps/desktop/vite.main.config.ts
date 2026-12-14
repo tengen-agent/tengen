@@ -115,7 +115,9 @@ export default defineConfig(({ mode }) => {
 			},
 			outDir: resolve(process.cwd(), "dist/main"),
 			emptyOutDir: true,
-			rollupOptions: {
+			rolldownOptions: {
+				// 主进程是 Node ESM；默认的浏览器 shim 无法加载 CJS 依赖顶层的 require("fs")。
+				platform: "node",
 				external: [
 					"electron",
 					// node:sqlite 走上面的 shim，不能标成 external：标了 external 就会

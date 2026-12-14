@@ -1,0 +1,76 @@
+packages:
+  - packages/capability-sdk
+  - packages/capability-runtime
+  - packages/ai
+  - packages/agent
+  - packages/ecosystem-adapter
+  - packages/coding-agent
+  - packages/plugins/plugin-sdk
+  - packages/plugins/plugin-vite
+  - packages/plugins/plugin-cli
+  - packages/plugins/presets/*
+  - packages/theme-sdk
+  - packages/theme-ui
+  - packages/themes/builtin/*
+  - packages/ui
+  - packages/markdown
+  - packages/runtime-core
+  - packages/action-rpc
+  - packages/remote-control
+  - packages/remote-desktop
+  - packages/runtime-subagents
+  - packages/agent-team
+  - packages/runtime-knowledge
+  - packages/runtime-tools
+  - packages/runtime-mcp
+  - packages/runtime-storage
+  - packages/runtime-node
+  - packages/runtime-telemetry
+  - packages/runtime-desktop
+  - packages/toolkit
+  - packages/ssh-transport
+  - packages/runtime-ssh
+  - packages/skill-presets
+  - apps/cli-host
+  - apps/desktop
+  - apps/docs-site
+  - packages/coding-agent/examples/extensions/with-deps
+  - packages/coding-agent/examples/extensions/custom-provider-anthropic
+  - packages/coding-agent/examples/extensions/custom-provider-gitlab-duo
+  - packages/coding-agent/examples/extensions/custom-provider-qwen-cli
+nodeLinker: isolated
+linkWorkspacePackages: false
+strictDepBuilds: true
+allowBuilds:
+  "@google/genai": false
+  canvas: true
+  edgedriver: false
+  electron-winstaller: true
+  esbuild: true
+  geckodriver: false
+  koffi: true
+  protobufjs: false
+  uiohook-napi: true
+  # dbus-next 可选的 Unix FD 扩展；不在客户端构建期间隐式执行 node-gyp。
+  usocket: false
+catalog:
+  typescript: 7.0.2
+  "@typescript/typescript6": 6.0.2
+  "@types/node": 24.19.5
+  react: 19.3.1
+  react-dom: 19.3.1
+  "@types/react": 19.3.3
+  "@types/react-dom": 19.3.0
+  vite-plus: 1.10.0
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.2000
+  vitest: 5.1.2
+  "@vitest/coverage-v8": 5.1.2
+overrides:
+  rimraf: 6.1.2
+  "@wdio/native-utils": 2.8.1
+  shiki: ^4.4.2
+  "@shikijs/transformers": 4.4.2
+  onnxruntime-web: 1.26.0
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.2000
+  vitest: 5.1.2
+  "@types/react": 19.3.3

@@ -34,12 +34,12 @@
 git clone https://github.com/tengen-agent/tengen.git
 cd tengen
 git checkout dev
-bun install                 # 需要 Bun 1.3+
+pnpm install --frozen-lockfile  # 需要 Node.js 24.24.0 LTS 和 pnpm 12.29.0
 cd apps/desktop
-bun run dev                 # Vite renderer + Electron，数据在 ~/.tengen-dev
+pnpm run dev                 # Vite renderer + Electron，数据在 ~/.tengen-dev
 ```
 
-**不要**在仓库根目录跑 `bun run dev` 或 `bun run build`——那是编译核心库，不会启动应用。**不要**直接跑 `bun test`；用 `bun run test:pkg <name>` 或 `bun scripts/quality/run-vitest.mjs --run <file>`。
+**不要**在仓库根目录跑 `pnpm run dev` 或 `pnpm run build`——那是编译核心库，不会启动应用。运行测试请用 `pnpm run test:pkg <name>` 或 `node scripts/quality/run-vitest.mjs --run <file>`。
 
 ---
 
@@ -62,11 +62,11 @@ PR 请发到 **`dev`**，不要发到 `main`。`dev` 是集成分支，`main` �
 | 改动类型 | 开 PR 前的最低要求 |
 |---|---|
 | 文档、文案、模板、注释 | 核对你改过的链接、命令和路径 |
-| Bug 修复或行为变化 | 一条在旧代码上会失败的测试，外加 `bun run check:quick` 和对应的 `bun run test:pkg <name>` |
+| Bug 修复或行为变化 | 一条在旧代码上会失败的测试，外加 `pnpm run check:quick` 和对应的 `pnpm run test:pkg <name>` |
 | 公共合同（IPC、Schema、导出、持久化） | 检查生产者与消费者，并补合同测试 |
 | UI 交互 | 在受影响层补组件/交互测试；`verify:ui:*` 不是默认 PR 要求，仅在 Issue 或评审明确要求时使用 |
 
-不要声称跑过未执行的检查。`bun run check` 是 lint + 类型 + 架构守卫，不能替代测试。
+不要声称跑过未执行的检查。`pnpm run check` 是 lint + 类型 + 架构守卫，不能替代测试。
 
 面向 Agent 和内部工程的规则（包边界、coding-agent 分层、Desktop i18n、质量门禁）在 [`AGENTS.md`](AGENTS.md) 和 [`docs/dev/quality-gates.md`](docs/dev/quality-gates.md)。改代码时遵守那些文件；本文件是对外贡献地图。
 

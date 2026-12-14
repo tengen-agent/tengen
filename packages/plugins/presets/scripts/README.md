@@ -11,7 +11,7 @@
 权限：`ui.slot.bottom-panel`、`terminal.run`、`fs.read`，要求 Plugin API `^2.8.0`。
 
 ```bash
-bun run build   # 生成 dist/ 与 release/scripts-<version>.tengenpkg
-bun run test
-bun run check
+pnpm run build   # 生成 dist/ 与 release/scripts-<version>.tengenpkg
+pnpm run test
+pnpm run check
 ```

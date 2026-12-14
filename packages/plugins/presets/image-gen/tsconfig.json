@@ -8,7 +8,6 @@
 		"skipLibCheck": true,
 		"forceConsistentCasingInFileNames": true,
 		"moduleResolution": "bundler",
-		"baseUrl": ".",
 		"paths": {
 			"@tengen-agent/plugin-sdk": ["../../plugin-sdk/src/index.ts"],
 			"@tengen-agent/plugin-sdk/*": ["../../plugin-sdk/src/*"]
@@ -17,7 +16,7 @@
 		"jsx": "react-jsx",
 		"jsxImportSource": "react",
 		"noEmit": true,
-		"types": ["node"]
+		"types": ["node", "vite/client"]
 	},
 	"include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.d.ts"]
 }

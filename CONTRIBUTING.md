@@ -34,12 +34,12 @@ The short path is in [`QUICKSTART.md`](QUICKSTART.md). TL;DR:
 git clone https://github.com/tengen-agent/tengen.git
 cd tengen
 git checkout dev
-bun install                 # Bun 1.3+
+pnpm install --frozen-lockfile  # Node.js 24.24.0 LTS + pnpm 12.29.0
 cd apps/desktop
-bun run dev                 # Vite renderer + Electron, isolated in ~/.tengen-dev
+pnpm run dev                 # Vite renderer + Electron, isolated in ~/.tengen-dev
 ```
 
-Do **not** run `bun run dev` or `bun run build` at the repository root — those compile libraries, they do not launch the app. Do **not** run bare `bun test`; use `bun run test:pkg <name>` or `bun scripts/quality/run-vitest.mjs --run <file>`.
+Do **not** run `pnpm run dev` or `pnpm run build` at the repository root — those compile libraries, they do not launch the app. For tests, use `pnpm run test:pkg <name>` or `node scripts/quality/run-vitest.mjs --run <file>`.
 
 ---
 
@@ -62,11 +62,11 @@ We do not require a CLA. Contributions are licensed under [Apache-2.0](LICENSE),
 | Kind of change | Minimum before you open the PR |
 |---|---|
 | Docs, copy, templates, comments | Check links, commands, and paths in the files you touched |
-| Bug fix or behavior change | A test that would have failed on the old code, plus `bun run check:quick` and the relevant `bun run test:pkg <name>` |
+| Bug fix or behavior change | A test that would have failed on the old code, plus `pnpm run check:quick` and the relevant `pnpm run test:pkg <name>` |
 | Public contract (IPC, schema, export, persistence) | Producers, consumers, and a contract test |
 | UI interaction | Component/interaction tests at the affected layer; `verify:ui:*` is not a default PR requirement and is used only when an issue or reviewer explicitly requests it |
 
-Do not claim a check you did not run. `bun run check` is lint + types + architecture guards; it does not replace tests.
+Do not claim a check you did not run. `pnpm run check` is lint + types + architecture guards; it does not replace tests.
 
 Agent-facing engineering rules (package boundaries, coding-agent layering, Desktop i18n, quality gates) live in [`AGENTS.md`](AGENTS.md) and [`docs/dev/quality-gates.md`](docs/dev/quality-gates.md). Follow those when you change code; this file is the external contribution map.
 

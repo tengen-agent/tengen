@@ -28,10 +28,10 @@ const FORBIDDEN_DEFAULT_PACKAGE_COMMANDS = [
 function collectScriptChain(scripts, entry, seen) {
 	if (seen.has(entry) || typeof scripts[entry] !== "string") return;
 	seen.add(entry);
-	for (const match of scripts[entry].matchAll(/\bbun run\s+([\w:.-]+)/g)) collectScriptChain(scripts, match[1], seen);
+	for (const match of scripts[entry].matchAll(/\bpnpm run\s+([\w:.-]+)/g)) collectScriptChain(scripts, match[1], seen);
 }
 
-/** 检查 build / dist / package / pack 入口及其递归调用的 `bun run` 脚本。 */
+/** 检查 build / dist / package / pack 入口及其递归调用的 `pnpm run` 脚本。 */
 export function findDefaultPackageScriptViolations(scripts) {
 	const reachable = new Set();
 	for (const name of Object.keys(scripts)) {

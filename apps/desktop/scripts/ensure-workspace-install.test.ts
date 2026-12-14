@@ -15,10 +15,11 @@ describe("Desktop dev workspace install check", () => {
 	beforeEach(() => {
 		repoRoot = mkdtempSync(join(tmpdir(), "tengen-install-"));
 		writeFileSync(
-			join(repoRoot, "package.json"),
-			JSON.stringify({ workspaces: ["apps/desktop", "packages/presets/*"] }),
+			join(repoRoot, "pnpm-workspace.yaml"),
+			JSON.stringify({ packages: ["apps/desktop", "packages/presets/*"] }),
 		);
-		writeFileSync(join(repoRoot, "bun.lock"), "lock-v1");
+		writeFileSync(join(repoRoot, "package.json"), "{}");
+		writeFileSync(join(repoRoot, "pnpm-lock.yaml"), "lock-v1");
 		for (const dir of ["apps/desktop", "packages/presets/a", "packages/presets/b"]) {
 			mkdirSync(join(repoRoot, dir), { recursive: true });
 			writeFileSync(join(repoRoot, dir, "package.json"), JSON.stringify({ name: dir }));
@@ -33,7 +34,8 @@ describe("Desktop dev workspace install check", () => {
 		const manifests = await resolveInstallManifests(repoRoot);
 
 		expect(manifests).toEqual([
-			join(repoRoot, "bun.lock"),
+			join(repoRoot, "pnpm-lock.yaml"),
+			join(repoRoot, "pnpm-workspace.yaml"),
 			join(repoRoot, "package.json"),
 			join(repoRoot, "apps/desktop/package.json"),
 			join(repoRoot, "packages/presets/a/package.json"),
@@ -50,11 +52,21 @@ describe("Desktop dev workspace install check", () => {
 		expect(await isInstallFresh(repoRoot)).toBe(true);
 	});
 
+	it("invalidates an existing install when only the pnpm catalog changes", async () => {
+		mkdirSync(join(repoRoot, "node_modules"));
+		writeFileSync(resolveStampPath(repoRoot), await computeInstallFingerprint(repoRoot));
+		writeFileSync(
+			join(repoRoot, "pnpm-workspace.yaml"),
+			JSON.stringify({ packages: ["apps/desktop", "packages/presets/*"], catalog: { react: "19.3.1" } }),
+		);
+		expect(await isInstallFresh(repoRoot)).toBe(false);
+	});
+
 	it("requires an install again after a pull changes the lockfile or a workspace dependency", async () => {
 		mkdirSync(join(repoRoot, "node_modules"));
 		writeFileSync(resolveStampPath(repoRoot), await computeInstallFingerprint(repoRoot));
 
-		writeFileSync(join(repoRoot, "bun.lock"), "lock-v2");
+		writeFileSync(join(repoRoot, "pnpm-lock.yaml"), "lock-v2");
 		expect(await isInstallFresh(repoRoot)).toBe(false);
 
 		writeFileSync(resolveStampPath(repoRoot), await computeInstallFingerprint(repoRoot));

@@ -17,18 +17,18 @@ cannot override built-in previews).
 
 This lives under `packages/plugins/presets/`, so it ships with the app as a
 system plugin (auto-enabled, permissions auto-granted, users cannot delete or
-modify it). It is built by `bun run build:presets` from `apps/desktop`
+modify it). It is built by `pnpm run build:presets` from `apps/desktop`
 (run automatically by `dev` / `start` / packaging); no manual install needed.
 
 Install dependencies from the monorepo root, then build from this directory:
 
 ```bash
 cd ../../../..
-bun install
+pnpm install
 cd packages/plugins/presets/svg-viewer
-bun run build   # writes dist/ and release/svg-viewer-<version>.zip
+pnpm run build   # writes dist/ and release/svg-viewer-<version>.tengenpkg
 ```
 
 Desktop development and packaging consume the generated zip. Run
-`bun run build:presets` from `apps/desktop` to validate and extract it
+`pnpm run build:presets` from `apps/desktop` to validate and extract it
 to the development system-plugin staging directory.

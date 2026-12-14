@@ -19,13 +19,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
-bun run --cwd "$root/packages/remote-control" build
-bun run --cwd "$root/packages/remote-desktop" build
+pnpm -C "$root/packages/remote-control" run build
+pnpm -C "$root/packages/remote-desktop" run build
 udid="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r in json.load(sys.stdin)["devices"].values() for d in r if d["name"]==sys.argv[1]))' "${1:-iPhone 17 Pro}")"
 xcrun simctl boot "$udid" 2>/dev/null || true
 xcodebuild build-for-testing -project "$project/Tengen.xcodeproj" -scheme Tengen \
 	-destination "id=$udid" -derivedDataPath "$derived" -quiet
-bun "$here/screen-interop/server.ts" "$fixture/info.json" >"$logs/server.log" 2>&1 &
+pnpm -C "$here/../../../.." exec tsx "$here/screen-interop/server.ts" "$fixture/info.json" >"$logs/server.log" 2>&1 &
 server_pid=$!
 for _ in {1..100}; do
 	[[ ! -s "$fixture/info.json" ]] || break

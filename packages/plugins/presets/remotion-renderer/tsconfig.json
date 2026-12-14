@@ -7,7 +7,6 @@
 		"skipLibCheck": true,
 		"moduleResolution": "bundler",
 		"jsx": "react-jsx",
-		"baseUrl": ".",
 		"paths": {
 			"@tengen-agent/plugin-sdk": ["../../plugin-sdk/src/index.ts"],
 			"@tengen-agent/plugin-sdk/*": ["../../plugin-sdk/src/*"]

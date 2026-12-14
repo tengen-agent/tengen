@@ -18,6 +18,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+
       - name: Test packaging contract helpers
         run: node --test apps/desktop/scripts/desktop-packaging-layout.test.mjs apps/desktop/scripts/electron-e2e-service-options.node-test.mjs apps/desktop/scripts/packaged-e2e-binary.node-test.mjs apps/desktop/scripts/packaged-native-dependencies.test.mjs apps/desktop/scripts/packaged-resource-contract.node-test.mjs apps/desktop/scripts/windows-sandbox-packaging.test.mjs
 
@@ -33,6 +38,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
 
       - name: Detect packaging-sensitive changes
         id: detect
@@ -66,11 +76,6 @@ jobs:
         if: runner.os == 'Windows'
         uses: ./.github/actions/prepare-windows-sandbox
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-
       - name: Set up Go for IM gateway
         uses: actions/setup-go@v5
         with:
@@ -78,14 +83,14 @@ jobs:
           cache-dependency-path: apps/im-gateway/go.sum
 
       - name: Install dependencies
-        uses: ./.github/actions/install-bun-dependencies
+        uses: ./.github/actions/install-pnpm-dependencies
 
       # This pre-packaging test imports the real CredentialVault, whose Toolkit export points to dist/.
       - name: Build Toolkit for the Git SSH bridge test
-        run: bun run --filter @tengen/toolkit build
+        run: pnpm --filter @tengen/toolkit run build
 
       - name: Test Git SSH authentication bridge
-        run: bun run --cwd apps/desktop test src/main/ssh/git-ssh-transport.test.ts
+        run: pnpm --dir apps/desktop run test src/main/ssh/git-ssh-transport.test.ts
 
       - name: Install Linux packaging dependencies
         if: runner.os == 'Linux'
@@ -107,7 +112,7 @@ jobs:
           TENGEN_UPDATE_GITHUB_OWNER: tengen-agent
           TENGEN_UPDATE_GITHUB_REPO: tengen
           TENGEN_UPDATE_PROVIDER: github
-        run: bun run ${{ matrix.build-command }}
+        run: pnpm run ${{ matrix.build-command }}
 
       - name: Run packaged Electron smoke and updater E2E
         working-directory: apps/desktop
@@ -118,9 +123,9 @@ jobs:
         shell: bash
         run: |
           if [[ "${{ matrix.platform }}" == "Linux" ]]; then
-            xvfb-run --auto-servernum bun run test:e2e:packaged
+            xvfb-run --auto-servernum pnpm run test:e2e:packaged
           else
-            bun run test:e2e:packaged
+            pnpm run test:e2e:packaged
           fi
 
       - name: Upload packaged diagnostics on failure

@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 
 /**
- * Syncs ALL @mariozechner/* package dependency versions to match their current versions.
- * This ensures lockstep versioning across the monorepo.
+ * Keep internal package dependencies on the workspace protocol during a version bump.
+ * Public packages are independently versioned.
  */
 
-import { readFileSync, writeFileSync, readdirSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync, readdirSync } from 'fs';
 import { join } from 'path';
 
 const packagesDir = join(process.cwd(), 'packages');
@@ -19,13 +19,10 @@ const versionMap = {};
 
 for (const dir of packageDirs) {
 	const pkgPath = join(packagesDir, dir, 'package.json');
-	try {
-		const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
-		packages[dir] = { path: pkgPath, data: pkg };
-		versionMap[pkg.name] = pkg.version;
-	} catch (e) {
-		console.error(`Failed to read ${pkgPath}:`, e.message);
-	}
+	if (!existsSync(pkgPath)) continue;
+	const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+	packages[dir] = { path: pkgPath, data: pkg };
+	versionMap[pkg.name] = pkg.version;
 }
 
 console.log('Current versions:');
@@ -34,56 +31,33 @@ for (const [name, version] of Object.entries(versionMap).sort()) {
 }
 
 // Verify all versions are the same (lockstep)
-const versions = new Set(Object.values(versionMap));
+const versions = new Set(Object.entries(versionMap).filter(([name]) => !name.startsWith("@tengen-agent/")).map(([, version]) => version));
 if (versions.size > 1) {
-	console.error('\n❌ ERROR: Not all packages have the same version!');
+	console.error('\n❌ ERROR: Internal package versions differ!');
 	console.error('Expected lockstep versioning. Run one of:');
-	console.error('  npm run version:patch');
-	console.error('  npm run version:minor');
-	console.error('  npm run version:major');
+	console.error('  pnpm run version:patch');
+	console.error('  pnpm run version:minor');
+	console.error('  pnpm run version:major');
 	process.exit(1);
 }
 
-console.log('\n✅ All packages at same version (lockstep)');
+console.log('\n✅ Internal packages at same version (lockstep)');
 
 // Update all inter-package dependencies
 let totalUpdates = 0;
-for (const [dir, pkg] of Object.entries(packages)) {
+for (const pkg of Object.values(packages)) {
 	let updated = false;
-	
-	// Check dependencies
-	if (pkg.data.dependencies) {
-		for (const [depName, currentVersion] of Object.entries(pkg.data.dependencies)) {
-			if (versionMap[depName]) {
-				const newVersion = `^${versionMap[depName]}`;
-				if (currentVersion !== newVersion) {
-					console.log(`\n${pkg.data.name}:`);
-					console.log(`  ${depName}: ${currentVersion} → ${newVersion}`);
-					pkg.data.dependencies[depName] = newVersion;
-					updated = true;
-					totalUpdates++;
-				}
-			}
+	for (const field of ['dependencies', 'devDependencies']) {
+		for (const [depName, currentVersion] of Object.entries(pkg.data[field] ?? {})) {
+			// 发布时 pnpm 将 workspace 协议转换为版本范围；无需在源码中将其改成 registry 引用。
+			if (!Object.hasOwn(versionMap, depName) || currentVersion.startsWith('workspace:')) continue;
+			console.log(`${pkg.data.name}: ${depName} ${currentVersion} → workspace:^ (${field})`);
+			pkg.data[field][depName] = 'workspace:^';
+			updated = true;
+			totalUpdates++;
 		}
 	}
-	
-	// Check devDependencies
-	if (pkg.data.devDependencies) {
-		for (const [depName, currentVersion] of Object.entries(pkg.data.devDependencies)) {
-			if (versionMap[depName]) {
-				const newVersion = `^${versionMap[depName]}`;
-				if (currentVersion !== newVersion) {
-					console.log(`\n${pkg.data.name}:`);
-					console.log(`  ${depName}: ${currentVersion} → ${newVersion} (devDependencies)`);
-					pkg.data.devDependencies[depName] = newVersion;
-					updated = true;
-					totalUpdates++;
-				}
-			}
-		}
-	}
-	
-	// Write if updated
+
 	if (updated) {
 		writeFileSync(pkg.path, JSON.stringify(pkg.data, null, '\t') + '\n');
 	}

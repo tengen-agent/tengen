@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import AdmZip from "adm-zip";
+import { resolvePnpmCommand } from "../../../scripts/quality/lib.mjs";
 import {
 	builtinThemesDir,
 	devSystemThemesDir,
@@ -9,9 +10,11 @@ import {
 	stageSystemThemesFromArchives,
 } from "./stage-system-themes.mjs";
 
-function run(command, args, cwd) {
+function buildTheme(cwd) {
 	return new Promise((resolve, reject) => {
-		const child = spawn(command, args, { cwd, stdio: "inherit", shell: process.platform === "win32" });
+		const { command, args } = resolvePnpmCommand(["run", "build"]);
+		// 仅直接用 node 执行此脚本且没有父级入口时，保留原有 Windows .cmd 路径；参数均为固定常量。
+		const child = spawn(command, args, { cwd, stdio: "inherit", shell: command === "pnpm" && process.platform === "win32" });
 		child.once("error", reject);
 		child.once("exit", (code) => code === 0 ? resolve() : reject(new Error(`${command} exited with ${code}`)));
 	});
@@ -37,7 +40,7 @@ if (process.argv.includes("--development")) {
 		: [];
 	for (const name of entries) {
 		const themeDir = join(builtinThemesDir, name);
-		await run("bun", ["run", "build"], themeDir);
+		await buildTheme(themeDir);
 		packageTheme(themeDir);
 	}
 	stageSystemThemesFromArchives(devSystemThemesDir, "build-themes");

@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { installSharedDependencies } from "../fixtures/shared-dependencies.js";
 import { startTengenPluginDevServer, type TengenPluginDevServer } from "../src/dev-server.js";
 import type { TengenPluginDevEvent } from "../src/dev-events.js";
 
@@ -23,6 +24,7 @@ afterEach(async () => {
 async function createPluginProject(options: { entrySource?: string; additionalFiles?: Record<string, string> } = {}): Promise<string> {
 	const rootDir = await mkdtemp(join(fileURLToPath(new URL(".", import.meta.url)), "tmp-dev-server-"));
 	temporaryDirectories.push(rootDir);
+	await installSharedDependencies(rootDir);
 	await mkdir(join(rootDir, "src"), { recursive: true });
 	await mkdir(join(rootDir, "locales"), { recursive: true });
 	await writeFile(
@@ -106,7 +108,14 @@ describe("startTengenPluginDevServer", () => {
 		const virtualLoggerText = await virtualLogger.text();
 		expect(virtualLogger.status).toBe(200);
 		expect(virtualLoggerText).toContain('__createPluginLogger({"id":"dev-server-test","version":"0.1.0"})');
-		expect(await pluginEntry.text()).toContain("/@vite/client");
+		const entrySource = await pluginEntry.text();
+		expect(entrySource).toContain("/@vite/client");
+		// 像浏览器一样消费 JSX 运行时，避免关闭服务时预转换仍在等待依赖优化完成。
+		const jsxRuntime = entrySource.match(/from\s+["']([^"']*jsx-dev-runtime[^"']*)["']/u)?.[1];
+		if (!jsxRuntime) throw new Error("Missing JSX development runtime import");
+		const runtime = await fetch(new URL(jsxRuntime, server.origin));
+		expect(runtime.status).toBe(200);
+		expect(await runtime.text()).toContain("jsxDEV");
 		const cssText = await cssModule.text();
 		expect(cssText).toContain("@scope ([data-tengen-plugin-root=dev-server-test])");
 		expect(cssText).toContain("__vite__updateStyle");

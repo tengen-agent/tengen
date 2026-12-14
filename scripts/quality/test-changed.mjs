@@ -2,15 +2,15 @@
  * Run vitest only for testable packages touched vs base ref (default origin/dev).
  *
  * Usage:
- *   bun run test:changed
- *   bun run test:changed --base origin/main
- *   bun run test:changed -- packages/runtime-core/src/index.ts
+ *   pnpm run test:changed
+ *   pnpm run test:changed --base origin/main
+ *   pnpm run test:changed -- packages/runtime-core/src/index.ts
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { changedFiles, git, isDirectRun, parseFileSelectionArgs, repoRoot, WORKSPACE_PACKAGES } from "./lib.mjs";
-import { changedLockfileWorkspaceImpacts } from "./lockfile-impact.mjs";
+import { changedFiles, isDirectRun, parseFileSelectionArgs, repoRoot } from "./lib.mjs";
+import { changedDependencyImpacts } from "./lockfile-impact.mjs";
 import { createImpactTestPlan, runImpactTestPlan } from "./test-impact.mjs";
 
 export const parseArgs = parseFileSelectionArgs;
@@ -23,20 +23,12 @@ export function createChangedTestPlan(
 	return createImpactTestPlan(files, pathExists, { lockfileImpacts });
 }
 
-function lockfileImpact(base) {
-	const mergeBase = git(["merge-base", "HEAD", base]);
-	const before = git(["show", `${mergeBase}:bun.lock`]);
-	const after = readFileSync(join(repoRoot, "bun.lock"), "utf8");
-	return changedLockfileWorkspaceImpacts(before, after, WORKSPACE_PACKAGES);
-}
-
 export function main(args = process.argv.slice(2)) {
 	try {
 		const dryRun = args.includes("--dry-run");
 		const selection = parseArgs(args.filter((arg) => arg !== "--dry-run"));
 		const files = selection.files.length > 0 ? selection.files : changedFiles(selection.base);
-		const hasLockfileChange = files.some((file) => file.replaceAll("\\", "/") === "bun.lock");
-		const changedLockfileImpacts = hasLockfileChange ? lockfileImpact(selection.base) : [];
+		const changedLockfileImpacts = changedDependencyImpacts(files, selection.base);
 		const plan = createChangedTestPlan(files, changedLockfileImpacts);
 
 		console.log(
@@ -45,7 +37,7 @@ export function main(args = process.argv.slice(2)) {
 				: `[test:changed] scope=git base=${selection.base}`,
 		);
 		console.log(`[test:changed] changed files: ${files.length}`);
-		if (hasLockfileChange) {
+		if (changedLockfileImpacts.length > 0) {
 			const impactSummary = plan.lockfileImpacts
 				.map(({ key, dependencies }) => `${key}(${dependencies.join(", ") || "unknown"})`)
 				.join(", ");

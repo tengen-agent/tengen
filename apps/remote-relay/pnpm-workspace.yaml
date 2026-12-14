@@ -1,0 +1,7 @@
+# Workers 的原生 workerd 与 Desktop 依赖树分离。
+packages: []
+strictDepBuilds: true
+allowBuilds:
+  esbuild: true
+  workerd: true
+  sharp: true

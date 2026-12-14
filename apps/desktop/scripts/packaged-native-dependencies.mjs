@@ -16,7 +16,7 @@ const DEFINITIONS = [
 	{ name: "builder-util-runtime", platforms: "all", unpack: false },
 	{ name: "electron-updater", platforms: "all", unpack: false },
 	// JSX 编辑时才加载；解析器的 CommonJS 初始化需要 __filename，不能内联进 ESM 主进程。
-	{ name: "typescript", platforms: "all", unpack: false },
+	{ name: "@typescript/typescript6", platforms: "all", unpack: false },
 	{ name: "uiohook-napi", platforms: "all", unpack: true },
 	// 远程接入的中继连接（desktop-websocket）在主进程顶层静态 import，必须随包分发。
 	// 纯 JS，无平台差异，也不需要 unpack。

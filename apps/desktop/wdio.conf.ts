@@ -35,7 +35,7 @@ let stagedAppImageRoot: string | undefined;
 /**
  * Resolve the real electron executable under node_modules/electron.
  * Avoid official `appEntryPoint` mode: @wdio/electron-service points at
- * node_modules/.bin/electron, which is a .CMD shim under bun and cannot be
+ * node_modules/.bin/electron, which is a .CMD shim under pnpm and cannot be
  * used as Chromedriver's chrome binary.
  */
 function resolveElectronBinaryPath(): string {
@@ -75,7 +75,7 @@ function resolveElectronServiceOptions(): {
 
 	if (!existsSync(mainEntry)) {
 		throw new Error(
-			`Main-process build artifact missing: ${mainEntry}. Run bun run build in apps/desktop first (or at least build:main + preload + renderer).`,
+			`Main-process build artifact missing: ${mainEntry}. Run pnpm run build in apps/desktop first (or at least build:main + preload + renderer).`,
 		);
 	}
 

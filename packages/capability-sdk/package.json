@@ -1,6 +1,6 @@
 {
 	"name": "@tengen-agent/capability-sdk",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"type": "module",
 	"main": "./dist/index.js",
 	"types": "./dist/index.d.ts",
@@ -30,18 +30,18 @@
 		"registry": "https://registry.npmjs.org/"
 	},
 	"scripts": {
-		"catalog:check": "bun run scripts/generate-catalog.ts --check",
-		"catalog:generate": "bun run scripts/generate-catalog.ts",
-		"clean": "rm -rf dist",
-		"build": "tsgo -p tsconfig.build.json",
-		"test": "bun ../../scripts/quality/run-vitest.mjs --run"
+		"catalog:check": "tsx scripts/generate-catalog.ts --check",
+		"catalog:generate": "tsx scripts/generate-catalog.ts",
+		"clean": "shx rm -rf dist",
+		"build": "tsc -p tsconfig.build.json",
+		"test": "node ../../scripts/quality/run-vitest.mjs --run"
 	},
 	"dependencies": {
 		"@sinclair/typebox": "^0.34.41"
 	},
 	"devDependencies": {
-		"@types/node": "^22.10.5",
-		"typescript": "^5.9.2"
+		"@types/node": "catalog:",
+		"typescript": "catalog:"
 	},
 	"license": "Apache-2.0",
 	"repository": {

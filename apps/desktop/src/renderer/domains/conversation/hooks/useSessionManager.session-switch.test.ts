@@ -62,6 +62,7 @@ vi.mock("@shared/lib/perf-session-switch", () => ({
 }));
 
 vi.mock("../services/context-composition-cache", () => ({
+	clearCachedContextComposition: vi.fn(),
 	resolveSessionContextComposition: () => undefined,
 	writeCachedContextComposition: vi.fn(),
 }));
@@ -264,6 +265,99 @@ it("切回仍在执行的会话时保留尚未进入历史快照的乐观用户�
 
 	pendingPrompt?.resolve(undefined);
 	await sendPromise;
+});
+
+it.each(["manual", "threshold"] as const)("压缩期间切走再切回，只有真实回合维持回复状态（%s）", async (reason) => {
+	const { activeSessionAtom, contextUsageAtom, isCompactingAtom, isConversationBusyAtom } = await import(
+		"@shared/store/atoms"
+	);
+	const { useSessionManager } = await import("./useSessionManager");
+	const store = getDefaultStore();
+	const sessionId = "runtime-first";
+	const inTurn = reason === "threshold";
+	const base = { schemaVersion: 1, channel: "runtime", sessionId, source: "runtime-core", timestamp: 1 } as const;
+	type AttachHandlers = Parameters<typeof window.tengen.session.attach>[1];
+	let emit: AttachHandlers["onEvent"];
+	const session = {
+		create: async ({ sessionPath }: { sessionPath: string }) => ({
+			cwd,
+			sessionPath,
+			sessionId: sessionPath === firstSessionPath ? sessionId : "runtime-second",
+		}),
+		openViewer: async () => ({ history: [] }),
+		getFullHistory: async () => [],
+		getQueueState: async () => ({ paused: false, entries: [] }),
+		getState: async (id: string) => ({
+			activeToolNames: [],
+			contextPercent: null,
+			contextWindow: 100_000,
+			executionMode: "full-access",
+			isStreaming: id === sessionId,
+			model: null,
+			scenario: "project",
+		}),
+		attach: async (id: string, { onSnapshot, onEvent }: AttachHandlers) => {
+			if (id !== sessionId) {
+				onSnapshot({ history: [] });
+				return vi.fn();
+			}
+			emit = onEvent;
+			onSnapshot({ history: [], ...(inTurn ? { runningTurnId: "turn-1" } : {}) });
+			onEvent({
+				...base,
+				eventId: "context",
+				type: "session.context.state",
+				state: {
+					sessionId,
+					revision: 1,
+					usage: { percent: 91, tokens: 91_000, contextWindow: 100_000 },
+					compaction: { status: "running", eligibility: { status: "unknown" } },
+				},
+			});
+			if (inTurn) {
+				onEvent({ ...base, eventId: "start", type: "conversation.turn.started", turnId: "turn-1" });
+				onEvent({ ...base, eventId: "compact", type: "compaction.start", reason });
+			}
+			return vi.fn();
+		},
+	};
+	vi.stubGlobal("tengen", { session });
+	store.set(activeSessionAtom, { cwd, runtimeId: sessionId, sessionPath: firstSessionPath });
+	store.set(isCompactingAtom, true);
+	function Probe() {
+		manager = useSessionManager();
+		return null;
+	}
+	await act(async () => {
+		root = createRoot(container as HTMLDivElement);
+		root.render(createElement(Probe));
+	});
+	await act(async () => manager?.openSession(cwd, secondSessionPath));
+	expect(store.get(isCompactingAtom)).toBe(false);
+	await act(async () => manager?.openSession(cwd, firstSessionPath));
+	expect(store.get(isCompactingAtom)).toBe(true);
+	expect(store.get(isConversationBusyAtom)).toBe(inTurn);
+	await act(async () => {
+		emit({
+			...base,
+			eventId: "end",
+			type: "compaction.end",
+			reason,
+			success: true,
+			contextPercent: 13,
+			contextWindow: 100_000,
+		});
+	});
+	expect(store.get(contextUsageAtom)?.percent).toBe(13);
+	expect(store.get(isCompactingAtom)).toBe(false);
+	expect(store.get(isConversationBusyAtom)).toBe(inTurn);
+
+	if (!inTurn) {
+		act(() => emit({ ...base, eventId: "next", type: "conversation.turn.started", turnId: "turn-1" }));
+		expect(store.get(isConversationBusyAtom)).toBe(true);
+	}
+	act(() => emit({ ...base, eventId: "cancel", type: "conversation.turn.cancelled", turnId: "turn-1" }));
+	expect(store.get(isConversationBusyAtom)).toBe(false);
 });
 
 it("新会话先导航并完成一帧绘制，再创建 runtime，同时保留暂存消息", { timeout: 10_000 }, async () => {
