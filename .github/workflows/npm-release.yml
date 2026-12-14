@@ -1,0 +1,114 @@
+name: npm-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: 发布范围（版本取自提交中的包清单）
+        type: choice
+        required: true
+        default: all
+        options: [all, capability-sdk, ui, theme-sdk, plugin-sdk, theme-ui, plugin-vite, plugin-cli, cli]
+      dry_run:
+        description: 仅验证制品，不上传 npm
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-production
+  cancel-in-progress: false
+
+env:
+  TARGET_PACKAGE: ${{ inputs.package }}
+
+jobs:
+  build:
+    if: github.repository == 'tengen-agent/tengen' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    outputs:
+      plan: ${{ steps.digest.outputs.plan }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-pnpm-dependencies
+      - name: 构建公开包与 CLI 依赖
+        run: |
+          pnpm exec turbo run build --filter=@tengen/cli-host --filter=@tengen-agent/plugin-cli --filter=@tengen-agent/plugin-vite --filter=@tengen-agent/plugin-sdk --filter=@tengen-agent/capability-sdk
+          pnpm run check:types:build-surfaces
+          pnpm run verify:runtime-contract
+          pnpm run verify:artifact:installed
+      - name: 验证发布合同和插件工具链
+        run: |
+          node scripts/quality/run-vitest.mjs --run scripts/release/npm-release.test.mjs packages/plugins/plugin-sdk/test/publishable-manifests.test.ts
+          pnpm run test:pkg plugin-cli
+          pnpm run test:pkg plugin-vite
+      - name: 打包并检查实际 tarball
+        run: |
+          node scripts/release/npm-release.mjs prepare "$TARGET_PACKAGE"
+          node scripts/release/npm-consumer.mjs
+      - id: digest
+        run: echo "plan=$(sha256sum .turbo/npm-release/plan.json | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-candidates-${{ github.sha }}
+          path: |
+            .turbo/npm-release/*.tgz
+            .turbo/npm-release/plan.json
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: inputs.dry_run == false && github.ref == 'refs/heads/main' && github.repository == 'tengen-agent/tengen'
+    environment: npm-production
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-candidates-${{ github.sha }}
+          path: .turbo/npm-release
+      - name: 校验来源提交与制品清单，按依赖顺序发布
+        env:
+          PLAN_DIGEST: ${{ needs.build.outputs.plan }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          test "$(sha256sum .turbo/npm-release/plan.json | cut -d ' ' -f 1)" = "$PLAN_DIGEST"
+          unset GH_TOKEN
+          node scripts/release/npm-release.mjs publish "$TARGET_PACKAGE"
+
+  verify:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-candidates-${{ github.sha }}
+          path: .turbo/npm-release
+      - name: 从公共 Registry 回读、安装并验证来源
+        run: node scripts/release/npm-release.mjs verify "$TARGET_PACKAGE"

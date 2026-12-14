@@ -2,7 +2,7 @@
 
 /**
  * Keep internal package dependencies on the workspace protocol during a version bump.
- * This ensures lockstep versioning across the monorepo.
+ * Public packages are independently versioned.
  */
 
 import { existsSync, readFileSync, writeFileSync, readdirSync } from 'fs';
@@ -31,9 +31,9 @@ for (const [name, version] of Object.entries(versionMap).sort()) {
 }
 
 // Verify all versions are the same (lockstep)
-const versions = new Set(Object.values(versionMap));
+const versions = new Set(Object.entries(versionMap).filter(([name]) => !name.startsWith("@tengen-agent/")).map(([, version]) => version));
 if (versions.size > 1) {
-	console.error('\n❌ ERROR: Not all packages have the same version!');
+	console.error('\n❌ ERROR: Internal package versions differ!');
 	console.error('Expected lockstep versioning. Run one of:');
 	console.error('  pnpm run version:patch');
 	console.error('  pnpm run version:minor');
@@ -41,7 +41,7 @@ if (versions.size > 1) {
 	process.exit(1);
 }
 
-console.log('\n✅ All packages at same version (lockstep)');
+console.log('\n✅ Internal packages at same version (lockstep)');
 
 // Update all inter-package dependencies
 let totalUpdates = 0;

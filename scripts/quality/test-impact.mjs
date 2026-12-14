@@ -66,6 +66,8 @@ const EXPLICIT_LOCKFILE_DEPENDENCY_TESTS = new Map([
 	].map((dependency) => [`desktop:${dependency}`, [DESKTOP_E2E_CONTRACT_TEST, DESKTOP_PACKAGING_SCOPE_TEST]]),
 ]);
 const REPOSITORY_CONTRACT_TESTS = new Map([
+	[".github/workflows/npm-release.yml", ["scripts/release/npm-release.test.mjs", QUALITY_GATES_TEST]],
+	["scripts/release/npm-consumer.mjs", ["scripts/release/npm-release.test.mjs"]],
 	["scripts/sync-versions.js", ["scripts/release.test.mjs"]],
 	[
 		"apps/desktop/scripts/packaged-native-dependencies.mjs",

@@ -51,6 +51,7 @@ describe("CLI npm distribution", () => {
 	});
 
 	it("preserves workspace links and external versions during lockstep version sync", () => {
+		manifest("packages/ui", { name: "@tengen-agent/ui", version: "0.1.1" });
 		manifest("packages/toolkit", { name: "@tengen/toolkit", version: "0.1.0" });
 		manifest("packages/ai", { name: "@tengen/ai", version: "0.1.0" });
 		const file = manifest("packages/agent", {
