@@ -4,6 +4,7 @@ import {
 	createConversationAgentMessage,
 	createConversationUserMessage,
 	reduceConversationMessageEvent,
+	settlePendingToolCalls,
 } from "@shared/conversation";
 import type {
 	ChatConversationItem,
@@ -226,10 +227,16 @@ function applyRuntimeEvent(state: ConversationFeedState, event: SessionEvent): C
 		case "model.request.started": {
 			const resolved = resolveTurnAssistant(state, event.turnId, event.timestamp);
 			const item = resolved.items[resolved.index] as AgentItem;
-			if (item.modelRequestStartedAt !== undefined) return withItems(resolved.state, resolved.items);
+			if (item.endedAt !== undefined && state.activeTurnId !== event.turnId) return state;
+			if (item.activeModelCall !== undefined && item.activeModelCall >= event.modelCallIndex) return state;
 			return withItems(
 				resolved.state,
-				replaceAt(resolved.items, resolved.index, { ...item, modelRequestStartedAt: event.timestamp }),
+				replaceAt(resolved.items, resolved.index, {
+					...item,
+					modelRequestStartedAt: item.modelRequestStartedAt ?? event.timestamp,
+					activeModelCall: event.modelCallIndex,
+					thinkingActive: false,
+				}),
 			);
 		}
 		case "conversation.turn.completed":
@@ -257,7 +264,14 @@ function applyRuntimeEvent(state: ConversationFeedState, event: SessionEvent): C
 				replaceAt(
 					next.items,
 					index,
-					withToolCallStarted(item, event.toolCallId, event.toolName, args, event.startedAt),
+					withToolCallStarted(
+						{ ...item, activeModelCall: undefined, thinkingActive: false },
+						event.toolCallId,
+						event.toolName,
+						args,
+						event.startedAt,
+						event,
+					),
 				),
 			);
 		}
@@ -290,6 +304,8 @@ function applyRuntimeEvent(state: ConversationFeedState, event: SessionEvent): C
 					index,
 					withToolCallEnded(item, event.toolCallId, event.result, event.isError, {
 						startedAt: event.startedAt,
+						generationStartedAt: event.generationStartedAt,
+						generationEndedAt: event.generationEndedAt,
 						durationMs: event.durationMs,
 						phases: [...event.phases],
 					}),
@@ -332,7 +348,24 @@ function applyAssistantEvent(state: ConversationFeedState, event: AssistantSessi
 			event,
 		},
 	).message;
-	return withItems(resolved.state, replaceAt(resolved.items, resolved.index, { ...item, ...message }));
+	const next = { ...item, ...message };
+	if (event.modelCallIndex === item.activeModelCall || item.activeModelCall === undefined) {
+		if (event.type === "done" || event.type === "error") {
+			next.activeModelCall = undefined;
+			next.thinkingActive = false;
+		} else if (event.type === "thinking_start" || event.type === "thinking_delta") {
+			next.thinkingActive = true;
+		} else if (
+			event.type === "thinking_end" ||
+			event.type === "text_start" ||
+			event.type === "text_delta" ||
+			event.type === "toolcall_start" ||
+			event.type === "toolcall_delta"
+		) {
+			next.thinkingActive = false;
+		}
+	}
+	return withItems(resolved.state, replaceAt(resolved.items, resolved.index, next));
 }
 
 /**
@@ -481,6 +514,8 @@ function startRetry(state: ConversationFeedState): ConversationFeedState {
 		endedAt: undefined,
 		durationSeconds: undefined,
 		modelRequestStartedAt: undefined,
+		activeModelCall: undefined,
+		thinkingActive: false,
 	};
 	return { ...state, items: replaceAt(state.items, index, waiting), awaitingRetry: reply };
 }
@@ -532,6 +567,7 @@ function finishTurn(
 		const failed = event.type === "conversation.turn.failed" || item.blocks.some((block) => block.type === "error");
 		settled = {
 			...item,
+			...(failed ? { blocks: settlePendingToolCalls(item, "error").blocks } : {}),
 			phase: failed ? "failed" : "completed",
 			endedAt: event.timestamp,
 			...(item.startedAt === undefined
@@ -539,7 +575,11 @@ function finishTurn(
 				: { durationSeconds: Math.max(0, event.timestamp - item.startedAt) / 1_000 }),
 		};
 	}
-	return { ...state, items: replaceAt(state.items, index, settled), activeTurnId };
+	return {
+		...state,
+		items: replaceAt(state.items, index, { ...settled, activeModelCall: undefined, thinkingActive: false }),
+		activeTurnId,
+	};
 }
 
 function finishSegment(message: AgentItem, endedAt: number): AgentItem {

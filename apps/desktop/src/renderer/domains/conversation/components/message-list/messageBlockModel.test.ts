@@ -2,6 +2,8 @@ import type { ContentBlock, ThinkingBlock, ToolCallBlock } from "@shared/store/a
 import { describe, expect, it } from "vitest";
 import { getAssistantFoldData, groupBlocks, selectLiveThinkingId, standaloneToolCallIdsOf } from "./messageBlockModel";
 
+import { groupBlocksForWork } from "./progressGroupModel";
+
 let counter = 0;
 
 function tool(toolName: string, args: Record<string, unknown> = {}): ToolCallBlock {
@@ -150,8 +152,8 @@ describe("上下文压缩步骤", () => {
 	});
 });
 
-describe("codemode 调用在列表里自成一张卡片", () => {
-	it("不并入前后的工具组，但仍属于过程块、答案出现后随折叠收起", () => {
+describe("Codemode 与普通工具共用阶段", () => {
+	it("执行中和完成后均不打断阶段，仍随过程折叠", () => {
 		const read = tool("read");
 		const grep = tool("grep");
 		const codemode = tool("codemode", { code: "return 1" });
@@ -160,8 +162,12 @@ describe("codemode 调用在列表里自成一张卡片", () => {
 		const blocks: ContentBlock[] = [read, grep, codemode, edit, write, text("结论")];
 
 		const segments = groupBlocks(blocks, new Set(), standaloneToolCallIdsOf(blocks, new Set()));
-		expect(segments.map((segment) => segment.type)).toEqual(["tool_group", "single", "tool_group", "single"]);
-		expect(segments[1]).toEqual({ type: "single", block: codemode });
+		expect(segments.map((segment) => segment.type)).toEqual(["tool_group", "single"]);
+		const stage = [tool("progress", { label: "检查" }), read, codemode, grep];
+		for (const streaming of [true, false]) {
+			const grouped = groupBlocksForWork(stage, new Set(), streaming, standaloneToolCallIdsOf(stage, new Set()));
+			expect(grouped).toMatchObject([{ type: "progress_group", blocks: [read, codemode, grep] }]);
+		}
 
 		const fold = getAssistantFoldData(blocks, new Set());
 		expect(fold?.processBlocks).toContain(codemode);

@@ -22,10 +22,12 @@ import {
 	Type,
 	validateToolArguments,
 } from "@tengen/ai";
+import type { ToolGenerationTiming } from "../contracts.js";
 import type { RuntimeFailure } from "../failure-contract.js";
 import { runtimeFailureFromAIErrorDetails } from "../failure-projection.js";
 import type { RuntimeMessageEnvelope } from "../runtime-execution-observation.js";
 import type { RuntimeSessionObservationEvent } from "../session-observation.js";
+import type { ToolResultTiming } from "../tool-timing.js";
 import type { AgentCoreTurnEngineOptions } from "./agent-core-turn-engine-options.js";
 import { AgentEngineTelemetry } from "./agent-engine-telemetry.js";
 import { AgentEventDeliveryBarrier } from "./agent-event-delivery-barrier.js";
@@ -474,13 +476,21 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 	}
 }
 
+interface CompletedToolResult {
+	readonly result: Extract<Message, { role: "toolResult" }>;
+	readonly timing: ToolResultTiming;
+}
+
 class AgentEventProjector {
 	private currentAssistant?: AssistantMessage;
 	private toolResults: Message[] = [];
 	private expectedToolCallOrder: string[] = [];
 	private expectedToolCallIds = new Set<string>();
 	private nextToolCommitIndex = 0;
-	private readonly bufferedToolResults = new Map<string, Extract<Message, { role: "toolResult" }>>();
+	private readonly bufferedToolResults = new Map<string, CompletedToolResult>();
+	// Provider 可能在最后一个分片才给出调用 ID。先用本次模型响应内的内容索引，结束时再绑定 ID。
+	private readonly generationStarts = new Map<number, number>();
+	private readonly generationTimes = new Map<string, ToolGenerationTiming>();
 	private turnStarted = false;
 	private assistantMessageStarted = false;
 	private terminalAssistantError = false;
@@ -505,11 +515,13 @@ class AgentEventProjector {
 		}
 		if (event.type === "model_call_start") {
 			this.modelCallIndex += 1;
+			this.generationStarts.clear();
+			this.generationTimes.clear();
 			this.assistantMessageStarted = false;
 			this.terminalAssistantError = false;
 			return this.startNextTurnIfNeeded();
 		}
-		if (event.type === "model_event") return this.projectModelEvent(event.event);
+		if (event.type === "model_event") return this.projectModelEvent(event.event, event.observedAt);
 		if (event.type === "assistant_message") {
 			this.currentAssistant = event.message;
 			this.resetToolResultCommitOrder(event.message);
@@ -569,6 +581,7 @@ class AgentEventProjector {
 					type: "observation",
 					observation: {
 						type: "tool.start",
+						...this.generationFor(event.call.id, event.startedAt),
 						toolCallId: event.call.id,
 						toolName: event.call.name,
 						args: event.call.arguments,
@@ -633,7 +646,15 @@ class AgentEventProjector {
 				details: event.result.details,
 				isError: event.result.isError,
 			};
-			const committedMessageEvents = this.commitCompletedToolResult(event.call.id, event.result);
+			const timing: ToolResultTiming = {
+				toolCallId: event.call.id,
+				toolName: event.call.name,
+				...this.generationFor(event.call.id, event.startedAt),
+				startedAt: event.startedAt,
+				durationMs: event.durationMs,
+				phases: event.phases,
+			};
+			const committedMessageEvents = this.commitCompletedToolResult({ result: event.result, timing });
 			return [
 				{
 					type: "execution_observation",
@@ -652,13 +673,9 @@ class AgentEventProjector {
 					type: "observation",
 					observation: {
 						type: "tool.end",
-						toolCallId: event.call.id,
-						toolName: event.call.name,
+						...timing,
 						isError: event.result.isError,
 						result,
-						startedAt: event.startedAt,
-						durationMs: event.durationMs,
-						phases: event.phases,
 						source: "tool",
 					},
 				},
@@ -692,11 +709,34 @@ class AgentEventProjector {
 		return [];
 	}
 
-	private projectModelEvent(event: AssistantMessageEvent): TurnEngineEvent[] {
+	private generationFor(id: string, startedAt: number): ToolGenerationTiming | undefined {
+		const timing = this.generationTimes.get(id);
+		if (timing?.generationStartedAt === undefined) return;
+		if ((timing.generationEndedAt ?? timing.generationStartedAt) > startedAt) return;
+		return timing;
+	}
+
+	private projectModelEvent(event: AssistantMessageEvent, observedAt?: number): TurnEngineEvent[] {
+		if (observedAt !== undefined) {
+			if (event.type === "toolcall_start" || event.type === "toolcall_delta") {
+				if (!this.generationStarts.has(event.contentIndex))
+					this.generationStarts.set(event.contentIndex, observedAt);
+			} else if (event.type === "toolcall_end") {
+				const start = this.generationStarts.get(event.contentIndex);
+				if (start !== undefined && start <= observedAt) {
+					this.generationTimes.set(event.toolCall.id, {
+						generationStartedAt: start,
+						generationEndedAt: observedAt,
+					});
+				}
+				this.generationStarts.delete(event.contentIndex);
+			}
+		}
 		const rawObservation: TurnEngineEvent = {
 			type: "observation",
 			observation: {
 				type: "assistant.event",
+				...(observedAt === undefined ? {} : { timestamp: observedAt }),
 				modelCallIndex: Math.max(this.modelCallIndex, 0),
 				event,
 				source: "agent",
@@ -778,12 +818,16 @@ class AgentEventProjector {
 	}
 
 	private resetToolResultCommitOrder(message: AssistantMessage): void {
-		this.expectedToolCallOrder = message.content
-			.filter(
-				(block): block is Extract<AssistantMessage["content"][number], { type: "toolCall" }> =>
-					block.type === "toolCall",
-			)
-			.map((block) => block.id);
+		this.expectedToolCallOrder = [];
+		for (const [index, block] of message.content.entries()) {
+			if (block.type !== "toolCall") continue;
+			this.expectedToolCallOrder.push(block.id);
+			// 缺少 toolcall_end 时仍保留真实起点，但不将后续调度等待误报为参数生成。
+			const start = this.generationStarts.get(index);
+			if (start !== undefined && !this.generationTimes.has(block.id)) {
+				this.generationTimes.set(block.id, { generationStartedAt: start });
+			}
+		}
 		this.expectedToolCallIds = new Set(this.expectedToolCallOrder);
 		this.nextToolCommitIndex = 0;
 		this.bufferedToolResults.clear();
@@ -793,14 +837,12 @@ class AgentEventProjector {
 	 * 将并行完成的 toolResult 按 assistant 消息中的原始 toolCall 顺序提交给持久化与消息流，
 	 * 保证磁盘 JSONL、turn.end 与 Agent 内存上下文顺序严格一致，同时不阻塞实时 tool.execution.end 观测。
 	 */
-	private commitCompletedToolResult(
-		toolCallId: string,
-		result: Extract<Message, { role: "toolResult" }>,
-	): TurnEngineEvent[] {
+	private commitCompletedToolResult(completed: CompletedToolResult): TurnEngineEvent[] {
+		const { toolCallId } = completed.timing;
 		if (!this.expectedToolCallIds.has(toolCallId)) {
-			return this.emitToolResultMessage(result);
+			return this.emitToolResultMessage(completed);
 		}
-		this.bufferedToolResults.set(toolCallId, result);
+		this.bufferedToolResults.set(toolCallId, completed);
 		const committed: TurnEngineEvent[] = [];
 		while (this.nextToolCommitIndex < this.expectedToolCallOrder.length) {
 			const nextId = this.expectedToolCallOrder[this.nextToolCommitIndex];
@@ -830,11 +872,14 @@ class AgentEventProjector {
 		return committed;
 	}
 
-	private emitToolResultMessage(result: Extract<Message, { role: "toolResult" }>): TurnEngineEvent[] {
+	private emitToolResultMessage({ result, timing }: CompletedToolResult): TurnEngineEvent[] {
 		this.toolResults.push(result);
 		const envelope = toRuntimeMessageEnvelope(result, this.identities);
 		this.runMessages.push(envelope);
-		return [...(envelope ? messageLifecycle(envelope) : []), { type: "message", message: result }];
+		return [
+			...(envelope ? messageLifecycle(envelope) : []),
+			{ type: "message", message: result, toolTiming: timing },
+		];
 	}
 }
 

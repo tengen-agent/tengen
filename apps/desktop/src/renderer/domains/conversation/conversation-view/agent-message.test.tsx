@@ -21,6 +21,7 @@ vi.mock("react-i18next", () => ({
 			if (key === "messageList.duration.seconds") return `${values?.seconds}秒`;
 			if (key === "messageList.processSummary.toolCount") return `${values?.count} 个工具`;
 			if (key === "messageList.processSummary.shellCount") return `${values?.count} 条命令`;
+			if (key === "messageList.processSummary.codemodeCount") return `${values?.count} 次脚本`;
 			if (key === "messageList.processSummary.hasThinking") return "含思考";
 			if (key === "messageList.processSummary.skillChip") return `技能: ${values?.name}`;
 			if (key === "messageList.processSummary.mcpChip") return `MCP: ${values?.server}`;
@@ -66,6 +67,43 @@ function Row({
 afterEach(cleanup);
 
 describe("AgentMessage parts", () => {
+	it("模型请求、思考与并发工具依次接管活动图标，空档停在上一工具，完成后静止", () => {
+		const store = createStore();
+		store.set(chatDisplayPreferencesAtom, { smoothStreaming: false, showThinking: true, autoCollapseCompletedGroups: false });
+		const stage = { type: "tool_call" as const, toolCallId: "stage", toolName: "progress", args: { label: "核对" }, status: "success" as const };
+		const read = { ...stage, toolName: "read", toolCallId: "r", status: "pending" as const, startedAt: 10 };
+		const script = { ...read, toolName: "codemode", toolCallId: "c", startedAt: 11 };
+		const done = { ...read, status: "success" as const, durationMs: 2 };
+		const finished = { ...script, status: "success" as const, durationMs: 24 };
+		const view = (blocks: typeof reply.blocks, activeModelCall?: number, thinkingActive = false, complete = false) => (
+			<Provider store={store}>
+				<Row streaming={!complete} message={{ ...reply, id: "activity", phase: complete ? "completed" : "streaming", text: "", blocks, activeModelCall, thinkingActive }}>
+					<AgentMessage.Root><AgentMessage.Fold /><AgentMessage.Content /></AgentMessage.Root>
+				</Row>
+			</Provider>
+		);
+		const { container, rerender } = render(view([], 0));
+		const active = () => Array.from(container.querySelectorAll("[data-execution-icon][data-active]"), (node) => node.getAttribute("data-execution-icon"));
+		expect(active()).toEqual(["model"]);
+		rerender(view([stage, { type: "thinking", id: "th", text: "分析" }], 0, true));
+		expect(active()).toEqual(["thinking", "thinking", "thinking"]);
+		rerender(view([stage, read]));
+		expect(active()).toEqual(["read", "read", "read"]);
+		rerender(view([stage, read, script]));
+		expect(active()).toEqual(["read", "read", "read", "codemode"]);
+		rerender(view([stage, done, script]));
+		expect(active()).toEqual(["codemode", "codemode", "codemode"]);
+		rerender(view([stage, done, finished]));
+		expect(active()).toEqual([]);
+		expect(container.querySelectorAll("[data-execution-icon='codemode']")).toHaveLength(3);
+		expect(screen.getAllByLabelText("1 次脚本")).toHaveLength(2);
+		rerender(view([stage, done, finished], 1));
+		expect(active()).toEqual(["model", "model"]);
+		rerender(view([stage, done, finished, { type: "text", id: "end", text: "完成" }], undefined, false, true));
+		expect(active()).toEqual([]);
+		expect(container.querySelector("[data-execution-icon='completed']")).toBeTruthy();
+	});
+
 	it("renders only the parts placed in the template", () => {
 		const { rerender } = render(
 			<Row>

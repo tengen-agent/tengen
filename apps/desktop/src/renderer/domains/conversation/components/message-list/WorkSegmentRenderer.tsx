@@ -12,20 +12,15 @@ import { ToolCall, ToolCallDiffStats } from "@tengen-agent/theme-ui/chat/ToolCal
 import { useAtomValue } from "jotai";
 import { memo } from "react";
 import { useTranslation } from "react-i18next";
-import { useToolCallLabel } from "../../hooks/useToolCallBlockCapabilities";
+import { useExecutionActivity } from "../../hooks/useExecutionActivity";
+import { useToolCallLabel, useToolCallTiming } from "../../hooks/useToolCallBlockCapabilities";
 import { CompactionBlockView } from "../blocks/CompactionBlock";
 import { ErrorBlockView } from "../blocks/ErrorBlock";
 import { TextBlockView } from "../blocks/TextBlock";
 import { ConciseThinkingBlockView } from "../blocks/ThinkingBlock";
+import { ToolActivityIcon } from "../blocks/ToolActivityIcon";
 import { EmbeddedToolCallBlockView, ToolCallBlockView } from "../blocks/ToolCallBlock";
-import { formatDurationCompact } from "../blocks/tool-views/shared/format";
-import {
-	getShellExecutionKind,
-	getToolSkillName,
-	parseMcpTool,
-	toolIcon,
-	toolLabel,
-} from "../blocks/tool-views/shared/parse-tool";
+import { getToolSkillName, parseMcpTool, toolLabel } from "../blocks/tool-views/shared/parse-tool";
 import { ToolPathTooltip } from "../blocks/tool-views/shared/ToolPathTooltip";
 import { diffStatsViewProps, getToolCallDiffStats } from "../blocks/tool-views/shared/tool-diff-stats";
 import { ContentRenderer } from "./ContentRendering";
@@ -44,39 +39,6 @@ function useToolLabelInputs(): void {
 	useAtomValue(pluginI18nByIdAtom);
 }
 
-function getRowSemanticIcon(block: ToolCallBlock): { icon: string; colorClass: string } {
-	if (block.status === "pending") {
-		return {
-			icon: "icon-[solar--refresh-linear] animate-spin",
-			colorClass: "text-muted-foreground/60",
-		};
-	}
-	if (block.status === "error" || block.isError === true) {
-		return {
-			icon: "icon-[solar--danger-circle-linear]",
-			colorClass: "text-destructive/80",
-		};
-	}
-	if (block.status === "cancelled") {
-		return {
-			icon: "icon-[solar--close-circle-linear]",
-			colorClass: "text-muted-foreground/60",
-		};
-	}
-	if (block.toolName === "invoke_skill") {
-		return {
-			icon: toolIcon(block.toolName),
-			colorClass: "text-primary",
-		};
-	}
-	const shellKind = getShellExecutionKind(block);
-	return {
-		icon: toolIcon(block.toolName, { isBackground: shellKind === "background" || shellKind === "promoted" }),
-		colorClass: "text-muted-foreground/70",
-	};
-}
-
-
 interface StageRowProps {
 	block: ToolCallBlock;
 	exportMode: boolean;
@@ -93,15 +55,14 @@ const StageRow = memo(function StageRow({ block, exportMode, liveDiff, animateDi
 	// 技能标签本身就是位置一，不再重复「加载技能」；没有描述和参数时位置二用别名占位。
 	const title = skillName ? null : label.name;
 	const detail = skillName ? label.detail || label.name : label.detail;
-	const semantic = getRowSemanticIcon(block);
 	const diff = diffStatsViewProps(getToolCallDiffStats(block, liveDiff), t, "tool", animateDiff);
-	const durationLabel = block.durationMs !== undefined ? formatDurationCompact(block.durationMs) : null;
+	const { badgeLabel: durationLabel } = useToolCallTiming(block, exportMode);
 
 	return (
 		<ProgressGroup.RowRoot exportMode={exportMode} expanded={expanded} onToggle={toggle}>
 			<ProgressGroup.RowFrame>
 				<ProgressGroup.RowTrigger>
-					<span aria-hidden="true" className={`${semantic.icon} h-3.5 w-3.5 shrink-0 ${semantic.colorClass}`} />
+					<ToolActivityIcon block={block} exportMode={exportMode} />
 					{skillName ? (
 						<ToolCall.SkillBadge title={skillName}>
 							<span className="truncate">{t("messageList.processSummary.skillChip", { name: skillName })}</span>
@@ -163,6 +124,8 @@ interface StageGroupProps {
 	isStreamingMessage: boolean;
 	liveDiff: boolean;
 	liveThinkingId?: string | null;
+	modelRequesting?: boolean;
+	thinkingActive?: boolean;
 }
 
 const StageGroup = memo(function StageGroup({
@@ -173,6 +136,8 @@ const StageGroup = memo(function StageGroup({
 	isStreamingMessage,
 	liveDiff,
 	liveThinkingId,
+	modelRequesting,
+	thinkingActive,
 }: StageGroupProps) {
 	const preferences = useAtomValue(chatDisplayPreferencesAtom);
 	const { t } = useTranslation("chat");
@@ -181,6 +146,13 @@ const StageGroup = memo(function StageGroup({
 		liveThinkingId && segment.blocks.some((block) => block.type === "thinking" && block.id === liveThinkingId),
 	);
 	const done = isProgressGroupDone(segment) && !hasLiveThinking;
+	const indicator = useExecutionActivity({
+		scope: segment.id,
+		blocks: segment.blocks,
+		thinking: hasLiveThinking && thinkingActive !== false,
+		requesting: isLiveActivity && !segment.closed && Boolean(modelRequesting),
+		terminal: done ? "completed" : undefined,
+	});
 
 	// 流式执行期间默认展开当前进行中的小组；若开启「已完成小组自动收起」，完成后自动折叠。
 	const defaultExpanded =
@@ -189,7 +161,9 @@ const StageGroup = memo(function StageGroup({
 		(preferences.autoCollapseCompletedGroups ? (isLiveActivity || hasLiveThinking) && !done : true);
 	const [expanded, toggle] = useExpansion(`stage:${segment.id}`, defaultExpanded);
 
-	const activity = isLiveActivity && !done ? selectWorkGroupActivity(segment.blocks, liveThinkingId) : null;
+	const activity = isLiveActivity && !done
+		? selectWorkGroupActivity(segment.blocks, liveThinkingId, indicator.toolCallId)
+		: null;
 	let liveTitle: string | null = null;
 	if (activity?.type === "thinking") {
 		liveTitle = t("messageList.progressGroup.thinkingActivity", { text: activity.preview });
@@ -206,6 +180,7 @@ const StageGroup = memo(function StageGroup({
 	const summaryView = buildProcessSummaryView(summaryStats, {
 		toolCount: (count) => t("messageList.processSummary.toolCount", { count }),
 		shellCount: (count) => t("messageList.processSummary.shellCount", { count }),
+		codemodeCount: (count) => t("messageList.processSummary.codemodeCount", { count }),
 		hasThinking: t("messageList.processSummary.hasThinking"),
 		errorCount: (count) => t("messageList.processSummary.errorCount", { count }),
 		skillChip: (name) => t("messageList.processSummary.skillChip", { name }),
@@ -223,7 +198,7 @@ const StageGroup = memo(function StageGroup({
 		>
 			<ProgressGroup.Frame>
 				<ProgressGroup.Trigger>
-					<ProgressGroup.Status />
+					<ProgressGroup.Status activity={indicator} />
 					<ProgressGroup.Title>
 						{liveTitle ?? segment.summary ?? segment.label ?? fallbackTitle}
 					</ProgressGroup.Title>
@@ -253,6 +228,7 @@ const StageGroup = memo(function StageGroup({
 									blockId={block.id}
 									text={block.text}
 									live={liveThinkingId === block.id}
+									thinkingActive={thinkingActive}
 									defaultExpanded={!preferences.autoCollapseThinking}
 									exportMode={exportMode}
 									title={t("messageList.progressGroup.thinkingLabel")}
@@ -280,6 +256,8 @@ interface WorkSegmentRendererProps {
 	isProcessSegment?: boolean;
 	/** 仍在追加的 thinking block id：就地换成实时滚动卡片。 */
 	liveThinkingId?: string | null;
+	modelRequesting?: boolean;
+	thinkingActive?: boolean;
 	animateIn?: boolean;
 	exportMode?: boolean;
 }
@@ -292,6 +270,8 @@ function arePropsEqual(previous: WorkSegmentRendererProps, next: WorkSegmentRend
 	if (
 		previous.isStreamingTail !== next.isStreamingTail ||
 		previous.isLiveActivity !== next.isLiveActivity ||
+		previous.modelRequesting !== next.modelRequesting ||
+		previous.thinkingActive !== next.thinkingActive ||
 		previous.isStreamingMessage !== next.isStreamingMessage ||
 		previous.liveDiff !== next.liveDiff ||
 		previous.isProcessSegment !== next.isProcessSegment ||
@@ -332,6 +312,8 @@ export const WorkSegmentRenderer = memo(function WorkSegmentRenderer({
 	liveDiff = isStreamingMessage,
 	isProcessSegment = false,
 	liveThinkingId,
+	modelRequesting,
+	thinkingActive,
 	animateIn = false,
 	exportMode = false,
 }: WorkSegmentRendererProps) {
@@ -348,6 +330,8 @@ export const WorkSegmentRenderer = memo(function WorkSegmentRenderer({
 				fallbackTitle={t("messageList.progressGroup.fallbackTitle")}
 				exportMode={exportMode}
 				isLiveActivity={isLiveActivity}
+				modelRequesting={modelRequesting}
+				thinkingActive={thinkingActive}
 				isStreamingMessage={isStreamingMessage}
 				liveDiff={liveDiff && !exportMode}
 				liveThinkingId={liveThinkingId}
@@ -371,6 +355,7 @@ export const WorkSegmentRenderer = memo(function WorkSegmentRenderer({
 							read: t("messageList.groupActions.read"),
 							write: t("messageList.groupActions.write"),
 							shell: t("messageList.groupActions.shell"),
+							codemode: t("toolLabel.codemode"),
 							skill: t("messageList.groupActions.skill"),
 							mcp: t("messageList.groupActions.mcp"),
 							fallback: t("messageList.progressGroup.genericDone", { count: toolBlocks.length }),
@@ -392,6 +377,8 @@ export const WorkSegmentRenderer = memo(function WorkSegmentRenderer({
 				fallbackTitle={semanticTitle}
 				exportMode={exportMode}
 				isLiveActivity={isLiveActivity}
+				modelRequesting={modelRequesting}
+				thinkingActive={thinkingActive}
 				isStreamingMessage={isStreamingMessage}
 				liveDiff={liveDiff && !exportMode}
 				liveThinkingId={liveThinkingId}
@@ -414,6 +401,7 @@ export const WorkSegmentRenderer = memo(function WorkSegmentRenderer({
 						blockId={segment.block.id}
 						text={segment.block.text}
 						live={liveThinkingId === segment.block.id}
+						thinkingActive={thinkingActive}
 						defaultExpanded={!preferences.autoCollapseThinking}
 						exportMode={exportMode}
 						title={t("messageList.progressGroup.thinkingLabel")}

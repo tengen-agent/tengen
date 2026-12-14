@@ -4,6 +4,7 @@ import type { RuntimeFailure } from "../failure-contract.js";
 import { runtimeFailureFromAIErrorDetails } from "../failure-projection.js";
 import type { RuntimeExecutionObservationEvent, RuntimeMessageEnvelope } from "../runtime-execution-observation.js";
 import type { RuntimeSessionObservationEvent } from "../session-observation.js";
+import { parseToolTiming, TOOL_TIMING_TYPE } from "../tool-timing.js";
 import { ContextCompactionCommitter } from "./context-compaction-committer.js";
 import type {
 	Clock,
@@ -628,7 +629,27 @@ export class TurnPipeline {
 					...(event.origin ? { origin: event.origin } : {}),
 					timestamp: this.clock.now(),
 				};
-				await this.append(state, signal, [storedEvent]);
+				const batch: StoredSessionEvent[] = [storedEvent];
+				if (event.toolTiming) {
+					const timing = parseToolTiming(event.toolTiming, event.message);
+					// 不让独立写入与终态历史刷新竞速，也不能让展示元数据进入模型上下文。
+					if (timing) {
+						batch.push({
+							type: "context.appended",
+							sessionId: state.sessionId,
+							turnId,
+							timestamp: storedEvent.timestamp,
+							record: {
+								type: TOOL_TIMING_TYPE,
+								content: "",
+								modelVisible: false,
+								display: false,
+								metadata: timing,
+							},
+						});
+					}
+				}
+				await this.append(state, signal, batch);
 				state.messages.push(event.message);
 				await this.appendRuntimeContext(turnId, state, signal);
 			}

@@ -52,7 +52,7 @@ describe("AssistantMessage primitives", () => {
 		expect(onToggle).toHaveBeenCalledOnce();
 	});
 
-	it("renders streaming fold with spinning refresh indicator", () => {
+	it("renders streaming fold with a live model indicator", () => {
 		const { container } = render(
 			<AssistantMessage.Fold
 				state="streaming"
@@ -63,7 +63,7 @@ describe("AssistantMessage primitives", () => {
 				labels={labels}
 			/>,
 		);
-		expect(container.querySelector(".icon-\\[solar--refresh-linear\\].animate-spin")).toBeTruthy();
+		expect(container.querySelector("[data-execution-icon='model'][data-active]")).toBeTruthy();
 		expect(container.querySelector(".icon-\\[solar--stars-minimalistic-linear\\]")).toBeNull();
 	});
 
@@ -76,7 +76,7 @@ describe("AssistantMessage primitives", () => {
 				hasError
 				metrics={[
 					{ kind: "duration", icon: "icon-[solar--clock-circle-linear]", value: "1分 33秒", label: "1分 33秒" },
-					{ kind: "tool", icon: "icon-[mdi--wrench-outline]", value: "54", label: "54 个工具" },
+					{ kind: "tool", icon: "icon-[solar--wrench-linear]", value: "54", label: "54 个工具" },
 					{ kind: "shell", icon: "icon-[solar--programming-linear]", value: "2", label: "2 条命令" },
 					{ kind: "thinking", icon: "icon-[solar--lightbulb-bolt-linear]", value: "3", label: "含思考" },
 				]}
@@ -89,10 +89,10 @@ describe("AssistantMessage primitives", () => {
 			/>,
 		);
 		const button = screen.getByRole("button", { name: /运行完成/ });
-		expect(button.querySelector(".icon-\\[solar--check-circle-linear\\].text-emerald-400")).toBeTruthy();
+		expect(button.querySelector("[data-execution-icon='completed'].text-emerald-400")).toBeTruthy();
 		expect(button.querySelector(".icon-\\[solar--danger-circle-linear\\]")).toBeNull();
 		expect(button.querySelector(".icon-\\[solar--stars-minimalistic-linear\\]")).toBeNull();
-		expect(button.querySelector(".icon-\\[mdi--wrench-outline\\]")).toBeTruthy();
+		expect(button.querySelector(".icon-\\[solar--wrench-linear\\]")).toBeTruthy();
 		expect(button.querySelector(".icon-\\[solar--programming-linear\\]")).toBeTruthy();
 		expect(button.querySelector(".icon-\\[solar--lightbulb-bolt-linear\\]")).toBeTruthy();
 		expect(screen.getByLabelText("54 个工具").textContent).toBe("54");

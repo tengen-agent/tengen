@@ -807,6 +807,7 @@
 			"estimatedDiffCounts": "Total tool changes, including estimates (not net file changes): {{counts}}",
 			"toolCount": "{{count}} tools",
 			"shellCount": "{{count}} commands",
+			"codemodeCount": "{{count}} Codemode calls",
 			"hasThinking": "Thinking",
 			"errorCount": "{{count}} issues",
 			"skillChip": "Skill: {{name}}",
@@ -1286,6 +1287,10 @@
 		"error": "Error",
 		"meta": "meta",
 		"metaLabel": "Local metadata, UI only, not sent to the model",
+		"total": "Total",
+		"generation": "Arguments",
+		"waiting": "Waiting",
+		"execution": "Execution",
 		"audioPreview": "MCP audio result",
 		"showSkillPrompt": "View loaded skill instructions",
 		"hideSkillPrompt": "Hide skill instructions"
@@ -1336,9 +1341,9 @@
 			"startBackground": "Start background task",
 			"promotedBackground": "Background task"
 		},
-		"codemode": "Run script",
-		"codemodeCalls_one": "{{count}} call",
-		"codemodeCalls_other": "{{count}} calls"
+		"codemode": "Codemode",
+		"codemodeCalls_one": "{{count}} nested call",
+		"codemodeCalls_other": "{{count}} nested calls"
 	},
 	"mcpApp": {
 		"externalAccess": "This MCP App declares access to {{count}} external domain(s)",
@@ -1492,6 +1497,7 @@
 		}
 	},
 	"codemodeView": {
+		"openDetails": "View full details",
 		"script": "Script",
 		"calls": "Calls",
 		"noCalls": "The script called no tools",

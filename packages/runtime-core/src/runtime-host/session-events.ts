@@ -61,6 +61,8 @@ export function mapRuntimeSessionObservationEvent(
 				toolName: event.toolName,
 				args: event.args,
 				startedAt: event.startedAt,
+				...(event.generationStartedAt === undefined ? {} : { generationStartedAt: event.generationStartedAt }),
+				...(event.generationEndedAt === undefined ? {} : { generationEndedAt: event.generationEndedAt }),
 			};
 		case "tool.update":
 			return {
@@ -88,6 +90,8 @@ export function mapRuntimeSessionObservationEvent(
 				isError: event.isError,
 				result: event.result,
 				startedAt: event.startedAt,
+				...(event.generationStartedAt === undefined ? {} : { generationStartedAt: event.generationStartedAt }),
+				...(event.generationEndedAt === undefined ? {} : { generationEndedAt: event.generationEndedAt }),
 				durationMs: event.durationMs,
 				phases: [...event.phases],
 			};

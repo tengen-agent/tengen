@@ -86,7 +86,8 @@ vi.mock("../blocks/ToolCallBlock", () => ({
 	ToolCallBlockView: () => <span data-testid="tool-details" data-embedded="no" />,
 	EmbeddedToolCallBlockView: () => <span data-testid="tool-details" data-embedded="yes" />,
 }));
-vi.mock("../blocks/tool-views/shared/parse-tool", () => ({
+vi.mock("../blocks/tool-views/shared/parse-tool", async (importOriginal) => ({
+	...(await importOriginal<Record<string, unknown>>()),
 	toolLabel: (block: { toolName: string; args: Record<string, unknown> }) => {
 		const description = typeof block.args.description === "string" ? block.args.description.trim() : "";
 		const mcpMatch = block.toolName.match(/^mcp_([^_]+)_(.+)$/);

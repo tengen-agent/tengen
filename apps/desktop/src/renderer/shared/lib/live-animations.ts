@@ -23,7 +23,20 @@ interface LiveAnimationSpec {
 	readonly offset?: number;
 }
 
-/** 类名 → 动画。相位 0 是「亮」的静止态：减少动态偏好时元素停在首帧就是正常外观。 */
+// 错峰只用完整步长，多个图标或同一图标的不同笔画都在相同的 100ms 边界换帧。
+function stagger(
+	name: string,
+	count: number,
+	delaySteps: number,
+	keyframes: Keyframe[],
+): [string, LiveAnimationSpec][] {
+	return Array.from({ length: count }, (_, index) => [
+		`.execution-${name}-${index + 1}`,
+		{ keyframes, offset: ((STEPS - index * delaySteps) % STEPS) / STEPS },
+	]);
+}
+
+/** 类名 → 动画。减少动态偏好时不挂载动画，保留静态笔画。 */
 const REGISTRY: ReadonlyArray<readonly [selector: string, spec: LiveAnimationSpec]> = [
 	// 折叠头「处理中」文字：1 ↔ 0.58 呼吸。
 	[".processing-shimmer", { keyframes: [{ opacity: 1 }, { opacity: 0.58 }, { opacity: 1 }] }],
@@ -37,7 +50,72 @@ const REGISTRY: ReadonlyArray<readonly [selector: string, spec: LiveAnimationSpe
 	[".todo-label-sheen", { keyframes: [{ opacity: 1 }, { opacity: 0.6 }, { opacity: 1 }] }],
 	// 进行中待办的转弧：16 步一圈。
 	[".todo-marker-spin", { keyframes: [{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }] }],
-	// 活动状态点：光晕在前 70% 相位扩散淡出、后 30% 停住；核心点同拍呼吸。
+	// Solar 的轮廓保留原位，只让气泡点、文字、目录节点、星光依次变化。
+	...stagger("dot", 3, 3, [
+		{ transform: "translateY(0)", opacity: 0.45 },
+		{ transform: "translateY(-2px)", opacity: 1, offset: 0.1875 },
+		{ transform: "translateY(0)", opacity: 0.45, offset: 0.375 },
+		{ transform: "translateY(0)", opacity: 0.45 },
+	]),
+	...stagger("line", 3, 4, [
+		{ opacity: 0.45, transform: "scaleX(.72)" },
+		{ opacity: 1, transform: "scaleX(1)", offset: 0.25 },
+		{ opacity: 0.45, transform: "scaleX(.72)", offset: 0.625 },
+		{ opacity: 0.45, transform: "scaleX(.72)" },
+	]),
+	...stagger("node", 2, 8, [
+		{ opacity: 1, transform: "translateX(0)" },
+		{ opacity: 0.4, transform: "translateX(-1.5px)" },
+		{ opacity: 1, transform: "translateX(0)" },
+	]),
+	...stagger("star", 3, 5, [{ opacity: 1 }, { opacity: 0.15 }, { opacity: 1 }]),
+	[".execution-pulse", { keyframes: [{ opacity: 1 }, { opacity: 0.35 }, { opacity: 1 }] }],
+	[".execution-bolt", { keyframes: [{ opacity: 1 }, { opacity: 0.2 }, { opacity: 1, offset: 0.875 }] }],
+	[
+		".execution-left",
+		{ keyframes: [{ transform: "none" }, { transform: "translateX(-1.5px)" }, { transform: "none" }] },
+	],
+	[
+		".execution-right",
+		{ keyframes: [{ transform: "none" }, { transform: "translateX(1.5px)" }, { transform: "none" }] },
+	],
+	[
+		".execution-cursor",
+		{
+			keyframes: [
+				{ opacity: 1 },
+				{ opacity: 1, offset: 0.4375 },
+				{ opacity: 0.15, offset: 0.5 },
+				{ opacity: 0.15, offset: 0.9375 },
+				{ opacity: 1 },
+			],
+		},
+	],
+	[
+		".execution-pencil",
+		{
+			keyframes: [
+				{ transform: "none" },
+				{ transform: "translate(-.8px, 1px) rotate(4deg)" },
+				{ transform: "translate(.3px, -1px) rotate(-3deg)" },
+				{ transform: "translate(1px, .6px) rotate(-2deg)" },
+				{ transform: "none" },
+			],
+		},
+	],
+	[
+		".execution-scan",
+		{
+			keyframes: [
+				{ transform: "none" },
+				{ transform: "translate(-1.2px, -.7px)" },
+				{ transform: "translate(.8px, -1.2px)" },
+				{ transform: "translate(1px, .8px)" },
+				{ transform: "none" },
+			],
+		},
+	],
+	// 活动状态点：光晕在前 70% 相位扩散淡出、后 30% 停住；核心点同拍。
 	[
 		".activity-dot-halo",
 		{
@@ -75,22 +153,33 @@ const ANY_SELECTOR = REGISTRY.map(([selector]) => selector).join(", ");
 
 export const LIVE_ANIMATION_SELECTORS: readonly string[] = REGISTRY.map(([selector]) => selector);
 
-function prefersReducedMotion(): boolean {
-	return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
+// 注册表只含单个类选择器；避免每次 class 变化都逐项匹配整张表。
+const specsByClass = new Map(REGISTRY.map(([selector, spec]) => [selector.slice(1), spec]));
 
 function specFor(element: Element): LiveAnimationSpec | undefined {
-	for (const [selector, spec] of REGISTRY) if (element.matches(selector)) return spec;
+	for (const name of element.classList) {
+		const spec = specsByClass.get(name);
+		if (spec) return spec;
+	}
 	return undefined;
 }
 
 /** 安装后立即给页面上已有的指示器挂动画；返回卸载函数（取消本模块创建的动画）。 */
 export function installLiveAnimations(root: ParentNode = document): () => void {
-	const animations = new Map<Element, Animation>();
+	const animations = new Map<Element, { spec: LiveAnimationSpec; animation: Animation }>();
+	const motion = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : undefined;
+
+	const detach = (element: Element): void => {
+		animations.get(element)?.animation.cancel();
+		animations.delete(element);
+	};
 
 	const attach = (element: Element): void => {
-		if (animations.has(element) || typeof element.animate !== "function") return;
+		if (typeof element.animate !== "function") return;
 		const spec = specFor(element);
+		// React 可复用同一条 SVG path 切换活动；换动作时才取消，改颜色等不重启。
+		if (animations.get(element)?.spec === spec) return;
+		detach(element);
 		if (!spec) return;
 		const animation = element.animate(spec.keyframes, {
 			duration: PERIOD_MS,
@@ -99,14 +188,7 @@ export function installLiveAnimations(root: ParentNode = document): () => void {
 		});
 		// 锁到文档时间线原点：不管元素何时挂载，所有指示器都在同一步上换帧。
 		animation.startTime = 0 - (spec.offset ?? 0) * PERIOD_MS;
-		animations.set(element, animation);
-	};
-
-	const detach = (element: Element): void => {
-		const animation = animations.get(element);
-		if (!animation) return;
-		animation.cancel();
-		animations.delete(element);
+		animations.set(element, { spec, animation });
 	};
 
 	const scan = (node: Node): void => {
@@ -121,28 +203,35 @@ export function installLiveAnimations(root: ParentNode = document): () => void {
 		for (const element of node.querySelectorAll(ANY_SELECTOR)) detach(element);
 	};
 
-	if (prefersReducedMotion()) return () => {};
-
-	scan(root instanceof Element ? root : document.documentElement);
-
 	const observer = new MutationObserver((records) => {
 		for (const record of records) {
 			if (record.type === "attributes") {
 				const element = record.target;
 				if (!(element instanceof Element)) continue;
-				// 类名换掉（完成态去掉呼吸类）时取消旧动画，再按新类名判断要不要重挂。
-				if (animations.has(element) && !specFor(element)) detach(element);
-				else attach(element);
+				if (root.contains(element)) attach(element);
+				else detach(element);
 				continue;
 			}
 			for (const node of record.removedNodes) sweep(node);
 			for (const node of record.addedNodes) scan(node);
 		}
 	});
-	observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
-
-	return () => {
+	const stop = (): void => {
 		observer.disconnect();
-		for (const element of [...animations.keys()]) detach(element);
+		for (const element of animations.keys()) detach(element);
+	};
+	const update = (): void => {
+		if (motion?.matches) {
+			stop();
+			return;
+		}
+		scan(root instanceof Element ? root : document.documentElement);
+		observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+	};
+	update();
+	motion?.addEventListener?.("change", update);
+	return () => {
+		motion?.removeEventListener?.("change", update);
+		stop();
 	};
 }

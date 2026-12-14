@@ -28,6 +28,7 @@ export function settlePendingToolCalls(
 							: {}),
 						streamingOutput: undefined,
 						streamingAnsiOutput: undefined,
+						argumentStreamIndex: undefined,
 						currentPhase: undefined,
 					}
 				: block,
@@ -70,7 +71,7 @@ export function reduceConversationMessageEvent(
 			timestamp: envelope.timestamp,
 			startedAt: envelope.timestamp,
 		});
-	const next = projectAssistantEvent(message, envelope.event, envelope.messageId);
+	const next = projectAssistantEvent(message, envelope.event, envelope.messageId, envelope.timestamp);
 	return { conversationId: envelope.conversationId, sequence: envelope.sequence, message: next };
 }
 
@@ -78,11 +79,12 @@ function projectAssistantEvent(
 	message: ConversationAgentMessageViewModel,
 	event: AssistantMessageEvent,
 	messageId: string,
+	timestamp: number,
 ): ConversationAgentMessageViewModel {
 	if (event.type === "text_delta") return appendText(message, event.delta, messageId, event);
 	if (event.type === "thinking_delta") return appendThinking(message, event.delta, messageId, event);
 	if (event.type === "toolcall_start" || event.type === "toolcall_delta" || event.type === "toolcall_end") {
-		return mergeToolCall(message, event, messageId);
+		return mergeToolCall(message, event, messageId, timestamp);
 	}
 	if (event.type === "text_end" && !hasCompletedInterleavedBlock(message.blocks, "text", event.content, event)) {
 		if (message.blocks.at(-1)?.type !== "text") return appendText(message, event.content, messageId);
@@ -206,23 +208,39 @@ function mergeToolCall(
 	message: ConversationAgentMessageViewModel,
 	event: Extract<AssistantMessageEvent, { type: "toolcall_start" | "toolcall_delta" | "toolcall_end" }>,
 	messageId: string,
+	timestamp?: number,
 ): ConversationAgentMessageViewModel {
 	const part = event.type === "toolcall_end" ? event.toolCall : event.partial.content[event.contentIndex];
 	if (part?.type !== "toolCall") return message;
 	const args = isRecord(part.arguments) ? part.arguments : {};
 	const blocks = [...message.blocks];
-	const index = blocks.findIndex((block) => block.type === "tool_call" && block.toolCallId === part.id);
+	const index = blocks.findIndex(
+		(block) =>
+			block.type === "tool_call" &&
+			((part.id && block.toolCallId === part.id) ||
+				(block.argumentStreamIndex === event.contentIndex &&
+					(!part.id || block.toolCallId.startsWith(`${messageId}:tool:`)))),
+	);
+	// 终态消息也会合成 toolcall_end；不能把它当成真实生成边界。
+	const generating = event.type !== "toolcall_end";
+	const argumentStreamIndex = generating ? event.contentIndex : undefined;
 	if (index >= 0) {
 		const current = blocks[index] as ToolCallBlock;
 		blocks[index] = {
 			...current,
+			toolCallId: part.id || current.toolCallId,
 			toolName: part.name || current.toolName,
+			argumentStreamIndex,
+			generationStartedAt: current.generationStartedAt ?? (generating ? timestamp : undefined),
+			generationEndedAt: current.generationEndedAt ?? (generating ? undefined : timestamp),
 			args: Object.keys(args).length > 0 ? args : current.args,
 		};
 	} else {
 		blocks.push({
 			type: "tool_call",
 			toolCallId: part.id || `${messageId}:tool:${blocks.length}`,
+			argumentStreamIndex,
+			generationStartedAt: generating ? timestamp : undefined,
 			toolName: part.name,
 			args,
 			status: "pending",

@@ -1,3 +1,4 @@
+import { ToolActivityIcon } from "./ToolActivityIcon";
 import { CODEMODE_TOOL } from "@shared/conversation/codemode-details";
 import { toCodemodeRun } from "@shared/conversation/codemode-runs";
 import type { ToolCallBlock } from "@shared/store/atoms";
@@ -28,6 +29,7 @@ import { WriteContentView } from "./tool-views/WriteContentView";
 import { formatDurationPrecise, formatPhases, formatStartedAt } from "./tool-views/shared/format";
 import { getStringArg, parseMcpTool } from "./tool-views/shared/parse-tool";
 import { diffStatsViewProps, getToolCallDiffStats } from "./tool-views/shared/tool-diff-stats";
+import { projectToolTiming } from "./tool-views/shared/tool-timing";
 import { ToolPathTooltip } from "./tool-views/shared/ToolPathTooltip";
 
 interface ToolCallBlockProps {
@@ -103,6 +105,10 @@ function ToolCallContent({
 	const { t } = useTranslation("chat");
 	const projection = projectToolCallBlock(block, exportMode);
 
+	if (block.toolName === CODEMODE_TOOL) {
+		return <CodemodeEntryCard run={toCodemodeRun(block)} exportMode={exportMode} />;
+	}
+	const timing = projectToolTiming(block);
 	if (projection.shellCommand) {
 		return (
 			<BashTerminalCard
@@ -135,8 +141,19 @@ function ToolCallContent({
 					title={t("toolCall.metaLabel")}
 				>
 					<span className="font-medium text-muted-foreground/60">{t("toolCall.meta")}</span>
-					<span className="tabular-nums">{formatStartedAt(block.startedAt)}</span>
-					{block.durationMs !== undefined ? (
+					<span className="tabular-nums">{formatStartedAt(timing.start ?? block.startedAt)}</span>
+					{timing.durationMs !== undefined && (timing.breakdown || timing.start !== block.startedAt) ? (
+						<>
+							<span>{t("toolCall.total")} {formatDurationPrecise(timing.durationMs)}</span>
+							{timing.breakdown && (
+								<>
+									<span>{t("toolCall.generation")} {formatDurationPrecise(timing.breakdown.generation)}</span>
+									<span>{t("toolCall.waiting")} {formatDurationPrecise(timing.breakdown.waiting)}</span>
+								</>
+							)}
+							{block.durationMs !== undefined && <span>{t("toolCall.execution")} {formatDurationPrecise(block.durationMs)}</span>}
+						</>
+					) : block.durationMs !== undefined ? (
 						<>
 							<span className="text-muted-foreground/30">·</span>
 							<span className="tabular-nums">{formatDurationPrecise(block.durationMs)}</span>
@@ -389,11 +406,6 @@ function EmbeddedToolCallDetails({
 	);
 }
 
-/** A codemode call is its own entry in the list, not a row of the generic tool card. */
-function CodemodeToolCall({ block, exportMode }: { block: ToolCallBlock; exportMode: boolean }): JSX.Element {
-	return <CodemodeEntryCard run={toCodemodeRun(block)} phase={block.currentPhase} exportMode={exportMode} />;
-}
-
 export function ToolCallBlockViewHost({
 	block,
 	exportMode = false,
@@ -407,11 +419,10 @@ export function ToolCallBlockViewHost({
 	const pluginSlot = useToolCallPluginSlot(block.toolName);
 	const backgroundTask = useToolCallBackgroundTask(block.toolCallId, projection.shellCommand);
 	const expansion = useToolCallExpansion(exportMode, block.toolCallId);
-	const timing = useToolCallTiming(block);
+	const timing = useToolCallTiming(block, exportMode);
 	const approvedPlan = approvedPlanOf(block, exportMode);
 
 	if (approvedPlan) return <PlanEntryCard plan={approvedPlan} />;
-	if (block.toolName === CODEMODE_TOOL) return <CodemodeToolCall block={block} exportMode={exportMode} />;
 	if (pluginSlot) {
 		return <PluginToolCallContent block={block} mdIntro={projection.mdIntro} pluginSlot={pluginSlot} />;
 	}
@@ -426,11 +437,7 @@ export function ToolCallBlockViewHost({
 		>
 			<ToolCall.Frame>
 				<ToolCall.Trigger>
-					<ToolCall.StatusIcon
-						pending={projection.isPending}
-						icon={projection.icon}
-						iconColorClass={projection.iconColorClass}
-					/>
+					<ToolActivityIcon block={block} exportMode={exportMode} />
 					{projection.skillName ? (
 						<ToolCall.SkillBadge title={projection.skillName}>
 							<span className="truncate">{projection.skillName}</span>
@@ -493,17 +500,16 @@ export function EmbeddedToolCallBlockView({
 	const approvedPlan = approvedPlanOf(block, exportMode);
 
 	if (approvedPlan) return <PlanEntryCard plan={approvedPlan} />;
-	if (block.toolName === CODEMODE_TOOL) return <CodemodeToolCall block={block} exportMode={exportMode} />;
 	if (pluginSlot) {
 		return <PluginToolCallContent block={block} mdIntro={projection.mdIntro} pluginSlot={pluginSlot} />;
 	}
 	return (
 		<ToolCall.Embedded>
-			<EmbeddedToolCallDetails
+			{block.toolName !== CODEMODE_TOOL && <EmbeddedToolCallDetails
 				block={block}
 				aliased={aliased}
 				hasShellCommand={projection.shellCommand !== null}
-			/>
+			/>}
 			<ToolCallContent block={block} exportMode={exportMode} backgroundTask={backgroundTask} />
 		</ToolCall.Embedded>
 	);

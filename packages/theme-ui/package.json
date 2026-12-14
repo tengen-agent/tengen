@@ -378,6 +378,10 @@
 			"types": "./src/chat/EditDiffView.tsx",
 			"import": "./src/chat/EditDiffView.tsx"
 		},
+		"./chat/ExecutionIcon": {
+			"types": "./src/chat/ExecutionIcon.tsx",
+			"import": "./src/chat/ExecutionIcon.tsx"
+		},
 		"./chat/ExecutionModeSelectorView": {
 			"types": "./src/chat/ExecutionModeSelectorView.tsx",
 			"import": "./src/chat/ExecutionModeSelectorView.tsx"

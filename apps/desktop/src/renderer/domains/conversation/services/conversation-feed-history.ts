@@ -125,8 +125,26 @@ function mergeAgentItem(current: AgentItem, durable: AgentItem, running: boolean
 		};
 	}
 	const currentErrors = current.blocks.filter((block): block is ErrorBlock => block.type === "error");
-	// History keeps the failure but not the retry count and provider details seen live.
+	// 终态快照决定内容和顺序；旧记录可能没有计时，不能抹去同一调用已收到的时间。
+	const liveTools = new Map(
+		current.blocks.flatMap((block) =>
+			block.type === "tool_call" && block.status !== "pending" ? [[block.toolCallId, block] as const] : [],
+		),
+	);
 	const blocks = durable.blocks.map((block) => {
+		if (block.type === "tool_call" && current.turnId === durable.turnId) {
+			const live = liveTools.get(block.toolCallId);
+			if (!live || live.toolName !== block.toolName || block.status === "pending") return block;
+			return {
+				...block,
+				generationStartedAt: block.generationStartedAt ?? live.generationStartedAt,
+				generationEndedAt: block.generationEndedAt ?? live.generationEndedAt,
+				startedAt: block.startedAt ?? live.startedAt,
+				durationMs: block.durationMs ?? live.durationMs,
+				phases: block.phases ?? live.phases,
+			};
+		}
+		// History keeps the failure but not the retry count and provider details seen live.
 		if (block.type !== "error") return block;
 		const live = currentErrors.find((candidate) => sameError(candidate, block));
 		if (!live) return block;

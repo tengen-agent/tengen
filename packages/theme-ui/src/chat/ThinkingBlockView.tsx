@@ -1,3 +1,4 @@
+import { ExecutionIcon } from "./ExecutionIcon";
 import { Slot } from "radix-ui";
 import {
 	createContext,
@@ -147,7 +148,7 @@ export const ThinkingBlockTrigger = forwardRef<HTMLButtonElement, ThinkingBlockT
 	},
 );
 
-/** 宿主按这个类名挂「进行中」呼吸动画；CSS 只写静止态。 */
+/** @deprecated 新的思考图标由宿主驱动内部闪电。 */
 export const THINKING_ICON_LIVE_CLASS = "thinking-icon-breathe";
 
 export interface ThinkingBlockIconProps {
@@ -156,14 +157,7 @@ export interface ThinkingBlockIconProps {
 }
 
 export function ThinkingBlockIcon({ active = false }: ThinkingBlockIconProps): JSX.Element {
-	return (
-		<span
-			aria-hidden="true"
-			className={`icon-[solar--lightbulb-bolt-linear] h-3.5 w-3.5 shrink-0 ${PROCESS_ICON_TONE}${
-				active ? ` ${THINKING_ICON_LIVE_CLASS}` : ""
-			}`}
-		/>
-	);
+	return <ExecutionIcon kind="thinking" active={active} className={`h-3.5 w-3.5 shrink-0 ${PROCESS_ICON_TONE}`} />;
 }
 
 /** 行内位置一：与工具行的「读取」「搜索」同一样式。 */

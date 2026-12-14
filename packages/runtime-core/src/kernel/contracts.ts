@@ -27,6 +27,7 @@ import type {
 } from "../runtime-execution-observation.js";
 import type { ContextCompactionEligibility } from "../session-context-state.js";
 import type { RuntimeSessionObservationEvent } from "../session-observation.js";
+import type { ToolResultTiming } from "../tool-timing.js";
 
 export type AgentSessionState = "idle" | "running" | "cancelling" | "closing" | "recovery_required" | "closed";
 
@@ -1032,6 +1033,8 @@ export type TurnEngineEvent =
 	| {
 			readonly type: "message";
 			readonly message: Message;
+			/** 与工具结果一同提交的展示元数据，不属于模型消息。 */
+			readonly toolTiming?: ToolResultTiming;
 			readonly messageId?: string;
 			readonly failure?: RuntimeFailure;
 			readonly origin?: RuntimeMessageOrigin;

@@ -304,7 +304,9 @@ async function consumeModelResponse(
 					// deltas after the user has requested cancellation.
 					if (signal.aborted) throw abortError(signal.reason);
 					if ("partial" in event && event.partial) lastPartial = event.partial;
-					emit({ type: "model_event", modelCallIndex, event });
+					const toolInput =
+						event.type === "toolcall_start" || event.type === "toolcall_delta" || event.type === "toolcall_end";
+					emit({ type: "model_event", modelCallIndex, event, ...(toolInput ? { observedAt: Date.now() } : {}) });
 					if (event.type === "error") {
 						return {
 							message: event.error,

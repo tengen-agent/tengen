@@ -264,17 +264,21 @@ describe("toolLabel", () => {
 		});
 		// Work 模式里技能名在标签上，行内只放参数。
 		expect(toolLabel(skillBlock, true).detail).toBe("extract tables");
-		expect(toolIcon("invoke_skill")).toBe("icon-[solar--magic-stick-3-linear]");
+		expect(toolIcon("invoke_skill")).toBe("skill");
 		expect(toolIcon("mcp_github_list_prs")).toBe("icon-[solar--plug-circle-linear]");
-		expect(toolIcon("bash")).toBe("icon-[solar--programming-linear]");
+		expect(toolIcon("bash")).toBe("shell");
 		expect(toolIcon("bash", { isBackground: true })).toBe("icon-[solar--server-square-cloud-linear]");
-		expect(toolIcon("task_output")).toBe("icon-[solar--monitor-linear]");
+		expect(toolIcon("task_output")).toBe("icon-[solar--file-terminal-linear]");
 		expect(toolIcon("task_stop")).toBe("icon-[solar--stop-circle-linear]");
-		expect(toolIcon("edit")).toBe("icon-[solar--pen-2-linear]");
-		expect(toolIcon("write")).toBe("icon-[solar--document-add-linear]");
+		expect(toolIcon("edit")).toBe("edit");
+		expect(toolIcon("write")).toBe("write");
 		expect(toolIcon("generate_image")).toBe("icon-[solar--gallery-add-linear]");
-		expect(toolIcon("todo")).toBe("icon-[solar--checklist-minimalistic-linear]");
-		expect(toolIcon("unknown_plugin_tool")).toBe("icon-[mdi--wrench-outline]");
+		expect(toolIcon("todo")).toBe("todo");
+		expect(toolIcon("dir_tree")).toBe("tree");
+		expect(toolIcon("glob")).toBe("glob");
+		expect(toolIcon("grep")).toBe("search");
+		expect(toolIcon("codemode")).toBe("codemode");
+		expect(toolIcon("unknown_plugin_tool")).toBe("tool");
 	});
 
 	it("distinguishes background bash launches, auto-promoted commands, and task_output/task_stop titles", () => {

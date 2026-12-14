@@ -81,6 +81,7 @@ describe("processSummaryModel", () => {
 			thinking("复核"),
 			tool("bash", { command: "echo hi" }, { status: "error" }),
 			tool("bash", { command: "pwd" }),
+			tool("codemode"),
 			tool("invoke_skill", { name: "pdf" }),
 			tool("mcp_github_search"),
 			tool("mcp_linear_list"),
@@ -91,6 +92,7 @@ describe("processSummaryModel", () => {
 			{
 				toolCount: (count) => `${count} 个工具`,
 				shellCount: (count) => `${count} 条命令`,
+				codemodeCount: (count) => `${count} 次脚本`,
 				hasThinking: "含思考",
 				errorCount: (count) => `${count} 项异常`,
 				skillChip: (name) => `技能: ${name}`,
@@ -100,12 +102,13 @@ describe("processSummaryModel", () => {
 			"43秒",
 		);
 
-		// 共 5 次工具调用（含 2 次命令执行）→ 剥离为 3 个工具 + 2 条命令，不重复计数。
-		expect(view.summaryParts).toEqual(["43秒", "3 个工具", "2 条命令", "含思考"]);
+		// 共 6 次外层调用 → 3 个工具 + 2 条命令 + 1 次脚本，不重复计数。
+		expect(view.summaryParts).toEqual(["43秒", "3 个工具", "2 条命令", "1 次脚本", "含思考"]);
 		expect(view.metrics).toEqual([
 			{ kind: "duration", icon: "icon-[solar--clock-circle-linear]", value: "43秒", label: "43秒" },
-			{ kind: "tool", icon: "icon-[mdi--wrench-outline]", value: "3", label: "3 个工具" },
+			{ kind: "tool", icon: "icon-[solar--wrench-linear]", value: "3", label: "3 个工具" },
 			{ kind: "shell", icon: "icon-[solar--programming-linear]", value: "2", label: "2 条命令" },
+			{ kind: "codemode", icon: "icon-[solar--code-linear]", value: "1", label: "1 次脚本" },
 			{ kind: "thinking", icon: "icon-[solar--lightbulb-bolt-linear]", value: "2", label: "含思考" },
 		]);
 		expect(view.hasError).toBe(true);
@@ -140,6 +143,7 @@ describe("processSummaryModel", () => {
 			read: "读取文件",
 			write: "修改文件",
 			shell: "执行命令",
+			codemode: "运行脚本",
 			skill: "加载技能",
 			mcp: "调用 MCP",
 			fallback: "处理中",

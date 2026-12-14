@@ -35,6 +35,7 @@ import { formatTurnDuration } from "../components/message-list/turnDuration";
 import type { AssistantMessageModel } from "../components/message-list/types";
 import { WorkSegmentRenderer } from "../components/message-list/WorkSegmentRenderer";
 import { useAssistantMessageModel } from "../hooks/useAssistantMessageModel";
+import { useExecutionActivity } from "../hooks/useExecutionActivity";
 import { useMessageReveal } from "../hooks/useMessageReveal";
 import { useConversationFeed } from "./feed";
 import { useMessageRow } from "./message-scope";
@@ -123,6 +124,7 @@ function useAgentMessageLabels() {
 			summaryLabels: {
 				toolCount: (count: number) => t("messageList.processSummary.toolCount", { count }),
 				shellCount: (count: number) => t("messageList.processSummary.shellCount", { count }),
+				codemodeCount: (count: number) => t("messageList.processSummary.codemodeCount", { count }),
 				hasThinking: t("messageList.processSummary.hasThinking"),
 				errorCount: (count: number) => t("messageList.processSummary.errorCount", { count }),
 				skillChip: (name: string) => t("messageList.processSummary.skillChip", { name }),
@@ -216,7 +218,7 @@ function useAgentMessageInputState(receivedInput: AgentMessageInput): AgentMessa
 		[model.processSummary, labels.summaryLabels, durationLabel],
 	);
 	const diff = diffStatsViewProps(model.processSummary?.diff, t, "process", !exportMode);
-	const showSummary = !model.isCurrentlyStreaming || diff !== undefined;
+	const showSummary = !model.isCurrentlyStreaming || diff !== undefined || Boolean(model.processSummary?.codemodeCount);
 	const foldSummary: FoldSummary = {
 		metrics: (showSummary && summaryView?.metrics) || [],
 		summaryParts: (showSummary && summaryView?.summaryParts) || [],
@@ -373,12 +375,22 @@ function AgentMessageHeader() {
 
 /** The work summary bar: elapsed time while running, then a toggle for the process steps. */
 function AgentMessageFold() {
-	const { fold, expanded, toggleExpanded, labels } = useAgentMessagePart("AgentMessage.Fold");
+	const { fold, expanded, toggleExpanded, labels, input, model } = useAgentMessagePart("AgentMessage.Fold");
+	const { message } = input;
+	const preferences = useAtomValue(chatDisplayPreferencesAtom);
+	const activity = useExecutionActivity({
+		scope: message.id,
+		blocks: message.blocks,
+		thinking: preferences.showThinking && (message.thinkingActive ?? Boolean(model.liveThinkingId)),
+		requesting: message.activeModelCall !== undefined,
+		terminal: message.phase === "failed" ? "error" : message.phase === "aborted" ? "cancelled" : fold?.kind === "complete" ? "completed" : undefined,
+	});
 	if (!fold) return null;
 	const streaming = fold.kind === "streaming";
 	return (
 		<AssistantMessagePrimitive.Fold
 			state={fold.kind}
+			activity={activity}
 			count={fold.count}
 			expanded={streaming || expanded}
 			startedAt={streaming ? fold.startedAt : undefined}
@@ -516,7 +528,9 @@ function AgentMessageContent() {
 							isStreamingTail={index === streamingTailIndex}
 							isLiveActivity={isCurrentlyStreaming && index === segments.length - 1}
 							isStreamingMessage={isCurrentlyStreaming}
-						liveDiff={liveToolDiff}
+							modelRequesting={input.message.activeModelCall !== undefined}
+							thinkingActive={input.message.thinkingActive}
+							liveDiff={liveToolDiff}
 							isProcessSegment={isCurrentlyStreaming && index < streamingTailIndex}
 							liveThinkingId={liveThinkingId}
 							presentation={presentationFor(segment as BlockSegment)}
@@ -539,6 +553,8 @@ function AgentMessageContent() {
 						isStreamingTail={isTailSegment}
 						isLiveActivity={isCurrentlyStreaming && isLastSegment}
 						isStreamingMessage={isCurrentlyStreaming}
+						modelRequesting={input.message.activeModelCall !== undefined}
+						thinkingActive={input.message.thinkingActive}
 						liveDiff={liveToolDiff}
 						isProcessSegment={!hasFoldedProcess && isCurrentlyStreaming && segmentIndex < streamingTailIndex}
 						liveThinkingId={liveThinkingId}

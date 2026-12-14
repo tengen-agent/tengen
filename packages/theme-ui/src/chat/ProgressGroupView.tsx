@@ -1,3 +1,4 @@
+import { ExecutionIcon, type ExecutionIconKind } from "./ExecutionIcon";
 import { Slot } from "radix-ui";
 import {
 	createContext,
@@ -124,15 +125,13 @@ export const ProgressGroupTrigger = forwardRef<HTMLButtonElement, ProgressGroupT
 	},
 );
 
-export function ProgressGroupStatus(): JSX.Element {
-	const { done } = useProgressGroupContext("ProgressGroup.Status");
+export function ProgressGroupStatus({ activity }: { activity?: { kind: ExecutionIconKind; active: boolean } }): JSX.Element {
+	const { done, exportMode } = useProgressGroupContext("ProgressGroup.Status");
 	return (
-		<span
-			className={
-				done
-					? "icon-[solar--check-circle-linear] h-3.5 w-3.5 shrink-0 text-emerald-400"
-					: "icon-[solar--refresh-linear] h-3.5 w-3.5 shrink-0 animate-spin text-primary/70"
-			}
+		<ExecutionIcon
+			kind={done ? "completed" : (activity?.kind ?? "model")}
+			active={!done && !exportMode && (activity?.active ?? true)}
+			className={done ? "text-emerald-400" : "text-primary/70"}
 		/>
 	);
 }
