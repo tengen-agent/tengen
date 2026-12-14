@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ language: { language: "en" } }));
 vi.mock("@shared/i18n", () => ({
 	i18n: {
-		t: (key: string, options?: { names?: string }) => options?.names ? `${key}: ${options.names}` : key,
+		t: (key: string, options?: { names?: string; source?: string; ability?: string }) =>
+			[key, options?.names, options?.source, options?.ability].filter(Boolean).join(" "),
 	},
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ i18n: mocks.language }) }));
@@ -117,6 +118,24 @@ describe("useAbilityData markets", () => {
 		const { result } = renderHook(() => useAbilityData());
 		await waitFor(() => expect(result.current.refreshing).toBe(false));
 		expect(result.current.error).toContain("abilities:error.loadFailed");
+	});
+
+	it("identifies the invalid ability on first load and clears the error after a successful refresh", async () => {
+		const broken = catalog("", true);
+		broken.abilities = [];
+		broken.snapshots[0] = {
+			...broken.snapshots[0]!, abilities: [], marketplaceVersion: null, syncedAt: null,
+			error: "ability-mismatch", mismatchedAbility: "bundle:shimo@0.1.0",
+		};
+		api.listOpenMarketplaces.mockResolvedValue(broken);
+		const { result } = renderHook(() => useAbilityData());
+		await waitFor(() => expect(result.current.refreshing).toBe(false));
+		expect(result.current.error).toContain("Official");
+		expect(result.current.error).toContain("bundle:shimo@0.1.0");
+		expect(result.current.error).not.toContain("sourcesFailed");
+		act(() => result.current.refresh());
+		await waitFor(() => expect(result.current.market[0]?.slug).toBe("x-api-mcp"));
+		expect(result.current.error).toBeNull();
 	});
 
 	it("retains stale content and clears the warning after a successful single-source retry", async () => {

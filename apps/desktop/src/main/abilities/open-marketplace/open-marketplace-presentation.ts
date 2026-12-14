@@ -106,6 +106,12 @@ export interface AbilityPresentationIdentity {
 	version: string;
 }
 
+export class AbilityPresentationMismatchError extends Error {
+	constructor(readonly expectedAbility: string) {
+		super(`Presentation identity does not match ability: ${expectedAbility}`);
+	}
+}
+
 export interface OpenMarketplacePresentation {
 	icon?: string;
 	detail: OpenMarketplaceDetail;
@@ -317,7 +323,7 @@ export function readMarketplaceMemberMetadata(
 		JSON.parse(readTextFile(sourceDir, ABILITY_PRESENTATION_FILE, MAX_DESCRIPTOR_BYTES)) as unknown,
 	);
 	if (descriptor.type !== member.type || descriptor.slug !== member.slug) {
-		throw new Error(`Bundle member identity does not match package: ${member.type}:${member.slug}`);
+		throw new AbilityPresentationMismatchError(`${member.type}:${member.slug}`);
 	}
 	if ("config" in descriptor || "source" in descriptor) {
 		throw new Error("Member installation configuration must stay in its package manifest");
@@ -327,7 +333,7 @@ export function readMarketplaceMemberMetadata(
 			compareAppVersions(left.version, right.version) >= 0 ? left : right,
 		);
 		if (descriptor.version !== latest.version) {
-			throw new Error(`Bundle member version does not match latest release: ${member.slug}`);
+			throw new AbilityPresentationMismatchError(`${member.type}:${member.slug}@${latest.version}`);
 		}
 	}
 	// Referenced details are resolved separately, with the same path/size limits as listed abilities.
@@ -362,9 +368,7 @@ export function loadAbilityPackagePresentation(
 		descriptor.slug !== identity.slug ||
 		descriptor.version !== identity.version
 	) {
-		throw new Error(
-			`Presentation identity does not match ability: ${identity.type}:${identity.slug}@${identity.version}`,
-		);
+		throw new AbilityPresentationMismatchError(`${identity.type}:${identity.slug}@${identity.version}`);
 	}
 	const resolveAssetUrl =
 		assetUrlResolver ?? ((absolutePath: string) => createLocalPresentationAssetUrl(absolutePath, assetVersion));
