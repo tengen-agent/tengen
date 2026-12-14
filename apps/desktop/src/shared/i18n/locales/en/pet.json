@@ -10,6 +10,14 @@
 		"debugFrameDesc": "Show the window bounds and video area bounds, and display the live window and video sizes inside the pet window.",
 		"size": "Size",
 		"sizeDesc": "Change how big Vivi appears on your desktop. You can also scroll over Vivi to fine-tune.",
+		"openMainWindow": "Open main window",
+		"openMainWindowDesc": "Click Vivi to bring Tengen to the front. Dragging won’t open the window.",
+		"openMainWindowModes": {
+			"off": "Off",
+			"singleClick": "Single-click",
+			"doubleClick": "Double-click"
+		},
+		"openMainWindowSaveFailed": "Couldn’t save the click setting. Please try again.",
 		"autoMode": "Switch actions automatically",
 		"autoModeDesc": "Vivi picks actions based on the time and your sessions. Turn off to keep the action you chose.",
 		"actions": {

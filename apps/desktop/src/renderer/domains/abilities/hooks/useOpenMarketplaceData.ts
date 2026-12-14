@@ -119,13 +119,26 @@ export function useOpenMarketplaceData() {
 	const failedSources = catalog.sources.filter(
 		(source) => source.enabled && catalog.failedSourceIds.includes(source.id),
 	);
-	// 版本过旧的源单独成句：把它混进「同步失败」里，用户只会一遍遍去查网络。
-	const outdatedIds = new Set(
-		catalog.snapshots.filter((snapshot) => snapshot.error === "app-outdated").map((snapshot) => snapshot.sourceId),
-	);
-	const outdatedNames = failedSources.filter((source) => outdatedIds.has(source.id)).map((source) => source.name);
-	const failedNames = failedSources.filter((source) => !outdatedIds.has(source.id)).map((source) => source.name);
+	const outdatedNames: string[] = [];
+	const failedNames: string[] = [];
+	const mismatches: string[] = [];
+	for (const source of failedSources) {
+		const snapshot = catalog.snapshots.find((item) => item.sourceId === source.id);
+		if (snapshot?.error === "app-outdated") {
+			outdatedNames.push(source.name);
+		} else if (snapshot?.error === "ability-mismatch" && snapshot.mismatchedAbility) {
+			mismatches.push(
+				i18n.t("abilities:error.sourceMismatch", {
+					source: source.name,
+					ability: snapshot.mismatchedAbility,
+				}),
+			);
+		} else {
+			failedNames.push(source.name);
+		}
+	}
 	const messages = [
+		...mismatches,
 		failedNames.length ? i18n.t("abilities:error.sourcesFailed", { names: failedNames.join(", ") }) : null,
 		outdatedNames.length ? i18n.t("abilities:error.sourcesOutdated", { names: outdatedNames.join(", ") }) : null,
 	].filter((message): message is string => message !== null);

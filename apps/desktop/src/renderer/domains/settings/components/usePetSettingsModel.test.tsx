@@ -72,6 +72,27 @@ describe("Tengen Vivi 设置模型", () => {
 		expect(desktop.savedPatches[0]?.videoScale).toBeCloseTo(1.15);
 	});
 
+	it("仅保存点击方式，失败后回到上次选择并可重试", async () => {
+		const { result } = await renderModel();
+		expect(result.current.openMainWindow.value).toBe("off");
+		await act(async () => result.current.openMainWindow.onValueChange("double-click"));
+		expect(result.current.config.openMainWindowMode).toBe("double-click");
+		expect(desktop.savedPatches).toEqual([{ openMainWindowMode: "double-click" }]);
+
+		const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		pet.setConfig.mockRejectedValueOnce(new Error("write failed"));
+		try {
+			await act(async () => result.current.openMainWindow.onValueChange("single-click"));
+			expect(result.current.openMainWindow.value).toBe("double-click");
+			expect(result.current.openMainWindow.error).toBe("settings.openMainWindowSaveFailed");
+		} finally {
+			log.mockRestore();
+		}
+		await act(async () => result.current.openMainWindow.onValueChange("single-click"));
+		expect(result.current.openMainWindow.error).toBeUndefined();
+		expect(result.current.config.openMainWindowMode).toBe("single-click");
+	});
+
 	it("按分组列出动作，带上可播放的视频地址", async () => {
 		const { result } = await renderModel();
 

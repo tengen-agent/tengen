@@ -136,7 +136,7 @@ describe("message content compound primitives", () => {
 		expect(screen.getByText("config body")).toBeTruthy();
 	});
 
-	it("renders green circle-check when progress group is done and spinner while running", () => {
+	it("renders green circle-check when progress group is done and live model while running", () => {
 		const { container, rerender } = render(
 			<ProgressGroup.Root blockCount={1} done={false}>
 				<ProgressGroup.Frame>
@@ -147,7 +147,7 @@ describe("message content compound primitives", () => {
 				</ProgressGroup.Frame>
 			</ProgressGroup.Root>,
 		);
-		expect(container.querySelector(".icon-\\[solar--refresh-linear\\].animate-spin")).toBeTruthy();
+		expect(container.querySelector("[data-execution-icon='model'][data-active]")).toBeTruthy();
 		expect(container.querySelector("[data-font-scope='process']")).not.toBeNull();
 
 		rerender(
@@ -160,7 +160,7 @@ describe("message content compound primitives", () => {
 				</ProgressGroup.Frame>
 			</ProgressGroup.Root>,
 		);
-		expect(container.querySelector(".icon-\\[solar--check-circle-linear\\].text-emerald-400")).toBeTruthy();
+		expect(container.querySelector("[data-execution-icon='completed'].text-emerald-400")).toBeTruthy();
 		expect(container.querySelector(".icon-\\[solar--stars-minimalistic-linear\\]")).toBeNull();
 	});
 });

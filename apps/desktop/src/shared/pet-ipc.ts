@@ -1,5 +1,8 @@
 import type { PetActionId } from "./pet-actions.js";
+import type { PetOpenMainWindowMode } from "./pet-config.js";
 
+export type PetClickGesture = Exclude<PetOpenMainWindowMode, "off">;
+export const PET_CLICK_CHANNEL = "tengen:pet:click";
 export const PET_COMMAND_CHANNEL = "tengen:pet:command";
 export const PET_CONFIG_CHANGED_CHANNEL = "tengen:pet:config-changed";
 export const PET_RESIZE_BY_WHEEL_CHANNEL = "tengen:pet:resize-by-wheel";
@@ -77,6 +80,7 @@ export type PetCommandListener = (command: PetCommand) => void;
 
 export type PetBridge = {
 	onCommand(listener: PetCommandListener): () => void;
+	reportClick(gesture: PetClickGesture): Promise<void>;
 	resizeByWheel(deltaY: number): Promise<void>;
 	resizeVideoByWheel(actionId: PetActionId, deltaY: number): Promise<void>;
 	beginWindowMove(): Promise<void>;

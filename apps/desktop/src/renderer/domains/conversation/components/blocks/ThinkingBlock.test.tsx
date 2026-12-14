@@ -100,7 +100,7 @@ describe("思考进行中", () => {
 
 		const toggle = screen.getByRole("button", { name: "思考" });
 		expect(toggle.getAttribute("aria-expanded")).toBe("true");
-		expect(toggle.querySelector(".thinking-icon-breathe")).not.toBeNull();
+		expect(toggle.querySelector("[data-execution-icon='thinking'][data-active]")).not.toBeNull();
 		expect(container.querySelector("strong")?.textContent).toBe("Checking parser release history");
 		expect(container.querySelector("pre code")?.textContent).toBe("const x = 1;");
 		expect(container.textContent).not.toContain("**Checking parser release history**");
@@ -136,7 +136,7 @@ describe("思考进行中", () => {
 
 		expect(screen.getByRole("button", { name: "思考" })).toBe(toggle);
 		expect(toggle.getAttribute("aria-expanded")).toBe("false");
-		expect(toggle.querySelector(".thinking-icon-breathe")).toBeNull();
+		expect(toggle.querySelector("[data-execution-icon='thinking'][data-active]")).toBeNull();
 		// 窗口不是瞬间消失：先播完收起过渡，再换成完整正文的折叠面板。
 		expect(container.querySelector("[style*='max-height']")).not.toBeNull();
 		await waitFor(() => expect(container.querySelector("[style*='max-height']")).toBeNull());

@@ -1,3 +1,4 @@
+import { ExecutionIcon } from "@tengen-agent/theme-ui/chat/ExecutionIcon";
 import { compactCallArgument } from "@shared/conversation/codemode-runs";
 import type { CodemodeCallRecord } from "@tengen/coding-agent/codemode";
 import { useTranslation } from "react-i18next";
@@ -21,10 +22,12 @@ export function CodemodeCallRow({ call }: { call: CodemodeCallRecord }): JSX.Ele
 		<details className="min-w-0 text-[11px]" open={failed || undefined} data-status={call.status}>
 			<summary className="flex min-w-0 cursor-pointer list-none items-baseline gap-2 py-0.5 [&::-webkit-details-marker]:hidden">
 				<span
-					className={`${toolIcon(call.toolName)} size-3 shrink-0 translate-y-[2px] ${failed ? "text-destructive/70" : "text-emerald-400"}`}
+					className={`inline-flex size-3 shrink-0 translate-y-[2px] ${failed ? "text-destructive/70" : "text-emerald-400"}`}
 					role="img"
 					aria-label={failed ? t("codemodeView.statusError") : t("codemodeView.statusOk")}
-				/>
+				>
+					<ExecutionIcon kind={toolIcon(call.toolName)} className="size-3" />
+				</span>
 				{server ? <span className="shrink-0 text-muted-foreground/50">{server}</span> : null}
 				<span className="shrink-0 font-medium text-foreground/70">{callName(call.toolName)}</span>
 				<span className="min-w-0 flex-1 truncate font-mono text-muted-foreground/50" title={call.inputPreview}>

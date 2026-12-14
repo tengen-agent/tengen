@@ -91,7 +91,13 @@ export interface SessionPathChangedEvent extends SessionEventBase {
 	reason: string;
 }
 
-export interface ToolStartEvent extends SessionEventBase {
+/** 参数生成的绝对毫秒时间，不含调度和工具执行；没有流式边界的调用可缺省。 */
+export interface ToolGenerationTiming {
+	readonly generationStartedAt?: number;
+	readonly generationEndedAt?: number;
+}
+
+export interface ToolStartEvent extends SessionEventBase, ToolGenerationTiming {
 	type: "tool.start";
 	toolCallId: string;
 	toolName: string;
@@ -120,7 +126,7 @@ export interface ToolPhaseEvent extends SessionEventBase {
 	atMs: number;
 }
 
-export interface ToolEndEvent extends SessionEventBase {
+export interface ToolEndEvent extends SessionEventBase, ToolGenerationTiming {
 	type: "tool.end";
 	toolCallId: string;
 	toolName: string;
@@ -520,7 +526,7 @@ export type HistoryEntry =
 	| { type: "prompt_ref_marker"; promptRef: PromptResourceRef; timestamp: string }
 	/** Marker that the next user message was sent with structured filesystem attachments. */
 	| { type: "prompt_attachments_marker"; attachments: PromptAttachmentRef[]; timestamp: string }
-	| {
+	| (ToolGenerationTiming & {
 			type: "tool_timing";
 			toolCallId: string;
 			toolName: string;
@@ -528,7 +534,7 @@ export type HistoryEntry =
 			durationMs: number;
 			phases: ToolPhase[];
 			timestamp: string;
-	  };
+	  });
 
 export interface SessionFacade {
 	listSandboxGrants(sessionId: string): RuntimeSandboxGrantInfo[];

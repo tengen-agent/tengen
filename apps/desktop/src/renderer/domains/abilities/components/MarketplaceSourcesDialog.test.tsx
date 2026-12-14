@@ -6,7 +6,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("react-i18next", () => ({
-	useTranslation: () => ({ t: (key: string, options?: Record<string, unknown>) => options?.error ?? key }),
+	useTranslation: () => ({
+		t: (key: string, options?: Record<string, unknown>) => options?.error ?? (options?.ability ? `${key} ${options.ability}` : key),
+	}),
 }));
 
 import { MarketplaceSourcesDialog } from "./MarketplaceSourcesDialog";
@@ -88,6 +90,19 @@ describe("MarketplaceSourcesDialog", () => {
 		await waitFor(() => expect(onRefresh).toHaveBeenCalledWith("custom-1"));
 		await user.click(screen.getByRole("switch", { name: "abilities:sources.actions.autoUpdate" }));
 		await waitFor(() => expect(onUpdate).toHaveBeenCalledWith("custom-1", { autoUpdate: false }));
+	});
+
+	it("shows the invalid ability in the failed source status even when cached", () => {
+		const item = source({});
+		const snapshot = {
+			source: item, sourceId: item.id, repository: item.repository, stale: true,
+			marketplaceVersion: "0.1.0", syncedAt: item.createdAt, abilities: [],
+			error: "ability-mismatch" as const, mismatchedAbility: "bundle:shimo@0.1.0",
+		};
+		render(<MarketplaceSourcesDialog sources={[item]}
+			catalog={{ sources: [item], snapshots: [snapshot], abilities: [], failedSourceIds: [item.id] }}
+			onAdd={onAdd} onUpdate={onUpdate} onRemove={onRemove} onClose={onClose} onRefresh={onRefresh} />);
+		expect(screen.getByRole("status").textContent).toContain("bundle:shimo@0.1.0");
 	});
 
 	it("shows a sync failure and prevents refreshing disabled sources", () => {

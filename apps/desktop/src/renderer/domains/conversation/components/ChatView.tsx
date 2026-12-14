@@ -16,6 +16,7 @@ import type { HeaderActionBarItem } from "@tengen-agent/theme-ui/chat";
 import { SandboxGrantsBadge } from "./SandboxGrantsBadge";
 import { ChatHeaderNewSessionButton } from "./chat-view/ChatHeaderNewSessionButton";
 import { DefaultChatView, ChatComposer } from "./chat-view/DefaultChatView";
+import { WorkflowFooterItems } from "../session-conversation/WorkflowFooterItems";
 import { SessionConversation } from "../session-conversation/SessionConversation";
 import { DefaultInputBarConnector } from "./input-bar/DefaultInputBarConnector";
 import type { ChatViewProps } from "./chat-view/types";
@@ -178,6 +179,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
 				onSend={props.onSend}
 				onAbort={onAbort}
 			/>
+			<WorkflowFooterItems workspace={workspace} />
 			<DefaultChatComposer {...props} workSurface={model.workSurface} activityWorkspaceId={workspace.id} />
 		</DefaultChatView>
 	);

@@ -111,7 +111,8 @@
 		"errors": {
 			"developmentUnsupported": "Automatic updates are unavailable in development mode",
 			"configurationUnavailable": "This build has no update source configured",
-			"checkFailed": "Couldn't reach the update server (GitHub). Check your network or proxy and try again, or download the latest version from GitHub.",
+			"networkError": "Couldn't reach the update server (GitHub). Check your network or proxy and try again, or download the latest version from GitHub.",
+			"checkFailed": "An internal error occurred while checking for updates. Restart and try again, or download the latest version from GitHub.",
 			"metadataUnavailable": "The update manifest for the latest release isn't ready yet. Try again later, or download the latest version from GitHub.",
 			"rateLimited": "The update server is temporarily rate-limiting requests. Try again later, or download the latest version from GitHub.",
 			"serverError": "The update server returned an unexpected response. Try again later, or download the latest version from GitHub.",

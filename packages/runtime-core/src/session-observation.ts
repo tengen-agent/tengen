@@ -1,6 +1,6 @@
 import type { ToolPhase } from "@tengen/agent-core";
 import type { AssistantMessageEvent, CacheUsageReporting } from "@tengen/ai";
-import type { RuntimeEventSource, SessionError, SessionNoticeCode } from "./contracts.js";
+import type { RuntimeEventSource, SessionError, SessionNoticeCode, ToolGenerationTiming } from "./contracts.js";
 import type { RuntimeFailure } from "./failure-contract.js";
 import type { SessionExtensionObservation } from "./session-extensions/contracts.js";
 
@@ -33,13 +33,13 @@ export type RuntimeSessionObservationEvent = RuntimeSessionObservationBase &
 				readonly modelCallIndex: number;
 				readonly event: AssistantMessageEvent;
 		  }
-		| {
+		| (ToolGenerationTiming & {
 				readonly type: "tool.start";
 				readonly toolCallId: string;
 				readonly toolName: string;
 				readonly args: unknown;
 				readonly startedAt: number;
-		  }
+		  })
 		| {
 				readonly type: "tool.update";
 				readonly toolCallId: string;
@@ -53,7 +53,7 @@ export type RuntimeSessionObservationEvent = RuntimeSessionObservationBase &
 				readonly label: string;
 				readonly atMs: number;
 		  }
-		| {
+		| (ToolGenerationTiming & {
 				readonly type: "tool.end";
 				readonly toolCallId: string;
 				readonly toolName: string;
@@ -62,7 +62,7 @@ export type RuntimeSessionObservationEvent = RuntimeSessionObservationBase &
 				readonly startedAt: number;
 				readonly durationMs: number;
 				readonly phases: readonly ToolPhase[];
-		  }
+		  })
 		| {
 				readonly type: "usage.update";
 				readonly input: number;

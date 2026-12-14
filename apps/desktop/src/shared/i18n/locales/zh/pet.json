@@ -10,6 +10,14 @@
 		"debugFrameDesc": "显示窗口边界、视频区域边界，并在桌宠窗口内实时展示窗口大小和视频大小。",
 		"size": "大小",
 		"sizeDesc": "调整 Vivi 在桌面上的大小。也可以在 Vivi 身上滚动滚轮微调。",
+		"openMainWindow": "打开主窗口",
+		"openMainWindowDesc": "点击桌宠，让 Tengen 主窗口回到前台。拖动不会打开窗口。",
+		"openMainWindowModes": {
+			"off": "关闭",
+			"singleClick": "单击",
+			"doubleClick": "双击"
+		},
+		"openMainWindowSaveFailed": "无法保存打开方式，请重试。",
 		"autoMode": "自动切换动作",
 		"autoModeDesc": "根据时间和会话状态自己换动作；关闭后保持你选的动作。",
 		"actions": {

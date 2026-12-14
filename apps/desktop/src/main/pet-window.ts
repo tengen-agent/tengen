@@ -660,7 +660,13 @@ export function movePetWindow(): void {
 
 export function endPetWindowMove(): void {
 	const win = getLivePetWindow();
-	if (windowMoveSession && win) {
+	// 单击也会建立移动会话；只有实际移动过光标才需要保存位置。
+	const session = windowMoveSession;
+	if (
+		session &&
+		win &&
+		(session.lastCursor.x !== session.startCursor.x || session.lastCursor.y !== session.startCursor.y)
+	) {
 		const { x, y } = win.getBounds();
 		rememberWindowPlacement({ petPosition: { x, y } });
 	}

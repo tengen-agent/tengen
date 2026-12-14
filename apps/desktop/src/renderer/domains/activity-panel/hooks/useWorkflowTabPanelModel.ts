@@ -1,131 +1,109 @@
-import { subagentErrorPresentation, subagentObjective, subagentUsageLabel } from "@shared/lib/subagent-presentation";
+import { useSubagentClock } from "@shared/hooks/useSubagentClock";
+import { formatBackgroundWorkDuration } from "@shared/lib/background-work";
+import {
+	subagentErrorPresentation,
+	subagentName,
+	subagentObjective,
+	subagentUsageLabel,
+} from "@shared/lib/subagent-presentation";
 import { workflowProgressLabel, workflowStatusMeta } from "@shared/lib/workflow-status";
 import {
-	type ChatConversationItem,
 	getSubagentsForSession,
 	isSubagentActive,
-	isWorkflowTask,
-	type SubagentTask,
-	selectedWorkflowIdAtom,
+	selectedSubagentByWorkspaceAtom,
+	subagentKey,
 	subagentsBySessionAtom,
-	workflowDisplayName,
+	viewedSubagentFailuresAtom,
 } from "@shared/store/atoms";
 import type { WorkflowSwitcherItem } from "@tengen-agent/theme-ui/activity";
-import { useAtom, useAtomValue } from "jotai";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { fullHistoryToChat } from "../../conversation/services/chat-service";
-import { useActivityRuntimeIds } from "../registry/context";
+import { useActivityTabActivation } from "../registry/activation-context";
+import { useActivityWorkspace } from "../registry/context";
 import { collectRuntimeScoped } from "../services/runtime-scope";
+import { useSubagentTranscript } from "./useSubagentTranscript";
 
-export interface WorkflowTabPanelModel {
-	items: WorkflowSwitcherItem[];
-	selected: SubagentTask | null;
-	messages: ChatConversationItem[];
-	emptyLabel: string;
-	stopLabel: string;
-	noTranscriptLabel: string;
-	onSelect: (id: string) => void;
-	onStop: (id: string) => void;
-}
-
-export function useWorkflowTabPanelModel(): WorkflowTabPanelModel {
+export function useWorkflowTabPanelModel() {
 	const { t } = useTranslation("chat");
-	const runtimeIds = useActivityRuntimeIds();
-	const subagentsMap = useAtomValue(subagentsBySessionAtom);
-	const [selectedId, setSelectedId] = useAtom(selectedWorkflowIdAtom);
-	const [messages, setMessages] = useState<ChatConversationItem[]>([]);
-
-	// Workspaces that aggregate several runtimes (Team) need each workflow's owning
-	// runtime to route the interrupt back to the member that spawned it.
+	const { id: workspaceId, runtimeIds } = useActivityWorkspace();
+	const subagents = useAtomValue(subagentsBySessionAtom);
+	const [selections, setSelections] = useAtom(selectedSubagentByWorkspaceAtom);
+	const selectedId = selections.get(workspaceId);
+	const [stopError, setStopError] = useState<string>();
+	const markFailure = useSetAtom(viewedSubagentFailuresAtom);
 	const scoped = useMemo(
 		() =>
-			collectRuntimeScoped(runtimeIds, (runtimeId) =>
-				getSubagentsForSession(subagentsMap, runtimeId).filter(isWorkflowTask),
-			),
-		[subagentsMap, runtimeIds],
+			collectRuntimeScoped(runtimeIds, (id) => getSubagentsForSession(subagents, id)).map((row) => ({
+				...row,
+				key: subagentKey(row.runtimeId, row.item.id),
+			})),
+		[runtimeIds, subagents],
 	);
-	const workflows = useMemo(() => scoped.map((row) => row.item), [scoped]);
-	const runtimeIdByWorkflowId = useMemo(() => new Map(scoped.map((row) => [row.item.id, row.runtimeId])), [scoped]);
+	const active = scoped.find((row) => isSubagentActive(row.item.status));
+	const visible = useActivityTabActivation();
+	const now = useSubagentClock(visible && Boolean(active));
+	const current = scoped.find((row) => row.key === selectedId) ?? active ?? scoped[0];
+	const selected = current?.item;
+	const transcript = useSubagentTranscript(visible ? selected?.sessionFile : undefined);
 
-	const selected = useMemo(() => {
-		if (selectedId) {
-			const match = workflows.find((w) => w.id === selectedId);
-			if (match) return match;
-		}
-		return workflows.find((w) => isSubagentActive(w.status)) ?? workflows[0] ?? null;
-	}, [workflows, selectedId]);
-
-	const items = useMemo(
-		() =>
-			workflows.map((task) => {
-				const meta = workflowStatusMeta(task.status, t);
-				const error = subagentErrorPresentation(task.errorMessage, t);
-				return {
-					id: task.id,
-					name: workflowDisplayName(task),
-					progressLabel: workflowProgressLabel(task),
-					statusLabel: meta.label,
-					statusIcon: meta.icon,
-					statusClassName: meta.className,
-					objective: subagentObjective(task.task),
-					usageLabel: subagentUsageLabel(task.usage, t),
-					errorLabel: error?.label,
-					errorDetail: error?.detail,
-					selected: task.id === selected?.id,
-					active: isSubagentActive(task.status),
-				};
-			}),
-		[workflows, selected?.id, t],
-	);
-
-	// Read-only live transcript: reuse the no-lock session viewer channel on the
-	// child's own jsonl (fs-watch pushes fresh snapshots while the child runs).
-	const sessionFile = selected?.sessionFile;
+	// 自动选中的任务也要固定，结束后不应突然跳到另一个执行记录。
 	useEffect(() => {
-		setMessages([]);
-		if (!sessionFile) return;
-		let cancelled = false;
-		let unsubscribe: (() => void) | undefined;
+		if (visible && current && current.key !== selectedId) {
+			setSelections((previous) => new Map(previous).set(workspaceId, current.key));
+		}
+	}, [visible, current, selectedId, setSelections, workspaceId]);
 
-		(async () => {
-			try {
-				const initial = await window.tengen.session.openViewer(sessionFile);
-				if (cancelled) return;
-				setMessages(fullHistoryToChat(initial.history));
-				unsubscribe = await window.tengen.session.subscribeViewer(sessionFile, (snapshot) => {
-					setMessages(fullHistoryToChat(snapshot.history));
-				});
-				if (cancelled) unsubscribe?.();
-			} catch {
-				// Child file may not exist yet (queued / just spawning); keep empty state.
-			}
-		})();
+	useEffect(() => {
+		if (!visible || current?.item.status !== "failed") return;
+		markFailure((previous) =>
+			previous.get(current.key) === current.item.generation
+				? previous
+				: new Map(previous).set(current.key, current.item.generation),
+		);
+	}, [visible, current, markFailure]);
 
-		return () => {
-			cancelled = true;
-			unsubscribe?.();
+	const items: WorkflowSwitcherItem[] = scoped.map(({ key, item: task }) => {
+		const meta = workflowStatusMeta(task.status, t);
+		const error = subagentErrorPresentation(task.errorMessage, t);
+		return {
+			id: key,
+			name: subagentName(task),
+			role: task.agentType,
+			durationLabel:
+				task.endedAt !== undefined || task.status === "running"
+					? formatBackgroundWorkDuration(task.startedAt, task.endedAt, now, t)
+					: "",
+			progressLabel: workflowProgressLabel(task),
+			statusLabel: meta.label,
+			statusIcon: meta.icon,
+			statusClassName: meta.className,
+			objective: subagentObjective(task.task),
+			usageLabel: subagentUsageLabel(task.usage, t),
+			errorLabel: error?.label,
+			errorDetail: error?.detail,
+			selected: key === current?.key,
+			active: isSubagentActive(task.status),
 		};
-	}, [sessionFile]);
+	});
 
-	const onSelect = useCallback((id: string) => setSelectedId(id), [setSelectedId]);
-	const onStop = useCallback(
-		(id: string) => {
-			const runtimeId = runtimeIdByWorkflowId.get(id);
-			if (!runtimeId) return;
-			void window.tengen.session.interruptSubagent?.(runtimeId, id);
-		},
-		[runtimeIdByWorkflowId],
-	);
-
+	async function onStop(key: string) {
+		const row = scoped.find((candidate) => candidate.key === key);
+		if (!row || !isSubagentActive(row.item.status)) return;
+		setStopError(undefined);
+		try {
+			const stopped = await window.tengen.session.interruptSubagent?.(row.runtimeId, row.item.id);
+			if (!stopped) setStopError(key);
+		} catch {
+			setStopError(key);
+		}
+	}
 	return {
 		items,
 		selected,
-		messages,
-		emptyLabel: t("activityPanel.workflow.empty"),
-		stopLabel: t("activityPanel.workflow.stop"),
-		noTranscriptLabel: t("activityPanel.workflow.noTranscript"),
-		onSelect,
+		transcript,
+		stopFailed: selected && isSubagentActive(selected.status) && stopError === current.key,
+		onSelect: (key: string) => setSelections((previous) => new Map(previous).set(workspaceId, key)),
 		onStop,
 	};
 }

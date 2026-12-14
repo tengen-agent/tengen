@@ -92,7 +92,8 @@ function archive(options?: {
 	return zip.toBuffer();
 }
 
-function pluginBundleArchive(pluginId = "demo-plugin"): Buffer {
+function pluginBundleArchive(pluginId = "demo-plugin", bundleVersion?: string): Buffer {
+	const bundlePath = "abilities/bundles/starter-bundle";
 	const manifest = {
 		schemaVersion: 1,
 		name: "tengen-open-abilities",
@@ -122,6 +123,7 @@ function pluginBundleArchive(pluginId = "demo-plugin"): Buffer {
 				type: "bundle",
 				slug: "starter-bundle",
 				name: "Starter Bundle",
+				source: bundleVersion ? { path: bundlePath } : undefined,
 				version: "1.0.0",
 				config: {
 					members: [
@@ -151,6 +153,10 @@ function pluginBundleArchive(pluginId = "demo-plugin"): Buffer {
 		"tengen-abilities-main/abilities/plugins/demo-plugin/dist/index.js",
 		Buffer.from("export default {};\n"),
 	);
+	if (bundleVersion) {
+		const descriptor = { schemaVersion: 1, type: "bundle", slug: "starter-bundle", version: bundleVersion };
+		zip.addFile(`tengen-abilities-main/${bundlePath}/ability.json`, Buffer.from(JSON.stringify(descriptor)));
+	}
 	zip.addFile(
 		"tengen-abilities-main/abilities/mcp/context7/mcp.json",
 		Buffer.from(
@@ -839,6 +845,55 @@ describe("OpenMarketplaceService", () => {
 			}),
 			expect.objectContaining({ message: expect.stringContaining("does not match ability slug") }),
 		);
+	});
+
+	it.each([
+		{ slug: "untrusted-name", version: "1.2.0", expected: "plugin:demo-plugin" },
+		{ slug: "demo-plugin", version: "9.9.9", expected: "plugin:demo-plugin@1.2.0" },
+	])("identifies a mismatched bundle member using only the index: $expected", async ({ slug, version, expected }) => {
+		const zip = new AdmZip(versionedPluginArchive(true));
+		const descriptor = { schemaVersion: 1, type: "plugin", slug, version, name: "Demo Plugin" };
+		zip.updateFile(
+			"tengen-abilities-main/abilities/plugins/demo-plugin/ability.json",
+			Buffer.from(JSON.stringify(descriptor)),
+		);
+		const service = new OpenMarketplaceService({
+			appVersion: "0.5.59",
+			rootDir: await temporaryRoot(),
+			fetchArchive: async () => response(zip.toBuffer()),
+		});
+		expect(await service.list()).toMatchObject({
+			error: "ability-mismatch",
+			mismatchedAbility: expected,
+			abilities: [],
+			marketplaceVersion: null,
+		});
+	});
+
+	it("reports the rejected bundle identity, keeps cached abilities and clears stale diagnostics on retry", async () => {
+		const service = new OpenMarketplaceService({
+			appVersion: APP_VERSION,
+			rootDir: await temporaryRoot(),
+			fetchArchive: vi
+				.fn()
+				.mockResolvedValueOnce(response(archive()))
+				.mockResolvedValueOnce(response(pluginBundleArchive("demo-plugin", "2.0.0")))
+				.mockResolvedValueOnce(new Response(null, { status: 404 }))
+				.mockResolvedValueOnce(response(pluginBundleArchive())),
+		});
+		await service.refresh();
+		expect(await service.refresh()).toMatchObject({
+			error: "ability-mismatch",
+			mismatchedAbility: "bundle:starter-bundle@1.0.0",
+			stale: true,
+			abilities: [{ slug: "demo-skill" }],
+		});
+		const offline = await service.refresh();
+		expect(offline.error).toBe("not-found");
+		expect(offline.mismatchedAbility).toBeUndefined();
+		const recovered = await service.refresh();
+		expect(recovered.error).toBeUndefined();
+		expect(recovered.abilities.map((ability) => ability.slug)).toContain("starter-bundle");
 	});
 
 	it("keeps the last usable snapshot when content changes without a marketplace version bump", async () => {

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { initI18n } from "@shared/i18n";
 import type { ToolCallBlock } from "@shared/store/atoms";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -6,7 +7,8 @@ import { createStore, Provider } from "jotai";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("react-i18next", () => ({
+vi.mock("react-i18next", async (importOriginal) => ({
+	...(await importOriginal<Record<string, unknown>>()),
 	useTranslation: () => ({
 		t: (key: string, values?: Record<string, unknown>) =>
 			key === "settings:experimentalCodemode.title" ? "Codemode" : values ? `${key}(${Object.values(values).join(",")})` : key,
@@ -23,6 +25,7 @@ class TestResizeObserver implements ResizeObserver {
 
 vi.stubGlobal("ResizeObserver", TestResizeObserver);
 
+initI18n();
 afterEach(cleanup);
 
 function Wrapper({ children }: { children: ReactNode }) {
@@ -57,24 +60,23 @@ function block(overrides: Partial<ToolCallBlock> = {}): ToolCallBlock {
 }
 
 describe("codemode entry card", () => {
-	it("stands as one flat button with the title, call count, duration and state instead of a tool row", () => {
+	it("折叠行显示脚本用途、子调用数与耗时，点开即可阅读脚本", async () => {
 		render(<ToolCallBlockViewHost block={block()} />, { wrapper: Wrapper });
-
 		const entry = screen.getByRole("button", { name: /count lines/ });
-		expect(entry.getAttribute("aria-haspopup")).toBe("dialog");
-		expect(within(entry).getByText("Codemode")).toBeTruthy();
-		expect(within(entry).getByText("codemodeTurn.badge")).toBeTruthy();
-		expect(within(entry).getByText("codemodeTurn.calls(2) · 1.6s")).toBeTruthy();
-		expect(within(entry).getByText("codemodeTurn.state.failed")).toBeTruthy();
-		// The generic tool row's name and chevron are not drawn, and nothing is open yet.
-		expect(screen.queryByText("toolLabel.codemode")).toBeNull();
+		expect(entry.getAttribute("aria-expanded")).toBe("false");
+		expect(entry.textContent).toContain("Codemode");
+		expect(entry.textContent).toMatch(/2 (次子调用|nested calls)/);
+		expect(within(entry).getByText("1.6s")).toBeTruthy();
 		expect(screen.queryByRole("dialog")).toBeNull();
-		expect(screen.queryByText(/const line0/)).toBeNull();
+		await userEvent.click(entry);
+		expect(entry.getAttribute("aria-expanded")).toBe("true");
+		expect(document.body.textContent).toContain("const line11 = 11;");
+		expect(screen.getByText("a.ts")).toBeTruthy();
 	});
 
 	it("opens a stage with the whole script, every call, the error and what the model got back", async () => {
 		render(<EmbeddedToolCallBlockView block={block()} />, { wrapper: Wrapper });
-		const trigger = screen.getByRole("button", { name: /count lines/ });
+		const trigger = screen.getByRole("button", { name: "codemodeView.openDetails" });
 		await userEvent.click(trigger);
 
 		const stage = screen.getByRole("dialog");
@@ -103,8 +105,8 @@ describe("codemode entry card", () => {
 
 	it("shows the current phase while the script is running, with no call count yet", () => {
 		render(
-			<EmbeddedToolCallBlockView
-				block={block({ status: "pending", isError: undefined, result: undefined, uiDetails: undefined, currentPhase: "Running grep" })}
+			<ToolCallBlockViewHost
+				block={block({ toolCallId: "running", status: "pending", isError: undefined, result: undefined, uiDetails: undefined, currentPhase: "Running grep" })}
 			/>,
 			{ wrapper: Wrapper },
 		);
@@ -115,8 +117,9 @@ describe("codemode entry card", () => {
 
 	it("renders a script that made no calls and printed nothing in its stage", async () => {
 		render(
-			<EmbeddedToolCallBlockView
+			<ToolCallBlockViewHost
 				block={block({
+					toolCallId: "empty",
 					status: "success",
 					isError: false,
 					result: "",

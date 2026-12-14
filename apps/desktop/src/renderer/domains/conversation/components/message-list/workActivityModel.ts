@@ -18,10 +18,15 @@ export function compactWorkActivityText(text: string, maxCharacters = WORK_ACTIV
 export function selectWorkGroupActivity(
 	blocks: readonly GroupBlock[],
 	liveThinkingId?: string | null,
+	activeToolCallId?: string,
 ): WorkGroupActivity | null {
 	for (let index = blocks.length - 1; index >= 0; index--) {
 		const block = blocks[index];
-		if (block.type === "tool_call" && block.status === "pending") {
+		if (
+			block.type === "tool_call" &&
+			block.status === "pending" &&
+			(!activeToolCallId || block.toolCallId === activeToolCallId)
+		) {
 			return { type: "tool", block };
 		}
 	}

@@ -232,16 +232,20 @@ describe("AgentSession asynchronous continuation", () => {
 		]);
 		// Persisted in chronological order under the single turnId, with no user queue pollution.
 		const stored = await harness.repository.load("session-real");
-		const storedEventTypes = stored.events.map((event) =>
-			event.type === "message.appended" ? `${event.type}:${event.message.role}` : event.type,
-		);
+		const storedEventTypes = stored.events.map((event) => {
+			if (event.type === "message.appended") return `${event.type}:${event.message.role}`;
+			if (event.type === "context.appended") return `${event.type}:${event.record.type}`;
+			return event.type;
+		});
 		expect(storedEventTypes).toEqual([
 			"turn.started",
 			"message.appended:user",
 			"message.appended:assistant",
 			"message.appended:toolResult",
+			"context.appended:tengen.tool_timing",
 			"message.appended:toolResult",
-			"context.appended",
+			"context.appended:tengen.tool_timing",
+			"context.appended:task-notification",
 			"message.appended:assistant",
 			"turn.completed",
 		]);
@@ -457,7 +461,17 @@ describe("AgentSession asynchronous continuation", () => {
 		await expect(continuationPromise).rejects.toThrow(/cancel/i);
 		expect(callCount).toBe(1);
 		const stored = await harness.repository.load("session-real");
-		expect(stored.events.filter((event) => event.type === "context.appended")).toHaveLength(0);
+		// 取消发生在工具结果提交期间：同批的计时保留，排队的通知不得落盘。
+		expect(stored.events.filter((event) => event.type === "context.appended")).toMatchObject([
+			{
+				record: {
+					type: "tengen.tool_timing",
+					modelVisible: false,
+					display: false,
+					metadata: { toolCallId: "call-1" },
+				},
+			},
+		]);
 	});
 });
 

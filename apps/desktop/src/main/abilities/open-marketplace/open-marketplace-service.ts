@@ -18,6 +18,7 @@ import { isAppVersionCompatible, isValidAppVersion } from "./marketplace-compati
 import { selectMarketplacePluginReleases } from "./marketplace-plugin-releases.js";
 import { type MarketplaceManifest, parseMarketplaceManifest } from "./marketplace-schema.js";
 import { DEFAULT_MARKETPLACE_SOURCE_ID } from "./official-marketplace-source.js";
+import { AbilityPresentationMismatchError } from "./open-marketplace-presentation.js";
 
 const STATE_SCHEMA_VERSION = 1;
 const DEFAULT_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -73,6 +74,7 @@ function requestError(status: number, operation: string): MarketplaceRequestErro
 }
 
 function syncError(error: unknown): MarketplaceSyncError {
+	if (error instanceof AbilityPresentationMismatchError) return "ability-mismatch";
 	return error instanceof MarketplaceRequestError ? error.code : "sync-failed";
 }
 
@@ -403,7 +405,12 @@ export class OpenMarketplaceService {
 						stale: true,
 						error: errorCode,
 					};
-			const failed = minAppVersion ? { ...base, requiredAppVersion: minAppVersion } : base;
+			// 内存快照可能来自上一次失败，诊断字段只能描述本次刷新。
+			const failed: OpenMarketplaceSnapshot = {
+				...base,
+				requiredAppVersion: minAppVersion,
+				mismatchedAbility: error instanceof AbilityPresentationMismatchError ? error.expectedAbility : undefined,
+			};
 			this.memorySnapshot = failed;
 			return failed;
 		}

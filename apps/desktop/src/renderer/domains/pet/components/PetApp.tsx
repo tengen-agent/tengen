@@ -117,7 +117,7 @@ export function PetApp(): JSX.Element {
 		}, duration);
 	};
 
-	const { handlePointerDown, handlePointerLeave, handlePointerMove, handleWheel } = usePetWindowInteractions({
+	const { handleClick, handlePointerDown, handlePointerLeave, handlePointerMove, handleWheel } = usePetWindowInteractions({
 		actionId,
 		videoRef,
 	});
@@ -226,6 +226,7 @@ export function PetApp(): JSX.Element {
 			ref={shellRef}
 			className="inline-flex flex-col items-center overflow-hidden bg-transparent"
 			data-state={activityState}
+			onClick={handleClick}
 			onPointerDown={handlePointerDown}
 			onPointerMove={handlePointerMove}
 			onPointerLeave={handlePointerLeave}

@@ -1,9 +1,16 @@
 import { PET_ACTIONS, type PetActionId } from "./pet-actions.js";
 
+export type PetOpenMainWindowMode = "off" | "single-click" | "double-click";
+
+export function isPetOpenMainWindowMode(value: unknown): value is PetOpenMainWindowMode {
+	return value === "off" || value === "single-click" || value === "double-click";
+}
+
 export interface PetConfig {
 	schemaVersion: typeof PET_CONFIG_SCHEMA_VERSION;
 	enabled: boolean;
 	autoMode: boolean;
+	openMainWindowMode: PetOpenMainWindowMode;
 	alwaysOnTop: boolean;
 	size: number;
 	debugFrame: boolean;
@@ -36,6 +43,7 @@ export const DEFAULT_PET_CONFIG: PetConfig = {
 	schemaVersion: PET_CONFIG_SCHEMA_VERSION,
 	enabled: false,
 	autoMode: true,
+	openMainWindowMode: "off",
 	alwaysOnTop: true,
 	size: 220,
 	debugFrame: false,
@@ -121,6 +129,9 @@ export function normalizePetConfig(value: unknown): PetConfig {
 		schemaVersion: PET_CONFIG_SCHEMA_VERSION,
 		enabled: typeof config.enabled === "boolean" ? config.enabled : DEFAULT_PET_CONFIG.enabled,
 		autoMode: typeof config.autoMode === "boolean" ? config.autoMode : DEFAULT_PET_CONFIG.autoMode,
+		openMainWindowMode: isPetOpenMainWindowMode(config.openMainWindowMode)
+			? config.openMainWindowMode
+			: DEFAULT_PET_CONFIG.openMainWindowMode,
 		alwaysOnTop: typeof config.alwaysOnTop === "boolean" ? config.alwaysOnTop : DEFAULT_PET_CONFIG.alwaysOnTop,
 		debugFrame: typeof config.debugFrame === "boolean" ? config.debugFrame : DEFAULT_PET_CONFIG.debugFrame,
 		size: normalizePetSize(config.size),

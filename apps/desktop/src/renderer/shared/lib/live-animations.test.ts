@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { ExecutionIcon } from "@tengen-agent/theme-ui/chat/ExecutionIcon";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installLiveAnimations, LIVE_ANIMATION_SELECTORS } from "./live-animations";
 
@@ -6,9 +9,11 @@ interface FakeAnimation {
 	keyframes: Keyframe[];
 	options: KeyframeAnimationOptions;
 	startTime: number | null;
-	cancel: ReturnType<typeof vi.fn>;
+	playState: "running" | "idle";
+	cancel: () => void;
 }
 
+const originalAnimate = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
 let created: Array<{ element: Element; animation: FakeAnimation }> = [];
 let uninstall: (() => void) | undefined;
 
@@ -21,7 +26,16 @@ beforeEach(() => {
 	Object.defineProperty(Element.prototype, "animate", {
 		configurable: true,
 		value(this: Element, keyframes: Keyframe[], options: KeyframeAnimationOptions) {
-			const animation: FakeAnimation = { keyframes, options, startTime: null, cancel: vi.fn() };
+			const animation: FakeAnimation = {
+				keyframes,
+				options,
+				startTime: null,
+				playState: "running",
+				cancel() {
+					if (this.playState === "idle") throw new Error("动画被重复取消");
+					this.playState = "idle";
+				},
+			};
 			created.push({ element: this, animation });
 			return animation;
 		},
@@ -33,6 +47,8 @@ afterEach(() => {
 	uninstall?.();
 	uninstall = undefined;
 	document.body.replaceChildren();
+	if (originalAnimate) Object.defineProperty(Element.prototype, "animate", originalAnimate);
+	else Reflect.deleteProperty(Element.prototype, "animate");
 	vi.unstubAllGlobals();
 });
 
@@ -72,14 +88,73 @@ describe("installLiveAnimations", () => {
 		dot.remove();
 		label.className = "";
 		await flush();
-		expect(created[0]?.animation.cancel).toHaveBeenCalledTimes(1);
-		expect(created[1]?.animation.cancel).toHaveBeenCalledTimes(1);
+		expect(created[0]?.animation.playState).toBe("idle");
+		expect(created[1]?.animation.playState).toBe("idle");
 
 		// 完成态换回进行态：按新类名重新挂上。
 		label.className = "todo-label-sheen";
 		await flush();
 		expect(created).toHaveLength(3);
 		expect(created[2]?.element).toBe(label);
+	});
+
+	it("逐个展示实际执行图标，局部笔画同拍；停止、切换和卸载均不残留动画", async () => {
+		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+		const container = mount("icons");
+		const root = createRoot(container);
+		const running = () => created.filter(({ animation }) => animation.playState === "running");
+		uninstall = installLiveAnimations(container);
+		try {
+			const kinds = [
+				"model",
+				"thinking",
+				"read",
+				"write",
+				"edit",
+				"shell",
+				"search",
+				"glob",
+				"tree",
+				"codemode",
+				"skill",
+				"todo",
+				"tool",
+			] as const;
+			for (const kind of kinds) {
+				await act(async () => root.render(createElement(ExecutionIcon, { kind, active: true })));
+				const svg = container.querySelector("svg");
+				expect(svg?.getAttribute("stroke")).toBe("currentColor");
+				const parts = running();
+				expect(parts.length, kind).toBeGreaterThan(0);
+				for (const { element, animation } of parts) {
+					expect(element.closest("svg")).toBe(svg);
+					expect(element).not.toBe(svg);
+					expect((animation.startTime ?? 1) % 100 === 0).toBe(true);
+				}
+				if (kind === "model" || kind === "read") {
+					expect(new Set(parts.map(({ animation }) => animation.startTime)).size).toBe(3);
+				}
+			}
+			await act(async () => root.render(createElement(ExecutionIcon, { kind: "tool" })));
+			expect(running()).toHaveLength(0);
+			await act(async () => root.render(createElement(ExecutionIcon, { kind: "shell", active: true })));
+			expect(running()).toHaveLength(1);
+		} finally {
+			await act(async () => root.unmount());
+		}
+		expect(running()).toHaveLength(0);
+	});
+
+	it("在 React 复用同一笔画时切换动画，普通样式变化不重启动画", async () => {
+		const part = mount("processing-shimmer");
+		uninstall = installLiveAnimations();
+		part.className = "processing-shimmer text-primary";
+		await flush();
+		expect(created).toHaveLength(1);
+		part.className = "todo-marker-spin";
+		await flush();
+		expect(created[0]?.animation.playState).toBe("idle");
+		expect(created[1]?.animation.keyframes.some((frame) => frame.transform)).toBe(true);
 	});
 
 	it("only animates compositor-friendly properties and starts every indicator in its resting look", () => {
@@ -101,11 +176,33 @@ describe("installLiveAnimations", () => {
 		expect(created).toHaveLength(0);
 	});
 
+	it("系统切换减少动态时立即静止，恢复时仅重挂仍在执行的部件", () => {
+		const preference = Object.assign(new EventTarget(), { matches: false });
+		vi.stubGlobal("matchMedia", () => preference);
+		const cursor = mount("execution-cursor");
+		const pencil = mount("execution-pencil");
+		uninstall = installLiveAnimations();
+		expect(created.map(({ animation }) => animation.playState)).toEqual(["running", "running"]);
+		preference.matches = true;
+		preference.dispatchEvent(new Event("change"));
+		expect(created.map(({ animation }) => animation.playState)).toEqual(["idle", "idle"]);
+		cursor.className = "";
+		preference.matches = false;
+		preference.dispatchEvent(new Event("change"));
+		expect(
+			created.filter(({ animation }) => animation.playState === "running").map(({ element }) => element),
+		).toEqual([pencil]);
+		uninstall();
+		uninstall = undefined;
+		preference.dispatchEvent(new Event("change"));
+		expect(created.every(({ animation }) => animation.playState === "idle")).toBe(true);
+	});
+
 	it("cancels everything it created on uninstall", () => {
 		mount("processing-shimmer");
 		uninstall = installLiveAnimations();
 		uninstall();
 		uninstall = undefined;
-		expect(created[0]?.animation.cancel).toHaveBeenCalledTimes(1);
+		expect(created[0]?.animation.playState).toBe("idle");
 	});
 });

@@ -52,6 +52,9 @@ export interface ConversationAgentMessageViewModel extends ConversationMessageVi
 	startedAt?: number;
 	/** Live provider invocation boundary, distinct from the optimistic send time. */
 	modelRequestStartedAt?: number;
+	/** 仅用于当前调用的活动指示，不替代首次请求的计时基准。 */
+	activeModelCall?: number;
+	thinkingActive?: boolean;
 	endedAt?: number;
 	durationSeconds?: number;
 	/** Persisted structured file edits (`edit` / `write`) committed by this turn. */

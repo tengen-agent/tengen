@@ -786,7 +786,9 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 			// Attach out-of-band timing to its matching tool_call block. UI-only;
 			// never round-trips into LLM context (see ADR 0001).
 			const block = toolCallIndex.get(entry.toolCallId);
-			if (block) {
+			if (block && block.toolName === entry.toolName) {
+				block.generationStartedAt = entry.generationStartedAt;
+				block.generationEndedAt = entry.generationEndedAt;
 				block.startedAt = entry.startedAt;
 				block.durationMs = entry.durationMs;
 				block.phases = entry.phases.map((p) => ({ label: p.label, atMs: p.atMs }));
@@ -1012,6 +1014,7 @@ export function withToolCallStarted(
 	toolName: string,
 	args: Record<string, unknown>,
 	startedAt?: number,
+	generation?: Pick<ToolCallBlock, "generationStartedAt" | "generationEndedAt">,
 ): ConversationAgentMessageViewModel {
 	const blocks = [...message.blocks];
 	// The block usually exists already from the streamed assistant tool call.
@@ -1020,10 +1023,13 @@ export function withToolCallStarted(
 		const block = blocks[existing] as ToolCallBlock;
 		const argsChanged = Object.keys(args).length > 0 && block.args !== args;
 		const startedAtChanged = startedAt !== undefined && block.startedAt === undefined;
-		if (!argsChanged && !startedAtChanged) return message;
+		if (!argsChanged && !startedAtChanged && !generation) return message;
 		blocks[existing] = {
 			...block,
 			args: argsChanged ? args : block.args,
+			argumentStreamIndex: undefined,
+			generationStartedAt: generation?.generationStartedAt ?? block.generationStartedAt,
+			generationEndedAt: generation?.generationEndedAt ?? block.generationEndedAt,
 			startedAt: startedAtChanged ? startedAt : block.startedAt,
 		};
 		return { ...message, blocks };
@@ -1034,6 +1040,8 @@ export function withToolCallStarted(
 		toolName,
 		args,
 		status: "pending",
+		generationStartedAt: generation?.generationStartedAt,
+		generationEndedAt: generation?.generationEndedAt,
 		startedAt,
 	});
 	return { ...message, blocks };
@@ -1070,7 +1078,7 @@ export function withToolCallEnded(
 	toolCallId: string,
 	result: unknown,
 	isError: boolean,
-	timing?: { startedAt: number; durationMs: number; phases: Array<{ label: string; atMs: number }> },
+	timing?: Pick<ToolCallBlock, "startedAt" | "durationMs" | "phases" | "generationStartedAt" | "generationEndedAt">,
 ): ConversationAgentMessageViewModel {
 	const blockIdx = message.blocks.findIndex((b) => b.type === "tool_call" && b.toolCallId === toolCallId);
 	if (blockIdx === -1) return message;
@@ -1088,6 +1096,9 @@ export function withToolCallEnded(
 		uiDetails: extractToolUiDetails(result, undefined),
 		cards: extractToolCards(result, undefined),
 		isError,
+		argumentStreamIndex: undefined,
+		generationStartedAt: timing?.generationStartedAt ?? block.generationStartedAt,
+		generationEndedAt: timing?.generationEndedAt ?? block.generationEndedAt,
 		startedAt: timing?.startedAt ?? block.startedAt,
 		durationMs: timing?.durationMs ?? block.durationMs,
 		phases: timing?.phases ?? block.phases,

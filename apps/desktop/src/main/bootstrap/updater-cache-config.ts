@@ -1,40 +1,19 @@
 import { existsSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { join, posix, win32 } from "node:path";
 import type { HttpExecutor } from "builder-util-runtime";
-import type { App, AuthInfo, ClientRequest } from "electron";
+import type { ClientRequest } from "electron";
 import electronUpdater, { type AppUpdater } from "electron-updater";
 
 export const DEFAULT_UPDATER_CACHE_DIR_NAME = "tengen-updater";
 
-type ProxyLoginCallback = (authInfo: AuthInfo, callback: (username?: string, password?: string) => void) => void;
-
-interface ElectronHttpExecutorModule {
-	readonly ElectronHttpExecutor: new (proxyLoginCallback?: ProxyLoginCallback) => HttpExecutor<ClientRequest>;
+interface AppUpdaterInternals {
+	app?: {
+		baseCachePath?: string;
+	};
+	httpExecutor?: HttpExecutor<ClientRequest> | null;
 }
 
-const requireUpdaterInternal = createRequire(import.meta.url);
-
-function loadElectronHttpExecutor(): ElectronHttpExecutorModule["ElectronHttpExecutor"] {
-	const mod = requireUpdaterInternal("electron-updater/out/electronHttpExecutor.js") as ElectronHttpExecutorModule;
-	return mod.ElectronHttpExecutor;
-}
-
-/**
- * electron-updater 在构造器收到自定义 `app` adapter 时会把 `this.httpExecutor` 置为 `null`
- * （仅在 `app == null` 分支初始化默认 `ElectronHttpExecutor`），导致后续检查更新和下载直接抛空指针。
- * 这里补齐与默认构造路径一致的 `ElectronHttpExecutor` 并转发 `login` 事件。
- */
-function ensureHttpExecutor(updater: AppUpdater): AppUpdater {
-	const internal = updater as AppUpdater & { httpExecutor: HttpExecutor<ClientRequest> | null };
-	if (internal.httpExecutor == null) {
-		const ElectronHttpExecutor = loadElectronHttpExecutor();
-		internal.httpExecutor = new ElectronHttpExecutor((authInfo, callback) => {
-			updater.emit("login", authInfo, callback);
-		});
-	}
-	return updater;
-}
+type PlatformUpdaterConstructor = new () => AppUpdater;
 
 function pathModuleFor(targetPath: string): typeof posix | typeof win32 {
 	return /^[A-Za-z]:[\\/]|^\\\\/.test(targetPath) || targetPath.includes("\\") ? win32 : posix;
@@ -64,52 +43,56 @@ export function resolveEffectiveElectronUpdaterCacheDir(
 	return join(resolveElectronUpdaterBaseCachePath(targetCacheDir, updaterCacheDirName), updaterCacheDirName);
 }
 
-interface CustomElectronAppAdapter {
-	readonly version: string;
-	readonly name: string;
-	readonly isPackaged: boolean;
-	readonly appUpdateConfigPath: string;
-	readonly userDataPath: string;
-	readonly baseCachePath: string;
-	whenReady(): Promise<void>;
-	quit(): void;
-	relaunch(): void;
-	onQuit(handler: (exitCode: number) => void): void;
+function resolvePlatformUpdaterConstructor(
+	platform: NodeJS.Platform,
+	resourcesPath?: string,
+): PlatformUpdaterConstructor {
+	const { NsisUpdater, MacUpdater, AppImageUpdater, DebUpdater, RpmUpdater, PacmanUpdater } = electronUpdater;
+
+	if (platform === "win32") return NsisUpdater;
+	if (platform === "darwin") return MacUpdater;
+
+	if (resourcesPath) {
+		const identityPath = join(resourcesPath, "package-type");
+		if (existsSync(identityPath)) {
+			try {
+				const fileType = readFileSync(identityPath, "utf8").trim();
+				if (fileType === "deb") return DebUpdater;
+				if (fileType === "rpm") return RpmUpdater;
+				if (fileType === "pacman") return PacmanUpdater;
+			} catch {
+				// 回退 AppImageUpdater，与 electron-updater 默认策略一致。
+			}
+		}
+	}
+	return AppImageUpdater;
 }
 
-function createElectronAppAdapter(electronApp: App, baseCachePath: string): CustomElectronAppAdapter {
-	return {
-		whenReady: () => electronApp.whenReady(),
-		get version() {
-			return electronApp.getVersion();
-		},
-		get name() {
-			return electronApp.getName();
-		},
-		get isPackaged() {
-			return electronApp.isPackaged === true;
-		},
-		get appUpdateConfigPath() {
-			return electronApp.isPackaged
-				? join(process.resourcesPath, "app-update.yml")
-				: join(electronApp.getAppPath(), "dev-app-update.yml");
-		},
-		get userDataPath() {
-			return electronApp.getPath("userData");
-		},
-		get baseCachePath() {
-			return baseCachePath;
-		},
-		quit: () => electronApp.quit(),
-		relaunch: () => electronApp.relaunch(),
-		onQuit: (handler: (exitCode: number) => void) => {
-			electronApp.once("quit", (_event, exitCode) => handler(exitCode));
-		},
-	};
+/**
+ * 通过官方无参构造让 electron-updater 原生创建 `ElectronAppAdapter` 与 `ElectronHttpExecutor`，
+ * 仅在实例上覆写 `app.baseCachePath`。
+ *
+ * 这样可以同时避免：
+ * 1. 传入自定义 `app` adapter 时构造器将 `httpExecutor` 置为 `null`；
+ * 2. 直接 `require("electron-updater/out/electronHttpExecutor.js")` 带来的内部路径升级风险。
+ */
+function applyUpdaterBaseCachePath(updater: AppUpdater, baseCachePath: string): AppUpdater {
+	const internal = updater as AppUpdater & AppUpdaterInternals;
+	if (!internal.app || typeof internal.app !== "object") {
+		throw new Error("[updater] electron-updater instance is missing app adapter");
+	}
+	if (internal.httpExecutor == null) {
+		throw new Error("[updater] electron-updater instance is missing httpExecutor");
+	}
+	Object.defineProperty(internal.app, "baseCachePath", {
+		configurable: true,
+		enumerable: true,
+		get: () => baseCachePath,
+	});
+	return updater;
 }
 
 export interface CreateConfiguredUpdaterOptions {
-	readonly electronApp: App;
 	readonly targetCacheDir: string;
 	readonly platform?: NodeJS.Platform;
 	readonly resourcesPath?: string;
@@ -126,29 +109,6 @@ export function createConfiguredElectronUpdater(options: CreateConfiguredUpdater
 		options.targetCacheDir,
 		options.updaterCacheDirName ?? DEFAULT_UPDATER_CACHE_DIR_NAME,
 	);
-	const adapter = createElectronAppAdapter(options.electronApp, baseCachePath);
-	const { NsisUpdater, MacUpdater, AppImageUpdater, DebUpdater, RpmUpdater, PacmanUpdater } = electronUpdater;
-
-	if (platform === "win32") {
-		return ensureHttpExecutor(new NsisUpdater(undefined, adapter));
-	}
-	if (platform === "darwin") {
-		return ensureHttpExecutor(new MacUpdater(undefined, adapter));
-	}
-
-	const resourcesPath = options.resourcesPath ?? process.resourcesPath;
-	if (resourcesPath) {
-		const identityPath = join(resourcesPath, "package-type");
-		if (existsSync(identityPath)) {
-			try {
-				const fileType = readFileSync(identityPath, "utf8").trim();
-				if (fileType === "deb") return ensureHttpExecutor(new DebUpdater(undefined, adapter));
-				if (fileType === "rpm") return ensureHttpExecutor(new RpmUpdater(undefined, adapter));
-				if (fileType === "pacman") return ensureHttpExecutor(new PacmanUpdater(undefined, adapter));
-			} catch {
-				// 回退 AppImageUpdater，与 electron-updater 默认策略一致。
-			}
-		}
-	}
-	return ensureHttpExecutor(new AppImageUpdater(undefined, adapter));
+	const UpdaterCtor = resolvePlatformUpdaterConstructor(platform, options.resourcesPath ?? process.resourcesPath);
+	return applyUpdaterBaseCachePath(new UpdaterCtor(), baseCachePath);
 }

@@ -164,6 +164,17 @@ const SSH_PROMPT_BROKER_TEST = "src/main/ssh/ssh-prompt-broker.test.ts";
 const SSH_PROMPT_DIALOG_TEST = "src/renderer/shared/components/SshPromptDialog.test.tsx";
 const SSH_SETTINGS_TEST = "src/renderer/domains/settings/components/useSshHostsSettingsModel.test.tsx";
 const EXPLICIT_SOURCE_TESTS = new Map([
+	// 协议适配器迁入 runtime-node，Desktop 的集成测试仍覆盖模型绑定、协议请求和产物写入。
+	...[
+		"image-protocol-types.ts",
+		"image-provider-http.ts",
+		"protocols/google-gemini-adapter.ts",
+		"protocols/openai-images-adapter.ts",
+		"protocols/openai-responses-adapter.ts",
+	].map((source) => [
+		`apps/desktop/src/main/media-generation/${source}`,
+		desktopTests("src/main/media-generation/image-protocols.test.ts"),
+	]),
 	["apps/desktop/src/main/codemode-worker.ts", desktopTests("src/main/codemode-worker.test.ts")],
 	["packages/coding-agent/src/public-api/codemode.ts", desktopTests("src/main/agent-runtime/codemode-assets.test.ts")],
 	[
@@ -283,6 +294,17 @@ const EXPLICIT_SOURCE_TESTS = new Map([
 	[
 		"packages/runtime-core/src/contracts.ts",
 		{ workspaceKey: "runtime-node", tests: ["test/conversation/file-conversation-session-services.test.ts"] },
+	],
+	// 后台命令服务仅声明类型，前后台交接及输出合同由 Node 宿主测试覆盖。
+	[
+		"packages/runtime-tools/src/coding/host/background-command-service.ts",
+		{
+			workspaceKey: "runtime-node",
+			tests: [
+				"test/coding-suite/command/background-command-lifecycle.test.ts",
+				"test/coding-suite/command/background-command-runtime-contract.test.ts",
+			],
+		},
 	],
 	// 宿主向插件转发的导出清单是手写字符串：漏列会让插件在 load-definition 阶段整份失败
 	// （0.6.9 的 Git 面板即如此），由契约测试比对清单与真实导出的全集。

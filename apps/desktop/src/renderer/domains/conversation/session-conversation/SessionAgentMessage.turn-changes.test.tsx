@@ -159,7 +159,8 @@ it("projects streamed edit counts into the tool row and both process headers, th
 		send({
 			channel: "runtime", source: "tool", type: "tool.end", toolCallId, toolName: "edit", isError,
 			result: { content: [{ type: "text", text: isError ? "Edit rejected" : "Edited" }], ...(isError ? {} : { details: { diff } }) },
-			startedAt: 0, durationMs: 1, phases: [],
+			generationStartedAt: 1000, generationEndedAt: 11000,
+			startedAt: 11500, durationMs: 50, phases: [],
 		});
 	}
 
@@ -173,6 +174,7 @@ it("projects streamed edit counts into the tool row and both process headers, th
 	argumentsDelta("edit-1", "edit", { path: "a.ts", edits: [{ oldText: "start", oldEndText: "end", newText: "one\ntwo" }] });
 	const badges = () => Array.from(container.querySelectorAll('[data-slot="tool-call-diff-stats"]'));
 	expect(badges()).toHaveLength(3);
+	expect(container.querySelectorAll("[data-execution-icon='edit'][data-active]")).toHaveLength(3);
 	for (const badge of badges()) {
 		expect(badge.textContent).toBe("≈+2");
 		expect(badge.getAttribute("aria-label")).toContain("estimatedDiffCounts");
@@ -184,6 +186,8 @@ it("projects streamed edit counts into the tool row and both process headers, th
 		expect.stringContaining('+3'), expect.stringContaining('+3'), expect.stringContaining('+3'),
 	]);
 	endEdit("edit-1", false);
+	expect(screen.getByText("10.6s")).toBeTruthy();
+	expect(container.querySelector("[data-execution-icon='edit'][data-active]")).toBeNull();
 	expect(badges().map((badge) => badge.getAttribute("aria-label"))).toEqual([
 		expect.stringContaining('+45 −14'), expect.stringContaining('+45 −14'), expect.stringContaining('+45 −14'),
 	]);
@@ -218,6 +222,11 @@ it("projects streamed edit counts into the tool row and both process headers, th
 	await user.click(stageHeader);
 	expect(stageHeader.getAttribute("aria-expanded")).toBe("true");
 	expect(screen.getByRole("img", { name: /toolCall.diffCounts.*\+45 −14/ })).toBeTruthy();
+	await user.click(screen.getAllByText("10.6s")[0]);
+	expect(screen.getByText("toolCall.total 10.550s")).toBeTruthy();
+	expect(screen.getByText("toolCall.generation 10.000s")).toBeTruthy();
+	expect(screen.getByText("toolCall.waiting 0.500s")).toBeTruthy();
+	expect(screen.getByText("toolCall.execution 0.050s")).toBeTruthy();
 	await user.click(stageHeader);
 	expect(stageHeader.getAttribute("aria-expanded")).toBe("false");
 	expect(stageHeader.textContent).toContain("+45−14");

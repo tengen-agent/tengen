@@ -7,6 +7,7 @@ import type {
 	PromptResourceRef,
 } from "../contracts.js";
 import type { RuntimeFailureDetails, RuntimeFailureOrigin } from "../failure-contract.js";
+import { parseToolTiming, TOOL_TIMING_TYPE } from "../tool-timing.js";
 import {
 	parseTurnFileChangeStateData,
 	parseTurnFileChangesData,
@@ -95,6 +96,14 @@ export function projectConversationDocumentHistory(document: ConversationDocumen
 				continue;
 			}
 			if (entry.customType === TURN_FAILED_TYPE) appendTurnFailedHistory(history, entry);
+			continue;
+		}
+		if (entry.type === "custom_message" && entry.customType === TOOL_TIMING_TYPE) {
+			const parent = entry.parentId ? byId.get(entry.parentId) : undefined;
+			if (parent?.type !== "message" || entry.modelVisible !== false || entry.display) continue;
+			const timing = parseToolTiming(entry.details, parent.message);
+			if (timing)
+				history.push({ type: "tool_timing", ...timing, phases: [...timing.phases], timestamp: entry.timestamp });
 			continue;
 		}
 		if (entry.type === "custom_message") appendCustomMessageHistory(history, entry);

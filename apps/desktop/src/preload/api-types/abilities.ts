@@ -212,8 +212,17 @@ export interface OpenMarketplaceSnapshot {
 	repository: string;
 	syncedAt: string | null;
 	stale: boolean;
-	/** 刷新失败但仍返回上次可用快照时携带。 */
-	error?: "sync-failed" | "auth-required" | "forbidden" | "not-found" | "rate-limited" | "app-outdated";
+	/** 刷新失败时携带；有可用缓存时仍返回旧能力。 */
+	error?:
+		| "sync-failed"
+		| "auth-required"
+		| "forbidden"
+		| "not-found"
+		| "rate-limited"
+		| "app-outdated"
+		| "ability-mismatch";
+	/** 仅 `ability-mismatch`：清单期望的 type:slug[@version]，不透传原始异常或文件路径。 */
+	mismatchedAbility?: string;
 	/** 仅 `app-outdated`：市场清单要求的最低桌面端版本。 */
 	requiredAppVersion?: string;
 }

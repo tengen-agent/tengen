@@ -65,7 +65,7 @@
 			"backgroundTasks": "后台任务",
 			"debug": "调试",
 			"knowledgeHistory": "知识库加工历史",
-			"workflow": "工作流",
+			"workflow": "子代理",
 			"plan": "计划",
 			"ports": "端口映射"
 		},
@@ -209,8 +209,8 @@
 			"title": "HTML 预览"
 		},
 		"workflow": {
-			"empty": "暂无工作流",
-			"noTranscript": "工作流尚未产生消息",
+			"empty": "暂无子代理",
+			"noTranscript": "暂无子代理执行记录",
 			"stop": "停止",
 			"statusQueued": "排队中",
 			"statusPending": "启动中",
@@ -807,6 +807,7 @@
 			"estimatedDiffCounts": "工具累计变更（含预估，非文件净变更）：{{counts}}",
 			"toolCount": "{{count}} 个工具",
 			"shellCount": "{{count}} 条命令",
+			"codemodeCount": "{{count}} 次 Codemode 调用",
 			"hasThinking": "含思考",
 			"errorCount": "{{count}} 项异常",
 			"skillChip": "技能: {{name}}",
@@ -1182,6 +1183,20 @@
 		"emptyMessageLabel": "(图片)"
 	},
 	"subagentCard": {
+		"dispatching": "正在派发",
+		"sent": "已派发",
+		"dispatchFailed": "派发失败",
+		"cancelled": "派发已取消",
+		"details": "派发详情",
+		"completed": "已完成 {{count}} 个子代理任务",
+		"active": "{{count}} 个进行中",
+		"failed": "{{count}} 个失败",
+		"interrupted": "{{count}} 个已中断",
+		"done": "{{count}} 个已完成",
+		"openPanel": "查看子代理 {{name}} 的执行过程",
+		"loadFailed": "无法加载子代理执行记录",
+		"retry": "重试",
+		"stopFailed": "未能停止子代理，请重试",
 		"back": "返回父会话",
 		"open": "查看子代理 {{name}} 的消息",
 		"viewerSubtitle": "子代理消息（只读）",
@@ -1286,6 +1301,10 @@
 		"error": "Error",
 		"meta": "meta",
 		"metaLabel": "本地元数据，仅 UI 展示，不发送给大模型",
+		"total": "总耗时",
+		"generation": "参数生成",
+		"waiting": "等待执行",
+		"execution": "工具执行",
 		"audioPreview": "MCP 音频结果",
 		"showSkillPrompt": "查看加载的技能说明",
 		"hideSkillPrompt": "收起技能说明"
@@ -1336,8 +1355,8 @@
 			"startBackground": "启动后台任务",
 			"promotedBackground": "后台任务"
 		},
-		"codemode": "运行脚本",
-		"codemodeCalls_other": "{{count}} 次调用"
+		"codemode": "Codemode",
+		"codemodeCalls_other": "{{count}} 次子调用"
 	},
 	"mcpApp": {
 		"externalAccess": "此 MCP 应用声明访问 {{count}} 个外部域名",
@@ -1491,6 +1510,7 @@
 		}
 	},
 	"codemodeView": {
+		"openDetails": "查看完整详情",
 		"script": "脚本",
 		"calls": "调用",
 		"noCalls": "脚本没有调用任何工具",

@@ -1,6 +1,7 @@
 import type { JSX, ReactNode } from "react";
 import { useState } from "react";
 import { Slider, Switch } from "@tengen-agent/ui";
+import { MotionSelect, type MotionSelectProps } from "./MotionSelect";
 import { SettingRow, SettingSection, type SettingSectionMeta } from "./SettingChrome";
 
 export interface PetDecorationView {
@@ -27,6 +28,8 @@ export interface PetSettingsViewLabels {
 	readonly sizeDescription: string;
 	readonly autoMode: string;
 	readonly autoModeDescription: string;
+	readonly openMainWindow: string;
+	readonly openMainWindowDescription: string;
 	readonly actionsSectionDescription: string;
 	readonly sections: {
 		readonly display: string;
@@ -57,6 +60,9 @@ export interface PetSettingsViewProps {
 	};
 	readonly enabled: boolean;
 	readonly autoMode: boolean;
+	readonly openMainWindow: Pick<MotionSelectProps, "value" | "options" | "onValueChange" | "disabled"> & {
+		readonly error?: string;
+	};
 	readonly size: PetSizeControlView;
 	/** 动作预览与播放，通常放 `PetActionGalleryView`。 */
 	readonly actionGallery: ReactNode;
@@ -116,6 +122,7 @@ export function PetSettingsView({
 	sections,
 	enabled,
 	autoMode,
+	openMainWindow,
 	size,
 	actionGallery,
 	alwaysOnTop,
@@ -152,8 +159,20 @@ export function PetSettingsView({
 			</SettingSection>
 
 			<SettingSection title={labels.sections.behavior} section={sections.behavior}>
-				<SettingRow title={labels.autoMode} description={labels.autoModeDescription} border={false}>
+				<SettingRow title={labels.autoMode} description={labels.autoModeDescription}>
 					<Switch checked={autoMode} onCheckedChange={onChangeAutoMode} disabled={!enabled} />
+				</SettingRow>
+				<SettingRow title={labels.openMainWindow} description={labels.openMainWindowDescription} border={false}>
+					<div className="flex flex-col items-end gap-1">
+						<MotionSelect
+							aria-label={labels.openMainWindow}
+							value={openMainWindow.value}
+							options={openMainWindow.options}
+							onValueChange={openMainWindow.onValueChange}
+							disabled={!enabled || openMainWindow.disabled}
+						/>
+						{openMainWindow.error && <span role="alert" className="text-xs text-destructive">{openMainWindow.error}</span>}
+					</div>
 				</SettingRow>
 			</SettingSection>
 

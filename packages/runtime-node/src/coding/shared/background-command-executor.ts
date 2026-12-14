@@ -79,70 +79,51 @@ export function createBackgroundCommandToolExecutor(options: BackgroundCommandEx
 				env: spawnContext.env,
 				toolCallId: request.toolCallId,
 				notifyOnlyIfPromoted: true,
+				onForegroundUpdate: (snapshot) => request.onUpdate?.(createForegroundUpdate(snapshot, pathCorrections)),
 			});
-			const unsubscribe = subscribeToTaskUpdates(
-				options.backgroundService,
-				task.id,
-				pathCorrections,
-				request.onUpdate,
+			const { stillRunning, snapshot, inlineOutput } = await options.backgroundService.wait(task.id, {
+				maxMs: blockUntilSec * 1000,
+				signal: request.signal,
+			});
+			const protectedChanges = detectDirectoryChanges(
+				protectedSnapshot,
+				snapshotDirectories(protectedDirectories),
+				protectedDirectories,
 			);
 
-			try {
-				const { stillRunning, snapshot } = await options.backgroundService.wait(task.id, {
-					maxMs: blockUntilSec * 1000,
-					signal: request.signal,
-				});
-				const protectedChanges = detectDirectoryChanges(
-					protectedSnapshot,
-					snapshotDirectories(protectedDirectories),
-					protectedDirectories,
+			if (stillRunning) {
+				return createAutoPromotedResult(
+					request.input.command,
+					blockUntilSec,
+					snapshot,
+					pathCorrections,
+					protectedChanges,
 				);
-
-				if (stillRunning) {
-					return createAutoPromotedResult(
-						request.input.command,
-						blockUntilSec,
-						snapshot,
-						pathCorrections,
-						protectedChanges,
-					);
-				}
-
-				const fullOutput = options.backgroundService.readOutput(snapshot.id, {
-					fromStart: true,
-					advanceCursor: false,
-				});
-				return createCompletedBackgroundResult(fullOutput, snapshot, pathCorrections, protectedChanges);
-			} finally {
-				unsubscribe();
 			}
+
+			const fullOutput =
+				inlineOutput ??
+				options.backgroundService.readOutput(snapshot.id, { fromStart: true, advanceCursor: false });
+			return createCompletedBackgroundResult(fullOutput, snapshot, pathCorrections, protectedChanges);
 		},
 	};
 }
 
-function subscribeToTaskUpdates(
-	service: BackgroundCommandService,
-	taskId: string,
+function createForegroundUpdate(
+	task: BackgroundCommandSnapshot,
 	pathCorrections: readonly PathLiteralCorrection[],
-	onUpdate: ((result: RuntimeToolResult) => void) | undefined,
-): () => void {
-	return service.subscribe((event) => {
-		if (event.type === "tasks_cleared" || !onUpdate || event.task.id !== taskId) return;
-		if (event.type !== "task_output" && event.type !== "task_ended") return;
-		const terminalTail = sanitizeTerminalOutput(event.task.tail || "");
-		const plainTail = stripTerminalOutput(terminalTail);
-		const truncation = truncateTail(plainTail);
-		const ansiTruncation = terminalTail.includes("\u001b") ? truncateTail(terminalTail) : undefined;
-		onUpdate({
-			content: [{ type: "text", text: truncation.content || "" }],
-			details: {
-				backgroundTaskId: event.task.id,
-				fullOutputPath: event.task.outputFile,
-				...(pathCorrections.length > 0 ? { pathCorrections } : {}),
-				...(ansiTruncation ? { ansiOutput: ansiTruncation.content || "" } : {}),
-			} satisfies BackgroundCommandToolDetails,
-		});
-	});
+): RuntimeToolResult {
+	const terminalTail = sanitizeTerminalOutput(task.tail);
+	const truncation = truncateTail(stripTerminalOutput(terminalTail));
+	const ansiTruncation = terminalTail.includes("\u001b") ? truncateTail(terminalTail) : undefined;
+	return {
+		content: [{ type: "text", text: truncation.content || "" }],
+		details: {
+			fullOutputPath: task.outputFile,
+			...(pathCorrections.length > 0 ? { pathCorrections } : {}),
+			...(ansiTruncation ? { ansiOutput: ansiTruncation.content || "" } : {}),
+		} satisfies BackgroundCommandToolDetails,
+	};
 }
 
 function createAutoPromotedResult(

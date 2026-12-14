@@ -1,3 +1,4 @@
+import { ExecutionIcon } from "@tengen-agent/theme-ui/chat/ExecutionIcon";
 import { Button } from "@shared/components/ui/button";
 import { type CodemodeRun, collectLatestTurnRuns, sameCodemodeRuns } from "@shared/conversation/codemode-runs";
 import { conversationFeedAtom } from "@shared/store/chat-atoms";
@@ -35,10 +36,7 @@ export function CodemodeTurnCardView({ runs }: { runs: readonly CodemodeRun[] })
 						type="button"
 						className="inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-muted-foreground outline-none transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:bg-accent/40"
 					>
-						<span
-							className={`${running ? "icon-[solar--refresh-linear] animate-spin text-amber-400" : "icon-[solar--code-linear]"} size-3.5 shrink-0`}
-							aria-hidden
-						/>
+						<ExecutionIcon kind="codemode" active={running} />
 						<span className="shrink-0">
 							{running ? t("codemodeTurn.runningPrefix") : t("codemodeTurn.donePrefix", { count: runs.length })}
 						</span>

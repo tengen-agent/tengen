@@ -1,3 +1,4 @@
+import { CODEMODE_TOOL } from "@shared/conversation/codemode-details";
 import type { ContentBlock, ToolCallBlock } from "@shared/store/atoms";
 import type {
 	AssistantMessageFoldChip,
@@ -11,7 +12,7 @@ function parseMcpServerName(toolName: string): string | null {
 	return match ? match[1] : null;
 }
 
-export type ToolCategory = "skill" | "mcp" | "shell" | "read" | "write" | "search" | "other";
+export type ToolCategory = "skill" | "mcp" | "shell" | "codemode" | "read" | "write" | "search" | "other";
 
 const READ_TOOLS = new Set([
 	"read",
@@ -31,6 +32,7 @@ const SHELL_TOOLS = new Set(["bash", "shell"]);
 export function classifyToolName(toolName: string): ToolCategory {
 	if (toolName === "invoke_skill") return "skill";
 	if (parseMcpServerName(toolName) !== null) return "mcp";
+	if (toolName === CODEMODE_TOOL) return "codemode";
 	if (SHELL_TOOLS.has(toolName)) return "shell";
 	if (READ_TOOLS.has(toolName)) return "read";
 	if (SEARCH_TOOLS.has(toolName)) return "search";
@@ -54,6 +56,7 @@ export function extractSkillName(block: ToolCallBlock): string | null {
 export interface ProcessSummaryStats {
 	readonly toolCount: number;
 	readonly shellCount: number;
+	readonly codemodeCount: number;
 	readonly thinkingCount: number;
 	readonly errorCount: number;
 	readonly diff: ToolDiffDisplay | null;
@@ -69,6 +72,7 @@ export function summarizeProcessBlocks(
 	const showThinking = options.showThinking ?? true;
 	let toolCount = 0;
 	let shellCount = 0;
+	let codemodeCount = 0;
 	let thinkingCount = 0;
 	let errorCount = 0;
 	const skillSet = new Set<string>();
@@ -93,6 +97,8 @@ export function summarizeProcessBlocks(
 
 		if (category === "shell") {
 			shellCount += 1;
+		} else if (category === "codemode") {
+			codemodeCount += 1;
 		} else if (category === "skill") {
 			const skillName = extractSkillName(block);
 			if (skillName) skillSet.add(skillName);
@@ -119,6 +125,7 @@ export function summarizeProcessBlocks(
 	return {
 		toolCount,
 		shellCount,
+		codemodeCount,
 		thinkingCount,
 		errorCount,
 		diff: additions > 0 || deletions > 0 ? { additions, deletions, estimated } : null,
@@ -131,6 +138,7 @@ export function summarizeProcessBlocks(
 export interface ProcessSummaryLabels {
 	readonly toolCount: (count: number) => string;
 	readonly shellCount: (count: number) => string;
+	readonly codemodeCount: (count: number) => string;
 	readonly hasThinking: string;
 	readonly errorCount: (count: number) => string;
 	readonly skillChip: (name: string) => string;
@@ -150,8 +158,8 @@ export function buildProcessSummaryView(
 	readonly chips: readonly AssistantMessageFoldChip[];
 	readonly hasError: boolean;
 } {
-	// 命令执行从工具调用计数中单独剥离，避免 56 次调用（含 2 次命令）同时展示为 56 + 2 造成重复计数误解。
-	const nonShellToolCount = Math.max(0, stats.toolCount - stats.shellCount);
+	// 仅按外层调用计数，命令与 Codemode 单列，脚本内的查询不重复计数。
+	const regularToolCount = Math.max(0, stats.toolCount - stats.shellCount - stats.codemodeCount);
 	const metrics: AssistantMessageFoldMetric[] = [];
 	const summaryParts: string[] = [];
 
@@ -164,13 +172,13 @@ export function buildProcessSummaryView(
 			label: durationLabel,
 		});
 	}
-	if (nonShellToolCount > 0) {
-		const label = labels.toolCount(nonShellToolCount);
+	if (regularToolCount > 0) {
+		const label = labels.toolCount(regularToolCount);
 		summaryParts.push(label);
 		metrics.push({
 			kind: "tool",
-			icon: "icon-[mdi--wrench-outline]",
-			value: String(nonShellToolCount),
+			icon: "icon-[solar--wrench-linear]",
+			value: String(regularToolCount),
 			label,
 		});
 	}
@@ -181,6 +189,16 @@ export function buildProcessSummaryView(
 			kind: "shell",
 			icon: "icon-[solar--programming-linear]",
 			value: String(stats.shellCount),
+			label,
+		});
+	}
+	if (stats.codemodeCount > 0) {
+		const label = labels.codemodeCount(stats.codemodeCount);
+		summaryParts.push(label);
+		metrics.push({
+			kind: "codemode",
+			icon: "icon-[solar--code-linear]",
+			value: String(stats.codemodeCount),
 			label,
 		});
 	}
@@ -226,6 +244,7 @@ export interface GroupActionLabels {
 	readonly read: string;
 	readonly write: string;
 	readonly shell: string;
+	readonly codemode: string;
 	readonly skill: string;
 	readonly mcp: string;
 	readonly fallback: string;
@@ -234,7 +253,15 @@ export interface GroupActionLabels {
 	readonly etcSuffix: string;
 }
 
-const CATEGORY_ORDER: readonly Exclude<ToolCategory, "other">[] = ["search", "read", "write", "shell", "skill", "mcp"];
+const CATEGORY_ORDER: readonly Exclude<ToolCategory, "other">[] = [
+	"search",
+	"read",
+	"write",
+	"shell",
+	"codemode",
+	"skill",
+	"mcp",
+];
 
 /**
  * 为启发式分组生成贴近 PI-Desktop 的语义动作标题：

@@ -1,9 +1,10 @@
 import { ipcMain } from "electron";
 import type { PetActionVideo, PetDecoration } from "../../preload/api-types/pet.js";
-import { isPetActionId, type PetConfig } from "../../shared/pet-config.js";
+import { isPetActionId, isPetOpenMainWindowMode, type PetConfig } from "../../shared/pet-config.js";
 import {
 	PET_BEGIN_WINDOW_MOVE_CHANNEL,
 	PET_BEGIN_WINDOW_RESIZE_CHANNEL,
+	PET_CLICK_CHANNEL,
 	PET_END_WINDOW_MOVE_CHANNEL,
 	PET_END_WINDOW_RESIZE_CHANNEL,
 	PET_MOVE_WINDOW_BY_CHANNEL,
@@ -23,6 +24,7 @@ import {
 	beginDesktopPetWindowResize,
 	endDesktopPetWindowMove,
 	endDesktopPetWindowResize,
+	handleDesktopPetClick,
 	hideDesktopPet,
 	listDesktopPetActionVideos,
 	listPetDecorations,
@@ -39,6 +41,7 @@ import {
 	showDesktopPet,
 	updatePetConfig,
 } from "../pet/pet-service.js";
+import { getPetWindow } from "../pet-window.js";
 
 const CHANNELS = {
 	GET_CONFIG: "tengen:pet:get-config",
@@ -128,6 +131,20 @@ export function registerPetIpc(): () => void {
 		},
 	);
 
+	ipcMain.handle(PET_CLICK_CHANNEL, (event, gesture: unknown): void => {
+		const win = getPetWindow();
+		if (
+			!win ||
+			win.isDestroyed() ||
+			event.sender !== win.webContents ||
+			event.senderFrame !== event.sender.mainFrame
+		) {
+			throw new Error("Untrusted desktop pet caller");
+		}
+		if (!isPetOpenMainWindowMode(gesture) || gesture === "off") throw new Error("Invalid pet click gesture");
+		handleDesktopPetClick(gesture);
+	});
+
 	ipcMain.handle(PET_BEGIN_WINDOW_MOVE_CHANNEL, (): void => {
 		beginDesktopPetWindowMove();
 	});
@@ -187,6 +204,7 @@ export function registerPetIpc(): () => void {
 		ipcMain.removeHandler(CHANNELS.GET_ACTION_VIDEOS);
 		ipcMain.removeHandler(PET_RESIZE_BY_WHEEL_CHANNEL);
 		ipcMain.removeHandler(PET_RESIZE_VIDEO_BY_WHEEL_CHANNEL);
+		ipcMain.removeHandler(PET_CLICK_CHANNEL);
 		ipcMain.removeHandler(PET_BEGIN_WINDOW_MOVE_CHANNEL);
 		ipcMain.removeHandler(PET_MOVE_WINDOW_BY_CHANNEL);
 		ipcMain.removeHandler(PET_END_WINDOW_MOVE_CHANNEL);

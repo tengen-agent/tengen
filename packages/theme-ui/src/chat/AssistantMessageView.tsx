@@ -1,3 +1,4 @@
+import { ExecutionIcon, type ExecutionIconKind } from "./ExecutionIcon";
 import type { JSX, ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { PROCESS_ICON_TONE, PROCESS_TEXT_SIZE, PROCESS_TEXT_TONE } from "./process-typography";
@@ -28,7 +29,7 @@ export interface AssistantMessageFoldChip {
 }
 
 export interface AssistantMessageFoldMetric {
-	readonly kind: "duration" | "tool" | "shell" | "thinking";
+	readonly kind: "duration" | "tool" | "shell" | "codemode" | "thinking";
 	readonly icon: string;
 	readonly value?: string;
 	readonly label: string;
@@ -137,6 +138,7 @@ export function AssistantMessageFold({
 	expanded,
 	startedAt,
 	waitingForFirstActivity = false,
+	activity,
 	onToggle,
 	exportPanelId,
 	labels,
@@ -151,6 +153,7 @@ export function AssistantMessageFold({
 	expanded: boolean;
 	startedAt?: number;
 	waitingForFirstActivity?: boolean;
+	activity?: { kind: ExecutionIconKind; active: boolean };
 	onToggle: () => void;
 	exportPanelId?: string;
 	labels: AssistantMessageFoldLabels;
@@ -162,10 +165,18 @@ export function AssistantMessageFold({
 }): JSX.Element {
 	const streaming = state === "streaming";
 	const elapsedSeconds = useElapsedSeconds(startedAt, streaming);
+	const kind = activity?.kind ?? (streaming ? "model" : "completed");
+	const icon = (
+		<ExecutionIcon
+			kind={kind}
+			active={streaming && (activity?.active ?? true)}
+			className={`size-4 ${kind === "completed" ? "text-emerald-400" : kind === "error" ? "text-destructive" : "text-primary/70"}`}
+		/>
+	);
 	if (streaming && waitingForFirstActivity) {
 		return (
 			<div className="mb-1 flex items-center gap-1.5">
-				<span aria-hidden="true" className="icon-[solar--refresh-linear] h-3.5 w-3.5 shrink-0 animate-spin text-primary/70" />
+				{icon}
 				<span className="processing-shimmer text-[12px] font-medium">{labels.waitingFold(elapsedSeconds)}</span>
 			</div>
 		);
@@ -191,12 +202,7 @@ export function AssistantMessageFold({
 					? "mb-2 flex w-full min-w-0 items-center gap-1.5 text-left"
 					: "group -mx-2 flex w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted/40"}
 			>
-				<span
-					aria-hidden="true"
-					className={streaming
-						? "icon-[solar--refresh-linear] h-3.5 w-3.5 shrink-0 animate-spin text-primary/70"
-						: "icon-[solar--check-circle-linear] h-3.5 w-3.5 shrink-0 text-emerald-400"}
-				/>
+				{icon}
 				<span
 					data-export-toggle-label=""
 					className={`min-w-0 truncate text-[12px] font-medium ${streaming ? "processing-shimmer" : "text-foreground/85"}`}

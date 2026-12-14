@@ -1,8 +1,10 @@
 import { CODEMODE_TOOL } from "@shared/conversation/codemode-details";
+import { toCodemodeRun } from "@shared/conversation/codemode-runs";
 import { i18n } from "@shared/i18n";
 import { languageAtom, pluginAgentToolLabelsAtom, pluginI18nByIdAtom, type ToolCallBlock } from "@shared/store/atoms";
 import { isSshProjectUri } from "@tengen/ssh-transport/project-uri";
 import { resolvePluginText } from "@tengen-agent/plugin-sdk";
+import type { ExecutionIconKind } from "@tengen-agent/theme-ui/chat/ExecutionIcon";
 import { getDefaultStore } from "jotai";
 import { formatFileName, resolveToolAbsolutePath, shortenPath } from "./format";
 
@@ -143,46 +145,51 @@ export function toolAlias(name: string): string {
 	return typeof translated === "string" && translated.trim().length > 0 ? translated : name;
 }
 
-/** Get semantic icon for tool (Solar linear iconography per DESIGN.md §6, fallback to mdi wrench-outline). */
-export function toolIcon(name: string, options?: { readonly isBackground?: boolean }): string {
+/** 高频工具使用局部笔画动效，其他工具使用 Solar 线性图标和统一呼吸动效。 */
+export function toolIcon(name: string, options?: { readonly isBackground?: boolean }): ExecutionIconKind {
 	if (name.startsWith("mcp_")) return "icon-[solar--plug-circle-linear]";
 	if (name.startsWith("team_")) return "icon-[solar--users-group-rounded-linear]";
 	switch (name) {
 		case "invoke_skill":
-			return "icon-[solar--magic-stick-3-linear]";
+			return "skill";
 		case "read":
-			return "icon-[solar--document-text-linear]";
+			return "read";
 		case "write":
-			return "icon-[solar--document-add-linear]";
+			return "write";
 		case "edit":
-			return "icon-[solar--pen-2-linear]";
+			return "edit";
 		case "bash":
 		case "shell":
-			return options?.isBackground ? "icon-[solar--server-square-cloud-linear]" : "icon-[solar--programming-linear]";
+			return options?.isBackground ? "icon-[solar--server-square-cloud-linear]" : "shell";
 		case "task_output":
-			return "icon-[solar--monitor-linear]";
+			return "icon-[solar--file-terminal-linear]";
 		case "task_stop":
 		case "interrupt_agent":
 			return "icon-[solar--stop-circle-linear]";
 		case "ls":
+			return "icon-[solar--folder-open-linear]";
 		case "find":
 		case "glob":
+			return "glob";
 		case "dir_tree":
 		case "tree":
-			return "icon-[solar--folder-with-files-linear]";
+			return "tree";
 		case "grep":
+			return "search";
 		case "tool_search":
-			return "icon-[solar--magnifer-linear]";
+			return "icon-[solar--widget-linear]";
+		case CODEMODE_TOOL:
+			return "codemode";
 		case "todo":
-			return "icon-[solar--checklist-minimalistic-linear]";
+			return "todo";
 		case "ask_user_question":
-			return "icon-[solar--question-circle-linear]";
+			return "icon-[solar--chat-round-question-mark-linear]";
 		case "exit_plan_mode":
 			return "icon-[solar--clipboard-check-linear]";
 		case "current_time":
 			return "icon-[solar--clock-circle-linear]";
 		case "memory":
-			return "icon-[solar--database-linear]";
+			return "icon-[solar--brain-linear]";
 		case "generate_image":
 			return "icon-[solar--gallery-add-linear]";
 		case "edit_image":
@@ -190,6 +197,7 @@ export function toolIcon(name: string, options?: { readonly isBackground?: boole
 		case "html_to_pdf":
 			return "icon-[solar--file-text-linear]";
 		case "spawn_agent":
+			return "icon-[solar--bot-plus-linear]";
 		case "dispatch_workflows":
 		case "followup_task":
 			return "icon-[solar--users-group-rounded-linear]";
@@ -209,7 +217,7 @@ export function toolIcon(name: string, options?: { readonly isBackground?: boole
 		case "kb_list_available_tags":
 			return "icon-[solar--tag-linear]";
 		default:
-			return "icon-[mdi--wrench-outline]";
+			return "tool";
 	}
 }
 
@@ -266,6 +274,7 @@ export function toolLabel(block: ToolCallBlock, aliased = false, cwd?: string | 
 		const calls = block.uiDetails?.codemode?.calls.length;
 		if (calls !== undefined && block.status !== "pending")
 			detail = i18n.t("chat:toolLabel.codemodeCalls", { count: calls });
+		return composeToolLabel(displayName, detail, description || toCodemodeRun(block).title.slice(0, 100));
 	} else if (name === "read" || name === "write" || name === "edit") {
 		const path = args.file_path ?? args.path;
 		if (typeof path === "string" && path.trim().length > 0) {

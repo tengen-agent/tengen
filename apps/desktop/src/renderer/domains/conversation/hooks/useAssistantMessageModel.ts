@@ -30,6 +30,8 @@ interface AssistantMessageModelInput {
 	 * in-progress presentation (no fold, no footer, live thinking) until the reveal catches up.
 	 */
 	revealing?: boolean;
+	/** A thinking block still being revealed while later tool calls or text are already advancing. */
+	revealingThinkingId?: string | null;
 }
 
 export function useAssistantMessageModel({
@@ -40,6 +42,7 @@ export function useAssistantMessageModel({
 	message,
 	predicting = false,
 	revealing = false,
+	revealingThinkingId = null,
 }: AssistantMessageModelInput): AssistantMessageModel {
 	const toolCallSlots = useAtomValue(pluginToolCallSlotsAtom);
 	const displayPreferences = useAtomValue(chatDisplayPreferencesAtom);
@@ -55,7 +58,7 @@ export function useAssistantMessageModel({
 		() => new Set(message.toolCallPresentations?.map((presentation) => presentation.toolCallId) ?? []),
 		[message.toolCallPresentations],
 	);
-	// 已批准的计划与 codemode 在列表里是独立卡片、不并入工具组；但不参与折叠分界（见 pinApprovedPlanBlocks）。
+	// 已批准的计划在列表里是独立卡片、不并入工具组；但不参与折叠分界（见 pinApprovedPlanBlocks）。
 	const standaloneToolCallIds = useMemo(
 		() => standaloneToolCallIdsOf(message.blocks, presentationToolCallIds),
 		[message.blocks, presentationToolCallIds],
@@ -86,14 +89,17 @@ export function useAssistantMessageModel({
 
 	const answerSegments = useMemo(() => {
 		if (exportMode || isCurrentlyStreaming || !foldData) return segments;
-		return groupBlocksForWork(
+		const answer = groupBlocksForWork(
 			expanded ? foldData.answerBlocks : pinApprovedPlanBlocks(foldData.processBlocks, foldData.answerBlocks),
 			customToolNames,
 			false,
 			standaloneToolCallIds,
 			groupOptions,
 		);
+		// 父回复先结束时，子代理可能仍在跑。收起过程不能移除查看入口。
+		return expanded ? answer : [...processSegments.filter((segment) => segment.type === "dispatch"), ...answer];
 	}, [
+		processSegments,
 		exportMode,
 		isCurrentlyStreaming,
 		foldData,
@@ -133,8 +139,12 @@ export function useAssistantMessageModel({
 		[customToolNames, exportMode, foldData, presentationToolCallIds],
 	);
 	const liveThinkingId = useMemo(
-		() => (displayPreferences.showThinking ? selectLiveThinkingId(message.blocks, isCurrentlyStreaming) : null),
-		[displayPreferences.showThinking, message.blocks, isCurrentlyStreaming],
+		() =>
+			displayPreferences.showThinking
+				? (selectLiveThinkingId(message.blocks, isCurrentlyStreaming) ??
+					(isCurrentlyStreaming ? revealingThinkingId : null))
+				: null,
+		[displayPreferences.showThinking, message.blocks, isCurrentlyStreaming, revealingThinkingId],
 	);
 	const streamingTailIndex = useMemo(() => {
 		if (!isCurrentlyStreaming) return -1;

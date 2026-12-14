@@ -37,7 +37,7 @@ describe("in-progress indicators are matched by the live-animation registry", ()
 	it("thinking icon breathes only while thinking is in progress", () => {
 		const live = render(<ThinkingBlock.Icon active />);
 		const icon = live.container.querySelector(LIVE_SELECTOR);
-		expect(icon?.className).toContain("thinking-icon-breathe");
+		expect(icon?.getAttribute("class")).toContain("execution-bolt");
 		expect(icon?.getAttribute("style")).toBeNull();
 
 		const idle = render(<ThinkingBlock.Icon />);

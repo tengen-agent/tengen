@@ -53,6 +53,13 @@ Child 额外得到 `report_to_parent`，可发送 `progress`、`blocked` 或 `va
 - `subagents_update` 携带可选 usage 以兼容旧事件；直接 Runtime 快照中的 usage 仍为必填。
 - Desktop 对原始错误先分类、裁剪，再使用 `destructive` 主题语义呈现。
 
+## 在 Desktop 查看执行过程
+
+- `spawn_agent` 和 `dispatch_workflows` 共用「子代理」标签。点击主会话的任务行或输入框上方的状态条即可打开；「后台任务」仅汇总 Bash 进程和 MCP 任务。
+- 「派发详情」是父代理发起调用时的参数和结果。派发成功不表示任务完成；任务状态、耗时和 Todo 进度以子代理快照为准。
+- 在右侧切换任务可查看已写入子会话的记录，也可以停止任务或进入完整只读视图。关闭面板不会停止执行。排队时可能尚无记录；文件读取失败可重试。
+- 重开父会话时，根据恢复的快照回看。旧记录缺少 `originToolCallId` 时不按任务名猜测关联，仍可从面板选择已恢复的子代理。
+
 ## 文档导航
 
 1. [01-current-state-and-decisions.md](01-current-state-and-decisions.md)：首版实现前的历史基线。

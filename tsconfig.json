@@ -139,6 +139,7 @@
 			"@tengen/runtime-node/coding": ["./packages/runtime-node/src/coding/index.ts"],
 			"@tengen/runtime-node/mcp": ["./packages/runtime-node/src/mcp/index.ts"],
 			"@tengen/runtime-node/host": ["./packages/runtime-node/src/host/index.ts"],
+			"@tengen/runtime-node/image-generation": ["./packages/runtime-node/src/image-generation/index.ts"],
 			"@tengen/runtime-node/sandbox": ["./packages/runtime-node/src/sandbox/index.ts"],
 			"@tengen/runtime-node/*": ["./packages/runtime-node/src/*"],
 			"@tengen/runtime-telemetry": ["./packages/runtime-telemetry/src/index.ts"],

@@ -10,7 +10,7 @@ import {
 	type SimpleStreamOptions,
 	type UserMessage,
 } from "@tengen/ai";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	AgentCoreTurnEngine,
 	type ModelCallSideRequest,
@@ -23,6 +23,7 @@ import {
 	type TurnEnginePort,
 } from "../../src/kernel/index.js";
 import { StatelessAgentCoreTurnEngine } from "../../src/kernel/stateless-agent-core-turn-engine.js";
+import { mapRuntimeSessionObservationEvent } from "../../src/runtime-host/session-events.js";
 
 describe("StatelessAgentCoreTurnEngine", () => {
 	it("does not announce or invoke a provider when cancelled during credential preparation", async () => {
@@ -140,6 +141,72 @@ describe("StatelessAgentCoreTurnEngine", () => {
 		const modern = await run(new StatelessAgentCoreTurnEngine(options(responses)), snapshot([tool]));
 
 		expect(canonicalEvents(modern)).toEqual(canonicalEvents(legacy));
+	});
+
+	it("从参数流到实际执行保留两个独立的计时区间，不将上一轮计时带入非流式调用", async () => {
+		const call = { type: "toolCall" as const, id: "write-1", name: "write", arguments: {} };
+		const partial = assistant([call], "toolUse");
+		const stream = new AssistantMessageEventStream();
+		const responses = [
+			stream,
+			recordedStream(assistant([{ ...call, id: "write-2" }], "toolUse")),
+			recordedStream(assistant([{ type: "text", text: "done" }])),
+		];
+		const engine = new StatelessAgentCoreTurnEngine({
+			model: model(),
+			streamFn: () => {
+				const response = responses.shift();
+				if (!response) throw new Error("Unexpected model request");
+				return response;
+			},
+		});
+		let now = 1_000;
+		const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+		const write = namedTool("write", () => {
+			now += 50;
+			return "written";
+		});
+		const live = [];
+		const committed = [];
+		try {
+			stream.push({ type: "toolcall_start", partial, contentIndex: 0 });
+			for await (const event of engine.execute({
+				sessionId: "session-1",
+				turnId: "turn-1",
+				snapshot: snapshot([write]),
+				messages: [user("go")],
+				signal: new AbortController().signal,
+			})) {
+				if (event.type === "message" && event.message.role === "toolResult") committed.push(event.toolTiming);
+				if (event.type !== "observation") continue;
+				const observation = event.observation;
+				if (observation.type === "tool.start" || observation.type === "tool.end") {
+					live.push(mapRuntimeSessionObservationEvent("session-1", observation));
+				}
+				if (observation.type !== "assistant.event") continue;
+				if (observation.event.type === "toolcall_start") {
+					now = 11_000;
+					stream.push({ type: "toolcall_end", partial, toolCall: call, contentIndex: 0 });
+				} else if (observation.event.type === "toolcall_end") {
+					now = 11_500;
+					stream.push({ type: "done", reason: "toolUse", message: partial });
+				}
+			}
+		} finally {
+			clock.mockRestore();
+		}
+		const timing = { generationStartedAt: 1_000, generationEndedAt: 11_000, startedAt: 11_500 };
+		expect(live).toMatchObject([
+			{ type: "tool.start", ...timing },
+			{ type: "tool.end", ...timing, durationMs: 50 },
+			{ type: "tool.start", startedAt: 11_550 },
+			{ type: "tool.end", startedAt: 11_550, durationMs: 50 },
+		]);
+		expect(committed).toMatchObject([
+			{ ...timing, durationMs: 50 },
+			{ startedAt: 11_550, durationMs: 50 },
+		]);
+		expect(committed[1]).not.toHaveProperty("generationStartedAt");
 	});
 
 	it("completes more than 100 model calls with the default limits", async () => {
@@ -698,6 +765,10 @@ describe("StatelessAgentCoreTurnEngine", () => {
 
 		// Real-time completion order observes r2 finishing before r1, then barrier e1.
 		expect(toolEndIds).toEqual(["tc-r2", "tc-r1", "tc-e1"]);
+		const timings = events.flatMap((event) =>
+			event.type === "message" && event.toolTiming ? [event.toolTiming.toolCallId] : [],
+		);
+		expect(timings).toEqual(["tc-r1", "tc-r2", "tc-e1"]);
 		// Persisted message stream and turn.end strictly preserve assistant source order.
 		expect(persistedToolResultIds).toEqual(["tc-r1", "tc-r2", "tc-e1"]);
 		expect(turnEndToolResultIds).toEqual(["tc-r1", "tc-r2", "tc-e1"]);

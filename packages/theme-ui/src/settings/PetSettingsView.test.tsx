@@ -43,6 +43,8 @@ function renderView(overrides: Partial<PetSettingsViewProps> = {}) {
 			sizeDescription: "",
 			autoMode: "自动切换动作",
 			autoModeDescription: "",
+			openMainWindow: "打开主窗口",
+			openMainWindowDescription: "",
 			actionsSectionDescription: "",
 			sections: {
 				display: "显示与窗口",
@@ -61,6 +63,11 @@ function renderView(overrides: Partial<PetSettingsViewProps> = {}) {
 		},
 		enabled: true,
 		autoMode: true,
+		openMainWindow: {
+			value: "off",
+			options: [{ value: "off", label: "关闭" }, { value: "double-click", label: "双击" }],
+			onValueChange: vi.fn(),
+		},
 		alwaysOnTop: true,
 		debugFrame: false,
 		size: { value: 1, min: 0.4, max: 2.5, step: 0.05, onCommit },
@@ -107,11 +114,29 @@ describe("Tengen Vivi 设置页", () => {
 		expect(committedSizes[0]).toBeCloseTo(1.05);
 	});
 
-	it("桌宠隐藏时大小与自动切换不可调", () => {
+	it("可从打开主窗口菜单选择双击", async () => {
+		const selected: string[] = [];
+		const { container } = renderView({
+			openMainWindow: {
+				value: "off",
+				options: [{ value: "off", label: "关闭" }, { value: "double-click", label: "双击" }],
+				onValueChange: (value) => selected.push(value),
+			},
+		});
+		const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="打开主窗口"]');
+		expect(trigger?.textContent).toBe("关闭");
+		await act(async () => trigger?.click());
+		const option = Array.from(document.querySelectorAll("button")).find((button) => button.textContent === "双击");
+		await act(async () => option?.click());
+		expect(selected).toEqual(["double-click"]);
+	});
+
+	it("桌宠隐藏时大小、自动切换与点击方式不可调", () => {
 		const { container } = renderView({ enabled: false });
 
 		expect(container.querySelector<HTMLInputElement>('input[aria-label="大小"]')?.disabled).toBe(true);
 		const autoModeSwitch = container.querySelector<HTMLButtonElement>('[data-setting-section-id="pet-behavior"] button');
 		expect(autoModeSwitch?.disabled).toBe(true);
+		expect(container.querySelector<HTMLButtonElement>('button[aria-label="打开主窗口"]')?.disabled).toBe(true);
 	});
 });

@@ -90,17 +90,26 @@ describe.each(["bash", "shell"] as const)("runtime %s background command", (tool
 		expect(result.details).toMatchObject({ backgroundTaskId: "b1" });
 		await waitForCompletion(runtime.backgroundService, "b1");
 		expect(notifications).toHaveLength(1);
+		expect(runtime.backgroundService.list()).toEqual(notifications);
 		expect(notifications[0]).toMatchObject({ id: "b1", status: "completed", exitCode: 0, tail: "background-ok" });
 	});
 
 	it("returns quick output inline and auto-promotes a long command", async () => {
 		const quickNotifications: BackgroundCommandSnapshot[] = [];
 		const quick = createRuntimeCommandTool(toolName, 5, (task) => quickNotifications.push(task));
-		const quickResult = await quick.tool.execute(
-			runtimeRequest({ command: localNodeCommand("process.stdout.write('inline-ok')") }),
-		);
+		const events: string[] = [];
+		const updates: unknown[] = [];
+		quick.backgroundService.subscribe((event) => events.push(event.type));
+		const quickResult = await quick.tool.execute({
+			...runtimeRequest({ command: localNodeCommand("process.stdout.write('inline-ok')") }),
+			onUpdate: (update) => updates.push(update.content),
+		});
 		expect(quickResult.content).toEqual([{ type: "text", text: "inline-ok" }]);
+		expect(updates).toContainEqual(quickResult.content);
 		expect(quickNotifications).toEqual([]);
+		expect(quick.backgroundService.list()).toEqual([]);
+		expect(events).toEqual([]);
+		expect(quick.backgroundService.clearFinished()).toBe(0);
 
 		const promotedNotifications: BackgroundCommandSnapshot[] = [];
 		const promoted = createRuntimeCommandTool(toolName, 0.05, (task) => promotedNotifications.push(task));
@@ -109,9 +118,10 @@ describe.each(["bash", "shell"] as const)("runtime %s background command", (tool
 		});
 		expect(promotedResult.content[0]).toMatchObject({ text: expect.stringContaining("auto-promoted") });
 		expect(promotedResult.details).toMatchObject({ backgroundTaskId: "b1", autoPromoted: true });
-		expect(promoted.backgroundService.get("b1")?.status).toBe("running");
+		expect(promoted.backgroundService.list()).toMatchObject([{ id: "b1", status: "running" }]);
 		await waitForCompletion(promoted.backgroundService, "b1");
 		expect(promotedNotifications).toHaveLength(1);
+		expect(promoted.backgroundService.list()).toEqual(promotedNotifications);
 	});
 
 	it("preserves failure and truncation behavior", async () => {
@@ -121,6 +131,7 @@ describe.each(["bash", "shell"] as const)("runtime %s background command", (tool
 				runtimeRequest({ command: localNodeCommand("process.stderr.write('background-failure');process.exit(2)") }),
 			),
 		).rejects.toThrow("background-failure");
+		expect(failing.backgroundService.list()).toEqual([]);
 
 		const truncating = createRuntimeCommandTool(toolName, 5);
 		const result = await truncating.tool.execute(

@@ -24,8 +24,9 @@ interface BackgroundCommandTask {
 	writtenBytes: number;
 	ended: boolean;
 	notified: boolean;
-	promoted: boolean;
-	notifyOnlyIfPromoted: boolean;
+	foreground: boolean;
+	onForegroundUpdate?: SpawnBackgroundCommandOptions["onForegroundUpdate"];
+	notifyOnExit: boolean;
 	waiters: Array<() => void>;
 	outputTimer?: ReturnType<typeof setTimeout>;
 	stopReason?: BackgroundCommandStopReason;
@@ -59,11 +60,19 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 		notifyObservers(listeners, event);
 	};
 
+	const publishUpdate = (task: BackgroundCommandTask, type: "task_output" | "task_ended"): void => {
+		if (task.foreground) {
+			if (task.onForegroundUpdate) notifyObservers([task.onForegroundUpdate], { ...task.snapshot });
+			return;
+		}
+		emit({ type, task: { ...task.snapshot } });
+	};
+
 	const scheduleOutputEvent = (task: BackgroundCommandTask): void => {
 		if (task.outputTimer || task.ended) return;
 		task.outputTimer = setTimeout(() => {
 			task.outputTimer = undefined;
-			if (!task.ended) emit({ type: "task_output", task: { ...task.snapshot } });
+			if (!task.ended) publishUpdate(task, "task_output");
 		}, OUTPUT_EVENT_THROTTLE_MS);
 	};
 
@@ -97,9 +106,13 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 			}
 		}
 
-		emit({ type: "task_ended", task: { ...task.snapshot } });
-		const shouldNotify = !task.notifyOnlyIfPromoted || task.promoted;
-		if (shouldNotify && !task.notified) {
+		publishUpdate(task, "task_ended");
+		if (task.foreground) {
+			// 前台记录由 wait 取走结果时释放，允许短命令先于 wait 退出。
+			task.onForegroundUpdate = undefined;
+			return;
+		}
+		if (task.notifyOnExit && !task.notified) {
 			task.notified = true;
 			notifyObservers(notificationListeners, { ...task.snapshot });
 		}
@@ -151,9 +164,9 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 			writtenBytes: 0,
 			ended: false,
 			notified: false,
-			// Groups resumed after a restart end without telling a model that never saw them start.
-			promoted: false,
-			notifyOnlyIfPromoted: !options.notify,
+			// 重启后接管的进程仍可管理，但不向新会话发送旧命令的完成通知。
+			foreground: false,
+			notifyOnExit: options.notify,
 			waiters: [],
 			detachedGroup: group,
 		};
@@ -277,12 +290,13 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 				writtenBytes: 0,
 				ended: false,
 				notified: false,
-				promoted: false,
-				notifyOnlyIfPromoted: options.notifyOnlyIfPromoted ?? false,
+				foreground: options.notifyOnlyIfPromoted ?? false,
+				onForegroundUpdate: options.onForegroundUpdate,
+				notifyOnExit: true,
 				waiters: [],
 			};
 			tasks.set(id, task);
-			emit({ type: "task_started", task: { ...initialSnapshot } });
+			if (!task.foreground) emit({ type: "task_started", task: { ...initialSnapshot } });
 			return { ...initialSnapshot };
 		},
 		subscribe(listener) {
@@ -302,13 +316,29 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 		async wait(taskId, options) {
 			const task = tasks.get(taskId);
 			if (!task) throw new Error(`Background task "${taskId}" not found.`);
-			if (task.ended) return { stillRunning: false, snapshot: { ...task.snapshot } };
-			if (options.signal?.aborted) {
+			const completedResult = () => {
+				const snapshot = { ...task.snapshot };
+				if (!task.foreground) return { stillRunning: false, snapshot };
+				tasks.delete(taskId);
+				// 短输出在内存中已完整，避免为读取刚结束的命令再打开日志文件。
+				const inlineOutput =
+					Buffer.byteLength(snapshot.tail, "utf-8") === task.writtenBytes ? snapshot.tail : task.output.read(0);
+				return { stillRunning: false, snapshot, inlineOutput };
+			};
+			if (task.ended) return completedResult();
+			const abort = (): void => {
+				if (task.foreground) {
+					task.onForegroundUpdate = undefined;
+					task.waiters.push(() => tasks.delete(taskId));
+				}
 				stop(taskId);
+			};
+			if (options.signal?.aborted) {
+				abort();
 				throw new Error("aborted");
 			}
 
-			return new Promise((resolve, reject) => {
+			const stillRunning = await new Promise<boolean>((resolve, reject) => {
 				let settled = false;
 				let timer: ReturnType<typeof setTimeout>;
 				const cleanup = (): void => {
@@ -317,19 +347,18 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 					const index = task.waiters.indexOf(onEnd);
 					if (index >= 0) task.waiters.splice(index, 1);
 				};
-				const settle = (stillRunning: boolean): void => {
+				const settle = (timedOut: boolean): void => {
 					if (settled) return;
 					settled = true;
 					cleanup();
-					if (stillRunning) task.promoted = true;
-					resolve({ stillRunning, snapshot: { ...task.snapshot } });
+					resolve(timedOut);
 				};
 				const onEnd = (): void => settle(false);
 				const onAbort = (): void => {
 					if (settled) return;
 					settled = true;
 					cleanup();
-					stop(taskId);
+					abort();
 					reject(new Error("aborted"));
 				};
 
@@ -338,18 +367,26 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 				options.signal?.addEventListener("abort", onAbort, { once: true });
 				if (task.ended) settle(false);
 			});
+			if (!stillRunning || task.ended) return completedResult();
+			if (task.foreground) {
+				task.foreground = false;
+				task.onForegroundUpdate = undefined;
+				// 即使后续没有输出，也要在交接时立即发布已有的输出和原始启动时间。
+				emit({ type: "task_started", task: { ...task.snapshot } });
+			}
+			return { stillRunning, snapshot: { ...task.snapshot } };
 		},
 		get(taskId) {
 			const task = tasks.get(taskId);
 			return task ? { ...task.snapshot } : undefined;
 		},
 		list() {
-			return [...tasks.values()].map((task) => ({ ...task.snapshot }));
+			return [...tasks.values()].filter((task) => !task.foreground).map((task) => ({ ...task.snapshot }));
 		},
 		clearFinished() {
 			let cleared = 0;
 			for (const [taskId, task] of tasks) {
-				if (!task.ended) continue;
+				if (!task.ended || task.foreground) continue;
 				tasks.delete(taskId);
 				cleared += 1;
 			}

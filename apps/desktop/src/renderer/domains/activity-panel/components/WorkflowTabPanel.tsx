@@ -1,32 +1,75 @@
 import { TranscriptConversation } from "@domains/conversation/components/TranscriptConversation";
+import { Button } from "@shared/components/ui/button";
+import { subagentName } from "@shared/lib/subagent-presentation";
+import { isSubagentActive } from "@shared/store/atoms";
+import { useNavigate } from "@tanstack/react-router";
 import { WorkflowTabPanelView } from "@tengen-agent/theme-ui/activity/WorkflowTabPanelView";
+import { useTranslation } from "react-i18next";
 import { useWorkflowTabPanelModel } from "../hooks/useWorkflowTabPanelModel";
 import { useActivityWorkspace } from "../registry/context";
 
-/**
- * Workflow activity tab (ADR-0044): switcher + read-only 1:1 transcript of
- * the selected workflow child session.
- */
 export function WorkflowTabPanel(): JSX.Element {
-	const model = useWorkflowTabPanelModel();
+	const { t } = useTranslation("chat");
+	const navigate = useNavigate();
+	const { selected, transcript, ...model } = useWorkflowTabPanelModel();
 	const workspace = useActivityWorkspace();
+	const file = selected?.sessionFile;
+	const waiting = transcript.loading || (!file && selected && isSubagentActive(selected.status));
 	return (
 		<WorkflowTabPanelView
 			items={model.items}
-			emptyLabel={model.emptyLabel}
-			stopLabel={model.stopLabel}
-			noTranscriptLabel={model.noTranscriptLabel}
-			hasTranscript={model.messages.length > 0}
+			emptyLabel={t("activityPanel.workflow.empty")}
+			stopLabel={t("activityPanel.workflow.stop")}
+			noTranscriptLabel={
+				waiting
+					? t("subagentCard.waitingForSession")
+					: selected?.finalText || t("activityPanel.workflow.noTranscript")
+			}
+			hasTranscript={transcript.messages.length > 0}
 			messageList={
 				<TranscriptConversation
-					feedKey={model.selected?.sessionFile ?? null}
-					messages={model.messages}
+					key={file}
+					feedKey={file ?? null}
+					messages={transcript.messages}
 					workspace={workspace}
-					isStreaming={model.selected?.status === "running"}
+					isStreaming={selected?.status === "running"}
 				/>
 			}
 			onSelect={model.onSelect}
 			onStop={model.onStop}
-		/>
+		>
+			{model.stopFailed && (
+				<span role="alert" className="text-[12px] text-destructive">
+					{t("subagentCard.stopFailed")}
+				</span>
+			)}
+			{transcript.failed && (
+				<>
+					<span role="alert" className="text-[12px] text-destructive">
+						{t("subagentCard.loadFailed")}
+					</span>
+					<Button variant="ghost" size="sm" onClick={transcript.retry}>
+						{t("subagentCard.retry")}
+					</Button>
+				</>
+			)}
+			{file && selected && !transcript.loading && !transcript.failed && (
+				<Button
+					variant="ghost"
+					size="sm"
+					className="ml-auto min-w-0 text-[12px]"
+					onClick={() =>
+						void navigate({
+							to: "/viewer/$path",
+							params: { path: encodeURIComponent(file) },
+							search: { origin: "subagent" },
+						})
+					}
+				>
+					<span className="truncate">{t("subagentCard.open", { name: subagentName(selected) })}</span>
+					<span aria-hidden="true" className="icon-[solar--arrow-right-up-linear] h-3.5 w-3.5" />
+				</Button>
+			)}
+		</WorkflowTabPanelView>
 	);
 }

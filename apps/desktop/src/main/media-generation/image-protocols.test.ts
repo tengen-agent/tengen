@@ -1,12 +1,10 @@
+import type { ImageGenerationProtocol } from "@tengen/runtime-node/image-generation";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { JobManager } from "../jobs/job-manager.js";
 import { MediaArtifactStore } from "./media-artifact-store.js";
 import { MediaProviderRegistry } from "./media-provider-registry.js";
 import { modelConfigImageProviderId } from "./model-config-image-provider-bridge.js";
-import {
-	createOpenAiCompatibleMultiModelImageProvider,
-	type ImageGenerationProtocol,
-} from "./openai-compatible-image-provider.js";
+import { createOpenAiCompatibleMultiModelImageProvider } from "./openai-compatible-image-provider.js";
 
 const API_KEY = "sk-protocol-test-secret-0001";
 const PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";

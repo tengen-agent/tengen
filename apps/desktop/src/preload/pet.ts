@@ -2,6 +2,7 @@ import { contextBridge, type IpcRendererEvent, ipcRenderer } from "electron";
 import {
 	PET_BEGIN_WINDOW_MOVE_CHANNEL,
 	PET_BEGIN_WINDOW_RESIZE_CHANNEL,
+	PET_CLICK_CHANNEL,
 	PET_COMMAND_CHANNEL,
 	PET_END_WINDOW_MOVE_CHANNEL,
 	PET_END_WINDOW_RESIZE_CHANNEL,
@@ -24,6 +25,9 @@ const api: PetBridge = {
 		};
 		ipcRenderer.on(PET_COMMAND_CHANNEL, handler);
 		return () => ipcRenderer.removeListener(PET_COMMAND_CHANNEL, handler);
+	},
+	reportClick(gesture) {
+		return ipcRenderer.invoke(PET_CLICK_CHANNEL, gesture);
 	},
 	resizeByWheel(deltaY) {
 		return ipcRenderer.invoke(PET_RESIZE_BY_WHEEL_CHANNEL, deltaY);

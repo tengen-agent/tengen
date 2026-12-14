@@ -14,16 +14,14 @@ import { useContext, useId, useMemo } from "react";
 import { formatDurationCompact } from "../components/blocks/tool-views/shared/format";
 import {
 	getShellCommand,
-	getShellExecutionKind,
 	getStringArg,
 	getToolSkillName,
 	parseMcpTool,
 	type ToolLabelResult,
 	toolCallDurationMs,
-	toolCallIconColorClass,
-	toolIcon,
 	toolLabel,
 } from "../components/blocks/tool-views/shared/parse-tool";
+import { projectToolTiming } from "../components/blocks/tool-views/shared/tool-timing";
 import { useElapsedWhilePending } from "../components/blocks/tool-views/shared/use-elapsed";
 import { useExpansion } from "../components/message-list/expansionStore";
 import { ConversationFeedContext } from "../conversation-view/feed";
@@ -36,8 +34,8 @@ export function projectToolCallBlock(block: ToolCallBlock, exportMode = false) {
 	const hasStreamingOutput = Boolean(block.streamingOutput);
 	const hasMeta = block.startedAt !== undefined;
 	const shellCommand = getShellCommand(block);
-	const shellKind = getShellExecutionKind(block);
 	const hasToolSpecificResult =
+		block.toolName === "codemode" ||
 		(block.toolName === "write" && getStringArg(block.args, "content") !== null) ||
 		(block.toolName === "edit" &&
 			(block.uiDetails?.diff !== undefined ||
@@ -55,8 +53,6 @@ export function projectToolCallBlock(block: ToolCallBlock, exportMode = false) {
 		hasResult,
 		hasStreamingOutput,
 		hasMeta,
-		icon: toolIcon(block.toolName, { isBackground: shellKind === "background" || shellKind === "promoted" }),
-		iconColorClass: toolCallIconColorClass(block.status, block.isError, block.uiDetails),
 		mcpServer: mcp?.server,
 		skillName: getToolSkillName(block),
 		isPending: block.status === "pending",
@@ -109,10 +105,11 @@ export function useToolCallExpansion(exportMode: boolean, toolCallId: string) {
 	};
 }
 
-export function useToolCallTiming(block: ToolCallBlock) {
+export function useToolCallTiming(block: ToolCallBlock, exportMode = false) {
 	const isPending = block.status === "pending";
-	const liveElapsedMs = useElapsedWhilePending(block.startedAt, isPending);
-	const badgeMs = toolCallDurationMs(block.status, block.durationMs, liveElapsedMs);
+	const timing = projectToolTiming(block);
+	const liveElapsedMs = useElapsedWhilePending(timing.start, isPending && !exportMode);
+	const badgeMs = toolCallDurationMs(block.status, timing.durationMs, exportMode ? null : liveElapsedMs);
 	return {
 		badgeAvailable: badgeMs !== null,
 		badgeLabel: badgeMs !== null ? formatDurationCompact(badgeMs) : null,

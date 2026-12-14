@@ -148,12 +148,12 @@ describe("AgentMessage 流式显示节奏", () => {
 		expect(shownText(container)).toContain(THINKING_START);
 	});
 
-	it("思考结尾与正文、结束信号同批到达时：先放完思考并停留，再收起思考放正文，最后才折叠过程并出现页脚", () => {
+	it("思考推进中出现正文与结束信号时：思考与正文同时逐字推进，全部放完后再折叠过程并出现页脚", () => {
 		const { container, deliver } = mountReply();
 		deliver(reply("streaming", [{ type: "thinking", id: "th-1", text: THINKING_START }]), true);
-		advance(300);
+		advance(200);
 
-		// 最后一段思考、第一段正文与回合结束落在同一批更新里。
+		// 思考还在推进时，最后一段思考、正文与回合结束到达。
 		deliver(
 			reply("completed", [
 				{ type: "thinking", id: "th-1", text: `${THINKING_START}${THINKING_END}` },
@@ -163,30 +163,34 @@ describe("AgentMessage 流式显示节奏", () => {
 		);
 		const thinkingToggle = screen.getByRole("button", { name: "思考" });
 		expect(thinkingToggle.getAttribute("aria-expanded")).toBe("true");
-		expect(shownText(container)).not.toContain(ANSWER);
 		expect(foldButton()).toBeNull();
 		expect(screen.queryByRole("button", { name: "messageList.copyButton.copy" })).toBeNull();
 
-		// 思考的结尾在实时窗口里完整出现过，此时正文还没开始。
+		// 思考尚未放完的同时，正文已经开始出现并推进。
+		let sawBothAdvancing = false;
 		let elapsed = 0;
-		while (!shownText(container).includes(THINKING_END) && elapsed < 2000) {
+		while (elapsed < 2000) {
 			advance(16);
 			elapsed += 16;
+			const current = shownText(container);
+			if (
+				!current.includes(THINKING_END) &&
+				current.includes(ANSWER.slice(0, 2)) &&
+				thinkingToggle.getAttribute("aria-expanded") === "true"
+			) {
+				sawBothAdvancing = true;
+				break;
+			}
 		}
-		expect(shownText(container)).toContain(THINKING_END);
-		expect(thinkingToggle.getAttribute("aria-expanded")).toBe("true");
-		expect(shownText(container)).not.toContain(ANSWER);
+		expect(sawBothAdvancing).toBe(true);
+		expect(foldButton()).toBeNull();
 
-		while (!shownText(container).includes(ANSWER.slice(0, 2)) && elapsed < 4000) {
-			advance(16);
-			elapsed += 16;
-		}
 		const answerBody = Array.from(container.querySelectorAll(".markdown-body")).find((node) =>
 			node.textContent?.startsWith(ANSWER.slice(0, 2)),
 		);
 		expect(answerBody).toBeTruthy();
 
-		advance(2000);
+		advance(2500);
 		expect(shownText(container)).toContain(ANSWER);
 		// 折叠过程时正文保持原位挂载，不重建。
 		expect(answerBody?.isConnected).toBe(true);
@@ -199,6 +203,39 @@ describe("AgentMessage 流式显示节奏", () => {
 		fireEvent.click(screen.getByRole("button", { name: "思考" }));
 		advance(300);
 		expect(shownText(container)).toContain(`${THINKING_START}${THINKING_END}`);
+	});
+
+	it("思考推进中出现工具调用时：工具调用立刻显示，思考同时继续展开推进，放完后再自动收起", () => {
+		const { container, deliver } = mountReply();
+		deliver(reply("streaming", [{ type: "thinking", id: "th-1", text: THINKING_START }]), true);
+		advance(150);
+		expect(shownText(container)).not.toContain(THINKING_START);
+
+		deliver(
+			reply("streaming", [
+				{ type: "thinking", id: "th-1", text: `${THINKING_START}${THINKING_END}` },
+				{
+					type: "tool_call",
+					toolCallId: "tc-edit-1",
+					toolName: "edit",
+					args: { path: "src/app.ts" },
+					status: "pending",
+				},
+			]),
+			true,
+		);
+		advance(40);
+
+		// 思考还没放完，但工具调用已经可见，且思考块保持展开持续推进。
+		expect(shownText(container)).toContain("app.ts");
+		expect(shownText(container)).not.toContain(THINKING_END);
+		const thinkingToggle = screen.getByRole("button", { name: "思考" });
+		expect(thinkingToggle.getAttribute("aria-expanded")).toBe("true");
+
+		// 思考放完后自动收起，工具调用仍在。
+		advance(3000);
+		expect(thinkingToggle.getAttribute("aria-expanded")).toBe("false");
+		expect(shownText(container)).toContain("app.ts");
 	});
 
 	it("用户中止时立即显示已到达的全部内容", () => {

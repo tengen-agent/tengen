@@ -10,16 +10,8 @@ import {
 	isMcpTaskFinished,
 	mcpTaskWorkStatusMeta,
 	stopBackgroundWork,
-	subagentWorkStatusMeta,
 } from "@shared/lib/background-work";
-import { subagentObjective } from "@shared/lib/subagent-presentation";
-import {
-	backgroundTasksBySessionAtom,
-	focusedBackgroundTaskAtom,
-	isSubagentActive,
-	mcpTasksBySessionAtom,
-	subagentsBySessionAtom,
-} from "@shared/store/atoms";
+import { backgroundTasksBySessionAtom, focusedBackgroundTaskAtom, mcpTasksBySessionAtom } from "@shared/store/atoms";
 import type { BackgroundTasksStatusItem } from "@tengen-agent/theme-ui/chat";
 import { useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -32,7 +24,7 @@ function firstLine(text: string): string {
 }
 
 /**
- * 输入栏右上角后台任务模型：聚合 bash / 非工作流 subagent / MCP 任务，
+ * 输入栏右上角后台任务模型：聚合 bash / MCP 任务，
  * 展开简易列表时不打开侧边栏，点击具体任务才打开活动面板并聚焦到对应卡片。
  */
 export function useInputBarBackgroundTasksModel(
@@ -41,7 +33,6 @@ export function useInputBarBackgroundTasksModel(
 ): InputBarBackgroundTasksModel | null {
 	const { t } = useTranslation("chat");
 	const tasksMap = useAtomValue(backgroundTasksBySessionAtom);
-	const subagentsMap = useAtomValue(subagentsBySessionAtom);
 	const mcpTasksMap = useAtomValue(mcpTasksBySessionAtom);
 	const setFocusedTask = useSetAtom(focusedBackgroundTaskAtom);
 	const openActivityTab = useOpenActivityTab(activityWorkspaceId);
@@ -49,8 +40,8 @@ export function useInputBarBackgroundTasksModel(
 	const [popoverOpen, setPopoverOpen] = useState(false);
 
 	const snapshot = useMemo(
-		() => collectScopedBackgroundWork(runtimeIds, tasksMap, subagentsMap, mcpTasksMap),
-		[runtimeIds, tasksMap, subagentsMap, mcpTasksMap],
+		() => collectScopedBackgroundWork(runtimeIds, tasksMap, mcpTasksMap),
+		[runtimeIds, tasksMap, mcpTasksMap],
 	);
 
 	// 仅在弹层展开且存在活跃任务时每秒刷新耗时，收起态零计时器开销。
@@ -114,28 +105,6 @@ export function useInputBarBackgroundTasksModel(
 			});
 		}
 
-		for (const { item: agent } of snapshot.subagentRows) {
-			const meta = subagentWorkStatusMeta(agent.status, t);
-			const active = isSubagentActive(agent.status);
-			const objective = firstLine(subagentObjective(agent.task));
-			rows.push({
-				active,
-				sortAt: agent.startedAt,
-				item: {
-					kind: "subagent",
-					id: agent.id,
-					title: agent.taskName.trim() || objective || agent.id,
-					kindLabel: agent.agentType,
-					statusLabel: meta.label,
-					statusIcon: meta.icon,
-					statusClassName: meta.className,
-					durationLabel: formatBackgroundWorkDuration(agent.startedAt, agent.endedAt, now, t),
-					active,
-					failed: agent.status === "failed",
-				},
-			});
-		}
-
 		for (const { item: task } of snapshot.mcpRows) {
 			const meta = mcpTaskWorkStatusMeta(task.status, t);
 			const active = isMcpTaskActive(task.status);
@@ -170,7 +139,7 @@ export function useInputBarBackgroundTasksModel(
 			return b.sortAt - a.sortAt;
 		});
 		return rows.map((row) => row.item);
-	}, [now, snapshot.bashRows, snapshot.mcpRows, snapshot.subagentRows, snapshot.totalCount, t]);
+	}, [now, snapshot.bashRows, snapshot.mcpRows, snapshot.totalCount, t]);
 
 	return useMemo(() => {
 		if (snapshot.totalCount === 0) return null;

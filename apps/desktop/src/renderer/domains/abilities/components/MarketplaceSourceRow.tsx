@@ -10,11 +10,13 @@ type FailedStatusKey =
 	| "abilities:sources.status.notFound"
 	| "abilities:sources.status.rateLimited"
 	| "abilities:sources.status.appOutdated"
+	| "abilities:sources.status.abilityMismatch"
 	| "abilities:sources.status.failed";
 
 function failedStatusKey(snapshot?: OpenMarketplaceSourceSnapshot): FailedStatusKey {
 	// 版本过旧要盖过「正在显示缓存」：缓存能不能继续用是次要的，升级才是唯一出路。
 	if (snapshot?.error === "app-outdated") return "abilities:sources.status.appOutdated";
+	if (snapshot?.error === "ability-mismatch" && snapshot.mismatchedAbility) return "abilities:sources.status.abilityMismatch";
 	if (snapshot?.marketplaceVersion) return "abilities:sources.status.cached";
 	switch (snapshot?.error) {
 		case "auth-required":
@@ -72,11 +74,11 @@ export function MarketplaceSourceRow({
 				<p className="truncate text-[11px] text-muted-foreground/60">
 					{source.repository.replace("https://github.com/", "")} · {source.ref}
 				</p>
-				<p role="status" className="text-[11px] text-muted-foreground/70">
+				<p role="status" className="break-words text-[11px] text-muted-foreground/70">
 					{!source.enabled
 						? t("abilities:sources.status.disabled")
 						: failed
-							? t(failedStatusKey(snapshot), { version: snapshot?.requiredAppVersion })
+							? t(failedStatusKey(snapshot), { version: snapshot?.requiredAppVersion, ability: snapshot?.mismatchedAbility })
 							: snapshot?.marketplaceVersion
 								? t("abilities:sources.status.ready", { version: snapshot.marketplaceVersion })
 								: t("abilities:sources.status.pending")}

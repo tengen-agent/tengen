@@ -8,7 +8,7 @@ import {
 	type ModelStreamResponse,
 	type ToolCall,
 } from "@tengen/ai";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { runAgentTurn } from "../src/engine/run-agent-turn.js";
 import type {
 	AgentExecutionEvent,
@@ -40,6 +40,32 @@ describe("runAgentTurn", () => {
 			"assistant_message",
 			"run_finish",
 		]);
+	});
+
+	it("宿主延后消费事件时仍使用参数分片到达的时间，而非读取队列的时间", async () => {
+		const stream = new LanguageModelStream();
+		const call = toolCall("call-1", "noop", {});
+		const partial = assistant([call], "toolUse");
+		stream.push({ type: "toolcall_start", partial, contentIndex: 0 });
+		stream.push({ type: "toolcall_delta", partial, contentIndex: 0, delta: "{}" });
+		stream.push({ type: "toolcall_end", partial, contentIndex: 0, toolCall: call });
+		stream.push({ type: "done", reason: "toolUse", message: partial });
+		const clock = vi.spyOn(Date, "now").mockReturnValue(100);
+		try {
+			const run = runAgentTurn({
+				...request([{ events: stream, result: stream.result() }, successResponse(assistant([]))]),
+				resolveTools: async () => [noopTool()],
+			});
+			await run.result;
+			clock.mockReturnValue(500);
+			const events = await collect(run.events);
+			const timings = events.flatMap((event) =>
+				event.type === "model_event" && event.event.type.startsWith("toolcall_") ? [event.observedAt] : [],
+			);
+			expect(timings).toEqual([100, 100, 100]);
+		} finally {
+			clock.mockRestore();
+		}
 	});
 
 	it("validates, authorizes, and executes a typed tool before the next model call", async () => {

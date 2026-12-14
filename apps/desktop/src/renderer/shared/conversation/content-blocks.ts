@@ -121,6 +121,11 @@ export interface ToolCallBlock {
 	uiDetails?: ToolCallUiDetails;
 	cards?: CardDescriptor[];
 	isError?: boolean;
+	/** 同一工具的参数流和实际执行使用不同时间基准。 */
+	generationStartedAt?: number;
+	generationEndedAt?: number;
+	/** 仅在接收参数时存在，兼容首个分片还没有调用 ID 的 Provider。 */
+	argumentStreamIndex?: number;
 	startedAt?: number;
 	durationMs?: number;
 	phases?: ToolPhaseInfo[];

@@ -1,7 +1,16 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Api, AssistantMessage, Message, Model, UserMessage } from "@tengen/ai";
+import {
+	type Api,
+	type AssistantMessage,
+	AssistantMessageEventStream,
+	type Message,
+	type Model,
+	type UserMessage,
+} from "@tengen/ai";
+import { projectConversationDocumentHistory } from "@tengen/runtime-core/conversation";
+import { AgentCoreTurnEngine, type RuntimeToolDefinition } from "@tengen/runtime-core/kernel";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	createAgentSession,
@@ -62,6 +71,92 @@ describe("FileConversationRepository Greenfield projection", () => {
 		expect(resumedAssembly.historyReader.readHistory()).toEqual(createdHistory);
 		expect(resumedAssembly.lifecycle.sessionPath).toBe(createdAssembly.lifecycle.sessionPath);
 		await resumedAssembly.lifecycle.dispose();
+	});
+
+	it("执行工具后重新打开会话可以恢复计时，且时序记录不会进入模型上下文", async () => {
+		const rootDir = await mkdtemp(join(tmpdir(), "tengen-tool-timing-"));
+		temporaryRoots.push(rootDir);
+		const repository = new FileConversationRepository({ rootDir });
+		const sessionId = "session-timing";
+		await repository.create({ sessionId, createdAt: 1 });
+		const call = { type: "toolCall" as const, id: "edit-1", name: "edit", arguments: {} };
+		const first: AssistantMessage = { ...assistantMessage(""), content: [call], stopReason: "toolUse" };
+		let firstRequest = true;
+		const engine = new AgentCoreTurnEngine({
+			model: TEST_MODEL,
+			streamFn: () => {
+				const stream = new AssistantMessageEventStream();
+				if (firstRequest) {
+					firstRequest = false;
+					stream.push({ type: "toolcall_delta", contentIndex: 0, partial: first, delta: "{}" });
+					stream.push({ type: "toolcall_end", contentIndex: 0, partial: first, toolCall: call });
+					stream.push({ type: "done", reason: "toolUse", message: first });
+				} else {
+					stream.push({ type: "done", reason: "stop", message: assistantMessage("finished") });
+				}
+				return stream;
+			},
+		});
+		const runtime: RuntimeSnapshot = {
+			...snapshot(),
+			tools: new Map<string, RuntimeToolDefinition>([
+				[
+					"edit",
+					{
+						name: "edit",
+						label: "edit",
+						description: "edit",
+						inputSchema: { type: "object" },
+						async execute({ reportPhase }) {
+							reportPhase?.("writing");
+							return { content: [{ type: "text", text: "updated" }] };
+						},
+					},
+				],
+			]),
+		};
+		const liveTimings: Extract<TurnEngineEvent, { type: "message" }>["toolTiming"][] = [];
+		const pipeline = new TurnPipeline({
+			repository,
+			snapshotProvider: new StaticRuntimeSnapshotProvider(runtime),
+			turnEngine: engine,
+			eventSink: {
+				async publish(event) {
+					if (event.type !== "session.observation" || event.observation.type !== "tool.end") return;
+					const { toolName, toolCallId, startedAt, durationMs, generationStartedAt, generationEndedAt, phases } =
+						event.observation;
+					liveTimings.push({
+						toolName,
+						toolCallId,
+						startedAt,
+						durationMs,
+						generationStartedAt,
+						generationEndedAt,
+						phases,
+					});
+				},
+			},
+			clock: { now: () => Date.now() },
+			idGenerator: { next: () => "turn-timing" },
+		});
+		await pipeline.run(sessionId, { message: userMessage("edit") }, new AbortController().signal);
+		await repository.close();
+		const reopened = new FileConversationRepository({ rootDir });
+		const { messages } = await reopened.load(sessionId);
+		const history = projectConversationDocumentHistory(await reopened.readDocument(sessionId));
+		await reopened.close();
+		expect(messages.map((message) => message.role)).toEqual(["user", "assistant", "toolResult", "assistant"]);
+		expect(history.map((entry) => entry.type)).toEqual(["message", "message", "message", "tool_timing", "message"]);
+		expect(history.filter((entry) => entry.type === "tool_timing")).toMatchObject(liveTimings);
+		expect(history[3]).toMatchObject({
+			toolCallId: "edit-1",
+			toolName: "edit",
+			generationStartedAt: expect.any(Number),
+			generationEndedAt: expect.any(Number),
+			startedAt: expect.any(Number),
+			durationMs: expect.any(Number),
+			phases: [{ label: "writing", atMs: expect.any(Number) }],
+		});
 	});
 
 	it("persists history control and sends only the selected branch to the turn engine", async () => {

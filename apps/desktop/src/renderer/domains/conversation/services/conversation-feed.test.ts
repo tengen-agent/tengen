@@ -9,6 +9,7 @@ import {
 import type { AssistantMessage, AssistantMessageEvent } from "@tengen/ai";
 import type { HistoryEntry, SessionEvent } from "@tengen/runtime-core";
 import { describe, expect, it } from "vitest";
+import { projectToolTiming } from "../components/blocks/tool-views/shared/tool-timing";
 import { fullHistoryToChat } from "./chat-service";
 import { type ConversationFeedAction, conversationFeedOutbox, reduceConversationFeed } from "./conversation-feed";
 
@@ -704,6 +705,138 @@ describe("conversation feed", () => {
 
 		const confirmed = reduce(restored, events(turnStarted("t1", 5), userAppended("t1", "u1", "hi", 6)));
 		expect(conversationFeedOutbox(confirmed)).toMatchObject({ visible: [], queued: [{ id: "u2" }] });
+	});
+
+	it("工具完成后刷新历史保留执行时间，带零耗时的最终记录仍优先", () => {
+		const live = reduce(
+			freshFeed(),
+			events(
+				turnStarted("t1", 1),
+				toolCallStart("t1", 0, "call", 2),
+				toolStart("call", 10),
+				toolEnd("call", 20),
+				turnEnded("conversation.turn.completed", "t1", 30),
+			),
+		);
+		const reply = live.items.at(-1);
+		if (reply?.kind !== "agent") throw new Error("缺少工具消息");
+		const block = reply.blocks.find((part) => part.type === "tool_call");
+		expect(block?.durationMs).toBe(10);
+		if (!block) throw new Error("缺少工具调用");
+		const snapshot = {
+			...reply,
+			blocks: [{ ...block, result: "durable", startedAt: undefined, durationMs: undefined, phases: undefined }],
+		};
+		const refreshed = reduce(live, { type: "history.loaded", items: [snapshot], revision: 1 });
+		expect(refreshed.items.at(-1)).toMatchObject({
+			blocks: [{ result: "durable", startedAt: 10, durationMs: 10, phases: [] }],
+		});
+		const final = reduce(refreshed, {
+			type: "history.loaded",
+			items: [{ ...snapshot, blocks: [{ ...block, durationMs: 0 }] }],
+			revision: 2,
+		});
+		expect(final.items.at(-1)).toMatchObject({ blocks: [{ durationMs: 0 }] });
+	});
+
+	it("冷启动只读历史即可恢复写入耗时；未持久化计时的旧会话不推算", () => {
+		const call = { type: "toolCall" as const, id: "write-1", name: "write", arguments: { path: "a" } };
+		const history = [
+			{ type: "message", entryId: "e1", turnId: "t1", message: assistant([call]) },
+			{
+				type: "message",
+				entryId: "e2",
+				turnId: "t1",
+				message: { role: "toolResult", toolCallId: call.id, toolName: call.name, content: [], timestamp: 1210 },
+			},
+		] as HistoryEntry[];
+		const before = fullHistoryToChat(history)[0];
+		if (before.kind !== "agent" || before.blocks[0].type !== "tool_call") throw new Error("缺少写入行");
+		expect(projectToolTiming(before.blocks[0]).durationMs).toBeUndefined();
+		history.push({
+			type: "tool_timing",
+			timestamp: new Date(1210).toISOString(),
+			toolName: call.name,
+			toolCallId: call.id,
+			generationStartedAt: 100,
+			generationEndedAt: 1100,
+			startedAt: 1200,
+			durationMs: 10,
+			phases: [],
+		});
+		const after = fullHistoryToChat(history)[0];
+		if (after.kind !== "agent" || after.blocks[0].type !== "tool_call") throw new Error("缺少写入行");
+		expect(projectToolTiming(after.blocks[0])).toEqual({
+			start: 100,
+			durationMs: 1110,
+			breakdown: { generation: 1000, waiting: 100, execution: 10 },
+		});
+	});
+
+	it("同轮多次请求中，参数首片到编辑结束连续计时；晚到的调用 ID 不产生第二行", () => {
+		const call = { type: "toolCall" as const, id: "edit-1", name: "edit", arguments: { path: "a" } };
+		const partial = assistant([call]);
+		const generating = reduce(
+			freshFeed(),
+			events(
+				turnStarted("t1", 1),
+				modelRequest("t1", 0, 2),
+				assistantEvent(
+					"t1",
+					0,
+					{ type: "toolcall_start", contentIndex: 0, partial: assistant([{ ...call, id: "" }]) },
+					1000,
+				),
+			),
+		);
+		expect(generating.items.at(-1)).toMatchObject({ activeModelCall: 0, blocks: [{ generationStartedAt: 1000 }] });
+		const finished = reduce(
+			generating,
+			events(
+				assistantEvent("t1", 0, { type: "toolcall_end", contentIndex: 0, toolCall: call, partial }, 11000),
+				assistantEvent("t1", 0, { type: "done", reason: "toolUse", message: partial }, 11001),
+				{
+					...base(11500),
+					type: "tool.start",
+					channel: "runtime",
+					source: "tool",
+					toolCallId: call.id,
+					toolName: "edit",
+					args: call.arguments,
+					startedAt: 11500,
+				},
+				{
+					...base(11550),
+					type: "tool.end",
+					channel: "runtime",
+					source: "tool",
+					toolCallId: call.id,
+					toolName: "edit",
+					startedAt: 11500,
+					durationMs: 50,
+					phases: [],
+					result: { content: [] },
+					isError: false,
+				},
+			),
+		);
+		const reply = finished.items.at(-1);
+		if (reply?.kind !== "agent" || reply.blocks[0]?.type !== "tool_call") throw new Error("缺少编辑行");
+		expect(reply.activeModelCall).toBeUndefined();
+		expect(reply.blocks).toHaveLength(1);
+		const block = reply.blocks[0];
+		expect(projectToolTiming(block)).toEqual({
+			start: 1000,
+			durationMs: 10550,
+			breakdown: { generation: 10000, waiting: 500, execution: 50 },
+		});
+		expect(projectToolTiming({ ...block, generationEndedAt: undefined })).toEqual({ start: 1000, durationMs: 10550 });
+		expect(projectToolTiming({ ...block, toolName: "read" }).durationMs).toBe(50);
+		expect(projectToolTiming({ ...block, generationEndedAt: 15000 }).durationMs).toBe(50);
+		const next = reduce(finished, events(modelRequest("t1", 1, 12000)));
+		expect(next.items.at(-1)).toMatchObject({ activeModelCall: 1, modelRequestStartedAt: 2 });
+		const cancelled = reduce(next, events(turnEnded("conversation.turn.cancelled", "t1", 12001)));
+		expect(cancelled.items.at(-1)).toMatchObject({ phase: "aborted", activeModelCall: undefined });
 	});
 
 	it("keeps interleaved thinking, text and tool events in wire order", () => {

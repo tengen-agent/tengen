@@ -194,6 +194,8 @@ export type AgentExecutionEvent =
 			readonly type: "model_event";
 			readonly modelCallIndex: number;
 			readonly event: LanguageModelStreamEvent;
+			/** 工具参数流在 Agent 侧的采集时刻，不含宿主消费事件的排队时间。 */
+			readonly observedAt?: number;
 	  }
 	| {
 			readonly type: "model_call_finish";

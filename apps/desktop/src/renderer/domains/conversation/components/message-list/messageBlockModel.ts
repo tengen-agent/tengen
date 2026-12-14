@@ -1,4 +1,3 @@
-import { CODEMODE_TOOL } from "@shared/conversation/codemode-details";
 import type {
 	ChatAgentMessageViewModel,
 	ContentBlock,
@@ -11,7 +10,36 @@ import { isApprovedPlanBlock } from "../../services/plan-review";
 /** Work 模式的阶段声明工具（display-only，见 docs/adr/0047）。 */
 export const PROGRESS_TOOL_NAME = "progress";
 
+export interface DispatchSegment {
+	type: "dispatch";
+	blocks: ToolCallBlock[];
+}
+
+/** 在过滤阶段标记和隐藏思考之前合并，避免跨阶段派发被误认为同一批。 */
+export function groupDispatches(blocks: ContentBlock[]): (ContentBlock | DispatchSegment)[] {
+	const dispatch = (block: ContentBlock) =>
+		block.type === "tool_call" && (block.toolName === "spawn_agent" || block.toolName === "dispatch_workflows");
+	if (!blocks.some(dispatch)) return blocks;
+	const result: (ContentBlock | DispatchSegment)[] = [];
+	let current: DispatchSegment | undefined;
+	for (const block of blocks) {
+		if (block.type === "tool_call" && dispatch(block)) {
+			if (!current) {
+				current = { type: "dispatch", blocks: [] };
+				result.push(current);
+			}
+			current.blocks.push(block);
+		} else if (block.type !== "tool_result") {
+			if (current && block.type === "text" && !block.text.trim()) continue;
+			current = undefined;
+			result.push(block);
+		}
+	}
+	return result;
+}
+
 export type BlockSegment =
+	| DispatchSegment
 	| { type: "single"; block: ContentBlock }
 	| { type: "tool_group"; blocks: (ToolCallBlock | ThinkingBlock)[] }
 	/** Work 模式的 progress 调用，在 coding 渲染下降级为一行轻量小标题分隔符。 */
@@ -80,8 +108,8 @@ export function segmentKey(segment: BlockSegment): string {
 }
 
 /**
- * 在列表里自成一张卡片、不并入工具组的调用：宿主给的展示物，加上已批准的计划与 codemode。
- * 计划与 codemode 只是分组上独立，折叠分界不变（见 pinApprovedPlanBlocks）。
+ * 在列表里自成一张卡片、不并入工具组的调用：宿主给的展示物，加上已批准的计划。
+ * 计划只是分组上独立，折叠分界不变（见 pinApprovedPlanBlocks）。
  */
 export function standaloneToolCallIdsOf(
 	blocks: readonly ContentBlock[],
@@ -89,7 +117,7 @@ export function standaloneToolCallIdsOf(
 ): Set<string> {
 	const ids = new Set(presentationToolCallIds);
 	for (const block of blocks) {
-		if (block.type === "tool_call" && (block.toolName === CODEMODE_TOOL || isApprovedPlanBlock(block))) {
+		if (block.type === "tool_call" && isApprovedPlanBlock(block)) {
 			ids.add(block.toolCallId);
 		}
 	}
@@ -124,8 +152,11 @@ export function groupBlocks(
 		);
 		batch = [];
 	};
-	for (const block of blocks) {
-		if (block.type === "tool_call" && block.toolName === PROGRESS_TOOL_NAME) {
+	for (const block of groupDispatches(blocks)) {
+		if (block.type === "dispatch") {
+			flushBatch();
+			segments.push(block);
+		} else if (block.type === "tool_call" && block.toolName === PROGRESS_TOOL_NAME) {
 			flushBatch();
 			segments.push({ type: "progress_divider", block });
 		} else if (isStandaloneToolUiBlock(block, customToolNames, standaloneToolCallIds)) {

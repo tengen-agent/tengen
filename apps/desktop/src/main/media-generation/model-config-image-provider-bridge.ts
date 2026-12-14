@@ -1,4 +1,10 @@
 import { createNodeConfigurationValueResolver, type NodeConfigurationValueResolver } from "@tengen/runtime-node/host";
+import {
+	type CustomImageFetch,
+	DEFAULT_IMAGE_GENERATION_PROTOCOL,
+	type ImageGenerationProtocol,
+	isImageGenerationProtocol,
+} from "@tengen/runtime-node/image-generation";
 import type { Disposable } from "@tengen-agent/capability-sdk";
 import { getAppLogger } from "../logger.js";
 import type { ModelCredentialStore } from "../models/model-credential-store.js";
@@ -8,15 +14,9 @@ import {
 	type ProviderConfig,
 	readModelsConfigSync,
 } from "../models/model-settings-service.js";
-import {
-	DEFAULT_IMAGE_GENERATION_PROTOCOL,
-	type ImageGenerationProtocol,
-	isImageGenerationProtocol,
-} from "./image-protocol-types.js";
 import type { MediaArtifactStore } from "./media-artifact-store.js";
 import type { MediaProviderRegistry } from "./media-provider-registry.js";
 import {
-	type CustomImageFetch,
 	createOpenAiCompatibleMultiModelImageProvider,
 	type OpenAiCompatibleImageModelConfig,
 } from "./openai-compatible-image-provider.js";

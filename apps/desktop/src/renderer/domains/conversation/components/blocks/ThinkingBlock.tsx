@@ -16,6 +16,8 @@ interface ThinkingBlockProps {
 	readonly text: string;
 	/** 思考仍在追加：标题栏照常显示，正文换成滚底窗口，默认展开。 */
 	readonly live?: boolean;
+	/** 放字可能晚于模型结束；图标只跟随实际思考。 */
+	readonly thinkingActive?: boolean;
 	/** 思考结束后的默认展开态；用户点过之后以用户的选择为准。 */
 	readonly defaultExpanded?: boolean;
 	readonly exportMode?: boolean;
@@ -70,6 +72,7 @@ function ThinkingBlockRecipe({
 	blockId,
 	text,
 	live = false,
+	thinkingActive = live,
 	defaultExpanded = false,
 	exportMode = false,
 	title,
@@ -90,7 +93,7 @@ function ThinkingBlockRecipe({
 					data-export-label-expanded={resolvedTitle}
 					aria-describedby={showExcerpt ? excerptId : undefined}
 				>
-					<ThinkingBlock.Icon active={live} />
+					<ThinkingBlock.Icon active={live && thinkingActive && !exportMode} />
 					<ThinkingBlock.Title>{resolvedTitle}</ThinkingBlock.Title>
 					{showExcerpt ? <ThinkingBlock.Excerpt id={excerptId} text={text} live={live} /> : null}
 					{showLineCount && !live ? (
