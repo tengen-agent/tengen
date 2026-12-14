@@ -68,7 +68,8 @@ jobs:
     if: inputs.dry_run == false && github.ref == 'refs/heads/main' && github.repository == 'tengen-agent/tengen'
     environment: npm-production
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # 整批共用 15 分钟回验窗口，余量用于检出、下载和保存已受理回执。
+    timeout-minutes: 20
     permissions:
       contents: read
       id-token: write
@@ -84,7 +85,14 @@ jobs:
         with:
           name: npm-candidates-${{ github.sha }}
           path: .turbo/npm-release
-      - name: 校验来源提交与制品清单，按依赖顺序发布
+      - name: 恢复本次运行中 npm 已受理的回执
+        if: github.run_attempt != '1'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: npm-receipts-${{ github.run_id }}-*
+          merge-multiple: true
+          path: .turbo/npm-release/receipts
+      - name: 校验提交与清单，按依赖调度上传并行回验
         env:
           PLAN_DIGEST: ${{ needs.build.outputs.plan }}
           GH_TOKEN: ${{ github.token }}
@@ -93,6 +101,14 @@ jobs:
           test "$(sha256sum .turbo/npm-release/plan.json | cut -d ' ' -f 1)" = "$PLAN_DIGEST"
           unset GH_TOKEN
           node scripts/release/npm-release.mjs publish "$TARGET_PACKAGE"
+      - name: 保存已受理回执，供同一运行恢复
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-receipts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .turbo/npm-release/receipts/*.json
+          if-no-files-found: ignore
+          retention-days: 7
 
   verify:
     needs: publish

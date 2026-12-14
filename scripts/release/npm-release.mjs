@@ -1,12 +1,23 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+	appendFileSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
+import { dependencyGraph, scheduleRelease } from "./npm-scheduler.mjs";
 import { resolvePnpmCommand } from "../quality/lib.mjs";
 
-// 按消费顺序列出允许发布的包。禁止通过工作区发现或用户提供的目录扩大发布范围。
+// 白名单只限定可发布范围，实际放行顺序由归档依赖决定。
 export const packages = {
 	"capability-sdk": "packages/capability-sdk",
 	ui: "packages/ui",
@@ -86,24 +97,35 @@ export function checkPublisher(env) {
 	}
 }
 
-async function metadata(name) {
-	const response = await fetch(registry + name.replace("/", "%2f"), { signal: AbortSignal.timeout(30_000) });
+function requestSignal(signal) {
+	const timeout = AbortSignal.timeout(30_000);
+	return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+async function metadata(name, signal) {
+	const response = await fetch(registry + name.replace("/", "%2f") + "?write=true", { signal: requestSignal(signal) });
 	if (!response.ok) throw new Error(`${name}: npm 元数据查询失败 HTTP ${response.status}`);
 	const data = await response.json();
 	if (data.name !== name || !data.versions) throw new Error(`${name}: Registry 响应无效`);
 	return data;
 }
 
-export function publicationState(item, data) {
+export function publicationState(item, data, allowProcessing = false) {
 	const latest = data["dist-tags"]?.latest;
 	if (!/^\d+\.\d+\.\d+$/u.test(latest)) throw new Error(`${item.name}: latest 不是稳定版本`);
 	const target = item.version.split(".").map(Number);
-	const difference = latest.split(".").map((n, i) => Number(n) - target[i]).find((n) => n !== 0);
+	const difference = latest
+		.split(".")
+		.map((n, i) => Number(n) - target[i])
+		.find((n) => n !== 0);
 	if (difference > 0) throw new Error(`${item.name}: 拒绝回退 latest ${latest}`);
 	const version = data.versions[item.version];
 	if (!version) return "pending";
 	if (version.dist?.integrity !== item.integrity) throw new Error(`${item.name}: 已发布版本与候选制品不同`);
-	if (latest !== item.version || !version.dist.attestations?.provenance) throw new Error(`${item.name}: 尚未确认 latest 或来源证明`);
+	if (latest !== item.version || !version.dist.attestations?.provenance) {
+		if (allowProcessing) return "processing";
+		throw new Error(`${item.name}: 尚未确认 latest 或来源证明`);
+	}
 	return "verified";
 }
 
@@ -117,27 +139,85 @@ export function checkProvenance(item, statement, sha) {
 	}
 }
 
-async function verifySource(item, data) {
+async function verifySource(item, data, signal) {
 	const url = new URL(data.versions[item.version].dist.attestations.url);
 	if (url.origin !== new URL(registry).origin) throw new Error("非 npm 官方来源证明");
-	const response = await fetch(url, { signal: AbortSignal.timeout(30_000), redirect: "error" });
+	const response = await fetch(url, { signal: requestSignal(signal), redirect: "error" });
+	if (signal && response.status === 404) return false;
 	if (!response.ok) throw new Error(`读取来源证明失败 HTTP ${response.status}`);
 	const { attestations } = await response.json();
 	const att = attestations.find((a) => a.predicateType === "https://slsa.dev/provenance/v1");
 	const statement = JSON.parse(Buffer.from(att.bundle.dsseEnvelope.payload, "base64").toString());
 	checkProvenance(item, statement, process.env.GITHUB_SHA);
+	return true;
 }
 
-async function verify(item) {
-	// Registry 边缘节点的版本、标签和证明可能短暂不同步。只重读，不重发。
-	for (let i = 0; i < 7; i++) {
-		const data = await metadata(item.name);
-		const v = data.versions[item.version];
-		if (v && v.dist.integrity !== item.integrity) throw new Error(`${item.name}: 上传后完整性不符`);
-		if (v?.dist.attestations?.provenance && data["dist-tags"]?.latest === item.version) return verifySource(item, data);
-		if (i < 6) await delay(5000);
+async function check(item, signal) {
+	const data = await metadata(item.name, signal);
+	const state = publicationState(item, data, Boolean(signal));
+	if (state === "verified" && !(await verifySource(item, data, signal))) return "processing";
+	return state;
+}
+
+// 同一次 Actions 运行的回执只允许阻止重传，不能代替 Registry 和 SLSA 验证。
+export function acceptedPackages(items, folder, runId, sha) {
+	const accepted = new Set();
+	if (!existsSync(folder)) return accepted;
+	for (const file of readdirSync(folder)) {
+		const receipt = readJson(join(folder, file));
+		const item = items.find((candidate) => candidate.name === receipt.name);
+		if (
+			!item ||
+			receipt.runId !== runId ||
+			receipt.sha !== sha ||
+			receipt.version !== item.version ||
+			receipt.integrity !== item.integrity
+		) {
+			throw new Error(`发布回执与本轮制品不符：${file}`);
+		}
+		accepted.add(item.name);
 	}
-	throw new Error(`${item.name}: 未能确认发布，核对 Registry 后重跑失败作业`);
+	return accepted;
+}
+
+async function publish(items, graph) {
+	const { GITHUB_RUN_ID: runId, GITHUB_SHA: sha, GITHUB_STEP_SUMMARY: summary } = process.env;
+	const receipts = join(directory, "receipts");
+	mkdirSync(receipts, { recursive: true });
+	const accepted = acceptedPackages(items, receipts, runId, sha);
+	const start = Date.now();
+	const status = new Map(items.map((item) => [item.name, { state: "waiting", seconds: 0 }]));
+	const report = (item, state) => {
+		const seconds = Math.round((Date.now() - start) / 1000);
+		status.set(item.name, { state, seconds });
+		console.log(`[${seconds}s] ${item.name}@${item.version} ${state}`);
+	};
+	try {
+		await scheduleRelease(items, graph, {
+			check,
+			accepted,
+			report,
+			async upload(item) {
+				// 不能用同步子进程，否则一个上传就会阻塞所有回验。已发出的请求要等到返回后记账。
+				await promisify(execFile)(
+					"npm",
+					["publish", item.file, "--access=public", "--ignore-scripts", "--provenance", `--registry=${registry}`],
+					{ cwd: directory, timeout: 120_000 },
+				);
+				writeFileSync(join(receipts, `${item.file}.json`), JSON.stringify({ ...item, runId, sha }));
+			},
+		});
+	} finally {
+		const rows = items.map(({ name, version }) => {
+			const { state, seconds } = status.get(name);
+			return `| ${name}@${version} | ${state} | ${seconds} 秒 |`;
+		});
+		if (summary)
+			appendFileSync(
+				summary,
+				["## npm 发布", "| 包 | 最后状态 | 自调度开始 |", "| --- | --- | --- |", ...rows, ""].join("\n"),
+			);
+	}
 }
 
 async function main([mode, input]) {
@@ -154,14 +234,41 @@ async function main([mode, input]) {
 	const plan = { sha: process.env.GITHUB_SHA, items };
 	if (mode === "prepare") writeFileSync(planFile, JSON.stringify(plan, null, 2));
 	else if (JSON.stringify(readJson(planFile)) !== JSON.stringify(plan)) throw new Error("来源提交或制品摘要不一致");
-	// 任一已占用版本冲突，必须在第一次写入前失败。
-	for (const item of items) {
-		const data = await metadata(item.name);
-		const state = publicationState(item, data);
-		if (state === "verified") await verifySource(item, data);
-		console.log(`${item.name}@${item.version} ${state} ${item.integrity}`);
-		if (mode === "verify" && state !== "verified") throw new Error(`${item.name}: 尚未发布`);
-		if (mode === "prepare") run("npm", ["publish", item.file, "--access=public", "--ignore-scripts", "--dry-run", `--registry=${registry}`], directory);
+	const manifests = new Map(
+		Object.keys(packages).map((id) => [
+			`@tengen-agent/${id}`,
+			JSON.parse(run("tar", ["-xOf", `${id}.tgz`, "package/package.json"], directory)),
+		]),
+	);
+	const graph = dependencyGraph(manifests);
+	// 单包模式不得顺带发布依赖；未选中的直接上游必须已在公共仓库上线。
+	if (items.length === 1) {
+		await Promise.all(
+			graph.get(items[0].name).map(async (name) => {
+				const version = manifests.get(name).version;
+				const data = await metadata(name);
+				if (!data.versions[version]?.dist?.integrity) throw new Error(`上游尚未发布：${name}@${version}`);
+			}),
+		);
+	}
+	if (mode === "publish") return publish(items, graph);
+	// 构建预检和线上安装核验均没有写权限；任一冲突都要在首次写入前失败。
+	await Promise.all(
+		items.map(async (item) => {
+			const state = await check(item);
+			console.log(
+				`${item.name}@${item.version} ${state} ${item.integrity} 依赖: ${graph.get(item.name).join(", ") || "无"}`,
+			);
+			if (mode === "verify" && state !== "verified") throw new Error(`${item.name}: 尚未发布`);
+		}),
+	);
+	if (mode === "prepare") {
+		for (const item of items)
+			run(
+				"npm",
+				["publish", item.file, "--access=public", "--ignore-scripts", "--dry-run", `--registry=${registry}`],
+				directory,
+			);
 	}
 	if (mode === "verify") {
 		const root = mkdtempSync(join(tmpdir(), "tengen-public-install-"));
@@ -177,17 +284,6 @@ async function main([mode, input]) {
 			rmSync(root, { recursive: true, force: true });
 		}
 	}
-	if (mode !== "publish") return;
-	for (const item of items) {
-		const data = await metadata(item.name);
-		if (publicationState(item, data) === "verified") {
-			await verifySource(item, data);
-			continue;
-		}
-		run("npm", ["publish", item.file, "--access=public", "--ignore-scripts", "--provenance", `--registry=${registry}`], directory);
-		await verify(item);
-		console.log(`已验证 ${item.name}@${item.version}`);
 	}
-}
 
 if (import.meta.main) await main(process.argv.slice(2));
