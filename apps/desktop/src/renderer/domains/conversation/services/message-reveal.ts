@@ -9,8 +9,10 @@ import { boundRevealEnd, STREAMING_STALL_FLUSH_MS } from "@tengen-agent/theme-ui
  *
  * - 正文与思考逐字放出，速度跟随最近的到达速率，再叠加按积压摊开的分量：积压越大放得越快，
  *   数据结束后加速收尾（最迟 1.5s 内全部显示）；突发的大块（Claude 的思考常常整段到达）因此被摊平。
- * - 按顺序放出：前一个 block 没放完，后一个不显示。工具卡等不可逐字放出的 block 放到它时整块出现。
- * - 思考放完后停留片刻再交给下一个 block，让用户看到思考的结尾，再收起。
+ * - 思考拥有独立推进轨道，不阻塞后续块：思考仍在逐字放出时，新到达的工具调用会立即显示，
+ *   新到达的正文也会立即开始同时逐字推进。
+ * - 非思考块保持顺序：前一段正文没放完，其后的工具卡或下一段正文不提前显示；工具卡等不可逐字
+ *   放出的 block 轮到时整块出现。
  * - 词边界、尾部半个词、未闭合的行内语法沿用 theme-ui 的 `boundRevealEnd`。
  *
  * 所有函数都是纯函数，时间由调用方传入。
@@ -29,31 +31,38 @@ interface ArrivalSample {
 	readonly length: number;
 }
 
-export interface MessageRevealState {
-	/** 正在放出的 block 下标；它之前的 block 已经完整显示。 */
-	readonly cursor: number;
-	/** `blocks[cursor]` 已显示的字符数（只对逐字放出的 block 有意义）。 */
+interface PacedTrack {
 	readonly shown: number;
-	/** 已显示的前缀，用来发现宿主改写了内容（不是追加）。 */
 	readonly shownText: string;
-	/** 当前放出速度（字符/毫秒），平滑变化。 */
 	readonly speed: number;
-	/** 上一帧没用完（或超前用掉）的字符预算。 */
 	readonly carry: number;
 	readonly samples: readonly ArrivalSample[];
 	readonly lastArrivalAt: number;
 	readonly heldSince: number | null;
-	/** 思考放完后的停留截止时间。 */
-	readonly dwellUntil: number | null;
+}
+
+export interface MessageRevealState {
+	/**
+	 * 主流程游标：指向当前正在逐字放出的 text block，或已越过全部块时等于 `blocks.length`。
+	 * 游标之前的非逐字块（如 tool_call）与已放完的 text 均已完整可见；游标越过的 thinking 块
+	 * 在 `thinkingTracks` 中并行推进，不阻塞主流程。
+	 */
+	readonly cursor: number;
+	/** `blocks[cursor]` 为 text 时的放字进度。 */
+	readonly textTrack: PacedTrack;
+	/** 已解锁的 thinking block 独立放字进度，按 block.id 索引。 */
+	readonly thinkingTracks: Readonly<Record<string, PacedTrack>>;
 	/** 数据结束的时刻；直播中为 null。 */
 	readonly endedAt: number | null;
 	readonly updatedAt: number;
 }
 
-/** 界面需要的部分：显示到哪里、是否还有没放出的内容。 */
+/** 界面需要的部分：主流程进度、各思考块进度、当前仍在推进的思考 ID、是否还有待放出内容。 */
 export interface RevealView {
 	readonly cursor: number;
 	readonly shown: number;
+	readonly thinkingShown: Readonly<Record<string, number>>;
+	readonly liveThinkingId: string | null;
 	readonly pending: boolean;
 }
 
@@ -78,22 +87,28 @@ const MAX_FRAME_MS = 100;
 export const SNAP_BACKLOG_CHARS = 4000;
 /** 开始放出时已有内容超过这么多字符，视为已显示，只放之后到达的部分。 */
 export const START_PACE_MAX_CHARS = 1500;
-/** 思考放完后的停留时间。 */
-export const THINKING_DWELL_MS = 360;
 /** 每帧放字提交的最小间隔；长 block 降频，控制尾块 markdown 的解析次数。 */
 const COMMIT_INTERVAL_MS = 33;
 const LONG_BLOCK_COMMIT_INTERVAL_MS = 66;
 const LONG_BLOCK_CHARS = 8000;
+
+function createTrack(now: number, shown = 0, shownText = "", initialLength = shown): PacedTrack {
+	return {
+		shown,
+		shownText,
+		speed: DEFAULT_SPEED,
+		carry: 0,
+		samples: [{ at: now, length: initialLength }],
+		lastArrivalAt: now,
+		heldSince: null,
+	};
+}
 
 function pacedLength(block: ContentBlock | undefined, paceThinking: boolean): number | null {
 	if (!block) return null;
 	if (block.type === "text") return block.text.length;
 	if (block.type === "thinking" && paceThinking) return block.text.length;
 	return null;
-}
-
-function pacedText(block: ContentBlock): string {
-	return block.type === "text" || block.type === "thinking" ? block.text : "";
 }
 
 function totalPacedLength(target: RevealTarget): number {
@@ -104,9 +119,21 @@ function totalPacedLength(target: RevealTarget): number {
 
 function remainingPacedLength(state: MessageRevealState, target: RevealTarget): number {
 	let remaining = 0;
+	const unlockedLimit = Math.min(state.cursor, target.blocks.length);
+	for (let index = 0; index < unlockedLimit; index++) {
+		const block = target.blocks[index];
+		if (!block || block.type !== "thinking" || !target.paceThinking) continue;
+		const track = state.thinkingTracks[block.id];
+		if (track) remaining += Math.max(0, block.text.length - track.shown);
+	}
 	for (let index = state.cursor; index < target.blocks.length; index++) {
-		const length = pacedLength(target.blocks[index], target.paceThinking) ?? 0;
-		remaining += index === state.cursor ? Math.max(0, length - state.shown) : length;
+		const block = target.blocks[index];
+		const length = pacedLength(block, target.paceThinking) ?? 0;
+		if (index === state.cursor && block?.type === "text") {
+			remaining += Math.max(0, length - state.textTrack.shown);
+		} else {
+			remaining += length;
+		}
 	}
 	return remaining;
 }
@@ -118,17 +145,103 @@ function estimateArrivalSpeed(samples: readonly ArrivalSample[], now: number): n
 	return (last.length - first.length) / (last.at - first.at);
 }
 
-function baseState(target: RevealTarget, now: number): MessageRevealState {
+/**
+ * 推进主流程游标越过所有不阻塞后续块的项：thinking 注册独立轨道后立即越过，
+ * 工具调用等非逐字块直接可见并越过；遇到 text 块或到达末尾时停下。
+ */
+function unlockMainCursor(
+	cursor: number,
+	thinkingTracks: Record<string, PacedTrack>,
+	target: RevealTarget,
+	now: number,
+): number {
+	let nextCursor = cursor;
+	while (nextCursor < target.blocks.length) {
+		const block = target.blocks[nextCursor];
+		if (!block) break;
+		if (block.type === "text") break;
+		if (block.type === "thinking" && target.paceThinking && !(block.id in thinkingTracks)) {
+			thinkingTracks[block.id] = createTrack(now);
+		}
+		nextCursor += 1;
+	}
+	return nextCursor;
+}
+
+function advanceTrack(
+	previous: PacedTrack,
+	text: string,
+	options: {
+		readonly now: number;
+		readonly elapsed: number;
+		readonly live: boolean;
+		readonly complete: boolean;
+		readonly trailingBacklog: number;
+	},
+): PacedTrack {
+	const { now, elapsed, live, complete, trailingBacklog } = options;
+	const length = text.length;
+	const lastSample = previous.samples.at(-1);
+	const arrived = !lastSample || lastSample.length !== length;
+	const samples = arrived
+		? [...previous.samples.filter((sample) => now - sample.at <= ARRIVAL_WINDOW_MS), { at: now, length }]
+		: previous.samples;
+	const lastArrivalAt = arrived ? now : previous.lastArrivalAt;
+	const remaining = Math.max(0, length - previous.shown);
+	const backlog = remaining + trailingBacklog;
+	// 跟随到达速度，再叠加按积压摊开的分量：积压越大放得越快，追到尾部时仍保持跟随速度，不会越放越慢。
+	const targetSpeed =
+		Math.max(MIN_SPEED, estimateArrivalSpeed(samples, now) * CATCH_UP_RATIO) +
+		backlog / (live ? LIVE_MAX_LAG_MS : FINAL_DRAIN_MS);
+	const speed = previous.speed + (targetSpeed - previous.speed) * (1 - Math.exp(-elapsed / SPEED_SMOOTHING_MS));
+
+	let shown = previous.shown;
+	let heldSince = previous.heldSince;
+	let budget = previous.carry + speed * elapsed;
+	let waitingForData = false;
+
+	if (shown < length) {
+		if (budget >= 1) {
+			const step = boundRevealEnd({
+				text,
+				revealed: shown,
+				end: shown + Math.floor(budget),
+				stalled: (complete && !arrived) || now - lastArrivalAt >= STREAMING_STALL_FLUSH_MS,
+				heldMs: heldSince === null ? 0 : now - heldSince,
+			});
+			if (step) {
+				heldSince = step.held ? (heldSince ?? now) : null;
+				budget -= step.end - shown;
+				shown = step.end;
+			}
+		}
+	}
+
+	if (shown >= length) {
+		waitingForData = true;
+		heldSince = null;
+	}
+
+	// 追平后等数据时不攒预算，否则下一批到达会被一次砸出；超前用掉的预算（对齐到词尾）按欠账慢慢还。
+	const carry = waitingForData ? 0 : Math.min(Math.max(budget, -speed * 250), Math.max(speed * 400, 8));
 	return {
-		cursor: 0,
-		shown: 0,
-		shownText: "",
-		speed: DEFAULT_SPEED,
-		carry: 0,
-		samples: [{ at: now, length: 0 }],
-		lastArrivalAt: now,
-		heldSince: null,
-		dwellUntil: null,
+		shown,
+		shownText: text.slice(0, shown),
+		speed,
+		carry,
+		samples,
+		lastArrivalAt,
+		heldSince,
+	};
+}
+
+function baseState(target: RevealTarget, now: number): MessageRevealState {
+	const thinkingTracks: Record<string, PacedTrack> = {};
+	const cursor = unlockMainCursor(0, thinkingTracks, target, now);
+	return {
+		cursor,
+		textTrack: createTrack(now),
+		thinkingTracks,
 		endedAt: target.live ? null : now,
 		updatedAt: now,
 	};
@@ -136,19 +249,20 @@ function baseState(target: RevealTarget, now: number): MessageRevealState {
 
 /** 把当前已到达的内容全部视为已显示。 */
 export function revealAll(target: RevealTarget, now: number, previous?: MessageRevealState): MessageRevealState {
-	const cursor = Math.max(0, target.blocks.length - 1);
-	const block = target.blocks[cursor];
-	const length = pacedLength(block, target.paceThinking) ?? 0;
+	const thinkingTracks: Record<string, PacedTrack> = {};
+	for (const block of target.blocks) {
+		if (block.type === "thinking" && target.paceThinking) {
+			thinkingTracks[block.id] = createTrack(now, block.text.length, block.text, block.text.length);
+		}
+	}
+	const last = target.blocks.at(-1);
+	const tailIsText = last?.type === "text";
+	const cursor = tailIsText ? target.blocks.length - 1 : target.blocks.length;
+	const textTrack = tailIsText ? createTrack(now, last.text.length, last.text, last.text.length) : createTrack(now);
 	return {
-		...(previous ?? baseState(target, now)),
 		cursor,
-		shown: length,
-		shownText: block && length > 0 ? pacedText(block) : "",
-		carry: 0,
-		samples: [{ at: now, length: totalPacedLength(target) }],
-		lastArrivalAt: now,
-		heldSince: null,
-		dwellUntil: null,
+		textTrack,
+		thinkingTracks,
 		endedAt: target.live ? null : (previous?.endedAt ?? now),
 		updatedAt: now,
 	};
@@ -167,9 +281,7 @@ export function startReveal(target: RevealTarget, now: number): MessageRevealSta
  * 回复所在的组件挂载（或重新挂载）时的起点：切回正在运行的会话、滚回视野时，
  * 离开期间到达的内容一律视为已显示，只放之后到达的部分。
  *
- * 不能沿用离开时的旧进度接着放：工具调用不计放字长度，积压的字数达不到直接对齐的门槛，
- * 一串「工具 + 短思考」会按思考的停留时间逐段重放一遍。没有旧进度时，只有刚开始生成
- * （至多一个 block）才从头放，避免首段整块出现。
+ * 没有旧进度时，只有刚开始生成（至多一个 block）才从头放，避免首段整块出现。
  */
 export function resumeReveal(
 	previous: MessageRevealState | null,
@@ -180,130 +292,207 @@ export function resumeReveal(
 	return startReveal(target, now);
 }
 
-/** 还有没显示出来的内容（或思考仍在停留）。 */
+/** 还有没显示出来的内容（正文或仍在推进的思考）。 */
 export function isRevealPending(state: MessageRevealState, target: RevealTarget): boolean {
-	if (state.cursor < target.blocks.length - 1) return true;
-	const length = pacedLength(target.blocks[state.cursor], target.paceThinking);
-	return length !== null && state.shown < length;
+	if (state.cursor < target.blocks.length) {
+		if (state.cursor < target.blocks.length - 1) return true;
+		const block = target.blocks[state.cursor];
+		if (!block) return false;
+		if (block.type === "text") {
+			if (state.textTrack.shown < block.text.length) return true;
+		} else {
+			return true;
+		}
+	}
+	if (!target.paceThinking) return false;
+	const unlockedLimit = Math.min(state.cursor, target.blocks.length);
+	for (let index = 0; index < unlockedLimit; index++) {
+		const block = target.blocks[index];
+		if (!block || block.type !== "thinking") continue;
+		const track = state.thinkingTracks[block.id];
+		if (track && track.shown < block.text.length) return true;
+	}
+	return false;
 }
 
 /** 宿主改写了已显示的内容（不是追加）：不再按节奏放，直接对齐。 */
 function isConsistent(state: MessageRevealState, target: RevealTarget): boolean {
-	if (target.blocks.length === 0) return state.cursor === 0 && state.shown === 0;
-	if (state.cursor >= target.blocks.length) return false;
-	const block = target.blocks[state.cursor];
-	if (!block) return false;
-	const length = pacedLength(block, target.paceThinking);
-	if (length === null) return state.shown === 0 || state.shownText === "";
-	return length >= state.shown && pacedText(block).startsWith(state.shownText);
+	if (target.blocks.length === 0) {
+		return state.cursor === 0 && state.textTrack.shown === 0 && Object.keys(state.thinkingTracks).length === 0;
+	}
+	if (state.cursor > target.blocks.length) return false;
+	if (state.cursor < target.blocks.length) {
+		const block = target.blocks[state.cursor];
+		if (!block) return false;
+		if (block.type === "text") {
+			if (block.text.length < state.textTrack.shown || !block.text.startsWith(state.textTrack.shownText)) {
+				return false;
+			}
+		} else if (state.textTrack.shown !== 0 || state.textTrack.shownText !== "") {
+			return false;
+		}
+	}
+	const unlockedLimit = Math.min(state.cursor, target.blocks.length);
+	for (let index = 0; index < unlockedLimit; index++) {
+		const block = target.blocks[index];
+		if (!block || block.type !== "thinking") continue;
+		const track = state.thinkingTracks[block.id];
+		if (!track) continue;
+		if (block.text.length < track.shown || !block.text.startsWith(track.shownText)) return false;
+	}
+	return true;
 }
 
-/** 推进一帧：记录到达、更新速度、按预算放字，必要时跨到下一个 block。 */
+/** 推进一帧：解锁不阻塞主流程的块，并并行推进主流程正文与各思考轨道。 */
 export function stepReveal(previous: MessageRevealState, target: RevealTarget, now: number): MessageRevealState {
 	if (!isConsistent(previous, target)) return revealAll(target, now, previous);
 
-	const total = totalPacedLength(target);
-	const lastSample = previous.samples.at(-1);
-	const arrived = !lastSample || lastSample.length !== total;
-	const samples = arrived
-		? [...previous.samples.filter((sample) => now - sample.at <= ARRIVAL_WINDOW_MS), { at: now, length: total }]
-		: previous.samples;
-	const lastArrivalAt = arrived ? now : previous.lastArrivalAt;
 	const endedAt = target.live ? null : (previous.endedAt ?? now);
-	const state: MessageRevealState = { ...previous, samples, lastArrivalAt, endedAt };
-
-	const backlog = remainingPacedLength(state, target);
+	const stateWithEnd: MessageRevealState = { ...previous, endedAt };
+	const backlog = remainingPacedLength(stateWithEnd, target);
 	if (backlog > SNAP_BACKLOG_CHARS || (endedAt !== null && now - endedAt > FINAL_DRAIN_DEADLINE_MS)) {
-		return revealAll(target, now, state);
+		return revealAll(target, now, stateWithEnd);
 	}
 
 	const elapsed = Math.min(MAX_FRAME_MS, Math.max(0, now - previous.updatedAt));
-	// 跟随到达速度，再叠加按积压摊开的分量：积压越大放得越快，追到尾部时仍保持跟随速度，不会越放越慢。
-	const targetSpeed =
-		Math.max(MIN_SPEED, estimateArrivalSpeed(samples, now) * CATCH_UP_RATIO) +
-		backlog / (target.live ? LIVE_MAX_LAG_MS : FINAL_DRAIN_MS);
-	const speed = previous.speed + (targetSpeed - previous.speed) * (1 - Math.exp(-elapsed / SPEED_SMOOTHING_MS));
-
-	let { cursor, shown, heldSince, dwellUntil } = state;
-	let budget = previous.carry + speed * elapsed;
-	let waitingForData = false;
+	const thinkingTracks: Record<string, PacedTrack> = { ...previous.thinkingTracks };
+	let cursor = unlockMainCursor(previous.cursor, thinkingTracks, target, now);
+	let textTrack = cursor === previous.cursor ? previous.textTrack : createTrack(now);
 	const last = target.blocks.length - 1;
 
+	// 推进主流程（text 块顺序放出；放完后立即解锁后面的非逐字块与 thinking 块）。
 	for (let guard = 0; guard <= target.blocks.length; guard++) {
 		const block = target.blocks[cursor];
-		if (!block) {
-			waitingForData = true;
-			break;
+		if (!block) break;
+		if (block.type !== "text") {
+			cursor = unlockMainCursor(cursor, thinkingTracks, target, now);
+			textTrack = createTrack(now);
+			continue;
 		}
-		const length = pacedLength(block, target.paceThinking);
-		if (length !== null && shown < length) {
-			if (budget < 1) break;
-			const complete = cursor < last || !target.live;
-			const step = boundRevealEnd({
-				text: pacedText(block),
-				revealed: shown,
-				end: shown + Math.floor(budget),
-				stalled: complete || now - lastArrivalAt >= STREAMING_STALL_FLUSH_MS,
-				heldMs: heldSince === null ? 0 : now - heldSince,
-			});
-			if (!step) break;
-			heldSince = step.held ? (heldSince ?? now) : null;
-			budget -= step.end - shown;
-			shown = step.end;
-			if (shown < length) break;
+		let trailingTextBacklog = 0;
+		for (let index = cursor + 1; index < target.blocks.length; index++) {
+			const later = target.blocks[index];
+			if (later?.type === "text") trailingTextBacklog += later.text.length;
 		}
-		// 当前 block 已完整显示。
-		if (cursor >= last) {
-			waitingForData = true;
-			break;
-		}
-		if (block.type === "thinking" && length !== null) {
-			dwellUntil ??= now + THINKING_DWELL_MS;
-			if (now < dwellUntil) break;
-		}
-		cursor += 1;
-		shown = 0;
-		heldSince = null;
-		dwellUntil = null;
+		textTrack = advanceTrack(textTrack, block.text, {
+			now,
+			elapsed,
+			live: target.live,
+			complete: cursor < last || !target.live,
+			trailingBacklog: trailingTextBacklog,
+		});
+		if (textTrack.shown < block.text.length) break;
+		if (cursor >= last) break;
+		cursor = unlockMainCursor(cursor + 1, thinkingTracks, target, now);
+		textTrack = createTrack(now);
 	}
 
-	const block = target.blocks[cursor];
-	const pacedBlock = pacedLength(block, target.paceThinking) !== null;
-	// 追平后等数据时不攒预算，否则下一批到达会被一次砸出；超前用掉的预算（对齐到词尾）按欠账慢慢还。
-	const carry = waitingForData ? 0 : Math.min(Math.max(budget, -speed * 250), Math.max(speed * 400, 8));
+	// 并行推进所有已解锁的 thinking 轨道。
+	if (target.paceThinking) {
+		const unlockedLimit = Math.min(cursor, target.blocks.length);
+		for (let index = 0; index < unlockedLimit; index++) {
+			const block = target.blocks[index];
+			if (!block || block.type !== "thinking") continue;
+			const existing = thinkingTracks[block.id];
+			if (!existing) continue;
+			thinkingTracks[block.id] = advanceTrack(existing, block.text, {
+				now,
+				elapsed,
+				live: target.live,
+				complete: index < last || !target.live,
+				trailingBacklog: 0,
+			});
+		}
+	}
+
 	return {
-		...state,
 		cursor,
-		shown,
-		shownText: block && pacedBlock ? pacedText(block).slice(0, shown) : "",
-		speed,
-		carry,
-		heldSince,
-		dwellUntil,
+		textTrack,
+		thinkingTracks,
+		endedAt,
 		updatedAt: now,
 	};
 }
 
+function selectRevealingThinkingId(state: MessageRevealState, target: RevealTarget): string | null {
+	if (!target.paceThinking) return null;
+	const unlockedLimit = Math.min(state.cursor, target.blocks.length);
+	for (let index = unlockedLimit - 1; index >= 0; index--) {
+		const block = target.blocks[index];
+		if (!block || block.type !== "thinking") continue;
+		const track = state.thinkingTracks[block.id];
+		if (track && track.shown > 0 && track.shown < block.text.length) return block.id;
+	}
+	return null;
+}
+
 export function toRevealView(state: MessageRevealState, target: RevealTarget): RevealView {
-	return { cursor: state.cursor, shown: state.shown, pending: isRevealPending(state, target) };
+	const thinkingShown: Record<string, number> = {};
+	if (target.paceThinking) {
+		const unlockedLimit = Math.min(state.cursor, target.blocks.length);
+		for (let index = 0; index < unlockedLimit; index++) {
+			const block = target.blocks[index];
+			if (!block || block.type !== "thinking") continue;
+			const track = state.thinkingTracks[block.id];
+			if (track) thinkingShown[block.id] = track.shown;
+		}
+	}
+	return {
+		cursor: state.cursor,
+		shown: state.textTrack.shown,
+		thinkingShown,
+		liveThinkingId: selectRevealingThinkingId(state, target),
+		pending: isRevealPending(state, target),
+	};
 }
 
 export function isSameRevealView(left: RevealView | null, right: RevealView | null): boolean {
 	if (left === right) return true;
 	if (!left || !right) return false;
-	return left.cursor === right.cursor && left.shown === right.shown && left.pending === right.pending;
+	if (
+		left.cursor !== right.cursor ||
+		left.shown !== right.shown ||
+		left.liveThinkingId !== right.liveThinkingId ||
+		left.pending !== right.pending
+	) {
+		return false;
+	}
+	const leftKeys = Object.keys(left.thinkingShown);
+	const rightKeys = Object.keys(right.thinkingShown);
+	if (leftKeys.length !== rightKeys.length) return false;
+	for (const key of leftKeys) {
+		if (left.thinkingShown[key] !== right.thinkingShown[key]) return false;
+	}
+	return true;
 }
 
 /** 下一次提交放字前至少等多久。 */
 export function revealCommitInterval(state: MessageRevealState, target: RevealTarget): number {
-	const length = pacedLength(target.blocks[state.cursor], target.paceThinking) ?? 0;
-	return length > LONG_BLOCK_CHARS ? LONG_BLOCK_COMMIT_INTERVAL_MS : COMMIT_INTERVAL_MS;
+	let maxLength = 0;
+	const current = target.blocks[state.cursor];
+	if (current?.type === "text" && state.textTrack.shown < current.text.length) {
+		maxLength = Math.max(maxLength, current.text.length);
+	}
+	if (target.paceThinking) {
+		const unlockedLimit = Math.min(state.cursor, target.blocks.length);
+		for (let index = 0; index < unlockedLimit; index++) {
+			const block = target.blocks[index];
+			if (!block || block.type !== "thinking") continue;
+			const track = state.thinkingTracks[block.id];
+			if (track && track.shown < block.text.length) {
+				maxLength = Math.max(maxLength, block.text.length);
+			}
+		}
+	}
+	return maxLength > LONG_BLOCK_CHARS ? LONG_BLOCK_COMMIT_INTERVAL_MS : COMMIT_INTERVAL_MS;
 }
 
 /**
- * 按显示进度截出界面该看到的 blocks：游标之前的原样保留（工具状态等后续更新照常生效），
- * 游标处的正文/思考截到已显示的长度（还没显示任何字就不出现），之后的都不显示。
- * 全部显示时返回原数组。`reusePartial` 让同一进度复用同一个截断对象，保持下游 memo 有效。
+ * 按显示进度截出界面该看到的 blocks：
+ * - 游标之前：工具调用等原样保留，thinking 块按各自的 `thinkingShown` 截断（未放出任何字时不出现）；
+ * - 游标处：正在放出的 text 块截到 `view.shown`（未放出任何字时不出现）；
+ * - 游标之后：尚未轮到，不显示。
+ * 全部完整显示时直接返回原数组。`reusePartial` 让同一进度复用同一个截断对象，保持下游 memo 有效。
  */
 export function selectRevealedBlocks(
 	blocks: readonly ContentBlock[],
@@ -312,17 +501,45 @@ export function selectRevealedBlocks(
 	reusePartial?: (block: ContentBlock, shown: number) => ContentBlock,
 ): readonly ContentBlock[] {
 	if (blocks.length === 0) return blocks;
-	const cursor = Math.min(view.cursor, blocks.length - 1);
-	const block = blocks[cursor];
-	if (!block) return blocks;
-	const length = pacedLength(block, paceThinking);
-	const fullyShown = length === null || view.shown >= length;
-	if (cursor === blocks.length - 1 && fullyShown) return blocks;
-	const visible = blocks.slice(0, cursor);
-	if (fullyShown) visible.push(block);
-	else if (view.shown > 0) {
-		visible.push(reusePartial ? reusePartial(block, view.shown) : truncateBlock(block, view.shown));
+	const limit = Math.min(view.cursor, blocks.length);
+	const visible: ContentBlock[] = [];
+	let allUnchanged = true;
+
+	for (let index = 0; index < limit; index++) {
+		const block = blocks[index];
+		if (!block) continue;
+		if (block.type === "thinking" && paceThinking && block.id in view.thinkingShown) {
+			const shown = view.thinkingShown[block.id] ?? 0;
+			if (shown >= block.text.length) {
+				visible.push(block);
+			} else {
+				allUnchanged = false;
+				if (shown > 0) {
+					visible.push(reusePartial ? reusePartial(block, shown) : truncateBlock(block, shown));
+				}
+			}
+			continue;
+		}
+		visible.push(block);
 	}
+
+	if (view.cursor < blocks.length) {
+		const current = blocks[view.cursor];
+		if (current?.type === "text") {
+			if (view.shown >= current.text.length) {
+				visible.push(current);
+			} else {
+				allUnchanged = false;
+				if (view.shown > 0) {
+					visible.push(reusePartial ? reusePartial(current, view.shown) : truncateBlock(current, view.shown));
+				}
+			}
+		} else if (current) {
+			visible.push(current);
+		}
+	}
+
+	if (allUnchanged && visible.length === blocks.length) return blocks;
 	return visible;
 }
 

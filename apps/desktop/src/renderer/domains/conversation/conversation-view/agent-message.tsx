@@ -143,7 +143,11 @@ function prefersReducedMotion(): boolean {
  * at a steady pace, block by block, and the reply keeps its in-progress form until the
  * reveal catches up.
  */
-function useRevealedAgentMessageInput(input: AgentMessageInput): { input: AgentMessageInput; revealing: boolean } {
+function useRevealedAgentMessageInput(input: AgentMessageInput): {
+	input: AgentMessageInput;
+	revealing: boolean;
+	revealingThinkingId: string | null;
+} {
 	const displayPreferences = useAtomValue(chatDisplayPreferencesAtom);
 	const reveal = useMessageReveal({
 		message: input.message,
@@ -159,11 +163,15 @@ function useRevealedAgentMessageInput(input: AgentMessageInput): { input: AgentM
 		() => (reveal.message === input.message ? input : { ...input, message: reveal.message }),
 		[input, reveal.message],
 	);
-	return { input: revealedInput, revealing: reveal.revealing };
+	return {
+		input: revealedInput,
+		revealing: reveal.revealing,
+		revealingThinkingId: reveal.liveThinkingId ?? null,
+	};
 }
 
 function useAgentMessageInputState(receivedInput: AgentMessageInput): AgentMessageState {
-	const { input, revealing } = useRevealedAgentMessageInput(receivedInput);
+	const { input, revealing, revealingThinkingId } = useRevealedAgentMessageInput(receivedInput);
 	const { message, exportMode = false } = input;
 	const { t } = useTranslation("chat");
 	const displayPreferences = useAtomValue(chatDisplayPreferencesAtom);
@@ -181,6 +189,7 @@ function useAgentMessageInputState(receivedInput: AgentMessageInput): AgentMessa
 		message,
 		predicting: input.predicting ?? false,
 		revealing,
+		revealingThinkingId,
 	});
 	const labels = useAgentMessageLabels();
 	const toolCallPresentations = useMemo(

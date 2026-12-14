@@ -32,6 +32,8 @@ export interface MessageReveal {
 	readonly message: ChatAgentMessageViewModel;
 	/** 还有已到达但没显示出来的内容：界面应继续保持「进行中」形态（不折叠、不显示页脚）。 */
 	readonly revealing: boolean;
+	/** 当前仍在逐字推进中的思考 block id（即便后面已有工具调用或正文，仍保持实时推进态）。 */
+	readonly liveThinkingId: string | null;
 }
 
 /**
@@ -161,31 +163,30 @@ export function useMessageReveal({ message, streaming, enabled, paceThinking }: 
 		return () => cancelAnimationFrame(frame);
 	}, [pending, commit]);
 
-	const partialRef = useRef<{ source: ContentBlock; shown: number; value: ContentBlock } | null>(null);
+	const partialRef = useRef<Map<string, { source: ContentBlock; shown: number; value: ContentBlock }>>(new Map());
 	const reusePartial = useCallback((block: ContentBlock, shown: number): ContentBlock => {
-		const cached = partialRef.current;
-		if (
-			cached &&
-			cached.shown === shown &&
-			cached.source.type === block.type &&
-			blockId(cached.source) === blockId(block)
-		) {
+		const id = blockId(block);
+		const cached = partialRef.current.get(id);
+		if (cached && cached.shown === shown && cached.source.type === block.type) {
 			return cached.value;
 		}
 		const value = truncateBlock(block, shown);
-		partialRef.current = { source: block, shown, value };
+		partialRef.current.set(id, { source: block, shown, value });
 		return value;
 	}, []);
 
 	const displayMessage = useMemo(() => {
-		if (!view) return message;
+		if (!view) {
+			partialRef.current.clear();
+			return message;
+		}
 		const blocks = selectRevealedBlocks(message.blocks, view, paceThinking, reusePartial);
 		if (blocks === message.blocks) return message;
 		const text = blocks.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
 		return { ...message, blocks: [...blocks], text };
 	}, [message, view, paceThinking, reusePartial]);
 
-	return { message: displayMessage, revealing: view?.pending ?? false };
+	return { message: displayMessage, revealing: view?.pending ?? false, liveThinkingId: view?.liveThinkingId ?? null };
 }
 
 function blockId(block: ContentBlock): string {

@@ -257,4 +257,86 @@ describe("reduceConversationMessageEvent", () => {
 		expect(afterDone.message.text).toBe("准备执行整段最终答复");
 		expect(afterDone.message.phase).toBe("completed");
 	});
+
+	it("appends interleaved thinking and text deltas into their existing blocks without splitting or duplicating on *_end", () => {
+		const base = createAssistantMessage(
+			{ api: "anthropic-messages", provider: "anthropic", model: "claude" },
+			{ timestamp: 1 },
+		);
+		const s1 = reduceConversationMessageEvent(undefined, {
+			...textEvent({ conversationId: "conversation", messageId: "message", authorId: "a", sequence: 1, delta: "" }),
+			event: {
+				type: "thinking_delta",
+				contentIndex: 0,
+				delta: "先定位问题",
+				partial: { ...base, content: [{ type: "thinking", thinking: "先定位问题" }] },
+			},
+		});
+		const s2 = reduceConversationMessageEvent(s1, {
+			...textEvent({ conversationId: "conversation", messageId: "message", authorId: "a", sequence: 2, delta: "" }),
+			event: {
+				type: "toolcall_start",
+				contentIndex: 1,
+				partial: {
+					...base,
+					content: [
+						{ type: "thinking", thinking: "先定位问题" },
+						{ type: "toolCall", id: "tc-1", name: "edit", arguments: { path: "a.ts" } },
+					],
+				},
+			},
+		});
+		const s3 = reduceConversationMessageEvent(s2, {
+			...textEvent({ conversationId: "conversation", messageId: "message", authorId: "a", sequence: 3, delta: "" }),
+			event: {
+				type: "thinking_delta",
+				contentIndex: 0,
+				delta: "，同时编辑文件",
+				partial: {
+					...base,
+					content: [
+						{ type: "thinking", thinking: "先定位问题，同时编辑文件" },
+						{ type: "toolCall", id: "tc-1", name: "edit", arguments: { path: "a.ts" } },
+					],
+				},
+			},
+		});
+		const s4 = reduceConversationMessageEvent(s3, {
+			...textEvent({ conversationId: "conversation", messageId: "message", authorId: "a", sequence: 4, delta: "" }),
+			event: {
+				type: "text_delta",
+				contentIndex: 2,
+				delta: "正在修改",
+				partial: {
+					...base,
+					content: [
+						{ type: "thinking", thinking: "先定位问题，同时编辑文件" },
+						{ type: "toolCall", id: "tc-1", name: "edit", arguments: { path: "a.ts" } },
+						{ type: "text", text: "正在修改" },
+					],
+				},
+			},
+		});
+		const s5 = reduceConversationMessageEvent(s4, {
+			...textEvent({ conversationId: "conversation", messageId: "message", authorId: "a", sequence: 5, delta: "" }),
+			event: {
+				type: "thinking_end",
+				contentIndex: 0,
+				content: "先定位问题，同时编辑文件",
+				partial: {
+					...base,
+					content: [
+						{ type: "thinking", thinking: "先定位问题，同时编辑文件" },
+						{ type: "toolCall", id: "tc-1", name: "edit", arguments: { path: "a.ts" } },
+						{ type: "text", text: "正在修改" },
+					],
+				},
+			},
+		});
+
+		expect(s5.message.blocks.map((block) => block.type)).toEqual(["thinking", "tool_call", "text"]);
+		expect(s5.message.blocks[0]).toMatchObject({ type: "thinking", text: "先定位问题，同时编辑文件" });
+		expect(s5.message.blocks[2]).toMatchObject({ type: "text", text: "正在修改" });
+		expect(s5.message.text).toBe("正在修改");
+	});
 });

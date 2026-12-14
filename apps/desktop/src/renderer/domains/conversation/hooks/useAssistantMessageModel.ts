@@ -30,6 +30,8 @@ interface AssistantMessageModelInput {
 	 * in-progress presentation (no fold, no footer, live thinking) until the reveal catches up.
 	 */
 	revealing?: boolean;
+	/** A thinking block still being revealed while later tool calls or text are already advancing. */
+	revealingThinkingId?: string | null;
 }
 
 export function useAssistantMessageModel({
@@ -40,6 +42,7 @@ export function useAssistantMessageModel({
 	message,
 	predicting = false,
 	revealing = false,
+	revealingThinkingId = null,
 }: AssistantMessageModelInput): AssistantMessageModel {
 	const toolCallSlots = useAtomValue(pluginToolCallSlotsAtom);
 	const displayPreferences = useAtomValue(chatDisplayPreferencesAtom);
@@ -133,8 +136,12 @@ export function useAssistantMessageModel({
 		[customToolNames, exportMode, foldData, presentationToolCallIds],
 	);
 	const liveThinkingId = useMemo(
-		() => (displayPreferences.showThinking ? selectLiveThinkingId(message.blocks, isCurrentlyStreaming) : null),
-		[displayPreferences.showThinking, message.blocks, isCurrentlyStreaming],
+		() =>
+			displayPreferences.showThinking
+				? (selectLiveThinkingId(message.blocks, isCurrentlyStreaming) ??
+					(isCurrentlyStreaming ? revealingThinkingId : null))
+				: null,
+		[displayPreferences.showThinking, message.blocks, isCurrentlyStreaming, revealingThinkingId],
 	);
 	const streamingTailIndex = useMemo(() => {
 		if (!isCurrentlyStreaming) return -1;

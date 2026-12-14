@@ -177,13 +177,16 @@ const StageGroup = memo(function StageGroup({
 	const preferences = useAtomValue(chatDisplayPreferencesAtom);
 	const { t } = useTranslation("chat");
 	useToolLabelInputs();
-	const done = isProgressGroupDone(segment);
+	const hasLiveThinking = Boolean(
+		liveThinkingId && segment.blocks.some((block) => block.type === "thinking" && block.id === liveThinkingId),
+	);
+	const done = isProgressGroupDone(segment) && !hasLiveThinking;
 
 	// 流式执行期间默认展开当前进行中的小组；若开启「已完成小组自动收起」，完成后自动折叠。
 	const defaultExpanded =
 		!exportMode &&
 		isStreamingMessage &&
-		(preferences.autoCollapseCompletedGroups ? isLiveActivity && !done : true);
+		(preferences.autoCollapseCompletedGroups ? (isLiveActivity || hasLiveThinking) && !done : true);
 	const [expanded, toggle] = useExpansion(`stage:${segment.id}`, defaultExpanded);
 
 	const activity = isLiveActivity && !done ? selectWorkGroupActivity(segment.blocks, liveThinkingId) : null;
@@ -353,7 +356,10 @@ export const WorkSegmentRenderer = memo(function WorkSegmentRenderer({
 	} else if (segment.type === "tool_group") {
 		const blocks = segment.blocks as (ToolCallBlock | ThinkingBlock)[];
 		const toolBlocks = blocks.filter((block): block is ToolCallBlock => block.type === "tool_call");
-		const done = toolBlocks.every((block) => block.status !== "pending");
+		const hasLiveThinking = Boolean(
+			liveThinkingId && blocks.some((block) => block.type === "thinking" && block.id === liveThinkingId),
+		);
+		const done = toolBlocks.every((block) => block.status !== "pending") && !hasLiveThinking;
 		const firstThinking = blocks.find((block): block is ThinkingBlock => block.type === "thinking");
 		const stats = summarizeProcessBlocks(blocks, { showThinking: preferences.showThinking });
 		const semanticTitle =

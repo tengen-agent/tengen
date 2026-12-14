@@ -79,16 +79,19 @@ function projectAssistantEvent(
 	event: AssistantMessageEvent,
 	messageId: string,
 ): ConversationAgentMessageViewModel {
-	if (event.type === "text_delta") return appendText(message, event.delta, messageId);
-	if (event.type === "thinking_delta") return appendThinking(message, event.delta, messageId);
+	if (event.type === "text_delta") return appendText(message, event.delta, messageId, event);
+	if (event.type === "thinking_delta") return appendThinking(message, event.delta, messageId, event);
 	if (event.type === "toolcall_start" || event.type === "toolcall_delta" || event.type === "toolcall_end") {
 		return mergeToolCall(message, event, messageId);
 	}
-	if (event.type === "text_end" && message.blocks.at(-1)?.type !== "text") {
-		return appendText(message, event.content, messageId);
+	if (event.type === "text_end" && !hasCompletedInterleavedBlock(message.blocks, "text", event.content, event)) {
+		if (message.blocks.at(-1)?.type !== "text") return appendText(message, event.content, messageId);
 	}
-	if (event.type === "thinking_end" && message.blocks.at(-1)?.type !== "thinking") {
-		return appendThinking(message, event.content, messageId);
+	if (
+		event.type === "thinking_end" &&
+		!hasCompletedInterleavedBlock(message.blocks, "thinking", event.content, event)
+	) {
+		if (message.blocks.at(-1)?.type !== "thinking") return appendThinking(message, event.content, messageId);
 	}
 	if (event.type === "done" || event.type === "error") {
 		return mergeTerminalMessage(
@@ -101,16 +104,78 @@ function projectAssistantEvent(
 	return message;
 }
 
+/**
+ * 同一次模型响应内不同 content_block 交错推送 delta 时，通过 partial.content[contentIndex]
+ * 精确定位已打开的同类块并原地追加，避免把同一个思考/正文块撕裂成多段碎片。
+ */
+function findInterleavedBlockIndex(
+	blocks: readonly ContentBlock[],
+	type: "text" | "thinking",
+	delta: string,
+	event?: Extract<AssistantMessageEvent, { type: "text_delta" | "thinking_delta" }>,
+): number {
+	if (!event) return -1;
+	const part = event.partial.content[event.contentIndex];
+	const fullText =
+		type === "text" && part?.type === "text"
+			? part.text
+			: type === "thinking" && part?.type === "thinking"
+				? part.thinking
+				: null;
+	if (!fullText || fullText.length <= delta.length || !fullText.endsWith(delta)) return -1;
+	const expectedPrefix = fullText.slice(0, fullText.length - delta.length);
+	for (let index = blocks.length - 1; index >= 0; index -= 1) {
+		const candidate = blocks[index];
+		if (candidate?.type === type && candidate.text === expectedPrefix) return index;
+	}
+	return -1;
+}
+
+/** 交错流式下，若更早的思考/正文块已随 delta 写完且后面已出现同次响应的块，跳过重复的 *_end 回填。 */
+function hasCompletedInterleavedBlock(
+	blocks: readonly ContentBlock[],
+	type: "text" | "thinking",
+	content: string,
+	event: Extract<AssistantMessageEvent, { type: "text_end" | "thinking_end" }>,
+): boolean {
+	if (content.length === 0) return false;
+	const laterParts = event.partial.content.slice(event.contentIndex + 1);
+	if (laterParts.length === 0) return false;
+	const hasLaterRenderedBlock = laterParts.some(
+		(part) =>
+			(part.type === "toolCall" && blocks.some((b) => b.type === "tool_call" && b.toolCallId === part.id)) ||
+			(part.type === "text" &&
+				part.text.length > 0 &&
+				blocks.some((b) => b.type === "text" && b.text === part.text)) ||
+			(part.type === "thinking" &&
+				part.thinking.length > 0 &&
+				blocks.some((b) => b.type === "thinking" && b.text === part.thinking)),
+	);
+	if (!hasLaterRenderedBlock) return false;
+	return blocks.some((block) => block.type === type && block.text === content);
+}
+
 function appendText(
 	message: ConversationAgentMessageViewModel,
 	delta: string,
 	messageId: string,
+	event?: Extract<AssistantMessageEvent, { type: "text_delta" }>,
 ): ConversationAgentMessageViewModel {
 	if (delta.length === 0) return message;
 	const blocks = [...message.blocks];
 	const last = blocks.at(-1);
-	if (last?.type === "text") blocks[blocks.length - 1] = { ...last, text: `${last.text}${delta}` };
-	else blocks.push({ type: "text", id: `${messageId}:text:${blocks.length}`, text: delta });
+	if (last?.type === "text") {
+		blocks[blocks.length - 1] = { ...last, text: `${last.text}${delta}` };
+		return { ...message, phase: "streaming", text: `${message.text ?? ""}${delta}`, blocks };
+	}
+	const existingIndex = findInterleavedBlockIndex(blocks, "text", delta, event);
+	if (existingIndex >= 0) {
+		const target = blocks[existingIndex] as Extract<ContentBlock, { type: "text" }>;
+		blocks[existingIndex] = { ...target, text: `${target.text}${delta}` };
+		const text = blocks.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
+		return { ...message, phase: "streaming", text, blocks };
+	}
+	blocks.push({ type: "text", id: `${messageId}:text:${blocks.length}`, text: delta });
 	return { ...message, phase: "streaming", text: `${message.text ?? ""}${delta}`, blocks };
 }
 
@@ -118,12 +183,22 @@ function appendThinking(
 	message: ConversationAgentMessageViewModel,
 	delta: string,
 	messageId: string,
+	event?: Extract<AssistantMessageEvent, { type: "thinking_delta" }>,
 ): ConversationAgentMessageViewModel {
 	if (delta.length === 0) return message;
 	const blocks = [...message.blocks];
 	const last = blocks.at(-1);
-	if (last?.type === "thinking") blocks[blocks.length - 1] = { ...last, text: `${last.text}${delta}` };
-	else blocks.push({ type: "thinking", id: `${messageId}:thinking:${blocks.length}`, text: delta });
+	if (last?.type === "thinking") {
+		blocks[blocks.length - 1] = { ...last, text: `${last.text}${delta}` };
+	} else {
+		const existingIndex = findInterleavedBlockIndex(blocks, "thinking", delta, event);
+		if (existingIndex >= 0) {
+			const target = blocks[existingIndex] as Extract<ContentBlock, { type: "thinking" }>;
+			blocks[existingIndex] = { ...target, text: `${target.text}${delta}` };
+		} else {
+			blocks.push({ type: "thinking", id: `${messageId}:thinking:${blocks.length}`, text: delta });
+		}
+	}
 	return { ...message, phase: "streaming", blocks };
 }
 
