@@ -65,7 +65,7 @@
 			"backgroundTasks": "后台任务",
 			"debug": "调试",
 			"knowledgeHistory": "知识库加工历史",
-			"workflow": "工作流",
+			"workflow": "子代理",
 			"plan": "计划",
 			"ports": "端口映射"
 		},
@@ -209,8 +209,8 @@
 			"title": "HTML 预览"
 		},
 		"workflow": {
-			"empty": "暂无工作流",
-			"noTranscript": "工作流尚未产生消息",
+			"empty": "暂无子代理",
+			"noTranscript": "暂无子代理执行记录",
 			"stop": "停止",
 			"statusQueued": "排队中",
 			"statusPending": "启动中",
@@ -1183,6 +1183,20 @@
 		"emptyMessageLabel": "(图片)"
 	},
 	"subagentCard": {
+		"dispatching": "正在派发",
+		"sent": "已派发",
+		"dispatchFailed": "派发失败",
+		"cancelled": "派发已取消",
+		"details": "派发详情",
+		"completed": "已完成 {{count}} 个子代理任务",
+		"active": "{{count}} 个进行中",
+		"failed": "{{count}} 个失败",
+		"interrupted": "{{count}} 个已中断",
+		"done": "{{count}} 个已完成",
+		"openPanel": "查看子代理 {{name}} 的执行过程",
+		"loadFailed": "无法加载子代理执行记录",
+		"retry": "重试",
+		"stopFailed": "未能停止子代理，请重试",
 		"back": "返回父会话",
 		"open": "查看子代理 {{name}} 的消息",
 		"viewerSubtitle": "子代理消息（只读）",

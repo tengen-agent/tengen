@@ -11,6 +11,25 @@ export function subagentObjective(task: string): string {
 	return (match?.[1] ?? task).trim();
 }
 
+export function subagentName(task: SubagentTask): string {
+	return task.title?.trim() || subagentObjective(task.task).split(/\r?\n/u, 1)[0] || task.taskName;
+}
+
+export function subagentSummary(tasks: readonly SubagentTask[], t: TFunction<"chat">): string {
+	const done = tasks.filter((task) => task.status === "completed").length;
+	const failed = tasks.filter((task) => task.status === "failed").length;
+	const interrupted = tasks.filter((task) => task.status === "interrupted").length;
+	const active = tasks.length - done - failed - interrupted;
+	return [
+		active && t("subagentCard.active", { count: active }),
+		failed && t("subagentCard.failed", { count: failed }),
+		interrupted && t("subagentCard.interrupted", { count: interrupted }),
+		done && t("subagentCard.done", { count: done }),
+	]
+		.filter(Boolean)
+		.join(" · ");
+}
+
 export function subagentUsageLabel(usage: SubagentTask["usage"], t: TFunction<"chat">): string {
 	if (!usage) return "";
 	const tokens = usage.input + usage.output;

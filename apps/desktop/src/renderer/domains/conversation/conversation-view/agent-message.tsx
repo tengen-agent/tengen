@@ -469,6 +469,7 @@ function AgentMessageContent() {
 				(segment) =>
 					segment.type === "progress_group" ||
 					segment.type === "tool_group" ||
+					segment.type === "dispatch" ||
 					(segment.type === "single" &&
 						(segment.block.type === "tool_call" ||
 							segment.block.type === "thinking" ||

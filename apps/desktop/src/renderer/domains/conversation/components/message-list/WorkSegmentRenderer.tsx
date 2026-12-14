@@ -28,6 +28,7 @@ import { useExpansion } from "./expansionStore";
 import { buildProcessSummaryView, buildSemanticGroupTitle, summarizeProcessBlocks } from "./processSummaryModel";
 import type { GroupBlock, ProgressGroupSegment, WorkSegment } from "./progressGroupModel";
 import { isProgressGroupDone } from "./progressGroupModel";
+import { SubagentReplyCards } from "./SubagentReplyCards";
 import { ToolCallPresentation } from "./ToolCallPresentation";
 import { compactWorkActivityText, selectWorkGroupActivity } from "./workActivityModel";
 
@@ -287,6 +288,7 @@ function arePropsEqual(previous: WorkSegmentRendererProps, next: WorkSegmentRend
 	const b = next.segment;
 	if (a.type !== b.type) return false;
 	if (a.type === "single") return b.type === "single" && a.block === b.block;
+	if (a.type === "dispatch") return b.type === "dispatch" && areBlocksEqual(a.blocks, b.blocks);
 	if (a.type === "tool_group") return b.type === "tool_group" && areBlocksEqual(a.blocks, b.blocks as GroupBlock[]);
 	if (a.type === "progress_divider") return b.type === "progress_divider" && a.block === b.block;
 	const other = b as ProgressGroupSegment;
@@ -321,7 +323,9 @@ export const WorkSegmentRenderer = memo(function WorkSegmentRenderer({
 	const preferences = useAtomValue(chatDisplayPreferencesAtom);
 	let content: JSX.Element | null;
 
-	if (segment.type === "progress_divider") {
+	if (segment.type === "dispatch") {
+		content = <SubagentReplyCards blocks={segment.blocks} exportMode={exportMode} />;
+	} else if (segment.type === "progress_divider") {
 		content = null;
 	} else if (segment.type === "progress_group") {
 		content = (

@@ -7,20 +7,16 @@ import { PluginTurnCardHost } from "../../plugins/components/PluginTurnCardHost"
 import { classifyChatError } from "../services/classifyChatError";
 import { StreamingIndicator } from "../components/message-list/AssistantMessage";
 import { CodemodeTurnCard } from "./CodemodeTurnCard";
-import { WorkflowFooterItems } from "./WorkflowFooterItems";
 
 export const MessageListFooter = memo(function MessageListFooter({
 	isCompacting,
 	pendingLabel,
 	waiting,
-	sessionId,
 }: {
 	isCompacting: boolean;
 	pendingLabel?: string;
 	/** Runtime state; true while the live reply has not produced visible content. */
 	waiting: boolean;
-	/** Workflows only exist for an established live session. */
-	sessionId?: string;
 }) {
 	const { t } = useTranslation("chat");
 	const retryProgress = useAtomValue(retryProgressAtom);
@@ -80,7 +76,6 @@ export const MessageListFooter = memo(function MessageListFooter({
 					<StreamingIndicator />
 				</MessageListFooterPrimitive.Waiting>
 			) : null}
-			{sessionId ? <WorkflowFooterItems /> : null}
 			<CodemodeTurnCard />
 			<PluginTurnCardHost />
 		</MessageListFooterPrimitive.Root>

@@ -1,12 +1,6 @@
 import type { DesktopMcpTask } from "@preload/api";
 import { type BackgroundTask, getBackgroundTasksForSession } from "@shared/store/background-tasks-atoms";
 import { getMcpTasksForSession } from "@shared/store/mcp-task-atoms";
-import {
-	getSubagentsForSession,
-	isSubagentActive,
-	isWorkflowTask,
-	type SubagentTask,
-} from "@shared/store/subagents-atoms";
 import type { TFunction } from "i18next";
 
 export type BackgroundWorkKind = "bash" | "subagent" | "mcp";
@@ -24,7 +18,6 @@ export interface BackgroundWorkStatusMeta {
 
 export interface ScopedBackgroundWorkSnapshot {
 	readonly bashRows: readonly ScopedBackgroundWorkRow<BackgroundTask>[];
-	readonly subagentRows: readonly ScopedBackgroundWorkRow<SubagentTask>[];
 	readonly mcpRows: readonly ScopedBackgroundWorkRow<DesktopMcpTask>[];
 	readonly runtimeIdByKey: ReadonlyMap<string, string>;
 	readonly activeCount: number;
@@ -49,15 +42,13 @@ export function isMcpTaskFinished(status: DesktopMcpTask["status"]): boolean {
 	return status === "completed" || status === "failed" || status === "cancelled";
 }
 
-/** 统一聚合一个工作空间下所有 runtime 的后台工作（bash / 非工作流 subagent / MCP task）。 */
+/** 统一聚合一个工作空间下所有 runtime 的后台工作（bash / MCP task）。 */
 export function collectScopedBackgroundWork(
 	runtimeIds: readonly string[],
 	tasksMap: Map<string, BackgroundTask[]>,
-	subagentsMap: Map<string, SubagentTask[]>,
 	mcpTasksMap: Map<string, DesktopMcpTask[]>,
 ): ScopedBackgroundWorkSnapshot {
 	const bashRows: ScopedBackgroundWorkRow<BackgroundTask>[] = [];
-	const subagentRows: ScopedBackgroundWorkRow<SubagentTask>[] = [];
 	const mcpRows: ScopedBackgroundWorkRow<DesktopMcpTask>[] = [];
 	const runtimeIdByKey = new Map<string, string>();
 
@@ -66,11 +57,6 @@ export function collectScopedBackgroundWork(
 			bashRows.push({ runtimeId, item });
 			runtimeIdByKey.set(backgroundWorkItemKey("bash", item.id), runtimeId);
 		}
-		for (const item of getSubagentsForSession(subagentsMap, runtimeId)) {
-			if (isWorkflowTask(item)) continue;
-			subagentRows.push({ runtimeId, item });
-			runtimeIdByKey.set(backgroundWorkItemKey("subagent", item.id), runtimeId);
-		}
 		for (const item of getMcpTasksForSession(mcpTasksMap, runtimeId)) {
 			mcpRows.push({ runtimeId, item });
 			runtimeIdByKey.set(backgroundWorkItemKey("mcp", item.id), runtimeId);
@@ -78,26 +64,22 @@ export function collectScopedBackgroundWork(
 	}
 
 	const activeBash = bashRows.filter((row) => isBashTaskActive(row.item.status)).length;
-	const activeSub = subagentRows.filter((row) => isSubagentActive(row.item.status)).length;
 	const activeMcp = mcpRows.filter((row) => isMcpTaskActive(row.item.status)).length;
 
 	const failedBash = bashRows.filter((row) => row.item.status === "failed").length;
-	const failedSub = subagentRows.filter((row) => row.item.status === "failed").length;
 	const failedMcp = mcpRows.filter((row) => row.item.status === "failed").length;
 
 	const finishedBash = bashRows.length - activeBash;
-	const finishedSub = subagentRows.length - activeSub;
 	const finishedMcp = mcpRows.filter((row) => isMcpTaskFinished(row.item.status)).length;
 
 	return {
 		bashRows,
-		subagentRows,
 		mcpRows,
 		runtimeIdByKey,
-		activeCount: activeBash + activeSub + activeMcp,
-		failedCount: failedBash + failedSub + failedMcp,
-		finishedCount: finishedBash + finishedSub + finishedMcp,
-		totalCount: bashRows.length + subagentRows.length + mcpRows.length,
+		activeCount: activeBash + activeMcp,
+		failedCount: failedBash + failedMcp,
+		finishedCount: finishedBash + finishedMcp,
+		totalCount: bashRows.length + mcpRows.length,
 	};
 }
 
@@ -146,42 +128,6 @@ export function bashWorkStatusMeta(
 			return {
 				icon: "icon-[solar--stop-circle-linear]",
 				label: t("activityPanel.backgroundTasks.statusKilled"),
-				className: "text-muted-foreground",
-			};
-	}
-}
-
-export function subagentWorkStatusMeta(status: SubagentTask["status"], t: TFunction<"chat">): BackgroundWorkStatusMeta {
-	switch (status) {
-		case "queued":
-		case "pending":
-			return {
-				icon: "icon-[solar--clock-circle-linear]",
-				label: t("activityPanel.backgroundTasks.subagentStatusPending"),
-				className: "text-muted-foreground",
-			};
-		case "running":
-			return {
-				icon: "icon-[solar--refresh-linear] animate-spin",
-				label: t("activityPanel.backgroundTasks.statusRunning"),
-				className: "text-emerald-400",
-			};
-		case "completed":
-			return {
-				icon: "icon-[solar--check-circle-linear]",
-				label: t("activityPanel.backgroundTasks.statusCompleted"),
-				className: "text-emerald-400",
-			};
-		case "failed":
-			return {
-				icon: "icon-[solar--danger-circle-linear]",
-				label: t("activityPanel.backgroundTasks.statusFailed"),
-				className: "text-destructive",
-			};
-		case "interrupted":
-			return {
-				icon: "icon-[solar--stop-circle-linear]",
-				label: t("activityPanel.backgroundTasks.subagentStatusInterrupted"),
 				className: "text-muted-foreground",
 			};
 	}
@@ -236,11 +182,7 @@ export function stopBackgroundWork(
 	}
 	const runtimeId = runtimeIdByKey.get(backgroundWorkItemKey(kind, id));
 	if (!runtimeId) return;
-	if (kind === "bash") {
-		void window.tengen.session.killBackgroundTask(runtimeId, id);
-	} else {
-		void window.tengen.session.interruptSubagent?.(runtimeId, id);
-	}
+	if (kind === "bash") void window.tengen.session.killBackgroundTask(runtimeId, id);
 }
 
 export function clearFinishedBackgroundWork(runtimeIds: readonly string[]): void {

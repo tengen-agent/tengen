@@ -89,14 +89,17 @@ export function useAssistantMessageModel({
 
 	const answerSegments = useMemo(() => {
 		if (exportMode || isCurrentlyStreaming || !foldData) return segments;
-		return groupBlocksForWork(
+		const answer = groupBlocksForWork(
 			expanded ? foldData.answerBlocks : pinApprovedPlanBlocks(foldData.processBlocks, foldData.answerBlocks),
 			customToolNames,
 			false,
 			standaloneToolCallIds,
 			groupOptions,
 		);
+		// 父回复先结束时，子代理可能仍在跑。收起过程不能移除查看入口。
+		return expanded ? answer : [...processSegments.filter((segment) => segment.type === "dispatch"), ...answer];
 	}, [
+		processSegments,
 		exportMode,
 		isCurrentlyStreaming,
 		foldData,

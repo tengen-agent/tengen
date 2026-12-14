@@ -1,5 +1,5 @@
 import { collectScopedBackgroundWork } from "@shared/lib/background-work";
-import { backgroundTasksBySessionAtom, mcpTasksBySessionAtom, subagentsBySessionAtom } from "@shared/store/atoms";
+import { backgroundTasksBySessionAtom, mcpTasksBySessionAtom } from "@shared/store/atoms";
 import { useAtomValue } from "jotai";
 import { lazy, useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -24,11 +24,10 @@ export const backgroundTasksTabDefinition: ActivityTabDefinition = {
 		const { t } = useTranslation("chat");
 		const runtimeIds = useActivityRuntimeIds();
 		const backgroundTasksMap = useAtomValue(backgroundTasksBySessionAtom);
-		const subagentsMap = useAtomValue(subagentsBySessionAtom);
 		const mcpTasksMap = useAtomValue(mcpTasksBySessionAtom);
 		const snapshot = useMemo(
-			() => collectScopedBackgroundWork(runtimeIds, backgroundTasksMap, subagentsMap, mcpTasksMap),
-			[runtimeIds, backgroundTasksMap, subagentsMap, mcpTasksMap],
+			() => collectScopedBackgroundWork(runtimeIds, backgroundTasksMap, mcpTasksMap),
+			[runtimeIds, backgroundTasksMap, mcpTasksMap],
 		);
 		if (snapshot.totalCount === 0) return null;
 		return {

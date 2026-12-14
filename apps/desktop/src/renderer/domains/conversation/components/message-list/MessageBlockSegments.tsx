@@ -8,6 +8,7 @@ import { ThinkingBlockView } from "../blocks/ThinkingBlock";
 import { ToolCallBlockView } from "../blocks/ToolCallBlock";
 import type { BlockSegment } from "./messageBlockModel";
 import type { ChatToolCallPresentationViewModel } from "@shared/store/atoms";
+import { SubagentReplyCards } from "./SubagentReplyCards";
 import { ToolCallPresentation } from "./ToolCallPresentation";
 import { ContentRenderer } from "./ContentRendering";
 import type { GroupBlock } from "./progressGroupModel";
@@ -115,7 +116,7 @@ function areSegmentsEqual(previous: BlockSegment, next: BlockSegment): boolean {
 	if (previous.type === "progress_divider") {
 		return next.type === "progress_divider" && previous.block === next.block;
 	}
-	if (next.type !== "tool_group" || previous.blocks.length !== next.blocks.length) {
+	if (next.type !== previous.type || previous.blocks.length !== next.blocks.length) {
 		return false;
 	}
 	return previous.blocks.every((block, index) => block === next.blocks[index]);
@@ -143,7 +144,9 @@ export const SegmentRenderer = memo(function SegmentRenderer({
 	exportMode = false,
 }: SegmentRendererProps) {
 	let content: JSX.Element | null;
-	if (segment.type === "tool_group") {
+	if (segment.type === "dispatch") {
+		content = <SubagentReplyCards blocks={segment.blocks} exportMode={exportMode} />;
+	} else if (segment.type === "tool_group") {
 		content = <ToolCallGroup blocks={segment.blocks} liveThinkingId={liveThinkingId} exportMode={exportMode} />;
 	} else if (segment.type === "progress_divider") {
 		content = <ProgressDivider block={segment.block} />;

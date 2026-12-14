@@ -120,7 +120,6 @@ export function SessionWaitingFooter() {
 		<MessageListFooter
 			isCompacting={isCompacting && !compactingInReply}
 			waiting={isStreaming && items.at(-1)?.kind !== "agent"}
-			sessionId={feed.key ?? undefined}
 			pendingLabel={feed.pendingLabel}
 		/>
 	);

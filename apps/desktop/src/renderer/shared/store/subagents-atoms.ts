@@ -30,18 +30,15 @@ export interface SubagentTask {
 	};
 }
 
-/** Display name for a workflow: human-readable title, falling back to the id. */
-export function workflowDisplayName(task: SubagentTask): string {
-	return task.title?.trim() || task.taskName;
+/** Team 的面板会汇总多个 Runtime，不同父会话的子任务 ID 可能相同。 */
+export function subagentKey(runtimeId: string, id: string): string {
+	return JSON.stringify([runtimeId, id]);
 }
 
-/** Workflow children (dispatch_workflows) shown in the footer items + workflow tab. */
-export function isWorkflowTask(task: SubagentTask): boolean {
-	return task.agentType === "workflow";
-}
+export const selectedSubagentByWorkspaceAtom = atom<ReadonlyMap<string, string>>(new Map());
 
-/** Workflow selected in the activity panel's workflow tab (footer click targets it). */
-export const selectedWorkflowIdAtom = atom<string | null>(null);
+/** 仅记录用户查看过的失败代次。继续任务再次失败时仍要提醒。 */
+export const viewedSubagentFailuresAtom = atom<ReadonlyMap<string, number>>(new Map());
 
 /**
  * Subagent children for the root session.

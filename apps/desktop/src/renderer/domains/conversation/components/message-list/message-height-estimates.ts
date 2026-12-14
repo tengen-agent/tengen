@@ -107,6 +107,7 @@ function estimateAgentBlocksHeight(item: Extract<ChatConversationItem, { kind: "
 	);
 	const segments = groupBlocks(item.blocks, new Set(), persistentToolCallIds);
 	return segments.reduce((total, segment) => {
+		if (segment.type === "dispatch") return total + 36 + segment.blocks.length * 56;
 		if (segment.type === "tool_group") return total + COLLAPSED_TOOL_GROUP_HEIGHT;
 		if (segment.type === "progress_divider") return total + PROGRESS_DIVIDER_HEIGHT;
 		return total + estimateAgentBlockHeight(segment.block, persistentToolCallIds, width);

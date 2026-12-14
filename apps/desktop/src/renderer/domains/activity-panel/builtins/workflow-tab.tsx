@@ -1,4 +1,4 @@
-import { getSubagentsForSession, isSubagentActive, isWorkflowTask, subagentsBySessionAtom } from "@shared/store/atoms";
+import { getSubagentsForSession, isSubagentActive, subagentsBySessionAtom } from "@shared/store/atoms";
 import { useAtomValue } from "jotai";
 import { lazy, useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -25,17 +25,14 @@ export const workflowTabDefinition: ActivityTabDefinition = {
 		const runtimeIds = useActivityRuntimeIds();
 		const subagentsMap = useAtomValue(subagentsBySessionAtom);
 		const workflows = useMemo(
-			() =>
-				collectRuntimeItems(runtimeIds, (runtimeId) =>
-					getSubagentsForSession(subagentsMap, runtimeId).filter(isWorkflowTask),
-				),
+			() => collectRuntimeItems(runtimeIds, (runtimeId) => getSubagentsForSession(subagentsMap, runtimeId)),
 			[subagentsMap, runtimeIds],
 		);
 		if (workflows.length === 0) return null;
 		const runningWorkflows = workflows.filter((a) => isSubagentActive(a.status)).length;
 		return {
 			label: t("activityPanel.tabs.workflow"),
-			icon: "icon-[mdi--sitemap-outline]",
+			icon: "icon-[solar--users-group-rounded-linear]",
 			badge: runningWorkflows || undefined,
 		};
 	},

@@ -77,7 +77,7 @@ beforeEach(() => {
 });
 
 describe("header & input-bar capability scopes", () => {
-	it("aggregates bash, subagent, and MCP background work across Runtimes, reveals hidden tab on select, and routes stop/clear to owning Runtimes", () => {
+	it("excludes subagents and aggregates bash and MCP background work across Runtimes, reveals hidden tab on select, and routes stop/clear to owning Runtimes", () => {
 		const store = createStore();
 		store.set(hiddenActivityTabsAtom, new Map([["team-workspace", ["background-tasks"]]]));
 		store.set(
@@ -161,22 +161,19 @@ describe("header & input-bar capability scopes", () => {
 		const { result } = renderHook(() => useInputBarBackgroundTasksModel(RUNTIME_IDS, "team-workspace"), { wrapper });
 
 		expect(result.current).not.toBeNull();
-		expect(result.current?.activeCount).toBe(3);
+		expect(result.current?.activeCount).toBe(2);
 		expect(result.current?.finishedCount).toBe(1);
 		// 活跃任务置顶（按开始时间倒序），已结束任务排在后面。
 		expect(result.current?.items.map((item) => `${item.kind}:${item.id}`)).toEqual([
 			"mcp:mcp-1",
-			"subagent:sub-b",
 			"bash:task-a",
 			"bash:task-b",
 		]);
 
 		act(() => result.current?.onStopTask("task-a", "bash"));
-		act(() => result.current?.onStopTask("sub-b", "subagent"));
 		act(() => result.current?.onStopTask("mcp-1", "mcp"));
 		expect(recordedActions.stopped).toEqual([
 			"bash:runtime-a:task-a",
-			"subagent:runtime-b:sub-b",
 			"mcp:mcp-1",
 		]);
 
@@ -186,11 +183,11 @@ describe("header & input-bar capability scopes", () => {
 
 		// 选中具体任务才打开侧边栏、恢复被隐藏的 tab，并写入聚焦定位请求。
 		expect(store.get(activityPanelOpenAtom)).toBe(false);
-		act(() => result.current?.onSelectTask("sub-b", "subagent"));
+		act(() => result.current?.onSelectTask("task-a", "bash"));
 		expect(store.get(activityPanelOpenAtom)).toBe(true);
 		expect(store.get(activityPanelTabByProjectAtom).get("team-workspace")).toBe("background-tasks");
 		expect(store.get(hiddenActivityTabsAtom).get("team-workspace")).toEqual([]);
-		expect(store.get(focusedBackgroundTaskAtom)?.key).toBe("subagent:sub-b");
+		expect(store.get(focusedBackgroundTaskAtom)?.key).toBe("bash:task-a");
 	});
 
 	it("lists and revokes grants against the Runtime that owns each grant", async () => {

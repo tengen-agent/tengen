@@ -65,7 +65,7 @@
 			"backgroundTasks": "Background tasks",
 			"debug": "Debug",
 			"knowledgeHistory": "Processing history",
-			"workflow": "Workflows",
+			"workflow": "Subagents",
 			"plan": "Plan",
 			"ports": "Port forwarding"
 		},
@@ -209,8 +209,8 @@
 			"title": "HTML preview"
 		},
 		"workflow": {
-			"empty": "No workflows",
-			"noTranscript": "No messages from this workflow yet",
+			"empty": "No subagents",
+			"noTranscript": "No transcript available for this subagent",
 			"stop": "Stop",
 			"statusQueued": "Queued",
 			"statusPending": "Starting",
@@ -1183,6 +1183,20 @@
 		"emptyMessageLabel": "(image)"
 	},
 	"subagentCard": {
+		"dispatching": "Dispatching",
+		"sent": "Dispatched",
+		"dispatchFailed": "Dispatch failed",
+		"cancelled": "Dispatch cancelled",
+		"details": "Dispatch details",
+		"completed": "Completed subagent tasks: {{count}}",
+		"active": "{{count}} active",
+		"failed": "{{count}} failed",
+		"interrupted": "{{count}} interrupted",
+		"done": "{{count}} completed",
+		"openPanel": "View progress for {{name}}",
+		"loadFailed": "Could not load the subagent transcript",
+		"retry": "Retry",
+		"stopFailed": "Could not stop the subagent. Try again.",
 		"back": "Back to parent session",
 		"open": "View messages from subagent {{name}}",
 		"viewerSubtitle": "Subagent messages (read only)",

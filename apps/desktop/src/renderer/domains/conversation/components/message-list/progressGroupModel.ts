@@ -13,7 +13,7 @@
  */
 
 import type { ContentBlock, ProcessDisplayMode, ThinkingBlock, ToolCallBlock } from "@shared/store/atoms";
-import { type BlockSegment, PROGRESS_TOOL_NAME } from "./messageBlockModel";
+import { type BlockSegment, groupDispatches, PROGRESS_TOOL_NAME } from "./messageBlockModel";
 import { isReadOnlyExplorationTool } from "./processSummaryModel";
 
 export { PROGRESS_TOOL_NAME };
@@ -104,7 +104,11 @@ export function groupBlocksForWork(
 
 	if (mode === "flat") {
 		const flatSegments: WorkSegment[] = [];
-		for (const block of blocks) {
+		for (const block of groupDispatches(blocks)) {
+			if (block.type === "dispatch") {
+				flatSegments.push(block);
+				continue;
+			}
 			if (block.type === "tool_result") continue;
 			if (block.type === "tool_call" && isProgressCall(block)) continue;
 			if (block.type === "thinking" && !showThinking) continue;
@@ -127,7 +131,12 @@ export function groupBlocksForWork(
 			explorationBatch = [];
 		};
 
-		for (const block of blocks) {
+		for (const block of groupDispatches(blocks)) {
+			if (block.type === "dispatch") {
+				flushExploration();
+				keySegments.push(block);
+				continue;
+			}
 			if (block.type === "tool_result") continue;
 			if (block.type === "tool_call" && isProgressCall(block)) continue;
 			if (block.type === "thinking") {
@@ -208,7 +217,13 @@ export function groupBlocksForWork(
 		}
 	};
 
-	for (const block of blocks) {
+	for (const block of groupDispatches(blocks)) {
+		if (block.type === "dispatch") {
+			flushFallback();
+			flushCurrent();
+			segments.push(block);
+			continue;
+		}
 		if (block.type === "tool_call" && isProgressCall(block)) {
 			const summary = readStringArg(block, "summary");
 			const label = readStringArg(block, "label");
