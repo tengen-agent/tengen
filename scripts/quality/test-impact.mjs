@@ -284,6 +284,17 @@ const EXPLICIT_SOURCE_TESTS = new Map([
 		"packages/runtime-core/src/contracts.ts",
 		{ workspaceKey: "runtime-node", tests: ["test/conversation/file-conversation-session-services.test.ts"] },
 	],
+	// 后台命令服务仅声明类型，前后台交接及输出合同由 Node 宿主测试覆盖。
+	[
+		"packages/runtime-tools/src/coding/host/background-command-service.ts",
+		{
+			workspaceKey: "runtime-node",
+			tests: [
+				"test/coding-suite/command/background-command-lifecycle.test.ts",
+				"test/coding-suite/command/background-command-runtime-contract.test.ts",
+			],
+		},
+	],
 	// 宿主向插件转发的导出清单是手写字符串：漏列会让插件在 load-definition 阶段整份失败
 	// （0.6.9 的 Git 面板即如此），由契约测试比对清单与真实导出的全集。
 	[

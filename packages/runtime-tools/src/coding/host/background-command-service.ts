@@ -40,7 +40,10 @@ export interface SpawnBackgroundCommandOptions {
 	readonly cwd: string;
 	readonly env: Readonly<Record<string, string | undefined>>;
 	readonly toolCallId?: string;
+	/** 前台等待期间不发布后台事件；仅在 wait 超过软等待时间后进入后台列表。 */
 	readonly notifyOnlyIfPromoted?: boolean;
+	/** 仅在前台等待期间接收输出及结束快照，不订阅其他任务。 */
+	readonly onForegroundUpdate?: (task: BackgroundCommandSnapshot) => void;
 }
 
 export interface ReadBackgroundCommandOutputOptions {
@@ -55,7 +58,12 @@ export interface BackgroundCommandService {
 	wait(
 		taskId: string,
 		options: { readonly maxMs: number; readonly signal?: AbortSignal },
-	): Promise<{ readonly stillRunning: boolean; readonly snapshot: BackgroundCommandSnapshot }>;
+	): Promise<{
+		readonly stillRunning: boolean;
+		readonly snapshot: BackgroundCommandSnapshot;
+		/** 前台完成时随结果交还完整输出，宿主无需保留临时任务供后续读取。 */
+		readonly inlineOutput?: string;
+	}>;
 	get(taskId: string): BackgroundCommandSnapshot | undefined;
 	list(): readonly BackgroundCommandSnapshot[];
 	clearFinished(): number;

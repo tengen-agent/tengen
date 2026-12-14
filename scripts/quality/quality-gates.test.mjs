@@ -733,6 +733,21 @@ describe("affected package selection", () => {
 		]);
 	});
 
+	it("selects Node lifecycle and tool tests for the background command service contract", () => {
+		const plan = createImpactTestPlan(["packages/runtime-tools/src/coding/host/background-command-service.ts"]);
+		expect(plan.selectionErrors).toEqual([]);
+		expect(plan.targets).toMatchObject([
+			{
+				key: "runtime-node",
+				directTests: [
+					"test/coding-suite/command/background-command-lifecycle.test.ts",
+					"test/coding-suite/command/background-command-runtime-contract.test.ts",
+				],
+				relatedSources: [],
+			},
+		]);
+	});
+
 	it("selects standalone CLI build contracts for the entry declaration", () => {
 		const plan = createImpactTestPlan(["apps/cli-host/scripts/compile-standalone-entry.d.mts"]);
 		expect(plan.selectionErrors).toEqual([]);

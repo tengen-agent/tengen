@@ -110,13 +110,19 @@ describe("background command lifecycle", () => {
 		const inline = createControlledService();
 		const inlineNotifications: string[] = [];
 		inline.service.subscribeNotifications((task) => inlineNotifications.push(task.id));
-		inline.service.spawn({
+		const inlineTask = inline.service.spawn({
 			command: "inline",
 			cwd: "C:/workspace",
 			env: {},
 			notifyOnlyIfPromoted: true,
 		});
+		inline.processOperations.output("inline", "ready");
 		inline.processOperations.exit("inline", 0);
+		expect(await inline.service.wait(inlineTask.id, { maxMs: 0 })).toMatchObject({
+			stillRunning: false,
+			inlineOutput: "ready",
+		});
+		expect(inline.service.get(inlineTask.id)).toBeUndefined();
 		expect(inlineNotifications).toEqual([]);
 
 		const promoted = createControlledService();
@@ -131,6 +137,74 @@ describe("background command lifecycle", () => {
 		await expect(promoted.service.wait(task.id, { maxMs: 0 })).resolves.toMatchObject({ stillRunning: true });
 		promoted.processOperations.exit("promoted", 0);
 		expect(promotedNotifications).toEqual(["b1"]);
+	});
+
+	it("publishes the running command with its current output only when promoted", async () => {
+		const { processOperations, service } = createControlledService();
+		const events: string[] = [];
+		service.subscribe((event) => events.push(event.type));
+		const updates: string[] = [];
+		vi.useFakeTimers();
+		try {
+			const task = service.spawn({
+				command: "build",
+				cwd: "/",
+				env: {},
+				notifyOnlyIfPromoted: true,
+				onForegroundUpdate: (snapshot) => updates.push(snapshot.tail),
+			});
+			const waiting = service.wait(task.id, { maxMs: 5000 });
+			processOperations.output("build", "compiling");
+			await vi.advanceTimersByTimeAsync(1000);
+			expect(updates).toEqual(["compiling"]);
+			expect(service.list()).toEqual([]);
+			expect(events).toEqual([]);
+
+			await vi.advanceTimersByTimeAsync(4000);
+			expect(await waiting).toMatchObject({ stillRunning: true });
+			expect(service.list()).toMatchObject([{ id: task.id, status: "running", tail: "compiling" }]);
+			expect(events).toEqual(["task_started"]);
+			const secondWait = service.wait(task.id, { maxMs: 0 });
+			await vi.advanceTimersByTimeAsync(0);
+			await secondWait;
+			processOperations.output("build", " done");
+			processOperations.exit("build", 0);
+			expect(events).toEqual(["task_started", "task_ended"]);
+			expect(updates).toEqual(["compiling"]);
+			expect(service.clearFinished()).toBe(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("does not publish cancelled foreground commands or count them when clearing history", async () => {
+		const { service } = createControlledService();
+		const events: string[] = [];
+		service.subscribe((event) => events.push(event.type));
+		const controller = new AbortController();
+		const task = service.spawn({ command: "check", cwd: "/", env: {}, notifyOnlyIfPromoted: true });
+		const waiting = service.wait(task.id, { maxMs: 5000, signal: controller.signal });
+		controller.abort();
+		await expect(waiting).rejects.toThrow("aborted");
+		expect(service.get(task.id)).toBeUndefined();
+		expect(service.list()).toEqual([]);
+		expect(service.clearFinished()).toBe(0);
+		expect(events).toEqual([]);
+	});
+
+	it("lists only the adopted group when a foreground shell leaves processes running", () => {
+		const { processOperations, service } = createControlledService();
+		service.spawn({ command: "start", cwd: "/", env: {}, notifyOnlyIfPromoted: true });
+		processOperations.processes.get("start")?.onDetached?.({
+			processGroupId: 123,
+			adoptedAt: Date.now(),
+			attach: vi.fn(),
+			stop: vi.fn(),
+			release: vi.fn(),
+		});
+		processOperations.exit("start", 0);
+		expect(service.list()).toMatchObject([{ kind: "detached-process", status: "running", processGroupId: 123 }]);
+		service.dispose();
 	});
 
 	it("records stop reasons, maps process failures, and disposes running tasks", async () => {
