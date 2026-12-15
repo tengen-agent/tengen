@@ -1,7 +1,7 @@
-import type { Api, AssistantMessage, ManagedFetch, Model, StreamOptions } from "@tengen/ai";
-import { getDefaultAdapterRegistry, LanguageModelStream, setProviderFetchResolver, streamSimple } from "@tengen/ai";
+import type { Api, AssistantMessage, Model, StreamOptions } from "@tengen/ai";
+import { currentProviderTransport, getDefaultAdapterRegistry, LanguageModelStream, streamSimple } from "@tengen/ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyDesktopProxy, type ProxyRuntimeOptions } from "./proxy-runtime.js";
+import { applyDesktopProxy, closeDesktopProxy, desktopModelFetch, type ProxyRuntimeOptions } from "./proxy-runtime.js";
 import { DEFAULT_PROXY_CONFIG, type DesktopProxyConfig } from "./proxy-settings.js";
 
 vi.mock("../logger.js", () => ({
@@ -81,123 +81,89 @@ async function optionsSeenByProvider(target: Model<Api>): Promise<StreamOptions 
 	}
 }
 
-/** 替身：记录全局 dispatcher 的装卸与直连 fetch 的使用，不碰真实 undici。 */
 function harness(readProviderUseProxy: ProxyRuntimeOptions["readProviderUseProxy"] = () => undefined) {
 	const env: NodeJS.ProcessEnv = {};
-	const installed: string[] = [];
-	const disposeGlobal = vi.fn(async () => {});
-	const directFetch = vi.fn(async () => new Response("ok"));
-	const disposeDirect = vi.fn(async () => {});
+	const requests: string[] = [];
 	const options: ProxyRuntimeOptions = {
 		env,
 		readProviderUseProxy,
-		installGlobalDispatcher: async (proxyUrl) => {
-			installed.push(proxyUrl);
-			return { dispose: disposeGlobal };
+		lanFetch: async (input) => {
+			requests.push(String(input));
+			return new Response("lan");
 		},
-		makeDirectFetch: (): ManagedFetch => ({ fetch: directFetch as never, dispose: disposeDirect }),
 	};
-	return { env, installed, disposeGlobal, directFetch, disposeDirect, options };
+	return { env, requests, options };
 }
 
-afterEach(() => {
-	setProviderFetchResolver(undefined);
-});
+afterEach(closeDesktopProxy);
 
 describe("应用代理设置流程", () => {
-	it("启用后换掉全局 dispatcher，未排除的供应商不再需要注入传输", async () => {
+	it("代理无效且本地 baseUrl 被公网 gatewayUrl 覆盖时不得漏到默认出口", async () => {
 		const h = harness();
-
-		const applied = await applyDesktopProxy(proxyConfig(), h.options);
-
-		expect(applied).toEqual({ mode: "proxy", target: "proxy.example.com:3128" });
-		expect(h.installed).toEqual(["http://proxy.example.com:3128"]);
-		// 全局已经在代理上，再注入一层只是重复。
-		expect((await optionsSeenByProvider(model("anthropic")))?.fetch).toBeUndefined();
-	});
-
-	it("被排除的供应商注入直连传输，把全局代理盖掉", async () => {
-		const h = harness((providerId) => (providerId === "deepseek" ? false : undefined));
-
-		await applyDesktopProxy(proxyConfig(), h.options);
-		const injected = (await optionsSeenByProvider(model("deepseek")))?.fetch;
-
-		expect(injected).toBeTypeOf("function");
-		await injected?.("https://api.deepseek.com/v1/chat/completions");
-		expect(h.directFetch).toHaveBeenCalledOnce();
-	});
-
-	it("厂商 SDK 自己发请求的供应商跟随全局代理，排除不掉", async () => {
-		const h = harness(() => false);
-
-		await applyDesktopProxy(proxyConfig(), h.options);
-
-		// 没有注入 = 落在全局代理 dispatcher 上，而不是被静默拉回直连。
-		expect((await optionsSeenByProvider(model("google", "google-generative-ai")))?.fetch).toBeUndefined();
-		expect(h.directFetch).not.toHaveBeenCalled();
-	});
-
-	it("上游在本机的供应商不注入传输，交给全局 dispatcher 的本机豁免", async () => {
-		// CLIProxyAPI 这类本机桥接网关：这一跳不出网，注入直连或代理都是多余的。
-		const h = harness();
-
-		await applyDesktopProxy(proxyConfig(), h.options);
-
-		const local = model("cli-proxy-api.google", "google-generative-ai", "http://127.0.0.1:49507/v1beta");
-		expect((await optionsSeenByProvider(local))?.fetch).toBeUndefined();
-		expect(h.directFetch).not.toHaveBeenCalled();
-	});
-
-	it("配置无效时本机上游照常工作，不被一起打死", async () => {
-		const h = harness();
-
 		await applyDesktopProxy(proxyConfig({ host: "" }), h.options);
-
-		const local = model("qwen-local", "openai-completions", "http://192.168.50.50:8124/v1");
-		expect((await optionsSeenByProvider(local))?.fetch).toBeUndefined();
+		const remote = {
+			...model("gateway", "openai-responses", "http://127.0.0.1"),
+			gatewayUrl: "https://gateway.test",
+		};
+		const injected = (await optionsSeenByProvider(remote))?.fetch;
+		expect(injected).toBeTypeOf("function");
+		await expect(injected?.(remote.gatewayUrl)).rejects.toThrow(/invalid/i);
+	});
+	it("正常配置也注入显式 HTTP 传输，不改进程全局 fetch", async () => {
+		const h = harness();
+		const original = globalThis.fetch;
+		expect(await applyDesktopProxy(proxyConfig(), h.options)).toEqual({
+			mode: "proxy",
+			target: "proxy.example.com:3128",
+		});
+		for (const api of [
+			"openai-completions",
+			"anthropic-messages",
+			"google-generative-ai",
+			"google-vertex",
+			"bedrock-converse-stream",
+		]) {
+			expect((await optionsSeenByProvider(model("vendor", api)))?.fetch).toBeTypeOf("function");
+		}
+		expect(globalThis.fetch).toBe(original);
 	});
 
-	it("关掉代理后还原全局 dispatcher，供应商请求回到直连", async () => {
+	it("本地网关优先，代理无效也可访问；公网不得以本机为跳板绕过拒绝", async () => {
 		const h = harness();
-		await applyDesktopProxy(proxyConfig(), h.options);
-
-		const applied = await applyDesktopProxy(proxyConfig({ enabled: false }), h.options);
-
-		expect(applied).toEqual({ mode: "direct" });
-		expect(h.disposeGlobal).toHaveBeenCalledOnce();
-		expect(h.disposeDirect).toHaveBeenCalledOnce();
-		expect((await optionsSeenByProvider(model("anthropic")))?.fetch).toBeUndefined();
-	});
-
-	it("改代理地址会先释放上一份连接池，隧道不会继续指向旧代理", async () => {
-		const h = harness();
-		await applyDesktopProxy(proxyConfig(), h.options);
-
-		await applyDesktopProxy(proxyConfig({ host: "other.example.com" }), h.options);
-
-		expect(h.disposeGlobal).toHaveBeenCalledOnce();
-		expect(h.installed).toEqual(["http://proxy.example.com:3128", "http://other.example.com:3128"]);
-	});
-
-	it("配置无效时让本该走代理的请求失败，而不是安静地直连出去", async () => {
-		const h = harness();
-
-		const applied = await applyDesktopProxy(proxyConfig({ host: "" }), h.options);
-
-		expect(applied).toEqual({ mode: "invalid" });
-		// 拒绝一切的全局 dispatcher 会把更新检查、图片加载一并打死，代价远超收益。
-		expect(h.installed).toEqual([]);
-		const injected = (await optionsSeenByProvider(model("anthropic")))?.fetch;
-		await expect(injected?.("https://api.anthropic.com/v1/messages")).rejects.toThrow(/invalid/i);
+		const state = await applyDesktopProxy(proxyConfig({ host: "" }), h.options);
+		expect(state).toEqual({ mode: "invalid" });
+		const gatewayUrl = "http://127.0.0.1:8080/v1";
+		const remote = { ...model("gateway"), gatewayUrl };
+		const injected = (await optionsSeenByProvider(remote))?.fetch;
+		for (const url of [
+			gatewayUrl,
+			"http://192.168.1.1",
+			"http://10.1.2.3",
+			"http://[fe80::1]",
+			"http://gateway.local",
+		]) {
+			expect(await (await injected?.(url))?.text()).toBe("lan");
+		}
+		await expect(injected?.(remote.baseUrl)).rejects.toThrow(/invalid/i);
+		expect(h.requests).toHaveLength(5);
 		expect(h.env.HTTPS_PROXY).toBeUndefined();
 	});
 
-	it("配置无效时被排除的供应商照常直连，不受牵连", async () => {
-		const h = harness((providerId) => (providerId === "deepseek" ? false : undefined));
-
+	it("修改代理时长期持有的媒体调用刷新路由，旧实例拒绝新请求，关闭后解除注册", async () => {
+		const h = harness();
+		await applyDesktopProxy(proxyConfig(), h.options);
+		const old = currentProviderTransport();
+		const media = desktopModelFetch("image");
+		await applyDesktopProxy(proxyConfig({ host: "other.test" }), h.options);
+		expect(h.env.HTTPS_PROXY).toBe("http://other.test:3128");
+		await expect(old?.fetchFor()("http://127.0.0.1")).rejects.toThrow(/retired/i);
 		await applyDesktopProxy(proxyConfig({ host: "" }), h.options);
-
-		expect((await optionsSeenByProvider(model("deepseek")))?.fetch).toBeUndefined();
+		await expect(media("https://image.test")).rejects.toThrow(/invalid/i);
+		expect(await applyDesktopProxy(undefined, h.options)).toEqual({ mode: "direct" });
+		expect(await (await media("http://127.0.0.1")).text()).toBe("lan");
+		await closeDesktopProxy();
+		expect(currentProviderTransport()).toBeUndefined();
+		await expect(media("https://image.test")).rejects.toThrow(/not initialized/);
 	});
 });
 

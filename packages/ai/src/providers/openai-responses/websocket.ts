@@ -6,6 +6,7 @@ import { createResponsesJsonParseError } from "./response-schema.js";
 const IDLE_MS = 5 * 60 * 1000;
 
 interface SessionConnection {
+	owner?: string;
 	sessionId?: string;
 	provider: Provider;
 	client: ResponsesWS;
@@ -16,11 +17,17 @@ interface SessionConnection {
 const sessions = new Map<string, SessionConnection>();
 
 /** 只让在途请求完成；失效的租约不能再回池。 */
-export function retireResponsesConnections(filter?: { providers: readonly string[] } | { sessionId: string }): void {
+export function retireResponsesConnections(
+	filter?: { providers: readonly string[] } | { sessionId: string } | { owner: string },
+): void {
 	for (const [key, entry] of sessions) {
 		if (
 			filter &&
-			("providers" in filter ? !filter.providers.includes(entry.provider) : filter.sessionId !== entry.sessionId)
+			("providers" in filter
+				? !filter.providers.includes(entry.provider)
+				: "owner" in filter
+					? filter.owner !== entry.owner
+					: filter.sessionId !== entry.sessionId)
 		)
 			continue;
 		sessions.delete(key);
@@ -33,6 +40,7 @@ interface ConnectionOptions {
 	provider: Provider;
 	client: OpenAI;
 	headers: Record<string, string>;
+	owner?: string;
 	sessionId?: string;
 	proxyUrl?: string;
 	signal?: AbortSignal;
@@ -49,7 +57,7 @@ async function acquire(options: ConnectionOptions) {
 	const key =
 		sessionId &&
 		createHash("sha256")
-			.update(JSON.stringify([provider, sessionId, client.baseURL, client.apiKey, headers, proxyUrl]))
+			.update(JSON.stringify([provider, sessionId, client.baseURL, client.apiKey, headers, proxyUrl, options.owner]))
 			.digest("hex");
 	const cached = key ? sessions.get(key) : undefined;
 	if (key && cached && !cached.busy) {
@@ -68,7 +76,7 @@ async function acquire(options: ConnectionOptions) {
 		agent?.destroy();
 		throw error;
 	}
-	const entry: SessionConnection = { provider, sessionId, client: socket, busy: true };
+	const entry: SessionConnection = { owner: options.owner, provider, sessionId, client: socket, busy: true };
 	// 同一会话并发时临时另建连接，不能替换正在消费事件的租约。
 	if (key && !cached?.busy) sessions.set(key, entry);
 	const retire = () => {

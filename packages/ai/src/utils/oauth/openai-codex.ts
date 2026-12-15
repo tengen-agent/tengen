@@ -5,9 +5,10 @@
  * It is only intended for CLI use, not browser environments.
  */
 
-// NEVER convert to top-level imports - breaks browser/Vite builds
 import type { randomBytes } from "node:crypto";
 import type { createServer } from "node:http";
+// NEVER convert to top-level imports - breaks browser/Vite builds
+import { oauthFetch } from "../http-proxy.js";
 
 let _randomBytes: typeof randomBytes | null = null;
 let _createServer: typeof createServer | null = null;
@@ -107,7 +108,7 @@ async function exchangeAuthorizationCode(
 	verifier: string,
 	redirectUri: string = REDIRECT_URI,
 ): Promise<TokenResult> {
-	const response = await fetch(TOKEN_URL, {
+	const response = await oauthFetch(TOKEN_URL, {
 		method: "POST",
 		headers: { "Content-Type": "application/x-www-form-urlencoded" },
 		body: new URLSearchParams({
@@ -146,7 +147,7 @@ async function exchangeAuthorizationCode(
 
 async function refreshAccessToken(refreshToken: string): Promise<TokenResult> {
 	try {
-		const response = await fetch(TOKEN_URL, {
+		const response = await oauthFetch(TOKEN_URL, {
 			method: "POST",
 			headers: { "Content-Type": "application/x-www-form-urlencoded" },
 			body: new URLSearchParams({

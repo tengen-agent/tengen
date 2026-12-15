@@ -20,6 +20,7 @@ const ownerId = "image-gen";
 const signal = new AbortController().signal;
 
 interface RecordedRequest {
+	providerId: string;
 	url: string;
 	method: string;
 	headers: Record<string, string>;
@@ -44,8 +45,9 @@ describe("ModelConfigImageProviderBridge", () => {
 			credentials: {
 				get: (ref) => credentialsMap.get(ref),
 			},
-			fetch: async (url, init) => {
+			fetchForProvider: (providerId) => async (url, init) => {
 				const record: RecordedRequest = {
+					providerId,
 					url,
 					method: init.method ?? "GET",
 					headers: (init.headers as Record<string, string>) ?? {},
@@ -403,6 +405,7 @@ describe("ModelConfigImageProviderBridge", () => {
 			signal,
 		);
 		expect(envDollarJob.status).toBe("succeeded");
+		expect(requests.map((request) => request.providerId)).toEqual(["GeminiNative", "GeminiNative", "EnvDollar"]);
 		expect(requests[2]?.headers.Authorization).toBe("Bearer relay-secret-from-env");
 	});
 

@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import { type AddressInfo, connect } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type WebSocket, WebSocketServer } from "ws";
-import { retireResponsesConnections, setProviderFetchResolver, streamSimple } from "../src/index.js";
+import { bindSdkRoute, retireResponsesConnections, setProviderFetchResolver, streamSimple } from "../src/index.js";
 import type { Model, SimpleStreamOptions } from "../src/types.js";
 
 const terminal = {
@@ -81,6 +81,30 @@ async function endpoint(
 }
 
 describe("OpenAI Responses SDK WebSocket", () => {
+	it("isolates and retires only the owning transport's session", async () => {
+		const { invoke, upgrades, frames, posts } = await endpoint();
+		const via = (owner: string) =>
+			invoke({
+				transport: "websocket",
+				fetch: bindSdkRoute(
+					async () => {
+						throw new Error("Unexpected HTTP replay");
+					},
+					() => ({ owner }),
+				),
+			});
+		await via("first");
+		await via("second");
+		await via("first");
+		expect(upgrades).toHaveLength(2);
+		retireResponsesConnections({ owner: "first" });
+		await via("second");
+		expect(upgrades).toHaveLength(2);
+		await via("first");
+		expect(upgrades).toHaveLength(3);
+		expect(frames).toHaveLength(5);
+		expect(posts).toHaveLength(0);
+	});
 	it("routes the upgrade through the configured proxy instead of connecting directly", async () => {
 		const upstream = await endpoint();
 		const proxy = await endpoint();

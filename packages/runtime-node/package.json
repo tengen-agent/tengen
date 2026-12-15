@@ -70,6 +70,7 @@
 		"openai": "^7.74.0",
 		"proper-lockfile": "^4.1.2",
 		"strip-ansi": "^7.1.0",
+		"undici": "^7.30.5",
 		"@typescript/typescript6": "catalog:"
 	},
 	"devDependencies": {

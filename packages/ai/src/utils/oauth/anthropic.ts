@@ -2,6 +2,7 @@
  * Anthropic OAuth flow (Claude Pro/Max)
  */
 
+import { oauthFetch } from "../http-proxy.js";
 import { generatePKCE } from "./pkce.js";
 import type { OAuthCredentials, OAuthLoginCallbacks, OAuthProviderInterface } from "./types.js";
 
@@ -48,7 +49,7 @@ export async function loginAnthropic(
 	const state = splits[1];
 
 	// Exchange code for tokens
-	const tokenResponse = await fetch(TOKEN_URL, {
+	const tokenResponse = await oauthFetch(TOKEN_URL, {
 		method: "POST",
 		headers: {
 			"Content-Type": "application/json",
@@ -89,7 +90,7 @@ export async function loginAnthropic(
  * Refresh Anthropic OAuth token
  */
 export async function refreshAnthropicToken(refreshToken: string): Promise<OAuthCredentials> {
-	const response = await fetch(TOKEN_URL, {
+	const response = await oauthFetch(TOKEN_URL, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({

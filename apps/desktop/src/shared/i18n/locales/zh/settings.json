@@ -343,7 +343,7 @@
     "placeholder": "示例：http://127.0.0.1:7890",
     "sectionTitle": "网络代理",
     "enableTitle": "启用应用代理",
-    "enableDescription": "开启后，模型请求、本地命令与下载经该代理出网；localhost 等本机地址直连。",
+    "enableDescription": "远程模型请求默认走代理，可按服务商排除。本机和局域网地址直连。支持代理环境变量的命令和下载会继承设置。",
     "protocolTitle": "代理类型",
     "hostTitle": "代理地址",
     "hostPlaceholder": "例如 127.0.0.1",
@@ -357,8 +357,7 @@
     "providersDescription": "默认全部走代理。国内服务商或本地模型可以在这里单独关掉，避免绕远。",
     "noProviders": "还没有配置服务商。",
     "invalidConfig": "代理地址或端口无效，模型请求会直接失败而不会改走直连。请填写有效的地址和端口。",
-    "providerLocal": "上游在本机或局域网，这一跳不出网，始终直连。它自己如何出网由该服务自行配置。",
-    "providerFollowsGlobal": "该服务商由厂商 SDK 自己发请求，够不到应用内的传输设置，只能跟随全局代理，无法单独排除。"
+    "providerLocal": "此地址在本机或局域网内，Tengen 始终直连。"
   },
   "workspace": {
     "title": "工作区",
@@ -657,9 +656,9 @@
     "removedCodexHint": "OpenAI Codex 独立协议已移除，请重新选择 API 类型。更换端点协议时不会沿用旧密钥和请求头，请确认地址并重新填写。",
     "transportSaveFailed": "无法保存模型传输设置",
     "networkTitle": "网络协议",
-    "networkDescription": "模型请求使用的 HTTP 协议版本。",
-    "http3Label": "使用 HTTP/3（QUIC）",
-    "http3Description": "默认关闭，模型请求使用 HTTP/2。部分网络或 VPN 对 UDP 支持不好，开启后回复可能中途断开（ERR_QUIC_PROTOCOL_ERROR）。该开关作用于整个应用，重启后生效。",
+    "networkDescription": "仅影响 Chromium 请求，包括内置浏览器和 macOS 上通过 Chromium 访问的局域网模型。走 Node.js 的模型请求不受影响。",
+    "http3Label": "允许 Chromium 使用 HTTP/3（QUIC）",
+    "http3Description": "默认关闭，重启后生效。如果网络或 VPN 对 UDP 支持不佳，开启后可能出现连接中断（ERR_QUIC_PROTOCOL_ERROR）。",
     "http3RestartRequired": "已保存，重启 Tengen 后生效。",
     "http3LoadFailed": "无法读取 HTTP/3 设置",
     "http3SaveFailed": "无法保存 HTTP/3 设置",

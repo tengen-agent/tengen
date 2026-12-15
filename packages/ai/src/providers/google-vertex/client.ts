@@ -16,6 +16,7 @@ export function createGoogleVertexClient(request: ModelCallRequest<"google-verte
 		location: resolveLocation(options),
 		apiVersion: API_VERSION,
 		httpOptions: {
+			...(options?.fetch ? { fetch: options.fetch } : {}),
 			...(headers ? { headers } : {}),
 		},
 	});

@@ -6,8 +6,13 @@ export * from "./env-api-keys.js";
 export * from "./models.js";
 export * from "./protocol/index.js";
 export {
+	bindSdkRoute,
+	currentProviderTransport,
 	type ProviderFetchResolver,
+	type ProviderTransport,
 	resolveProviderFetch,
+	runWithProviderTransport,
+	setDefaultProviderTransport,
 	setProviderFetchResolver,
 	withProviderFetch,
 } from "./provider-fetch.js";

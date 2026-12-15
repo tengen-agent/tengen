@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ModelsConfig } from "../model-settings-service.js";
 
 const mocks = vi.hoisted(() => ({
 	atomicWriteJSON: vi.fn(),
+	providerFetch: vi.fn(),
+	getConfig: vi.fn(),
+	replaceConfig: vi.fn(),
 	fetch: vi.fn(),
 	readFile: vi.fn(),
 	send: vi.fn(),
@@ -17,18 +21,21 @@ vi.mock("node:fs/promises", () => ({ readFile: mocks.readFile }));
 vi.mock("@tengen/action-rpc", () => ({ getTengenHomePath: () => "C:/test-tengen" }));
 vi.mock("@tengen/toolkit/atomic-write", () => ({ atomicWriteJSON: mocks.atomicWriteJSON }));
 vi.mock("electron", () => ({
+	net: { fetch: async () => Response.error() },
 	BrowserWindow: {
 		getAllWindows: () => [{ isDestroyed: () => false, webContents: { send: mocks.send } }],
 	},
-	net: { fetch: mocks.fetch },
+}));
+vi.mock("../../proxy/proxy-host.js", () => ({
+	desktopModelFetch: (id?: string) => (id === undefined ? mocks.fetch : mocks.providerFetch.bind(null, id)),
 }));
 vi.mock("../../logger.js", () => ({
 	getAppLogger: () => ({ debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() }),
 }));
 vi.mock("../model-settings-host.js", () => ({
 	getDesktopModelSettingsService: () => ({
-		getConfig: async () => ({ providers: {} }),
-		replaceConfig: vi.fn(),
+		getConfig: mocks.getConfig,
+		replaceConfig: mocks.replaceConfig,
 	}),
 }));
 vi.mock("./models-dev-snapshot.generated.js", () => ({ MODELS_DEV_SNAPSHOT: mocks.snapshot }));
@@ -44,6 +51,39 @@ describe("preset catalog background refresh", () => {
 		vi.clearAllMocks();
 		mocks.snapshot.providers = {};
 		mocks.readFile.mockRejectedValue(Object.assign(new Error("missing cache"), { code: "ENOENT" }));
+	});
+
+	it("从模板采纳的服务商按保存的 ID 同步；公共模型目录不复用其鉴权和路由", async () => {
+		let stored: ModelsConfig = {
+			providers: {
+				custom: {
+					source: "template",
+					templateId: "openai",
+					apiKey: "test-token",
+					baseUrl: "https://custom.test/v1",
+				},
+			},
+		};
+		mocks.getConfig.mockImplementation(async () => structuredClone(stored));
+		mocks.replaceConfig.mockImplementation(async (config: ModelsConfig) => {
+			stored = config;
+		});
+		mocks.fetch.mockImplementation(async (url: string, init: RequestInit) => {
+			if (url !== "https://models.dev/api.json" || new Headers(init.headers).has("authorization"))
+				return Response.error();
+			return Response.json({ openai: { models: { "gpt-test": { name: "GPT Test", limit: { context: 8192 } } } } });
+		});
+		mocks.providerFetch.mockImplementation(async (id: string, url: string, init: RequestInit) => {
+			if (id !== "custom" || url !== "https://custom.test/v1/models") return Response.error();
+			if (new Headers(init.headers).get("authorization") !== "Bearer test-token") return Response.error();
+			return Response.json({ data: [{ id: "gpt-test" }] });
+		});
+		const { syncAdoptedPresets } = await import("./sync.js");
+		await syncAdoptedPresets();
+
+		expect(stored).toMatchObject({
+			providers: { custom: { models: [{ id: "gpt-test", contextWindow: 8192 }] } },
+		});
 	});
 
 	it("在线刷新失败并继续使用随包快照时不广播伪更新", async () => {

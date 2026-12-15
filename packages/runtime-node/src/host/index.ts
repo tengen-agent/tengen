@@ -36,6 +36,7 @@ export {
 	type NodeLegacySessionHostOptions,
 } from "./legacy-session-host.js";
 export { createLoopbackSessionAffinityStream } from "./loopback-session-affinity-stream.js";
+export { createModelNetwork, type ModelNetwork, type ModelNetworkOptions } from "./model-network.js";
 export {
 	createNodeResourceAccess,
 	type NodeResourceAccess,

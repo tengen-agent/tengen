@@ -1,4 +1,5 @@
 import {
+	type BedrockRuntimeClient,
 	ConverseStreamCommand,
 	type ConverseStreamCommandInput,
 	type ConverseStreamCommandOutput,
@@ -48,14 +49,14 @@ export function createBedrockAdapter(
 			parallelToolCalls: true,
 		},
 		async stream(request) {
-			return createBedrockModelStream(request, dependencies.send ?? sendBedrockCommand);
+			return createBedrockModelStream(request, dependencies.send);
 		},
 	};
 }
 
 function createBedrockModelStream(
 	request: ModelCallRequest<"bedrock-converse-stream", BedrockOptions>,
-	send: BedrockCommandSender,
+	send: BedrockCommandSender | undefined,
 ): ModelStreamResponse {
 	const stream = new LanguageModelStream();
 	void produceBedrockStream(request, send, stream);
@@ -65,16 +66,23 @@ function createBedrockModelStream(
 
 async function produceBedrockStream(
 	request: ModelCallRequest<"bedrock-converse-stream", BedrockOptions>,
-	send: BedrockCommandSender,
+	send: BedrockCommandSender | undefined,
 	stream: LanguageModelStream,
 ): Promise<void> {
 	const { model, context, options = {} } = request;
 	const output = createAssistantMessage(model);
+	let client: BedrockRuntimeClient | undefined;
 	try {
 		if (options.signal?.aborted) throw new AIAbortedError();
 		const commandInput = buildBedrockCommandInput(model, context, options);
 		options.onPayload?.(commandInput);
-		const response = await send(commandInput, options);
+		let response: Pick<ConverseStreamCommandOutput, "stream">;
+		if (send) {
+			response = await send(commandInput, options);
+		} else {
+			client = await createBedrockClient(options);
+			response = await client.send(new ConverseStreamCommand(commandInput), { abortSignal: options.signal });
+		}
 		if (!response.stream) throw new EmptyProviderStreamError();
 		const reducer = new BedrockEventReducer(output, stream, model);
 		let receivedProviderEvent = false;
@@ -102,15 +110,10 @@ async function produceBedrockStream(
 			stopReason: options.signal?.aborted ? "aborted" : "error",
 			errorMessage: normalizedError.message,
 		});
+	} finally {
+		// send 在拿到响应头时就返回，必须等事件流迭代结束后才能关闭连接。
+		client?.destroy();
 	}
-}
-
-async function sendBedrockCommand(
-	input: ConverseStreamCommandInput,
-	options: BedrockOptions,
-): Promise<Pick<ConverseStreamCommandOutput, "stream">> {
-	const client = await createBedrockClient(options);
-	return await client.send(new ConverseStreamCommand(input), { abortSignal: options.signal });
 }
 
 function createAssistantMessage(model: Model<"bedrock-converse-stream">): AssistantMessage {

@@ -40,7 +40,8 @@ export function modelConfigImageProviderId(providerId: string): string {
 export interface ModelConfigImageProviderBridgeOptions {
 	readonly readConfig?: () => ModelsConfig;
 	readonly credentials: Pick<ModelCredentialStore, "get">;
-	readonly fetch: CustomImageFetch;
+	/** 按模型配置的原始 ID 绑定网络策略，不使用带 model-config: 前缀的媒体注册 ID。 */
+	readonly fetchForProvider: (providerId: string) => CustomImageFetch;
 	readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -183,7 +184,7 @@ export class ModelConfigImageProviderBridge {
 							const latest = this.readConfig().providers[providerId] ?? provider;
 							return resolveProviderApiKey(latest, this.options.credentials, this.valueResolver);
 						},
-						this.options.fetch,
+						this.options.fetchForProvider(providerId),
 					),
 				);
 				this.registrations.set(providerId, { fingerprint, disposable });

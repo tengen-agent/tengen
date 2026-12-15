@@ -9,6 +9,7 @@ import { migrateLegacyCustomImageProviders } from "../media-generation/migrate-c
 import { ModelConfigImageProviderBridge } from "../media-generation/model-config-image-provider-bridge.js";
 import { getDesktopModelCredentialStore } from "../models/model-credential-store.js";
 import { getDesktopModelSettingsService, onDesktopModelSettingsChanged } from "../models/model-settings-host.js";
+import { desktopModelFetch } from "../proxy/proxy-host.js";
 
 const DOMAIN_MEDIA_PROVIDER_OWNER = "tengen.domain.media";
 const log = getAppLogger("media-generation");
@@ -17,12 +18,6 @@ export interface DesktopMediaRuntime {
 	readonly providers: MediaProviderRegistry;
 	readonly artifacts: MediaArtifactStore;
 }
-
-// 走 Chromium 网络栈，跟随应用代理设置；lazy import 让本模块在无 electron 的单测里可加载。
-const electronFetch = async (url: string, init: RequestInit): Promise<Response> => {
-	const { net } = await import("electron");
-	return net.fetch(url, init);
-};
 
 let desktopMediaRuntime: DesktopMediaRuntime | undefined;
 
@@ -40,7 +35,7 @@ export function registerDesktopMediaProviders(
 	const artifacts = new MediaArtifactStore(artifactStore);
 	const modelConfigImageBridge = new ModelConfigImageProviderBridge(providers, artifacts, {
 		credentials: getDesktopModelCredentialStore(),
-		fetch: electronFetch,
+		fetchForProvider: desktopModelFetch,
 	});
 	modelConfigImageBridge.sync();
 	const unsubscribeModelSettings = onDesktopModelSettingsChanged(() => {

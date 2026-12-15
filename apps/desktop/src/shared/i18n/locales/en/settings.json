@@ -343,7 +343,7 @@
     "placeholder": "Example: http://127.0.0.1:7890",
     "sectionTitle": "Network proxy",
     "enableTitle": "Enable app proxy",
-    "enableDescription": "Model requests, local commands and downloads go through this proxy. localhost and other loopback addresses connect directly.",
+    "enableDescription": "Remote model requests use this proxy unless excluded. Local endpoints connect directly. Commands and downloads that support proxy environment variables inherit the settings.",
     "protocolTitle": "Proxy type",
     "hostTitle": "Proxy host",
     "hostPlaceholder": "e.g. 127.0.0.1",
@@ -357,8 +357,7 @@
     "providersDescription": "Every provider uses the proxy by default. Turn it off for providers you can reach faster directly.",
     "noProviders": "No providers configured yet.",
     "invalidConfig": "The proxy host or port is invalid. Model requests will fail rather than silently falling back to a direct connection.",
-    "providerLocal": "The upstream is on this machine or your LAN, so this hop never leaves the network and always connects directly. How that service reaches the internet is its own configuration.",
-    "providerFollowsGlobal": "This provider's vendor SDK issues its own requests and cannot see the injected transport, so it always follows the global proxy and cannot be excluded on its own."
+    "providerLocal": "This endpoint is on your machine or LAN. Tengen connects to it directly."
   },
   "workspace": {
     "title": "Workspace",
@@ -657,9 +656,9 @@
     "removedCodexHint": "The separate OpenAI Codex API was removed. Select another API. Changing the endpoint API clears the old key and headers; confirm the URL and re-enter credentials.",
     "transportSaveFailed": "Could not save the model transport setting",
     "networkTitle": "Network protocol",
-    "networkDescription": "HTTP version used for model requests.",
-    "http3Label": "Use HTTP/3 (QUIC)",
-    "http3Description": "Off by default, so model requests use HTTP/2. Some networks and VPNs handle UDP poorly, and with HTTP/3 on, replies may stop midway (ERR_QUIC_PROTOCOL_ERROR). Applies to the whole app after a restart.",
+    "networkDescription": "Applies only to Chromium requests, including the built-in browser and local network models accessed through Chromium on macOS. Model requests over Node.js are unaffected.",
+    "http3Label": "Allow Chromium to use HTTP/3 (QUIC)",
+    "http3Description": "Off by default. Restart Tengen to apply changes. Enabling this may interrupt connections on networks or VPNs with poor UDP support (ERR_QUIC_PROTOCOL_ERROR).",
     "http3RestartRequired": "Saved. Restart Tengen to apply.",
     "http3LoadFailed": "Could not load the HTTP/3 setting",
     "http3SaveFailed": "Could not save the HTTP/3 setting",

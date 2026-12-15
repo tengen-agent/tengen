@@ -1,5 +1,4 @@
 import "./providers/register-builtins.js";
-import "./utils/http-proxy.js";
 
 import { getApiProvider, getApiProviderSource } from "./api-registry.js";
 import { withProviderFetch } from "./provider-fetch.js";

@@ -6,6 +6,12 @@
 
 发布版本由 CLI Host 清单指定，独立于内部 Coding Agent 及 Desktop 应用版本。
 
+## 模型网络
+
+独立 CLI 和 Desktop 自带 CLI 默认使用 Node 传输，读取启动时的 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`（也支持小写），不读取桌面设置或浏览器 PAC。应用代理和环境代理仅支持 HTTP/HTTPS。本机和已识别的局域网地址直连。使用企业 CA 时，应按 Node 的证书信任机制配置，不要关闭证书校验。
+
+由 Desktop 启动的 IM 使用启动时的代理配置。Windows 纯 Node 入口从侧车进程继承代理地址和无凭据的供应商排除快照，Electron RPC 则由桌面宿主装配。改变代理配置后应重启 IM 桥接以刷新已运行的子进程。详见[模型网络 ADR](../../docs/adr/model-network-runtime.md)。
+
 ## 本地打包与安装
 
 在仓库根目录使用项目固定的 Node 和 pnpm 工具链：

@@ -1,6 +1,6 @@
 import { resolveNodeConfigurationHeaders, resolveNodeConfigurationValue } from "@tengen/runtime-node/host";
-import { net } from "electron";
 import type { FetchedProviderModel } from "../../preload/api-types/models.js";
+import { desktopModelFetch } from "../proxy/proxy-host.js";
 import { enrichFetchedModels } from "./enrich-fetched-models.js";
 import { getDesktopModelSettingsService } from "./model-settings-host.js";
 import { parseProviderModels } from "./parse-provider-models.js";
@@ -64,8 +64,7 @@ function buildModelsHeaderAttempts(
  * openai-compatible 或 anthropic-messages 网关）。apiKey / headers 沿用 coding-agent 的解析规则
  * （`!command` 执行、环境变量名、字面量）。
  *
- * 与 probeModelProvider 一样走 electron.net.fetch，以复用 GUI session 的
- * 网络栈，绕开 macOS 15 本地网络权限限制。
+ * 候选路径与鉴权回退共用同一个服务商的模型网络策略。
  */
 export async function fetchProviderModels(
 	providerName: string,
@@ -89,17 +88,19 @@ export async function fetchProviderModels(
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), 15_000);
 	try {
+		const fetchModels = desktopModelFetch(providerName);
 		let lastError = "";
 		for (const [urlIndex, url] of candidateUrls.entries()) {
 			let tryNextUrl = false;
 			for (const [authIndex, headers] of headerAttempts.entries()) {
-				const res = await net.fetch(url, { method: "GET", headers, signal: controller.signal });
+				const res = await fetchModels(url, { method: "GET", headers, signal: controller.signal });
 				if (res.ok) {
 					const parsed = parseProviderModels(await res.json());
 					if (parsed.length === 0) return { models: [], error: "接口未返回可识别的模型列表" };
 					// 网关没报的上下文/思考档位等参数用 models.dev 目录补上。
 					return { models: enrichFetchedModels(await getCachedModelsDevCatalog(), parsed) };
 				}
+				await res.body?.cancel();
 				lastError = `接口返回 ${res.status} ${res.statusText}`;
 				if (res.status === 404 && urlIndex + 1 < candidateUrls.length) {
 					tryNextUrl = true;

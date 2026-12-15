@@ -65,7 +65,7 @@ function applyEarlyPreReadySwitches(options: {
 		}
 	}
 
-	// 模型请求走 Chromium 网络栈，HTTP/3 偏好必须在 app ready 前以进程级开关生效。
+	// Chromium 的 HTTP/3 偏好必须在 app ready 前以进程级开关生效。
 	if (!readEarlyModelHttp3Enabled(options.tengenHome) && !app.commandLine.hasSwitch(DISABLE_QUIC_SWITCH)) {
 		app.commandLine.appendSwitch(DISABLE_QUIC_SWITCH);
 	}

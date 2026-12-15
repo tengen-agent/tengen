@@ -40,7 +40,7 @@ export interface DesktopWindowApi {
 }
 
 export interface DesktopSettingsApi {
-	/** 模型请求是否允许 HTTP/3；重启后生效。 */
+	/** Chromium 请求是否允许 HTTP/3；重启后生效。 */
 	getModelHttp3(): Promise<ModelHttp3Settings>;
 	setModelHttp3(enabled: boolean): Promise<ModelHttp3Settings>;
 }

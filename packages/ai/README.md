@@ -1154,6 +1154,10 @@ const response = await complete(model, {
 
 ### Provider Notes
 
+**宿主传输**：导入 `@tengen/ai` 不再写入全局 dispatcher。独立嵌入方如依赖环境代理，需在 Node 宿主创建 `createModelNetwork`（`@tengen/runtime-node/host`），通过 `runWithProviderTransport(network, callback)` 包住请求和流消费，在宿主关闭时 `await network.dispose()`。若输入流早于宿主创建，请将事件回调绑定到注册时的异步上下文。未装配时沿用 SDK 原生传输。旧 `setProviderFetchResolver` 仅作为兼容入口。
+
+调用方显式 `fetch` 优先，但没有等价路由的自定义传输不得绕开强制代理或改用 WebSocket。Gemini 与 Vertex 使用 SDK 的 `HttpOptions.fetch`；Bedrock 不接受任意 fetch，由受管 SDK 路由按实际请求目标分流。云厂商自身的凭据发现不属于模型出网合同。参见[模型网络 ADR](../../docs/adr/model-network-runtime.md)。
+
 **OpenAI Responses**: Use the OpenAI SDK for SSE (default) and WebSocket. Set `transportPreference` on a Responses endpoint to `prefer-websocket` (fallback only before sending) or `sse`, or omit it to inherit the protocol default. The low-level `transport` option overrides this preference. Idle connections expire after five minutes. The standalone `openai-codex-responses` endpoint is retired; configure a standard Responses endpoint with its own API key. Never reuse a ChatGPT OAuth token as an API key.
 
 **Azure OpenAI (Responses)**: Uses the Responses API only. Set `AZURE_OPENAI_API_KEY` and either `AZURE_OPENAI_BASE_URL` or `AZURE_OPENAI_RESOURCE_NAME`. Use `AZURE_OPENAI_API_VERSION` (defaults to `v1`) to override the API version if needed. Deployment names are treated as model IDs by default, override with `azureDeploymentName` or `AZURE_OPENAI_DEPLOYMENT_NAME_MAP` using comma-separated `model-id=deployment` pairs (for example `gpt-4o-mini=my-deployment,gpt-4o=prod`). Legacy deployment-based URLs are intentionally unsupported.

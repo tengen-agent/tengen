@@ -3,7 +3,7 @@ import { parseProviderModels } from "../parse-provider-models.js";
 import type { PresetProviderDef } from "./catalog.js";
 import { type PresetError, PresetFetchError, toPresetError } from "./errors.js";
 
-/** 注入的 fetch 实现——运行时传 electron 的 net.fetch,测试里传桩。 */
+/** 由宿主注入已绑定路由的模型传输；测试可使用离线替身。 */
 export type FetchImpl = (url: string, init?: RequestInit) => Promise<Response>;
 
 export interface PresetModelsResult {

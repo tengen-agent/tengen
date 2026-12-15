@@ -75,7 +75,7 @@ export interface DesktopConfig {
 	/** 应用代理（设置 → 通用设置 → 网络代理）。缺省不启用。 */
 	proxy?: DesktopProxyConfig;
 	/**
-	 * 模型请求是否允许 HTTP/3（设置 → 模型配置 → 网络协议）。缺省关，重启生效；
+	 * Chromium 请求是否允许 HTTP/3（设置 → 模型配置 → 网络协议）。缺省关，重启生效；
 	 * 实现是进程级的 Chromium 开关，见 main/network/model-http3.ts。
 	 */
 	modelHttp3?: boolean;

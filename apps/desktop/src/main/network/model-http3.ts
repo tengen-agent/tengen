@@ -1,14 +1,8 @@
 /**
- * 模型请求是否允许走 HTTP/3（QUIC）。
- *
- * 主进程与 agent-rpc 子进程都把 `globalThis.fetch` 换成了 `electron.net.fetch`
- * （见 diagnostics.ts），模型请求因此走 Chromium 网络栈；服务端一旦通告
- * `Alt-Svc: h3`，后续请求就会升级到 QUIC。UDP 不稳的网络或 VPN 下，流式回复会在
- * 中途以 `net::ERR_QUIC_PROTOCOL_ERROR` 断掉，而且已经开始的流无法回退到 TCP。
- *
- * Electron 没有按请求或按 session 关闭 QUIC 的接口，唯一可靠的杠杆是 ready 之前
- * 追加的 Chromium 开关 `disable-quic`。它作用于整个进程的网络服务，所以改了偏好
- * 要重启才生效，应用内其他网络请求也会一起回到 HTTP/2。
+ * 保留历史 modelHttp3 偏好，控制整个 Chromium 进程的 HTTP/3（QUIC）。
+ * 影响内置浏览器和 macOS 局域网兼容请求，不改变 Node 模型传输。
+ * Electron 不能按请求或 session 关闭 QUIC，只能在 ready 前追加 disable-quic，
+ * 因此修改偏好需要重启。
  */
 
 import type { CommandLine } from "electron";

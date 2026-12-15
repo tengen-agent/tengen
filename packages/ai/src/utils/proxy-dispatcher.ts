@@ -1,15 +1,6 @@
 /**
- * 进程级代理 dispatcher 的装卸。
- *
- * 为什么需要它：`@google/genai` 的 ApiClient 直接调裸 `fetch`，没有任何注入口，
- * 每请求 dispatcher 够不着它。唯一能覆盖到的杠杆是 undici 的全局 dispatcher。
- *
- * 于是代理开启时的默认方向是反过来的：**全局默认走代理**，个别被排除的 Provider
- * 由注入的 fetch 显式带一个直连 dispatcher 把全局盖掉。可注入的 Provider 本来就
- * 经过那层 fetch，所以这个反转不需要它们各自配合。
- *
- * 注意 `EnvHttpProxyAgent`（`utils/http-proxy.ts`）只在构造时读一次环境变量，
- * 启动后再改 env 对它无效——这正是必须显式换掉全局 dispatcher 的原因。
+ * 兼容旧宿主显式调用的 dispatcher API。内置宿主由 runtime-node 管理私有连接池，
+ * 不在启动或模型配置切换时修改进程全局 dispatcher。
  */
 
 import type { FetchFunction } from "../types.js";
@@ -52,7 +43,7 @@ export interface GlobalProxyDispatcherHandle {
 }
 
 /**
- * 把全局 dispatcher 换成按目标分流的那个，返回还原句柄。
+ * @deprecated 仅用于兼容旧宿主。新宿主应显式注入独立的模型传输。
  *
  * 必须分流而不能直接装 `ProxyAgent`：后者对任何目标都建隧道，本机与内网地址也
  * 不例外——CLIProxyAPI 这类跑在 127.0.0.1 的桥接网关、局域网模型服务会当场连不上。

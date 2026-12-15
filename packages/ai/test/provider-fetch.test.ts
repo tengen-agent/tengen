@@ -1,7 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { setProviderFetchResolver, supportsProviderFetchInjection, withProviderFetch } from "../src/provider-fetch.js";
+import {
+	bindSdkRoute,
+	currentProviderTransport,
+	runWithProviderTransport,
+	setProviderFetchResolver,
+	supportsProviderFetchInjection,
+	withProviderFetch,
+} from "../src/provider-fetch.js";
+import { AdapterRegistry } from "../src/runtime/adapter-registry.js";
 import { getDefaultAdapterRegistry } from "../src/runtime/default-adapter-registry.js";
 import { LanguageModelStream } from "../src/runtime/language-model-adapter.js";
+import { ModelRouter } from "../src/runtime/model-router.js";
 import { streamSimple } from "../src/stream.js";
 import type { Api, AssistantMessage, FetchFunction, Model, StreamOptions } from "../src/types.js";
 
@@ -86,6 +95,56 @@ afterEach(() => {
 });
 
 describe("provider fetch resolver", () => {
+	it("isolates concurrent hosts and restores the previous scope on rejection", async () => {
+		await Promise.all(
+			["first", "second"].map(async (label) => {
+				const fetch = async () => new Response(label);
+				const host = { resolve: () => fetch, fetchFor: () => fetch };
+				await runWithProviderTransport(host, async () => {
+					await Promise.resolve();
+					expect(withProviderFetch<StreamOptions>(testModel(), undefined)?.fetch).toBe(fetch);
+					await expect(
+						runWithProviderTransport(host, async () => {
+							throw new Error("stop");
+						}),
+					).rejects.toThrow("stop");
+					expect(currentProviderTransport()).toBe(host);
+				});
+			}),
+		);
+		expect(currentProviderTransport()).toBeUndefined();
+	});
+	it("uses the host transport for native streaming and generation without bypassing a required proxy", async () => {
+		const registry = new AdapterRegistry();
+		const model = testModel();
+		const seen: string[] = [];
+		registry.register({
+			api: model.api,
+			async stream(request) {
+				const response = await request.options?.fetch?.(request.model.baseUrl);
+				if (!response) throw new Error("Transport missing");
+				seen.push(await response.text());
+				const events = new LanguageModelStream();
+				events.push({ type: "done", reason: "stop", message: doneMessage(model) });
+				return { events, result: events.result() };
+			},
+		});
+		const router = new ModelRouter(registry);
+		const request = { model, context: { messages: [] } };
+		const fetch = bindSdkRoute(
+			async () => new Response("managed"),
+			() => ({ proxyUrl: "http://proxy.test" }),
+		);
+		await runWithProviderTransport({ resolve: () => fetch, fetchFor: () => fetch }, async () => {
+			await router.stream(request);
+			await router.generate(request);
+			await expect(
+				router.generate({ ...request, options: { fetch: async () => new Response("direct") } }),
+			).rejects.toThrow(/cannot enforce/);
+		});
+		expect(seen).toEqual(["managed", "managed"]);
+	});
+
 	it("injects the host transport into requests made through the public entry point", async () => {
 		const proxyFetch = vi.fn() as unknown as FetchFunction;
 		setProviderFetchResolver((model) => (model.provider === "test-provider" ? proxyFetch : undefined));
@@ -121,8 +180,8 @@ describe("provider fetch resolver", () => {
 describe("supportsProviderFetchInjection", () => {
 	it("flags the vendor-SDK APIs that cannot honour an injected fetch", () => {
 		expect(supportsProviderFetchInjection("bedrock-converse-stream")).toBe(false);
-		expect(supportsProviderFetchInjection("google-generative-ai")).toBe(false);
-		expect(supportsProviderFetchInjection("google-vertex")).toBe(false);
+		expect(supportsProviderFetchInjection("google-generative-ai")).toBe(true);
+		expect(supportsProviderFetchInjection("google-vertex")).toBe(true);
 	});
 
 	it("accepts the APIs whose adapters thread options.fetch", () => {
