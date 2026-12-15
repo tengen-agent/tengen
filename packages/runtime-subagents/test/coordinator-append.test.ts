@@ -46,6 +46,61 @@ function setup(options: Parameters<typeof createFixture>[0] = {}) {
 }
 
 describe("SubagentCoordinator reserved identities and continuations", () => {
+	it("enforces a shared queue budget atomically and frees it in FIFO order", async () => {
+		const { coordinator, children } = setup();
+		coordinator.setMaxConcurrent(3, 2);
+		coordinator.spawnMany(["a", "b", "c", "d"].map(reserved));
+		expect(coordinator.capacity()).toMatchObject({
+			activeCount: 3,
+			pendingCount: 3,
+			runningCount: 0,
+			queuedCount: 1,
+			availableSlots: 0,
+		});
+		await waitUntil(() => coordinator.capacity().runningCount === 3);
+		expect(() => coordinator.spawnMany(["e", "f"].map(reserved))).toThrow("QUEUE_FULL");
+		expect(coordinator.list()).toHaveLength(4);
+		await coordinator.append("a", "more", "queue");
+		expect(coordinator.capacity().queuedCount).toBe(2);
+		await expect(coordinator.append("a", "overflow", "queue")).rejects.toThrow("QUEUE_FULL");
+		coordinator.setMaxConcurrent(2, 0);
+		expect(coordinator.capacity()).toMatchObject({ activeCount: 3, availableSlots: 0, queuedCount: 2, maxQueued: 0 });
+		children.get("a")!.complete("done");
+		await waitUntil(() => coordinator.get("a")?.status === "queued");
+		expect(coordinator.capacity().queuedCount).toBe(2);
+		coordinator.interrupt("d");
+		expect(coordinator.capacity().queuedCount).toBe(1);
+		coordinator.setMaxConcurrent(3, 0);
+		await waitUntil(() => coordinator.get("a")?.status === "running");
+		expect(coordinator.capacity().queuedCount).toBe(0);
+		await coordinator.dispose();
+	});
+	it.each([true, false])(
+		"handles immediate consumption=%s without a fallback queue at zero limit",
+		async (consumed) => {
+			const child = new InjectingChild("id-a");
+			const { coordinator } = setup({
+				factory: {
+					async create() {
+						return child;
+					},
+				},
+			});
+			coordinator.setMaxConcurrent(1, 0);
+			expect(() => coordinator.spawnMany([reserved("a"), reserved("b")])).toThrow("QUEUE_FULL");
+			expect(coordinator.list()).toEqual([]);
+			await coordinator.spawn(reserved("a"));
+			await expect(coordinator.spawn(reserved("b"))).rejects.toThrow("QUEUE_FULL");
+			const injected = coordinator.append("a", "more", "immediate");
+			await child.received.promise;
+			child.acknowledgement.resolve(consumed);
+			if (consumed) await injected;
+			else await expect(injected).rejects.toThrow("QUEUE_FULL");
+			expect(child.consumed).toEqual(consumed ? ["more"] : []);
+			expect(coordinator.capacity().queuedCount).toBe(0);
+			await coordinator.dispose();
+		},
+	);
 	it("retains stable IDs across FIFO starts, resizes without preemption and keeps earlier results", async () => {
 		const { coordinator, children } = setup({ maxConcurrent: 1 });
 		const batch = coordinator.spawnMany([reserved("a"), reserved("b")]);
@@ -224,6 +279,13 @@ describe("SubagentCoordinator reserved identities and continuations", () => {
 		await coordinator.append("id-a", "drop on interrupt", "queue");
 		coordinator.interrupt("id-a");
 		expect(coordinator.get("id-b")?.status).toBe("queued");
+		expect(coordinator.capacity()).toMatchObject({
+			activeCount: 1,
+			pendingCount: 0,
+			runningCount: 0,
+			availableSlots: 0,
+			queuedCount: 1,
+		});
 		gate.resolve(lateChild);
 		await waitUntil(() => coordinator.get("id-b")?.status === "running");
 		expect(lateChild.disposeCalls).toBe(1);

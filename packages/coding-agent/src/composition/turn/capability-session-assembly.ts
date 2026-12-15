@@ -444,12 +444,9 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 				value: boundExtensionEvents.createToolInterceptor(),
 			});
 			return {
+				boundSessionTool: boundMaster?.tool,
 				wrapTools: (tools, frameContext) => {
-					const selected =
-						boundMaster && tools.has(boundMaster.tool.name)
-							? new Map(tools).set(boundMaster.tool.name, boundMaster.tool)
-							: tools;
-					const intercepted = wrapRuntimeToolsWithInterceptionPipeline(selected, catalog, frameContext);
+					const intercepted = wrapRuntimeToolsWithInterceptionPipeline(tools, catalog, frameContext);
 					return invokeSkillFeature?.wrapHookActivation(intercepted) ?? intercepted;
 				},
 				release: async () => {

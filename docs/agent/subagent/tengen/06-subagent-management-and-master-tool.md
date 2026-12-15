@@ -12,7 +12,7 @@
 | 职责写死、不能改 | 「能力管理 → 子代理」统一管理内置、用户自定义和插件贡献的职责 | §3、§4 |
 | 内置职责只有三种 | 改为探索、审查、实现、验证、界面五种；批量和 Todo 是执行方式，不再占一个职责 | §3 |
 | 权限、成本和并发不可控 | 每个父会话独立限流，职责配置是能力上限，派发只能在上限内选择 | §4 |
-| 控制工具分散、无法按轮取结果 | `subagent_master` 提供六项操作，保留单派、批派、异步通知和续做能力 | §5、§6 |
+| 控制工具分散、无法按轮取结果 | `subagent_master` 提供七项操作，支持容量查询、单派、批派、异步通知和续做 | §5、§6 |
 | 不想把普通会话变成团队 | 不创建团队、成员、共享任务板或常驻身份；不增加强制派发指令，不自动拆任务 | §5、§8 |
 
 **关键取舍：保留现有调度内核，调整身份、排队和结果记录，不另建一个调度器。** 仅改七个工具的名称无法保证旧任务可找回，也不能可靠地区分「本轮补充」与「下一轮新任务」。反过来，复用团队模型会引入不需要的成员路由、共享上下文和团队生命周期。这里复用的是模型选择器、会话能力策略和已有子代理运行时，不是团队调度。
@@ -91,6 +91,7 @@
   "schemaVersion": 1,
   "revision": 7,
   "maxConcurrent": 3,
+  "maxQueued": 8,
   "overrides": {
     "reviewer": {
       "enabled": true,
@@ -230,12 +231,13 @@ Return the user-visible changes, affected components, interactions and layouts a
 
 ## 5. 主控工具 `subagent_master`
 
-### 5.1 六项操作
+### 5.1 七项操作
 
 普通主会话对模型只展示一个主控入口。保留通用 `description`（本次工具调用用途），用 `action` 区分操作；`summary` 是用户看到的子任务简介，`prompt` 才是交给子代理的完整任务。使用 TypeBox 明确字段、枚举、长度及批量上限，运行时按 action 严格校验，拒绝未知字段和混用。对不接受根级联合 Schema 的 Provider，导出单一对象并在执行边界校验分支；两者共用字段定义。
 
 | action | 输入（除 `action`、`description` 外） | 返回语义 |
 | --- | --- | --- |
+| `capacity` | 无 | 返回当前主会话生效的上限和实时容量。只读，不预留名额。 |
 | `list_types` | 无 | 当前会话可派发的类型数组：`type, source, label, description, models, default_model, capabilities`。模型附允许强度和默认强度；不返回完整指令、密钥和路径。无可用类型返回空列表及原因。 |
 | `dispatch` | `tasks` 数组，1–8 项；每项必填 `type, summary, prompt`，可选 `name, model, thinking_level, todos, scope` | 每项返回 `id, type, name, summary, status, model, thinking_level`；多人批次附 `batch_id`。返回表示已受理，不等于任务完成。 |
 | `list` | 无 | 仅本父会话派发过的任务，含 `id, type, name, status, summary, result_count, queued_count` 及模型、强度；包括已完成、失败、停止项，不直接塞入正文。 |
@@ -284,7 +286,9 @@ Return the user-visible changes, affected components, interactions and layouts a
 
 - 在受理时由产品层预分配真实 `childId`，传入调度请求和 child factory，排队、创建、执行、恢复均使用同一 ID。通用内核保留无预分配 ID 的旧接入能力；预分配时拒绝 handle 返回不同身份。UI 使用 `(父运行时 ID, childId)`，持久化使用 `(parentSessionId, childId)`，不靠名称猜关联。
 - 单派也走批派的预校验和 FIFO 路径；新入口不得执行同类旧任务清理。旧 API 的替换行为若仍需兼容，在旧适配入口显式保留。回收终态 handle 不删除历史记录；续做按现有 reopen 和会话路径校验重开。`clearFinished` 的面板清理与会话历史删除分离，历史索引随父会话生命周期清理。
-- 默认并发 3，建议界面可设 1–8（单批上限 8 是另一条约束，不是当前内核硬上限）。`pending / running` 占槽，`queued` 不占；停止需待底层 idle 和清理后释放。下一父 Turn 采纳新上限：调低不杀已有任务，调高立即按 FIFO 补位。只由 [SubagentPool](../../../../packages/runtime-subagents/src/subagent-pool.ts) 管名额、Dispatcher 做补位，不能每个工具或职责各建池。
+- 「能力管理 → 子代理」配置 `maxConcurrent`（1–8，默认 3）与 `maxQueued`（0–64，默认 8）。旧配置缺失排队字段时使用 8，不必手动迁移。下一父 Turn 应用新设置；调低上限不会中断、丢弃已受理任务。静态工具说明只带这两个上限、单批最多 8 项和 FIFO 规则，不含实时使用量，不强制主模型查询。
+- `capacity` 返回 `max_concurrent / max_queued / max_batch_size / scheduling_policy` 和实时 `active_count / pending_count / running_count / available_slots / queued_count / available_queue_slots`。初始化和运行中的子代理均占槽，停止后清理结束才释放。这里的 `queued_count` 是全会话等待任务数，含尚未执行的追加轮次，不同于 `list` 里每个子代理的待续做数。
+- 派发需要排队的项数超过剩余排队名额时以 `QUEUE_FULL` 整批拒绝；允许立即执行的任务不消耗排队名额。上限 0 禁止新增等待项。即时追加可以合入当前轮；满队且未能合入时明确拒绝，不丢弃已受理的追加任务。调度器在实际受理时再次校验，查询结果不代表名额已锁定。
 - 批次 ID 用会话内持久唯一标识，不复用工具实例的自增计数。屏障记录原批次的 `(childId, 首次执行号)` 和终态快照；后续追加是独立交付，不覆盖首次记录。即使 A 已开始第 2 轮而 B 还在第 1 轮，A1+B1 仍只通知一次，A2 另行通知。继续沿用 delivery claim 去重，不让结果读取改变 claim。
 
 ### 6.2 追加状态表
@@ -347,7 +351,7 @@ Return the user-visible changes, affected components, interactions and layouts a
 | A. 合同与基线 | 先用旧测试锁定 FIFO、终态清理、恢复、Hook、批次认领、只读与团队隔离。确定默认五种、工具兼容窗口、结果定义和配置 Schema；新增旧数据夹具。 |
 | B. 配置、职责目录与模型 | 实现内置、自定义和插件三种来源的统一装配、清单合同、版本化仓库、窄 IPC 和按 Turn 绑定的策略；打通职责指令、模型/强度和能力交集。用隔离配置目录证明不会访问外部职责目录。 |
 | C. 调度与结果 | 在 Pool/Dispatcher/Run 原责任边界实现稳定身份、统一准入、可调并发、消息确认、独立续做和批次代次；产品层实现结果记录、持久化、恢复和查询。先让新旧适配都能通过合同测试。 |
-| D. 工具切换 | 注册六个 action，更新权限、团队、Plan、延迟披露、Hook、通知及模式生成源。全链路验证后才从默认工具面移走旧名称；禁止在安全闸门更新前开放新入口。 |
+| D. 工具切换 | 注册七个 action，更新权限、团队、Plan、延迟披露、Hook、通知及模式生成源。全链路验证后才从默认工具面移走旧名称；禁止在安全闸门更新前开放新入口。 |
 | E. 桌面端与验收 | 能力管理第四页签、模型设置、配置冲突、实时卡片、面板和历史回放。同步用户文档、SDK/CLI 兼容说明、测试映射与 i18n；不在开发阶段预写发布正文。 |
 
 **最小验收矩阵**

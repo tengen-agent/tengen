@@ -67,7 +67,11 @@ export class ManagedDispatch {
 	) {}
 	catalog() {
 		const catalog = this.source.readCatalog();
-		return { roles: resolveSubagentDefinitions(catalog), limit: catalog.settings.maxConcurrent };
+		return {
+			roles: resolveSubagentDefinitions(catalog),
+			limit: catalog.settings.maxConcurrent,
+			maxQueued: catalog.settings.maxQueued,
+		};
 	}
 	types(roles: SubagentDefinition[]) {
 		return roles.flatMap((role) => {

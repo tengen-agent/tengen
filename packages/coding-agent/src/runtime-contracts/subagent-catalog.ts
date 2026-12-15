@@ -43,10 +43,12 @@ const definition = z.strictObject({
 	todo: z.boolean(),
 	models,
 });
+const DEFAULT_MAX_QUEUED = 8;
 const settings = z.strictObject({
 	schemaVersion: z.literal(1),
 	revision: z.number().int().nonnegative(),
 	maxConcurrent: z.number().int().min(1).max(8),
+	maxQueued: z.number().int().min(0).max(64).default(DEFAULT_MAX_QUEUED),
 	overrides: z.record(
 		z.string().refine((id) => BUILTIN_ROLES.some((r) => r.id === id)),
 		definition.omit({ id: true }).partial(),
@@ -70,7 +72,15 @@ export function parseSubagentSettings(input: unknown): SubagentSettings {
 	return settings.parse(input);
 }
 export function defaultSubagentSettings(): SubagentSettings {
-	return { schemaVersion: 1, revision: 0, maxConcurrent: 3, overrides: {}, custom: [], pluginOverrides: {} };
+	return {
+		schemaVersion: 1,
+		revision: 0,
+		maxConcurrent: 3,
+		maxQueued: DEFAULT_MAX_QUEUED,
+		overrides: {},
+		custom: [],
+		pluginOverrides: {},
+	};
 }
 const localRead = ["read", "grep", "glob", "find", "ls", "dir_tree"];
 export function builtinSubagentDefinitions(): SubagentDefinition[] {

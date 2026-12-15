@@ -80,6 +80,11 @@ export class SubagentRun<TProfile> {
 		return this.snapshot.status;
 	}
 
+	/** 已进入全局 FIFO 的续做仍在 followUps 队首，只有首次派发才另计一项。 */
+	get waitingCount(): number {
+		return this.followUps.length + (this.status === "queued" && this.queuedRequest ? 1 : 0);
+	}
+
 	get hasLiveHandle(): boolean {
 		return this.handle !== undefined;
 	}
@@ -160,7 +165,12 @@ export class SubagentRun<TProfile> {
 		);
 	}
 
-	async append(message: string, mode: "queue" | "immediate", title?: string): Promise<void> {
+	async append(
+		message: string,
+		mode: "queue" | "immediate",
+		title: string | undefined,
+		mayQueue: boolean,
+	): Promise<void> {
 		if (
 			isTerminalStatus(this.status) &&
 			!this.handle &&
@@ -177,10 +187,11 @@ export class SubagentRun<TProfile> {
 		}
 
 		const entry = { message, title };
-		this.followUps.push(entry);
+		if (mayQueue) this.followUps.push(entry);
 		const handle = this.handle;
 		const injectMessage = handle?.tryInject?.bind(handle);
 		if (mode !== "immediate" || this.status !== "running" || !injectMessage || this.endingEpoch !== undefined) {
+			if (!mayQueue) throw new Error("QUEUE_FULL: no queue slot available");
 			this.options.hooks.onChanged();
 			return;
 		}
@@ -189,14 +200,18 @@ export class SubagentRun<TProfile> {
 		const epoch = this.executionEpoch;
 		const inject = async () => {
 			// 等待前一条确认期间当前轮可能已结束，此时本条继续留在队列。
-			if (!this.isCurrent(epoch) || this.endingEpoch === epoch) return;
+			if (!this.isCurrent(epoch) || this.endingEpoch === epoch) {
+				if (!mayQueue) throw new Error("QUEUE_FULL: immediate message could not be queued");
+				return;
+			}
 			let consumed: boolean | undefined;
 			try {
 				consumed = await injectMessage(message);
+				if (!consumed && !mayQueue) throw new Error("QUEUE_FULL: immediate message was not consumed or queued");
 			} finally {
 				if (this.isCurrent(epoch)) {
 					// 抛错时无法确认是否已消费，不自动重投造成重复副作用。
-					if (consumed !== false) this.followUps.splice(this.followUps.indexOf(entry), 1);
+					if (mayQueue && consumed !== false) this.followUps.splice(this.followUps.indexOf(entry), 1);
 					if (consumed && title) this.snapshot.title = title;
 					this.options.hooks.onChanged();
 				}

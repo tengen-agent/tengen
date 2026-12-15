@@ -1235,6 +1235,7 @@
 		"queued": "{{count}} queued",
 		"actions": {
 			"dispatch": "Dispatch subagents",
+			"capacity": "Check subagent and queue capacity",
 			"list_types": "View subagent types",
 			"list": "View subagent status",
 			"append": "Add a task",

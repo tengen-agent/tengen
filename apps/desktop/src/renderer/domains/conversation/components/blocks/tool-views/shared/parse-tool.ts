@@ -266,6 +266,7 @@ export function toolLabel(block: ToolCallBlock, aliased = false, cwd?: string | 
 		if (
 			action === "dispatch" ||
 			action === "append" ||
+			action === "capacity" ||
 			action === "list_types" ||
 			action === "list" ||
 			action === "stop" ||

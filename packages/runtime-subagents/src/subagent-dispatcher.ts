@@ -40,9 +40,13 @@ export class SubagentDispatcher<TProfile> {
 		this.pool = new SubagentPool(options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT);
 	}
 
-	setMaxConcurrent(maxConcurrent: number): void {
+	capacity() {
+		return this.pool.capacity();
+	}
+
+	setMaxConcurrent(maxConcurrent: number, maxQueued?: number): void {
 		this.assertNotDisposed();
-		this.pool.setMaxConcurrent(maxConcurrent);
+		this.pool.setMaxConcurrent(maxConcurrent, maxQueued);
 		this.drainQueue();
 	}
 
@@ -121,6 +125,13 @@ export class SubagentDispatcher<TProfile> {
 			return { request, taskName, id };
 		});
 
+		// 完成全部校验后再同步预留，整批拒绝时不得启动任何任务或清理旧记录。
+		const { availableSlots, availableQueueSlots } = this.pool.capacity();
+		if (validated.length - availableSlots > availableQueueSlots) {
+			throw new Error(
+				`QUEUE_FULL: batch rejected; ${availableSlots} execution slots and ${availableQueueSlots} queue slots available`,
+			);
+		}
 		if (!keepHistory) this.clearCompletedByTypes(requestedTypes);
 		const runs = validated.map(({ request, taskName, id }) => {
 			const hasSlot = this.pool.hasCapacity;
@@ -151,7 +162,9 @@ export class SubagentDispatcher<TProfile> {
 		if (mode !== "queue" && mode !== "immediate") throw new Error("invalid append mode");
 		const run = this.requireRun(target);
 		this.requireType(run.agentType);
-		const appended = run.append(message, mode, title?.trim() || undefined);
+		const mayStart = isTerminalStatus(run.status) && !this.pool.isActive(run) && this.pool.hasCapacity;
+		const mayQueue = mayStart || this.pool.capacity().availableQueueSlots > 0;
+		const appended = run.append(message, mode, title?.trim() || undefined, mayQueue);
 		this.enqueueFollowUp(run);
 		this.drainQueue();
 		await appended;

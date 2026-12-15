@@ -100,6 +100,7 @@ export function SubagentManagement() {
 	const { t } = useTranslation("abilities", { keyPrefix: "manage.subagents" });
 	const settings = useSubagentSettings();
 	const concurrencyId = useId();
+	const queueId = useId();
 	const { catalog, loading, saving, error, save } = settings;
 	const [query, setQuery] = useState("");
 	const [editor, setEditor] = useState<{ entry: SubagentEntry; revision: number }>();
@@ -155,6 +156,33 @@ export function SubagentManagement() {
 						/>
 					</label>
 				)}
+				{catalog && (
+					<label htmlFor={queueId} className="flex items-center gap-2 text-[12px] text-muted-foreground">
+						{t("queueLimit")}
+						<Input
+							key={catalog.settings.revision}
+							id={queueId}
+							aria-describedby={`${queueId}-hint`}
+							className="h-8 w-16 text-[13px] text-foreground tabular-nums"
+							type="number"
+							min={0}
+							max={64}
+							step={1}
+							required
+							disabled={busy}
+							defaultValue={catalog.settings.maxQueued}
+							onBlur={(event) => {
+								const input = event.currentTarget;
+								const value = input.valueAsNumber;
+								// 多位数输入结束后再保存，避免首位触发异步重载。
+								input.value = String(catalog.settings.maxQueued);
+								if (Number.isInteger(value) && value >= 0 && value <= 64 && value !== catalog.settings.maxQueued) {
+									void save({ ...catalog.settings, maxQueued: value });
+								}
+							}}
+						/>
+					</label>
+				)}
 				<Button
 					size="icon-sm"
 					variant="ghost"
@@ -169,6 +197,11 @@ export function SubagentManagement() {
 					{t("create")}
 				</Button>
 			</div>
+			{catalog && (
+				<p id={`${queueId}-hint`} className="text-[12px] text-muted-foreground">
+					{t("queueHint")}
+				</p>
+			)}
 			{!editor && error && (
 				<div role="alert" className="flex items-center gap-2 text-[12px] text-destructive">
 					{t(error)}

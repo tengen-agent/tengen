@@ -590,6 +590,8 @@
 		"subagents": {
 			"search": "Search subagents",
 			"concurrency": "Concurrent subagents per session",
+			"queueLimit": "Queue limit",
+			"queueHint": "Each session can queue 0–64 tasks, including follow-ups. Set to 0 to accept only tasks that can start immediately. If a batch does not fit, it is rejected in full. Accepted tasks are unaffected.",
 			"status": "Enabled status",
 			"reload": "Reload",
 			"retry": "Retry",

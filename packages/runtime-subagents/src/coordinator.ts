@@ -68,8 +68,12 @@ export class SubagentCoordinator<TProfile = unknown> implements SubagentCoordina
 		return this.dispatcher.spawnMany(requests);
 	}
 
-	setMaxConcurrent(maxConcurrent: number): void {
-		this.dispatcher.setMaxConcurrent(maxConcurrent);
+	capacity() {
+		return this.dispatcher.capacity();
+	}
+
+	setMaxConcurrent(maxConcurrent: number, maxQueued?: number): void {
+		this.dispatcher.setMaxConcurrent(maxConcurrent, maxQueued);
 	}
 
 	append(target: string, message: string, mode: "queue" | "immediate", title?: string): Promise<SubagentSnapshot> {

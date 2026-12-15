@@ -30,7 +30,9 @@ So a team member cannot reach for subagent tooling to drive another member: thos
 
 Open **Manage abilities → Subagents** to customize the explorer, reviewer, implementer, tester, or UI designer, or create your own role. Choose its instructions, tools, skills, MCP servers, history access, models, and reasoning levels. By default, helpers follow the parent model. Plugin roles require explicit enablement and tool grants.
 
-Each parent session runs up to three helpers at a time by default. You can raise the limit to eight. Additional tasks queue up. The primary agent decides when to delegate. Open a dispatch card to inspect progress or stop a task. Closing the panel or disabling a role does not stop work in progress.
+By default, each session can run three helpers and queue eight tasks. Set the concurrency limit to 1–8 and the queue limit to 0–64. Queued follow-ups count toward the limit. Set it to zero to accept only tasks that can start immediately. If a batch does not fit, none of it starts. Lowering either limit does not cancel accepted work.
+
+The primary agent decides when to delegate. Open a dispatch card to inspect progress or stop a task. Closing the panel or disabling a role does not stop work in progress.
 
 ## When a team is worth it
 

@@ -11,6 +11,12 @@ import {
 describe("普通子代理职责目录", () => {
 	it("内置定义可覆盖、恢复且不和同名插件及用户职责混淆", () => {
 		const settings = defaultSubagentSettings();
+		const { maxQueued, ...legacy } = settings;
+		expect(maxQueued).toBe(8);
+		expect(parseSubagentSettings(legacy)).toEqual(settings);
+		expect(parseSubagentSettings({ ...legacy, maxQueued: 0 }).maxQueued).toBe(0);
+		for (const invalid of [-1, 1.5, 65])
+			expect(() => parseSubagentSettings({ ...legacy, maxQueued: invalid })).toThrow();
 		const defaults = builtinSubagentDefinitions();
 		expect(defaults.map((d) => d.id)).toEqual(["explorer", "reviewer", "implementer", "tester", "ui-designer"]);
 		const plugin = pluginSubagentDefinition("sample", {

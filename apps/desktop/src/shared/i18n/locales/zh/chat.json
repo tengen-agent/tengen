@@ -1233,6 +1233,7 @@
 		"queued": "待执行 {{count}} 项",
 		"actions": {
 			"dispatch": "派发子代理",
+			"capacity": "查看子代理并发与排队名额",
 			"list_types": "查看子代理类型",
 			"list": "查看子代理状态",
 			"append": "追加任务",

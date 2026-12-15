@@ -67,6 +67,9 @@ describe("CLI RPC ordinary subagents", () => {
 				expect(names).not.toContain("spawn_agent");
 				expect(names).not.toContain("dispatch_workflows");
 				expect(server.requests[0].rawBody.includes("subagent_master")).toBe(extraArgs.length === 0);
+				expect(server.requests[0].rawBody.includes("Max concurrent: 3; max queued: 8; batch: 8")).toBe(
+					extraArgs.length === 0,
+				);
 			} finally {
 				await rpc.close();
 				await fixture.dispose();
@@ -80,6 +83,7 @@ describe("CLI RPC ordinary subagents", () => {
 	it("dispatches from the local catalog, resumes the same child, and reads only the requested result bodies", async () => {
 		const executable = await acquireAgentRpcExecutable();
 		const actions: Record<string, unknown>[] = [
+			{ action: "capacity" },
 			{ action: "list_types" },
 			{
 				action: "dispatch",
@@ -117,6 +121,8 @@ describe("CLI RPC ordinary subagents", () => {
 		const fixture = await createAgentRpcFixture({ baseUrl: server.baseUrl, contextWindow: 128000 });
 		const path = join(fixture.agentDir, "subagents.json");
 		const settings = defaultSubagentSettings();
+		settings.maxConcurrent = 2;
+		settings.maxQueued = 5;
 		settings.overrides.explorer = { enabled: false };
 		settings.overrides.reviewer = { instructions: "CLI_REVIEWER_MARKER" };
 		await writeFile(path, JSON.stringify(settings), "utf8");
@@ -148,8 +154,15 @@ describe("CLI RPC ordinary subagents", () => {
 				rpc.request("command-1", "prompt", { message: "Request list_types and dispatch" }),
 			).resolves.toMatchObject({ success: true });
 			const initial = await responses(0);
-			expect(initial).toHaveLength(2);
-			const [types, dispatched] = initial;
+			expect(initial).toHaveLength(3);
+			const [capacity, types, dispatched] = initial;
+			expect(JSON.parse(capacity[0])).toMatchObject({
+				max_concurrent: 2,
+				max_queued: 5,
+				available_slots: 2,
+				queued_count: 0,
+			});
+			expect(server.requests[0].rawBody).toContain("Max concurrent: 2; max queued: 5; batch: 8");
 			const tools = toolNames(server.requests[0].body.tools);
 			expect(tools).toContain("subagent_master");
 			expect(tools).not.toContain("spawn_agent");

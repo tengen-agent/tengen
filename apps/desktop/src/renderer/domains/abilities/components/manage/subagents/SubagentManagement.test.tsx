@@ -46,6 +46,7 @@ function fixture() {
 		schemaVersion: 1,
 		revision: 0,
 		maxConcurrent: 3,
+		maxQueued: 8,
 		custom: [],
 		overrides: {},
 		pluginOverrides: {},
@@ -128,7 +129,7 @@ describe("普通子代理管理", () => {
 		const view = mount();
 		timeline.push(screen.getByRole("status").textContent ?? "");
 		await user.click(await screen.findByRole("button", { name: "重试" }));
-		const field = await screen.findByRole("spinbutton");
+		const field = await screen.findByRole<HTMLInputElement>("spinbutton", { name: "每个主会话的并发上限" });
 		expect(timeline).toEqual(["正在加载子代理…", "read"]);
 		fireEvent.change(field, { target: { value: "2" } });
 		await waitFor(() => expect((field as HTMLInputElement).value).toBe("2"));
@@ -137,7 +138,29 @@ describe("普通子代理管理", () => {
 		view.unmount();
 		mount();
 		expect((await screen.findByRole("switch", { name: "启用「探索」" })).getAttribute("aria-checked")).toBe("false");
-		expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe("2");
+		expect(screen.getByRole<HTMLInputElement>("spinbutton", { name: "每个主会话的并发上限" }).value).toBe("2");
+	});
+
+	it("支持多位排队上限和关闭排队，越界值不落盘，重开后并发设置不变", async () => {
+		const { mount, user, snapshot } = fixture();
+		const view = mount();
+		const queue = () => screen.findByRole<HTMLInputElement>("spinbutton", { name: "排队上限" });
+		async function typeLimit(value: string) {
+			const field = await queue();
+			await user.clear(field);
+			await user.type(field, value);
+			await user.tab();
+		}
+		await typeLimit("16");
+		await waitFor(() => expect(snapshot().settings.maxQueued).toBe(16));
+		await typeLimit("65");
+		expect((await queue()).value).toBe("16");
+		await typeLimit("0");
+		await waitFor(() => expect(snapshot().settings.maxQueued).toBe(0));
+		view.unmount();
+		mount();
+		expect((await queue()).value).toBe("0");
+		expect(snapshot().settings.maxConcurrent).toBe(3);
 	});
 
 	it("编辑内置职责的指令、工具与默认模型强度，保存后确认还原覆盖", async () => {
@@ -277,6 +300,6 @@ describe("普通子代理管理", () => {
 		await user.click(
 			within(screen.getByRole("dialog", { name: "放弃修改" })).getByRole("button", { name: "放弃修改" }),
 		);
-		expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe("7");
+		expect(screen.getByRole<HTMLInputElement>("spinbutton", { name: "每个主会话的并发上限" }).value).toBe("7");
 	});
 });

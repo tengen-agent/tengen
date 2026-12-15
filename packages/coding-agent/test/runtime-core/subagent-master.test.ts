@@ -102,6 +102,41 @@ function createFixture() {
 }
 const task = { type: "reviewer", name: "核查", summary: "检查调用链", prompt: "检查调用链并报告" };
 describe("subagent_master", () => {
+	it("查询会话容量并在超限时整体拒收，不污染历史和别名", async () => {
+		const { settings, start, pending, enterPlan } = createFixture();
+		settings.maxQueued = 1;
+		const { runtime, call } = await start();
+		expect((await call("capacity")).details).toEqual({
+			max_concurrent: 1,
+			max_queued: 1,
+			active_count: 0,
+			running_count: 0,
+			pending_count: 0,
+			available_slots: 1,
+			queued_count: 0,
+			available_queue_slots: 1,
+			max_batch_size: 8,
+			scheduling_policy: "fifo",
+		});
+		await call("dispatch", { tasks: [task] });
+		const id = runtime.list()[0].id;
+		await vi.waitFor(() => expect(pending.has(id)).toBe(true));
+		const second = { ...task, name: "第二项" };
+		await expect(call("dispatch", { tasks: [second, { ...task, name: "第三项" }] })).rejects.toThrow("QUEUE_FULL");
+		expect(runtime.list()).toHaveLength(1);
+		expect((await call("dispatch", { tasks: [second] })).details).toMatchObject([{ status: "queued" }]);
+		enterPlan();
+		expect(evaluatePlanModeToolCall("subagent_master", { action: "capacity" }).allowed).toBe(true);
+		expect((await call("capacity")).details).toMatchObject({
+			running_count: 1,
+			active_count: 1,
+			available_slots: 0,
+			queued_count: 1,
+			available_queue_slots: 0,
+		});
+		await expect(call("capacity", { id })).rejects.toThrow("Invalid");
+		await runtime.dispose();
+	});
 	it("派发、即时补充、排队续做、停止另一项、按轮读取及重启后继续", async () => {
 		const { start, pending, received, settings } = createFixture();
 		settings.overrides.reviewer = {

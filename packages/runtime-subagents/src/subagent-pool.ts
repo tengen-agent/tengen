@@ -8,15 +8,22 @@ export class SubagentPool<TProfile> {
 	private readonly active = new Set<string>();
 	private readonly queue: string[] = [];
 
+	// 未配置上限的旧宿主保留原有排队行为。
+	private maxQueued = Number.MAX_SAFE_INTEGER;
+
 	constructor(public maxConcurrent: number) {
 		this.setMaxConcurrent(maxConcurrent);
 	}
 
-	setMaxConcurrent(maxConcurrent: number): void {
-		if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1) {
+	setMaxConcurrent(maxConcurrent: number, maxQueued = this.maxQueued): void {
+		if (!Number.isSafeInteger(maxConcurrent) || maxConcurrent < 1) {
 			throw new Error("Subagent maxConcurrent must be a positive integer");
 		}
+		if (!Number.isSafeInteger(maxQueued) || maxQueued < 0) {
+			throw new Error("Subagent maxQueued must be a nonnegative integer");
+		}
 		this.maxConcurrent = maxConcurrent;
+		this.maxQueued = maxQueued;
 	}
 
 	get size(): number {
@@ -25,6 +32,28 @@ export class SubagentPool<TProfile> {
 
 	get activeCount(): number {
 		return this.active.size;
+	}
+
+	capacity() {
+		let runningCount = 0;
+		let pendingCount = 0;
+		let queuedCount = 0;
+		for (const run of this.runs.values()) {
+			if (run.status === "running") runningCount++;
+			if (run.status === "pending") pendingCount++;
+			queuedCount += run.waitingCount;
+		}
+		// 取消后的清理仍占槽；降低上限时不抢占已受理的工作。
+		return {
+			maxConcurrent: this.maxConcurrent,
+			maxQueued: this.maxQueued,
+			activeCount: this.activeCount,
+			runningCount,
+			pendingCount,
+			queuedCount,
+			availableSlots: Math.max(0, this.maxConcurrent - this.activeCount),
+			availableQueueSlots: Math.max(0, this.maxQueued - queuedCount),
+		};
 	}
 
 	get hasCapacity(): boolean {

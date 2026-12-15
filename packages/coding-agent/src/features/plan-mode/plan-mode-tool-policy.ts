@@ -85,7 +85,7 @@ export function evaluatePlanModeToolCall(
 	if (toolName === MASTER) {
 		// 职责可编辑；派发和续做必须再经产品层按当轮实际工具、MCP 权限逐项裁决。
 		return typeof input.action === "string" &&
-			["list_types", "list", "stop", "result", "dispatch", "append"].includes(input.action)
+			["list_types", "list", "capacity", "stop", "result", "dispatch", "append"].includes(input.action)
 			? ALLOWED
 			: deny(toolName, "unknown subagent action");
 	}
