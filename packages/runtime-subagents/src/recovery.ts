@@ -23,11 +23,13 @@ export function normalizeSubagentRecoveryState(
 		}
 		ids.add(source.id);
 		taskNames.add(source.taskName);
-		const snapshot = cloneSnapshot(source);
+		// 未执行的追加不在恢复时重放，计数也不可作为仍有任务待启动的依据。
+		const snapshot = cloneSnapshot(source.queuedCount ? { ...source, queuedCount: 0 } : source);
 		if (isTerminalStatus(snapshot.status)) return snapshot;
 		return {
 			...snapshot,
 			status: snapshot.sessionFile ? "interrupted" : "failed",
+			finalText: undefined,
 			endedAt: now,
 			generation: snapshot.generation + 1,
 			errorMessage: snapshot.sessionFile

@@ -1,0 +1,239 @@
+import type { Message } from "@tengen/ai";
+import { type SubagentTypeDefinition, SubagentTypeRegistry } from "@tengen/runtime-subagents";
+import type { CodingAgentSubagentSnapshot, CodingAgentWorkflowDispatchRequest } from "../../runtime-contracts/index.js";
+import { resolveSubagentDefinitions, type SubagentDefinition } from "../../runtime-contracts/subagent-catalog.js";
+import type { CodingAgentSubagentProfile } from "../contracts/index.js";
+import { choicesFor, compileRole, type ManagedSubagentSource, modelKey, selectModel } from "./managed-policy.js";
+import type { DispatchItem } from "./master-tool.js";
+
+import type { SubagentGrant } from "./state-persistence.js";
+
+type Role = SubagentTypeDefinition<CodingAgentSubagentProfile>;
+type Metadata = Pick<
+	CodingAgentSubagentSnapshot,
+	"alias" | "typeLabel" | "modelKey" | "thinkingLevel" | "executionStartedAt"
+>;
+interface Allocation {
+	role: Role;
+	metadata: Metadata;
+	policy: string;
+	history?: readonly Message[];
+	generation: number;
+	follow: boolean;
+}
+function canonical(name: string) {
+	return name.normalize("NFKC").trim().toLowerCase();
+}
+function writeScope(scope: string | undefined) {
+	const path = scope && canonical(scope).replaceAll("\\", "/").replace(/\/+$/, "");
+	if (
+		!path ||
+		path.startsWith("/") ||
+		path.includes(":") ||
+		path.split("/").some((n) => !n || n === "." || n === ".." || /[?*]/.test(n))
+	)
+		throw new Error("Each writable task needs a relative scope path");
+	return `${path}/`;
+}
+function writes(role: Role) {
+	const p = role.profile;
+	return p.workspacePolicy?.mode === "isolated";
+}
+function policy(role: Role, source: ManagedSubagentSource) {
+	const { systemPromptAddon: _, ...profile } = role.profile;
+	return JSON.stringify([profile, source.readMode()]);
+}
+function bindModel(role: Role, selected: ReturnType<typeof selectModel>): Role {
+	return {
+		...role,
+		profile: { ...role.profile, selectedModel: selected.model, selectedThinkingLevel: selected.thinkingLevel },
+	};
+}
+
+/** 只在产品层保存派发时的策略、模型和历史；调度内核只持有稳定身份。 */
+export class ManagedDispatch {
+	readonly registry = new SubagentTypeRegistry<CodingAgentSubagentProfile>();
+	private readonly allocations = new Map<string, Allocation>();
+	private readonly recovered = new Map<string, Metadata>();
+	readonly grants = new Map<string, SubagentGrant>();
+	grant(id: string) {
+		const allocation = this.allocations.get(id);
+		return allocation ? { policy: allocation.policy, follow: allocation.follow } : this.grants.get(id);
+	}
+	constructor(
+		readonly source: ManagedSubagentSource,
+		private readonly createId: () => string,
+		private readonly readHistory: () => Promise<readonly Message[]>,
+	) {}
+	catalog() {
+		const catalog = this.source.readCatalog();
+		return { roles: resolveSubagentDefinitions(catalog), limit: catalog.settings.maxConcurrent };
+	}
+	types(roles: SubagentDefinition[]) {
+		return roles.flatMap((role) => {
+			if (this.source.isPlan()) {
+				try {
+					compileRole(role, this.source);
+				} catch (error) {
+					if (error instanceof Error && error.message.startsWith("POLICY_DENIED")) return [];
+					throw error;
+				}
+			}
+			const models = choicesFor(role, this.source).map((c) => ({
+				model: c.key,
+				resolved: modelKey(c.model),
+				levels: c.levels,
+				default_level: c.defaultLevel,
+			}));
+			if (!models.length) return [];
+			const effective = compileRole(role, this.source).profile;
+			return [
+				{
+					type: role.id,
+					source: role.id.split(":").length > 1 ? role.id.split(":")[0] : "builtin",
+					label: role.label,
+					description: role.description,
+					models,
+					default_model: role.models.default,
+					capabilities: {
+						tools: effective.toolPolicy?.mode === "activation" ? effective.toolPolicy.activation : undefined,
+						context: role.context,
+						skills: effective.skillPolicy,
+						mcp: effective.mcpPolicy,
+						todo: effective.todoPolicy?.mode === "enabled",
+					},
+				},
+			];
+		});
+	}
+	restore(snapshot: CodingAgentSubagentSnapshot) {
+		this.recovered.set(snapshot.id, {
+			alias: snapshot.alias,
+			typeLabel: snapshot.typeLabel,
+			modelKey: snapshot.modelKey,
+			thinkingLevel: snapshot.thinkingLevel,
+			executionStartedAt: snapshot.executionStartedAt,
+		});
+	}
+	project(snapshot: CodingAgentSubagentSnapshot) {
+		const allocation = this.allocations.get(snapshot.id);
+		if (allocation && snapshot.status === "running" && allocation.generation !== snapshot.generation) {
+			allocation.metadata = { ...allocation.metadata, executionStartedAt: Date.now() };
+			allocation.generation = snapshot.generation;
+		}
+		return { ...snapshot, ...(allocation?.metadata ?? this.recovered.get(snapshot.id)) };
+	}
+	async dispatch(
+		items: DispatchItem[],
+		roles: SubagentDefinition[],
+		origin: string,
+		existing: readonly CodingAgentSubagentSnapshot[],
+		accept: (requests: CodingAgentWorkflowDispatchRequest[]) => void,
+	) {
+		const names = new Set(existing.flatMap((s) => (s.alias ? [canonical(s.alias)] : [])));
+		const plans = items.map((item, index) => {
+			try {
+				const role = roles.find((r) => r.id === item.type);
+				if (!role) throw new Error("TYPE_DISABLED");
+				if (item.name) {
+					const name = canonical(item.name);
+					if (!name || names.has(name)) throw new Error("IDENTITY_CONFLICT");
+					names.add(name);
+				}
+				const compiled = compileRole(role, this.source);
+				if (item.todos && compiled.profile.todoPolicy?.mode !== "enabled") throw new Error("POLICY_DENIED: todo");
+				const selected = selectModel(role, this.source, item.model, item.thinking_level);
+				return { item, role, compiled, selected, id: this.createId(), fingerprint: policy(compiled, this.source) };
+			} catch (error) {
+				throw new Error(`tasks[${index}]: ${error instanceof Error ? error.message : "invalid task"}`);
+			}
+		});
+		const writable = plans.filter((plan) => writes(plan.compiled));
+		if (writable.length > 1) {
+			const scopes = writable.map((plan) => writeScope(plan.item.scope));
+			if (scopes.some((a, i) => scopes.some((b, j) => i !== j && a.startsWith(b))))
+				throw new Error("Overlapping write scopes");
+		}
+		const history = plans.some((p) => p.role.context === "full") ? [...(await this.readHistory())] : undefined;
+		const batchId = items.length > 1 ? this.createId() : undefined;
+		const requests = plans.map(
+			({ item, role, compiled, selected, id, fingerprint }): CodingAgentWorkflowDispatchRequest => {
+				this.registry.upsert(compiled);
+				this.allocations.set(id, {
+					role: bindModel(compiled, selected),
+					follow: (item.model ?? role.models.default) === "parent",
+					policy: fingerprint,
+					generation: -1,
+					metadata: {
+						alias: item.name?.trim(),
+						typeLabel: role.label,
+						modelKey: modelKey(selected.model),
+						thinkingLevel: selected.thinkingLevel,
+					},
+					history: role.context === "full" ? history : undefined,
+				});
+				return {
+					reservedId: id,
+					taskName: `task_${id.toLowerCase().replace(/[^a-z0-9_]/g, "_")}`,
+					agentType: item.type,
+					title: item.summary,
+					message: item.scope ? `Write scope: ${item.scope}\n\n${item.prompt}` : item.prompt,
+					todos: item.todos ?? [],
+					originToolCallId: origin,
+					batchId,
+					deliveryMode: batchId ? "batch" : "terminal",
+				};
+			},
+		);
+		try {
+			accept(requests);
+		} catch (error) {
+			for (const p of plans) this.allocations.delete(p.id);
+			throw error;
+		}
+		return plans.map((p) => p.id);
+	}
+	require(id: string, type: string) {
+		const role = this.catalog().roles.find((r) => r.id === type);
+		if (!role) throw new Error("TYPE_DISABLED");
+		const current = compileRole(role, this.source);
+		let allocation = this.allocations.get(id);
+		const recovered = this.recovered.get(id);
+		const grant = this.grants.get(id);
+		if (!allocation && recovered?.modelKey && grant) {
+			const selected = selectModel(role, this.source, recovered.modelKey, recovered.thinkingLevel);
+			allocation = { role: bindModel(current, selected), metadata: recovered, generation: -1, ...grant };
+			if (grant.policy !== policy(current, this.source)) throw new Error("POLICY_DENIED: recovered policy changed");
+			this.allocations.set(id, allocation);
+			this.registry.upsert(current);
+		}
+		if (!allocation) throw new Error("NOT_RESUMABLE: original permissions unavailable");
+		if (allocation.policy !== policy(current, this.source))
+			throw new Error("POLICY_DENIED: capabilities changed; dispatch again");
+		const selected = allocation.role.profile.selectedModel;
+		if (
+			!selected ||
+			!choicesFor(role, this.source).some(
+				(c) =>
+					modelKey(c.model) === modelKey(selected) &&
+					c.levels.some((l) => l === allocation.metadata.thinkingLevel),
+			)
+		) {
+			// 跟随项绑定受理时的模型；父级后来切换模型不应改写已排队的选择。
+			if (
+				!selected ||
+				!allocation.follow ||
+				!role.models.allowParent ||
+				!this.source.readModels().some((m) => modelKey(m) === modelKey(selected))
+			)
+				throw new Error("MODEL_NOT_ALLOWED");
+		}
+		return allocation;
+	}
+	take(id: string, type: string) {
+		const allocation = this.require(id, type);
+		const history = allocation.history;
+		allocation.history = undefined;
+		return { role: allocation.role, history };
+	}
+}

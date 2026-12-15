@@ -93,6 +93,14 @@ describe("模式间只有提示词正文不同", () => {
 });
 
 describe("与人设和项目指令的优先级衔接", () => {
+	it("Coding 模式不要求派发，也不再引导模型调用旧控制工具", () => {
+		const prompt = getModePrompt("coding");
+		expect(prompt).toContain("If the `subagent_master` tool is available, delegation is optional.");
+		expect(prompt).not.toMatch(
+			/\b(?:spawn_agent|dispatch_workflows|wait_agent|list_agents|interrupt_agent|send_message|followup_task)\b/,
+		);
+	});
+
 	it("coding 模式的自主执行默认值让位于要求先确认的人设", () => {
 		expect(getModePrompt("coding")).toContain(
 			"When the user's persona or custom instructions ask you to confirm before acting, follow them instead of this default.",

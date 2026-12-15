@@ -8,6 +8,9 @@ import type { HookToolIdentity } from "../../hooks/types.js";
  */
 export function mapToolToClaude(tool: EcosystemToolDescriptor): HookToolIdentity {
 	if (tool.kind === "shell") return { name: "Bash", matcherAliases: ["bash", "shell"] };
+	if (tool.kind === "agent" && tool.hostName === "subagent_master") {
+		return { name: "Agent", matcherAliases: [tool.hostName, "spawn_agent", "dispatch_workflows", "Task"] };
+	}
 	if (tool.kind === "agent" && (tool.hostName === "spawn_agent" || tool.hostName === "Agent")) {
 		return { name: "Agent", matcherAliases: ["spawn_agent", "Task"] };
 	}

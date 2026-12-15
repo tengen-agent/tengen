@@ -1224,6 +1224,23 @@
 		"emptyMessageLabel": "(image)"
 	},
 	"subagentCard": {
+		"parent": "Main session",
+		"delegated_one": "{{count}} task delegated",
+		"delegated_other": "{{count}} tasks delegated",
+		"planned": "Planned: {{model}}",
+		"queueTime": "Queued for {{duration}}",
+		"progress": "To-dos {{progress}}",
+		"rounds_one": "{{count}} result",
+		"rounds_other": "{{count}} results",
+		"queued": "{{count}} queued",
+		"actions": {
+			"dispatch": "Dispatch subagents",
+			"list_types": "View subagent types",
+			"list": "View subagent status",
+			"append": "Add a task",
+			"result": "Read subagent results",
+			"stop": "Stop subagents"
+		},
 		"dispatching": "Dispatching",
 		"sent": "Dispatched",
 		"dispatchFailed": "Dispatch failed",
@@ -1378,6 +1395,7 @@
 			"send_message": "Send message",
 			"shell": "Run command",
 			"spawn_agent": "Spawn agent",
+			"subagent_master": "Manage subagents",
 			"task_output": "Background output",
 			"task_stop": "Stop background task",
 			"todo": "Todo",

@@ -4,6 +4,8 @@ All notable changes to `@tengen-agent/plugin-sdk` are documented in this file.
 
 ## [Unreleased]
 
+- 插件可以通过 `agent.subagents` 贡献普通子代理职责，无需创建团队或注册可执行调度逻辑。SDK 提供类型、严格的职责 Schema 和数组校验入口，避免把重复 ID、未知字段或主控工具传给宿主。新字段需要 Plugin API `^2.18.0`；原有智能体和团队声明不变。
+
 ## [0.1.1] — @tengen-agent
 
 - 修正脚手架默认依赖范围，避免引用未在此组织发布的版本；默认使用 Node 24、pnpm 12 与 Vite+，保留标准 Vite 7/8 插件兼容。

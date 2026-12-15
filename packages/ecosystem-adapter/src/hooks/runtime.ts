@@ -241,17 +241,33 @@ export class EcosystemHookRuntime {
 		toolInput: unknown,
 		signal?: AbortSignal,
 	): Promise<HookDispatchOutcome> {
-		return this.dispatch(
+		const descriptor = normalizeToolDescriptor(tool, toolInput);
+		const action = descriptor.hostName === "subagent_master" ? subagentAction(toolInput) : undefined;
+		const outcome = await this.dispatch(
 			{
 				...this.baseEvent(),
 				eventName: "PreToolUse",
 				turnId: this.ensureTurnId(),
-				tool: normalizeToolDescriptor(tool),
+				tool: descriptor,
 				toolUseId,
 				toolInput,
 			},
 			signal,
 		);
+		// 已按原动作匹配过权限钩子，不能把查询改成未经对应钩子检查的派发。
+		if (
+			descriptor.hostName === "subagent_master" &&
+			outcome.updatedToolInput !== undefined &&
+			subagentAction(outcome.updatedToolInput) !== action
+		) {
+			return {
+				...outcome,
+				shouldBlock: true,
+				blockReason: "A hook cannot change the subagent_master action",
+				updatedToolInput: undefined,
+			};
+		}
+		return outcome;
 	}
 
 	async runPostToolUse(
@@ -266,7 +282,7 @@ export class EcosystemHookRuntime {
 				...this.baseEvent(),
 				eventName: "PostToolUse",
 				turnId: this.ensureTurnId(),
-				tool: normalizeToolDescriptor(tool),
+				tool: normalizeToolDescriptor(tool, toolInput),
 				toolUseId,
 				toolInput,
 				toolResponse,
@@ -293,7 +309,7 @@ export class EcosystemHookRuntime {
 				...this.baseEvent(),
 				eventName: "PostToolUseFailure",
 				turnId: this.ensureTurnId(),
-				tool: normalizeToolDescriptor(tool),
+				tool: normalizeToolDescriptor(tool, toolInput),
 				toolUseId,
 				toolInput,
 				error,
@@ -315,7 +331,7 @@ export class EcosystemHookRuntime {
 				...this.baseEvent(),
 				eventName: "PermissionRequest",
 				turnId: this.ensureTurnId(),
-				tool: normalizeToolDescriptor(tool),
+				tool: normalizeToolDescriptor(tool, toolInput),
 				toolInput,
 				runIdSuffix,
 			},
@@ -476,8 +492,17 @@ export function aggregateHookDispatchOutcomes(outcomes: readonly HookDispatchOut
 	};
 }
 
-function normalizeToolDescriptor(tool: EcosystemToolDescriptor | string): EcosystemToolDescriptor {
-	return typeof tool === "string" ? { hostName: tool, kind: inferToolKind(tool) } : tool;
+function subagentAction(input: unknown): unknown {
+	return input !== null && typeof input === "object" && !Array.isArray(input) && "action" in input
+		? input.action
+		: undefined;
+}
+
+function normalizeToolDescriptor(tool: EcosystemToolDescriptor | string, input: unknown): EcosystemToolDescriptor {
+	const descriptor = typeof tool === "string" ? { hostName: tool, kind: inferToolKind(tool) } : tool;
+	// 同一工具还处理查询、停止和追加；这些动作不能触发旧的 Agent 派发钩子。
+	if (descriptor.hostName !== "subagent_master") return descriptor;
+	return { ...descriptor, kind: subagentAction(input) === "dispatch" ? "agent" : "function" };
 }
 
 function inferToolKind(toolName: string): EcosystemToolDescriptor["kind"] {

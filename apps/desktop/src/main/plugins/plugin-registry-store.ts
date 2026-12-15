@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { parsePluginSubagents, validatePluginId } from "@tengen-agent/plugin-sdk/manifest";
 import type { InstalledPlugin } from "../../preload/api-types/plugins.js";
 import { effectivePluginCommands, effectivePluginPermissions } from "./plugin-permission-policy.js";
 
@@ -10,6 +11,7 @@ export class PluginRegistryStore {
 	constructor(
 		private readonly path: string,
 		private readonly pluginsBaseDir: string,
+		private readonly logger?: { warn(message: string, details: unknown): void },
 	) {}
 
 	read(): PluginRegistry {
@@ -17,6 +19,19 @@ export class PluginRegistryStore {
 		try {
 			const registry = JSON.parse(readFileSync(this.path, "utf-8")) as PluginRegistry;
 			for (const plugin of Object.values(registry)) {
+				if (plugin.agent?.subagents !== undefined) {
+					try {
+						validatePluginId(plugin.id);
+						plugin.agent.subagents = parsePluginSubagents(plugin.agent.subagents);
+					} catch (error) {
+						// 只撤掉无效职责，不能让一条坏声明使其他已安装插件从目录消失。
+						delete plugin.agent.subagents;
+						this.logger?.warn("Invalid persisted plugin subagents", {
+							pluginId: plugin.id,
+							error: error instanceof Error ? error.message : String(error),
+						});
+					}
+				}
 				plugin.cliProviders ??= [];
 				plugin.serviceProviders ??= [];
 				plugin.allowedNetworkHosts ??= [];

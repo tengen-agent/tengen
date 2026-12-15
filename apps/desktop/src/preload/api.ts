@@ -37,6 +37,7 @@ import type { DesktopSkillsApi } from "./api-types/skills.js";
 import type { DesktopSpeechInputApi } from "./api-types/speech-input.js";
 import type { DesktopSshApi } from "./api-types/ssh.js";
 import type { DesktopStorageApi } from "./api-types/storage.js";
+import type { DesktopSubagentsApi } from "./api-types/subagents.js";
 import type {
 	DesktopClipboardApi,
 	DesktopPermissionsApi,
@@ -84,6 +85,7 @@ export type * from "./api-types/skills.js";
 export type * from "./api-types/speech-input.js";
 export type * from "./api-types/ssh.js";
 export type * from "./api-types/storage.js";
+export type * from "./api-types/subagents.js";
 export type * from "./api-types/system.js";
 export type * from "./api-types/terminal.js";
 export type * from "./api-types/theme.js";
@@ -119,6 +121,7 @@ export interface DesktopApi {
 	appIcon: DesktopAppIconApi;
 	fs: DesktopFsApi;
 	skills: DesktopSkillsApi;
+	subagents: DesktopSubagentsApi;
 	config: DesktopConfigApi;
 	remotePairing: RemotePairingApi;
 	knowledge: DesktopKnowledgeApi;

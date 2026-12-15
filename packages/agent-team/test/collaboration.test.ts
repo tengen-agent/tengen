@@ -129,10 +129,19 @@ describe("Agent Team collaboration contracts", () => {
 		);
 	});
 	it("removes private subagent controls from the default Team member tool surface", () => {
-		expect(filterTeamMemberActiveToolNames(["read", "spawn_agent", "team_delegate_task", "wait_agent"])).toEqual([
-			"read",
-			"team_delegate_task",
-		]);
+		const controls = [
+			"subagent_master",
+			"spawn_agent",
+			"dispatch_workflows",
+			"list_agents",
+			"wait_agent",
+			"interrupt_agent",
+			"send_message",
+			"followup_task",
+		];
+		expect(filterTeamMemberActiveToolNames(["read", ...controls, "team_delegate_task", "team_send_message"])).toEqual(
+			["read", "team_delegate_task", "team_send_message"],
+		);
 	});
 	it("keeps billing and network failures recoverable without calling them Agent failures", () => {
 		expect(

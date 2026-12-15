@@ -372,6 +372,24 @@ export const PluginAgentTeamManifestSchema = Type.Object(
 	{ additionalProperties: false },
 );
 
+/** 普通子代理只声明职责和请求的本地工具，不授予插件执行权或团队身份。 */
+export const PluginSubagentManifestSchema = Type.Object(
+	{
+		id: Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,63}$" }),
+		label: Type.String({ pattern: NON_WHITESPACE_PATTERN, maxLength: 80 }),
+		description: Type.String({ pattern: NON_WHITESPACE_PATTERN, maxLength: 2_000 }),
+		instructions: Type.String({ pattern: NON_WHITESPACE_PATTERN, maxLength: 32_000 }),
+		// 正向列举：新增主控工具不能自动成为插件可请求的能力。空列表表示不请求工具。
+		tools: Type.Array(Type.String({ pattern: "^(read|grep|glob|dir_tree|edit|write|bash)$" }), {
+			uniqueItems: true,
+			maxItems: 7,
+		}),
+	},
+	{ additionalProperties: false },
+);
+
+export const PluginSubagentsSchema = Type.Array(PluginSubagentManifestSchema, { maxItems: 32 });
+
 export const PluginAgentManifestSchema = Type.Object(
 	{
 		systemPrompt: Type.Optional(
@@ -386,6 +404,7 @@ export const PluginAgentManifestSchema = Type.Object(
 		skillPresentation: Type.Optional(PluginSkillPresentationSchema),
 		agents: Type.Optional(Type.Array(PluginAgentProfileManifestSchema, { maxItems: 32 })),
 		teams: Type.Optional(Type.Array(PluginAgentTeamManifestSchema, { maxItems: 32 })),
+		subagents: Type.Optional(PluginSubagentsSchema),
 		mcpServers: Type.Optional(Type.Union([NonWhitespaceStringSchema, PluginMcpServerMapSchema])),
 		toolPolicy: Type.Optional(
 			Type.Object(
@@ -449,6 +468,7 @@ export const PluginManifestSchema = Type.Object(
 
 export type PluginMcpServerConfig = Static<typeof PluginMcpServerConfigSchema>;
 export type PluginAgentManifest = Static<typeof PluginAgentManifestSchema>;
+export type PluginSubagentManifest = Static<typeof PluginSubagentManifestSchema>;
 export type PluginAgentProfileManifest = Static<typeof PluginAgentProfileManifestSchema>;
 export type PluginAgentTeamManifest = Static<typeof PluginAgentTeamManifestSchema>;
 export type PluginAgentTeamMemberManifest = Static<typeof PluginAgentTeamMemberManifestSchema>;

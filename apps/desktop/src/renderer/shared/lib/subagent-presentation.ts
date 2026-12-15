@@ -1,5 +1,7 @@
 import type { SubagentTask } from "@shared/store/atoms";
 import type { TFunction } from "i18next";
+import { formatBackgroundWorkDuration } from "./background-work";
+import { workflowProgressLabel } from "./workflow-status";
 
 export interface SubagentErrorPresentation {
 	readonly label: string;
@@ -13,6 +15,37 @@ export function subagentObjective(task: string): string {
 
 export function subagentName(task: SubagentTask): string {
 	return task.title?.trim() || subagentObjective(task.task).split(/\r?\n/u, 1)[0] || task.taskName;
+}
+
+export function subagentIdentity(task: SubagentTask, t: TFunction<"chat">) {
+	const role = [task.typeLabel?.trim() || task.agentType, task.alias?.trim()].filter(Boolean).join(" · ");
+	const key = task.modelKey?.trim();
+	const model = key ? [key.slice(key.indexOf("/") + 1), task.thinkingLevel].filter(Boolean).join(" · ") : "";
+	const planned = task.status === "queued" || task.status === "pending";
+	return { role, model: model && planned ? t("subagentCard.planned", { model }) : model };
+}
+
+/** 单项使用本轮执行起点，旧记录无起点时保持原耗时口径。 */
+export function subagentMetrics(task: SubagentTask, now: number, t: TFunction<"chat">) {
+	const start = task.executionStartedAt;
+	const waiting = task.status === "queued";
+	// startedAt 是首次受理时间。续做没有独立入队时间时，不把前几轮的执行时间误算成排队。
+	const initial = task.generation === 0 || (task.endedAt !== undefined && task.generation === 1);
+	const waitUntil = initial ? (waiting ? now : start) : undefined;
+	const progress = workflowProgressLabel(task);
+	return {
+		duration:
+			!waiting && (task.status === "running" || task.endedAt !== undefined)
+				? formatBackgroundWorkDuration(start ?? task.startedAt, task.endedAt, now, t)
+				: "",
+		queue:
+			waitUntil !== undefined && waitUntil - task.startedAt >= 1000
+				? t("subagentCard.queueTime", { duration: formatBackgroundWorkDuration(task.startedAt, waitUntil, now, t) })
+				: "",
+		progress: progress ? t("subagentCard.progress", { progress, interpolation: { escapeValue: false } }) : "",
+		rounds: task.resultCount ? t("subagentCard.rounds", { count: task.resultCount }) : "",
+		queued: task.queuedCount ? t("subagentCard.queued", { count: task.queuedCount }) : "",
+	};
 }
 
 export function subagentSummary(tasks: readonly SubagentTask[], t: TFunction<"chat">): string {

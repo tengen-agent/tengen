@@ -40,6 +40,12 @@ export class SubagentDispatcher<TProfile> {
 		this.pool = new SubagentPool(options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT);
 	}
 
+	setMaxConcurrent(maxConcurrent: number): void {
+		this.assertNotDisposed();
+		this.pool.setMaxConcurrent(maxConcurrent);
+		this.drainQueue();
+	}
+
 	list(): readonly SubagentSnapshot[] {
 		return this.pool.list();
 	}
@@ -71,6 +77,7 @@ export class SubagentDispatcher<TProfile> {
 
 	async spawn(request: SubagentSpawnRequest): Promise<SubagentSnapshot> {
 		this.assertNotDisposed();
+		if (request.reservedId !== undefined && !this.pool.hasCapacity) return this.spawnMany([request])[0]!;
 		const taskName = this.validateRequest(request);
 		if (!this.pool.hasCapacity) {
 			throw new Error(
@@ -80,7 +87,7 @@ export class SubagentDispatcher<TProfile> {
 		const run = this.reserve(request, taskName, "pending");
 		if (!this.pool.acquire(run)) throw new Error("Subagent concurrency slot changed during spawn");
 		this.emitUpdate();
-		await this.startRun(run, request);
+		await this.startRun(run);
 		return run.readSnapshot();
 	}
 
@@ -88,37 +95,67 @@ export class SubagentDispatcher<TProfile> {
 		this.assertNotDisposed();
 		if (requests.length === 0) throw new Error("dispatch requires at least one workflow");
 
-		const requestedTypes = new Set(requests.map((request) => request.agentType));
+		// 新入口保留同类历史。仅旧批派兼容以已完成任务名替换旧项的语义。
+		const keepHistory = requests.some(({ reservedId }) => reservedId !== undefined);
+		const requestedTypes = new Set(keepHistory ? [] : requests.map((request) => request.agentType));
 		const reusableTaskNames = new Set(
 			this.pool
 				.values()
 				.filter(
-					(run) => requestedTypes.has(run.agentType) && (run.status === "completed" || run.status === "failed"),
+					(run) =>
+						!this.pool.isActive(run) &&
+						requestedTypes.has(run.agentType) &&
+						(run.status === "completed" || run.status === "failed"),
 				)
 				.map((run) => run.taskName),
 		);
 		const seen = new Set<string>();
+		const ids = new Set<string>();
 		const validated = requests.map((request) => {
 			const taskName = this.validateRequest(request, reusableTaskNames);
 			if (seen.has(taskName)) throw new Error(`Duplicate task_name "${taskName}" in this dispatch`);
 			seen.add(taskName);
-			return { request, taskName };
+			const id = request.reservedId ?? this.temporaryId(taskName);
+			if (ids.has(id) || this.pool.resolve(id)) throw new Error(`Subagent id "${id}" is already registered`);
+			ids.add(id);
+			return { request, taskName, id };
 		});
 
-		this.clearCompletedByTypes(requestedTypes);
-		const runs = validated.map(({ request, taskName }) => {
+		if (!keepHistory) this.clearCompletedByTypes(requestedTypes);
+		const runs = validated.map(({ request, taskName, id }) => {
 			const hasSlot = this.pool.hasCapacity;
-			const run = this.reserve(request, taskName, hasSlot ? "pending" : "queued");
+			const run = this.reserve(request, taskName, hasSlot ? "pending" : "queued", id);
 			if (hasSlot) {
 				if (!this.pool.acquire(run)) throw new Error("Subagent concurrency slot changed during dispatch");
-				void this.startRunInBackground(run, request);
 			} else {
 				this.pool.enqueue(run);
 			}
 			return run;
 		});
+		// 工厂可同步失败，先完成整批身份预留，避免屏障只看见部分成员。
+		for (const run of runs) {
+			if (run.status === "pending") void this.startRunInBackground(run);
+		}
 		this.emitUpdate();
 		return runs.map((run) => run.readSnapshot());
+	}
+
+	async append(
+		target: string,
+		message: string,
+		mode: "queue" | "immediate",
+		title?: string,
+	): Promise<SubagentSnapshot> {
+		this.assertNotDisposed();
+		if (!message.trim()) throw new Error("message must be non-empty");
+		if (mode !== "queue" && mode !== "immediate") throw new Error("invalid append mode");
+		const run = this.requireRun(target);
+		this.requireType(run.agentType);
+		const appended = run.append(message, mode, title?.trim() || undefined);
+		this.enqueueFollowUp(run);
+		this.drainQueue();
+		await appended;
+		return run.readSnapshot();
 	}
 
 	async sendMessage(target: string, message: string): Promise<SubagentSnapshot> {
@@ -139,10 +176,11 @@ export class SubagentDispatcher<TProfile> {
 		}
 
 		await run.waitForSettled();
+		this.assertNotDisposed();
+		const type = this.requireType(run.agentType);
 		if (!this.pool.acquire(run)) {
 			throw new Error(`Too many active subagents (${this.pool.maxConcurrent} max)`);
 		}
-		const type = this.requireType(run.agentType);
 		try {
 			await run.resume(message, type);
 			return run.readSnapshot();
@@ -163,7 +201,7 @@ export class SubagentDispatcher<TProfile> {
 	interruptAll(): readonly SubagentSnapshot[] {
 		this.assertNotDisposed();
 		return this.list()
-			.filter((snapshot) => !isTerminalStatus(snapshot.status))
+			.filter((snapshot) => !isTerminalStatus(snapshot.status) || snapshot.queuedCount)
 			.map((snapshot) => this.interrupt(snapshot.id));
 	}
 
@@ -188,13 +226,18 @@ export class SubagentDispatcher<TProfile> {
 		this.emitUpdate();
 	}
 
+	private temporaryId(taskName: string): string {
+		return `pending-${taskName}-${this.idGenerator.next()}`;
+	}
+
 	private reserve(
 		request: SubagentSpawnRequest,
 		taskName: string,
 		status: "pending" | "queued",
+		id = request.reservedId ?? this.temporaryId(taskName),
 	): SubagentRun<TProfile> {
 		const snapshot: SubagentSnapshot = {
-			id: `pending-${taskName}-${this.idGenerator.next()}`,
+			id,
 			taskName,
 			path: taskPath(taskName),
 			agentType: request.agentType,
@@ -233,30 +276,37 @@ export class SubagentDispatcher<TProfile> {
 		return run;
 	}
 
-	private async startRun(run: SubagentRun<TProfile>, request: SubagentSpawnRequest): Promise<void> {
-		const operation = run.start(this.requireType(request.agentType));
+	private async startRun(run: SubagentRun<TProfile>): Promise<void> {
 		try {
-			await this.trackStart(operation);
+			await this.trackStart(run.start(this.requireType(run.agentType)));
 		} catch (error) {
 			if (!isTerminalStatus(run.status)) await run.fail(error);
 			throw error;
 		}
 	}
 
-	private startRunInBackground(run: SubagentRun<TProfile>, request: SubagentSpawnRequest): Promise<void> {
-		return this.startRun(run, request).catch((error) => {
+	private startRunInBackground(run: SubagentRun<TProfile>): Promise<void> {
+		return this.startRun(run).catch((error) => {
 			if (!this.disposed) this.reportError(error, `start subagent "${run.taskName}"`);
 		});
 	}
 
 	private handleTerminal(snapshot: SubagentSnapshot): void {
-		this.trimTerminalHandles();
 		this.safeCallback(() => this.options.onTerminal(snapshot), "publish subagent terminal snapshot");
 	}
 
 	private handleSettled(run: SubagentRun<TProfile>): void {
+		if (this.disposed) return;
 		this.pool.release(run);
+		this.enqueueFollowUp(run);
+		this.trimTerminalHandles();
 		this.drainQueue();
+	}
+
+	private enqueueFollowUp(run: SubagentRun<TProfile>): void {
+		if (this.disposed || !run.prepareFollowUp()) return;
+		this.pool.enqueue(run);
+		this.emitUpdate();
 	}
 
 	private drainQueue(): void {
@@ -265,16 +315,7 @@ export class SubagentDispatcher<TProfile> {
 			const run = this.pool.takeNext();
 			if (!run) return;
 			run.activateQueued();
-			const request = run.readSnapshot();
-			void this.startRunInBackground(run, {
-				taskName: request.taskName,
-				message: request.task,
-				agentType: request.agentType,
-				title: request.title,
-				originToolCallId: request.originToolCallId,
-				deliveryMode: request.deliveryMode,
-				batchId: request.batchId,
-			});
+			void this.startRunInBackground(run);
 		}
 	}
 
@@ -289,7 +330,7 @@ export class SubagentDispatcher<TProfile> {
 	private trimTerminalHandles(): void {
 		const terminal = this.pool
 			.values()
-			.filter((run) => isTerminalStatus(run.status) && run.hasLiveHandle)
+			.filter((run) => isTerminalStatus(run.status) && !this.pool.isActive(run) && run.hasLiveHandle)
 			.sort((left, right) => (left.endedAt ?? 0) - (right.endedAt ?? 0));
 		while (terminal.length > MAX_TERMINAL_HANDLES) {
 			const run = terminal.shift();
@@ -298,6 +339,12 @@ export class SubagentDispatcher<TProfile> {
 	}
 
 	private validateRequest(request: SubagentSpawnRequest, reusableTaskNames: ReadonlySet<string> = new Set()): string {
+		if (
+			request.reservedId !== undefined &&
+			(!request.reservedId.trim() || request.reservedId.trim() !== request.reservedId)
+		) {
+			throw new Error("reservedId must be a non-empty, trimmed id");
+		}
 		const taskName = request.taskName.trim();
 		if (!isValidTaskName(taskName)) {
 			throw new Error(

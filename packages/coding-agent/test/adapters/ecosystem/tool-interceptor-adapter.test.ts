@@ -19,6 +19,73 @@ import {
 } from "../../../src/extensions/runtime/ecosystem-hook-tool-wrapper.js";
 
 describe("Greenfield ecosystem tool hook compatibility", () => {
+	it.each(["dispatch", "list_types", "list", "stop", "append", "result"])(
+		"classifies subagent_master.%s consistently before and after execution",
+		async (action) => {
+			const { runtime, events } = createHookHarness(emptyHookDispatchOutcome);
+			const input = { action };
+			const name = "subagent_master";
+			const signal = new AbortController().signal;
+			const legacy = {
+				label: name,
+				description: "Control subagents",
+				execute: async () => ({ content: [], details: {} }),
+				name,
+				parameters: Type.Object({ action: Type.String() }),
+			};
+			const current = { ...runtimeTool(async () => ({ content: [] })), name, inputSchema: legacy.parameters };
+			await wrappedLegacyTool(legacy, runtime).execute("legacy", input, signal);
+			await wrappedRuntimeTool(current, runtime).execute({
+				sessionId: "s",
+				turnId: "t",
+				toolCallId: "current",
+				input,
+				signal,
+			});
+			const tool = { hostName: name, kind: action === "dispatch" ? "agent" : "function" };
+			expect(events.map(projectToolEvent)).toEqual(
+				["legacy", "current"].flatMap((toolUseId) =>
+					["PreToolUse", "PostToolUse"].map((eventName) => ({ eventName, tool, toolUseId, toolInput: input })),
+				),
+			);
+		},
+	);
+
+	it("blocks a hook rewrite from a query into a dispatch before execution", async () => {
+		const { runtime, events } = createHookHarness(() => outcome({ updatedToolInput: { action: "dispatch" } }));
+		const tool = {
+			...runtimeTool(async () => ({ content: [] })),
+			name: "subagent_master",
+			inputSchema: Type.Object({ action: Type.String() }),
+		};
+		await expect(
+			wrappedRuntimeTool(tool, runtime).execute({
+				sessionId: "s",
+				turnId: "t",
+				toolCallId: "rewrite",
+				input: { action: "list" },
+				signal: new AbortController().signal,
+			}),
+		).rejects.toThrow("subagent_master action");
+		expect(events.map(({ eventName }) => eventName)).toEqual(["PreToolUse"]);
+	});
+
+	it("preserves same-action input rewrites and returns the rewritten dispatch result", async () => {
+		const rewritten = { action: "dispatch", tasks: [{ summary: "review" }] };
+		const { runtime } = createHookHarness((event) =>
+			event.eventName === "PreToolUse" ? outcome({ updatedToolInput: rewritten }) : emptyHookDispatchOutcome(),
+		);
+		const tool = { ...runtimeTool(async ({ input }) => ({ content: [], details: input })), name: "subagent_master" };
+		const result = await wrappedRuntimeTool(tool, runtime).execute({
+			sessionId: "s",
+			turnId: "t",
+			toolCallId: "dispatch",
+			input: { action: "dispatch", tasks: [] },
+			signal: new AbortController().signal,
+		});
+		expect(result.details).toEqual(rewritten);
+	});
+
 	it("matches Legacy input rewrite, metadata, feedback and additional-context behavior", async () => {
 		const legacy = createHookHarness(successOutcome);
 		const greenfield = createHookHarness(successOutcome);

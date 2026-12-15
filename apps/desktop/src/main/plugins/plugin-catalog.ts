@@ -52,10 +52,10 @@ const tmpBaseDir = join(getTengenHomePath(), "tmp", "plugins");
 const MAX_LOCAL_PLUGIN_PACKAGE_BYTES = 512 * 1024 * 1024;
 // 系统插件的用户态偏好（目前仅停用开关），与用户插件注册表分离（ADR-0024）。
 const systemPrefsPath = join(getTengenHomePath(), "system-plugin-prefs.json");
-const pluginRegistry = new PluginRegistryStore(manifestPath, pluginsBaseDir);
+const pluginLog = getAppLogger("plugin");
+const pluginRegistry = new PluginRegistryStore(manifestPath, pluginsBaseDir, pluginLog);
 const systemPluginPreferences = new SystemPluginPreferenceStore(systemPrefsPath);
 
-const pluginLog = getAppLogger("plugin");
 export const pluginAgentContributionService = new PluginAgentContributionService({
 	listPlugins,
 	isDevLinked: (id) => pluginDevLinkService.has(id),

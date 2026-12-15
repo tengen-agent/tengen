@@ -28,6 +28,8 @@ export interface SubagentSnapshot {
 	readonly usage: SubagentUsageSnapshot;
 	readonly generation: number;
 	readonly title?: string;
+	/** 尚未开始的追加任务数，不计当前正在执行的任务。 */
+	readonly queuedCount?: number;
 	/** Automatic parent notification policy for this generation. */
 	readonly deliveryMode?: "terminal" | "batch";
 	/** Stable batch barrier identity when deliveryMode is batch. */
@@ -35,6 +37,8 @@ export interface SubagentSnapshot {
 }
 
 export interface SubagentSpawnRequest {
+	/** 受理即分配的稳定身份；提供时工厂必须创建同一 ID 的会话。 */
+	readonly reservedId?: string;
 	readonly taskName: string;
 	readonly originToolCallId?: string;
 	readonly message: string;
@@ -66,6 +70,8 @@ export interface SubagentChildHandle {
 	readonly sessionFile?: string;
 	prompt(text: string): Promise<void>;
 	sendMessage(text: string): Promise<void>;
+	/** 只有当前轮确实消费才返回 true；false 保证本轮不会再消费，由调度器排队。 */
+	tryInject?(message: string): Promise<boolean>;
 	followUp(text: string): Promise<void>;
 	abort(): void | Promise<void>;
 	waitForIdle(): Promise<void>;

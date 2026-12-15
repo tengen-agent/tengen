@@ -35,6 +35,7 @@ import type {
 } from "../contracts/index.js";
 import { createCodingAgentSubagentChildHandle } from "./child-handle.js";
 import { createLocalSubagentId } from "./local-id.js";
+import type { ManagedSubagentSource } from "./managed-policy.js";
 import { buildSubagentNotification } from "./notification.js";
 import { resolveCodingAgentSubagentProfile } from "./profile-policy.js";
 import { createSubagentReportToParentToolRegistration, formatSubagentReport } from "./report-to-parent-tool.js";
@@ -48,6 +49,10 @@ export type {
 } from "../contracts/index.js";
 
 export interface CodingAgentSubagentChildSessionOptions {
+	readonly executionMode?: SessionConfig["executionMode"];
+	readonly sandboxHostPath?: string;
+	readonly linuxBubblewrapPath?: string;
+	readonly macosSandboxExecPath?: string;
 	readonly sessionId: string;
 	readonly cwd: string;
 	readonly parentSessionPath: string;
@@ -69,6 +74,7 @@ export interface CodingAgentSubagentChildCompositionRequest {
 }
 
 export interface CodingAgentSubagentChildComposition {
+	tryInject?(session: RuntimeActiveSession, text: string): Promise<boolean>;
 	createSession(options: CodingAgentSubagentChildSessionOptions): Promise<RuntimeActiveSession>;
 	resumeSession(options: CodingAgentSubagentChildSessionOptions): Promise<RuntimeActiveSession>;
 	appendSessionContext(sessionId: string, records: readonly SessionContextRecord[]): void;
@@ -77,6 +83,11 @@ export interface CodingAgentSubagentChildComposition {
 }
 
 export interface CodingAgentSubagentSessionAssemblyOptions {
+	readonly managed?: ManagedSubagentSource;
+	readonly childEnvironment?: Pick<
+		CodingAgentSubagentChildSessionOptions,
+		"sandboxHostPath" | "linuxBubblewrapPath" | "macosSandboxExecPath"
+	>;
 	readonly enabled: boolean;
 	readonly maxConcurrent?: number;
 	readonly createEntryId?: () => string;
@@ -133,6 +144,7 @@ export function createCodingAgentSubagentSessionAssembly(
 	return new CodingAgentSubagentRuntime({
 		parentSessionId: options.readParentSessionId(),
 		maxConcurrent: options.maxConcurrent,
+		managed: options.managed,
 		createEntryId: options.createEntryId ?? createLocalSubagentId,
 		lifecycle,
 		formatInitialMessage: formatCodingAgentSubagentTaskMessage,
@@ -172,7 +184,7 @@ export function createCodingAgentSubagentSessionAssembly(
 		},
 		onError: (error) => observeSubagentIssue(options, "coordinator", runtimeObservationFailure(error)),
 		onNotify: (agents) => {
-			const payload = buildSubagentNotification(agents);
+			const payload = buildSubagentNotification(agents, !!options.managed);
 			void options.resourceContext
 				.deliverAsyncContext([
 					{
@@ -235,17 +247,10 @@ async function openChild(
 	);
 	const childSessionId =
 		operation === "create"
-			? (options.createEntryId ?? createLocalSubagentId)()
+			? ((requestOrSnapshot as SubagentSpawnRequest).reservedId ??
+				(options.createEntryId ?? createLocalSubagentId)())
 			: (requestOrSnapshot as SubagentSnapshot).id;
 	const snapshot = operation === "resume" ? (requestOrSnapshot as SubagentSnapshot) : undefined;
-	const workspaceLease = await acquireWorkspaceLease(
-		options.cwd,
-		childSessionId,
-		requestOrSnapshot.taskName,
-		resolvedProfile.workspacePolicy,
-		options.workspacePort,
-	);
-	const childCwd = workspaceLease.cwd;
 	const parentSessionId = options.readParentSessionId();
 	const childConversationDir = snapshot?.sessionFile
 		? dirname(snapshot.sessionFile, options.pathPort)
@@ -256,8 +261,20 @@ async function openChild(
 			);
 	const inheritedMcpView =
 		resolvedProfile.mcpPolicy.mode === "inherit"
-			? filterDeniedMcpTools(await options.readInheritedMcpView(), resolvedProfile.mcpPolicy.denyNamePrefixes)
+			? filterDeniedMcpTools(
+					await options.readInheritedMcpView(),
+					resolvedProfile.mcpPolicy.denyNamePrefixes,
+					resolvedProfile.mcpPolicy.allowServers,
+				)
 			: EMPTY_MCP_TOOL_VIEW;
+	const workspaceLease = await acquireWorkspaceLease(
+		options.cwd,
+		childSessionId,
+		requestOrSnapshot.taskName,
+		resolvedProfile.workspacePolicy,
+		options.workspacePort,
+	);
+	const childCwd = workspaceLease.cwd;
 	const reportTool = createSubagentReportToParentToolRegistration({
 		id: childSessionId,
 		taskName: requestOrSnapshot.taskName,
@@ -290,8 +307,8 @@ async function openChild(
 		childComposition = await options.createChildComposition({
 			conversationDir: childConversationDir,
 			cwd: childCwd,
-			initialModel: options.readModel(),
-			initialThinkingLevel: options.readThinkingLevel(),
+			initialModel: type.profile.selectedModel ?? options.readModel(),
+			initialThinkingLevel: type.profile.selectedThinkingLevel ?? options.readThinkingLevel(),
 			activation: withAdditionalTools(
 				withInheritedMcpTools(resolvedProfile.activation, inheritedMcpView),
 				additionallyEnabledToolNames,
@@ -305,6 +322,8 @@ async function openChild(
 	}
 	try {
 		const childOptions: CodingAgentSubagentChildSessionOptions = {
+			...options.childEnvironment,
+			...(options.managed ? { executionMode: options.managed.readMode() } : {}),
 			sessionId: childSessionId,
 			cwd: childCwd,
 			parentSessionPath: options.readParentSessionPath(),
@@ -314,7 +333,15 @@ async function openChild(
 				operation === "create" && resolvedProfile.todoPolicy.mode === "enabled" ? todo.initialItems : undefined,
 			initialToolActivations:
 				operation === "create"
-					? { parentSessionId, toolNames: [...(options.readParentLoadedToolNames?.() ?? [])] }
+					? {
+							parentSessionId,
+							toolNames: (options.readParentLoadedToolNames?.() ?? []).filter(
+								(name) =>
+									!options.managed ||
+									resolvedProfile.activation.mode !== "explicit" ||
+									resolvedProfile.activation.toolNames.includes(name),
+							),
+						}
 					: undefined,
 			sessionRuntimeTools,
 		};
@@ -322,9 +349,21 @@ async function openChild(
 			operation === "create"
 				? await childComposition.createSession(childOptions)
 				: await childComposition.resumeSession(childOptions);
+		if (options.managed && type.profile.selectedModel) {
+			const actual = childSession.readState();
+			const expected = type.profile.selectedModel;
+			if (
+				actual.model?.id !== expected.id ||
+				actual.model.provider !== expected.provider ||
+				actual.thinkingLevel !== type.profile.selectedThinkingLevel
+			) {
+				throw new Error("Subagent session did not accept the selected model or thinking level");
+			}
+		}
 		const childSessionFile = childSession.sessionPath;
 		return createCodingAgentSubagentChildHandle({
 			session: childSession,
+			tryInject: childComposition.tryInject ? (text) => childComposition.tryInject!(childSession, text) : undefined,
 			sessionFile: childSessionFile,
 			appendContext: (records) => childComposition.appendSessionContext(childSession.sessionId, records),
 			deliverContext: (records) => childComposition.deliverSessionContext(childSession.sessionId, records),
@@ -386,10 +425,18 @@ function filterDeniedRuntimeTools(
 	return registrations.filter(({ tool }) => !prefixes.some((prefix) => tool.name.startsWith(prefix)));
 }
 
-function filterDeniedMcpTools(view: McpRuntimeToolView, prefixes: readonly string[] | undefined): McpRuntimeToolView {
-	if (!prefixes || prefixes.length === 0) return view;
+function filterDeniedMcpTools(
+	view: McpRuntimeToolView,
+	prefixes: readonly string[] | undefined,
+	servers?: readonly string[],
+): McpRuntimeToolView {
+	if (!prefixes?.length && !servers) return view;
 	return {
-		tools: view.tools.filter(({ tool }) => !prefixes.some((prefix) => tool.name.startsWith(prefix))),
+		tools: view.tools.filter(
+			({ tool, serverName }) =>
+				(!servers || (serverName !== undefined && servers.includes(serverName))) &&
+				!prefixes?.some((prefix) => tool.name.startsWith(prefix)),
+		),
 	};
 }
 

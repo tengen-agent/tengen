@@ -13,8 +13,9 @@ import { McpManageView } from "./McpManageView";
 import { PluginManageView } from "./PluginManageView";
 import type { ProjectScopeOption } from "./ProjectScopeSelector";
 import { SkillManageView } from "./SkillManageView";
+import { SubagentManagement } from "./subagents/SubagentManagement";
 
-export type AbilitiesManageTab = "skills" | "plugins" | "mcp";
+export type AbilitiesManageTab = "skills" | "plugins" | "mcp" | "subagents";
 
 const easeOut = [0.22, 1, 0.36, 1] as const;
 
@@ -75,6 +76,11 @@ export function AbilitiesManageView({
 			label: `${t("manage.tabs.mcp")} (${mcpCount})`,
 			icon: "icon-[solar--plug-circle-linear]",
 		},
+		{
+			key: "subagents",
+			label: t("manage.tabs.subagents"),
+			icon: "icon-[solar--users-group-rounded-linear]",
+		},
 	];
 
 	return (
@@ -122,32 +128,36 @@ export function AbilitiesManageView({
 								{t("manage.title")}
 							</h1>
 						</div>
-						<div className="flex shrink-0 items-center gap-2">
-							<Button
-								variant="ghost"
-								size="icon-sm"
-								disabled={model.refreshing || skillModel.loading}
-								onClick={onRefreshAll}
-								aria-label={t("actions.refresh")}
-								title={t("actions.refresh")}
-							>
-								<span
-									className={`icon-[solar--refresh-linear] h-3.5 w-3.5 ${model.refreshing || skillModel.loading ? "animate-spin" : ""}`}
+						{tab !== "subagents" && (
+							<div className="flex shrink-0 items-center gap-2">
+								<Button
+									variant="ghost"
+									size="icon-sm"
+									disabled={model.refreshing || skillModel.loading}
+									onClick={onRefreshAll}
+									aria-label={t("actions.refresh")}
+									title={t("actions.refresh")}
+								>
+									<span
+										className={`icon-[solar--refresh-linear] h-3.5 w-3.5 ${model.refreshing || skillModel.loading ? "animate-spin" : ""}`}
+									/>
+								</Button>
+								<AddAbilityMenu
+									importing={model.importing}
+									onImportSkill={() => skillFileInputRef.current?.click()}
+									onImportPlugin={() => pluginFileInputRef.current?.click()}
+									onAddMcp={() => {
+										onTabChange("mcp");
+										model.startAddManualMcp();
+									}}
 								/>
-							</Button>
-							<AddAbilityMenu
-								importing={model.importing}
-								onImportSkill={() => skillFileInputRef.current?.click()}
-								onImportPlugin={() => pluginFileInputRef.current?.click()}
-								onAddMcp={() => {
-									onTabChange("mcp");
-									model.startAddManualMcp();
-								}}
-							/>
-						</div>
+							</div>
+						)}
 					</div>
 
-					<TabBar items={tabItems} value={tab} onChange={onTabChange} />
+					<div className="min-w-0 overflow-x-auto">
+						<TabBar items={tabItems} value={tab} onChange={onTabChange} />
+					</div>
 				</motion.div>
 			</div>
 
@@ -173,6 +183,7 @@ export function AbilitiesManageView({
 							onOpenHome={onBackToHome}
 						/>
 					)}
+					{tab === "subagents" && <SubagentManagement />}
 					{tab === "mcp" && (
 						<McpManageView
 							globalMcpItems={installedMcps}

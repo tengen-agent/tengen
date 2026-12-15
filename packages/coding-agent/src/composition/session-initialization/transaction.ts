@@ -300,6 +300,13 @@ async function initializeSession<TOwnershipBinding>(
 		const createPromptRuntimeSources = profile.createPromptRuntimeSources;
 		const turnCapabilityAssembly = await timeline.measure("turn-capabilities", () =>
 			createCodingAgentTurnCapabilitySessionAssembly({
+				childToolCeiling:
+					sessionOptions.parentSessionPath &&
+					profile.readSubagentCatalog &&
+					!profile.enableSubagents &&
+					options.activation.mode === "explicit"
+						? options.activation.toolNames
+						: undefined,
 				agentConfiguration,
 				readAllAgentPlugins: () => configurationState.readRawAgentPlugins(),
 				session: {

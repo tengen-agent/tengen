@@ -8,10 +8,15 @@ export class SubagentPool<TProfile> {
 	private readonly active = new Set<string>();
 	private readonly queue: string[] = [];
 
-	constructor(readonly maxConcurrent: number) {
+	constructor(public maxConcurrent: number) {
+		this.setMaxConcurrent(maxConcurrent);
+	}
+
+	setMaxConcurrent(maxConcurrent: number): void {
 		if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1) {
 			throw new Error("Subagent maxConcurrent must be a positive integer");
 		}
+		this.maxConcurrent = maxConcurrent;
 	}
 
 	get size(): number {
@@ -121,7 +126,7 @@ export class SubagentPool<TProfile> {
 		const removed: SubagentRun<TProfile>[] = [];
 		for (const run of this.runs.values()) {
 			const snapshot = run.readSnapshot();
-			if (!isTerminalStatus(snapshot.status) || !predicate(snapshot)) continue;
+			if (this.isActive(run) || !isTerminalStatus(snapshot.status) || !predicate(snapshot)) continue;
 			if (this.remove(run)) removed.push(run);
 		}
 		return removed;

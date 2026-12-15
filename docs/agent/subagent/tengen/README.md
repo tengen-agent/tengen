@@ -12,7 +12,15 @@ Tengen 的子代理采用以下边界：
 4. Desktop 只消费稳定快照：状态、Todo、usage/cost、objective、分类错误和 transcript，不拥有调度规则。
 5. 子代理是高启动与 token 成本能力。只有一个极复杂请求包含多个彼此无关、互不重叠且各自足够复杂的工作流时，才应批量派生；简单、模糊或顺序任务由 root 直接完成。
 
-## 内置定义
+## 普通主会话（V3）
+
+Desktop 普通会话与启用委派的 CLI RPC 使用 `subagent_master`。`list_types` 发现职责、模型与能力；`dispatch` 接受 1–8 个带 `type / summary / prompt` 的任务；`list` 返回稳定 ID 与成功结果轮数；`stop` 接受 ID 数组；`append` 默认排队，也可在安全点补充；`result` 返回 `last / all / 正整数` 指定的正文。返回任务 ID 只表示已受理。无需轮询，父会话仍会收到异步通知。
+
+在「能力管理 → 子代理」调整每个主会话的并发上限（1–8，默认 3）。五个内置职责是探索、审查、实现、验证和界面，默认跟随父模型及思考强度。可编辑职责指令，限制工具、上下文、技能、MCP、待办和候选模型，也可新建职责。插件贡献的职责默认关闭，启用后仅使用明确授权的工具。设置存放在当前 Tengen Agent 配置目录的 `subagents.json`，不读取外部职责目录。禁用职责不等于停止运行中的任务。
+
+`subagent_state_v2` 记录受管理任务的模型、权限边界和执行快照。终态事件按任务与代次去重，仅成功的非空正文进入结果索引。旧记录未包含完整历史时只读可确认的最后结果，不推测轮次。
+
+## 未注入职责目录的兼容宿主（V2）
 
 | 定义 | 默认能力 | 上下文 | Todo | 工作区 |
 | --- | --- | --- | --- | --- |
@@ -22,7 +30,7 @@ Tengen 的子代理采用以下边界：
 
 内置定义不是 coordinator 分支。Composition Root 可通过内部 `RuntimeCompositionOptions` 注入 `subagentTypeRegistry` 注册其它定义，并用策略组合工具激活、MCP、Skill、上下文、Todo 和工作区；这两个扩展点没有进入稳定公共 SDK。`subagentWorkspacePort` 由宿主提供租约；严格隔离定义可以在端口缺失时 fail-closed。
 
-## 委派合同
+### V2 委派合同
 
 新调用应使用结构化 `task`，而不是一句短 `message`。必填字段为：
 
@@ -39,7 +47,7 @@ Tengen 的子代理采用以下边界：
 
 ## 控制与通信
 
-Root 保持七个控制 Tool：`spawn_agent`、`dispatch_workflows`、`wait_agent`、`list_agents`、`interrupt_agent`、`send_message`、`followup_task`。
+未注入管理目录的 SDK 等兼容入口保留七个控制 Tool：`spawn_agent`、`dispatch_workflows`、`wait_agent`、`list_agents`、`interrupt_agent`、`send_message`、`followup_task`。
 
 Child 额外得到 `report_to_parent`，可发送 `progress`、`blocked` 或 `validation` 报告，包含产物和验证结果。Workflow 批次采用屏障交付：单个完成不反复唤醒 root，整批进入终态后一次通知；可操作的中间信息仍可通过结构化报告提前送达。
 
@@ -55,7 +63,7 @@ Child 额外得到 `report_to_parent`，可发送 `progress`、`blocked` 或 `va
 
 ## 在 Desktop 查看执行过程
 
-- `spawn_agent` 和 `dispatch_workflows` 共用「子代理」标签。点击主会话的任务行或输入框上方的状态条即可打开；「后台任务」仅汇总 Bash 进程和 MCP 任务。
+- `subagent_master` 的 `dispatch` 与旧 `spawn_agent`、`dispatch_workflows` 共用「子代理」标签。点击主会话的任务行或输入框上方的状态条即可打开；查询等其他动作不重复绘制派发卡片。
 - 「派发详情」是父代理发起调用时的参数和结果。派发成功不表示任务完成；任务状态、耗时和 Todo 进度以子代理快照为准。
 - 在右侧切换任务可查看已写入子会话的记录，也可以停止任务或进入完整只读视图。关闭面板不会停止执行。排队时可能尚无记录；文件读取失败可重试。
 - 重开父会话时，根据恢复的快照回看。旧记录缺少 `originToolCallId` 时不按任务名猜测关联，仍可从面板选择已恢复的子代理。
@@ -66,6 +74,7 @@ Child 额外得到 `report_to_parent`，可发送 `progress`、`blocked` 或 `va
 2. [02-target-architecture.md](02-target-architecture.md)：首版目标架构（历史）。
 3. [03-implementation-roadmap.md](03-implementation-roadmap.md)：首版路线图（历史）。
 4. [04-testing-and-acceptance.md](04-testing-and-acceptance.md)：测试矩阵，已更新为当前命令。
-5. [05-v2-implementation.md](05-v2-implementation.md)：V2 合同、目录、兼容性与剩余边界。
+5. [05-v2-implementation.md](05-v2-implementation.md)：V2 合同与兼容性。
+6. [V3 管理与统一主控方案](06-subagent-management-and-master-tool.md)：职责原文、配置和动作示例。
 
 实现过程和逐项验收证据记录在仓库内的 `.ai/subagent-v2/`，它是开发档案，不是公共 API 文档。

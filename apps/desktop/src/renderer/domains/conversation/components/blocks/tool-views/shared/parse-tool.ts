@@ -198,6 +198,7 @@ export function toolIcon(name: string, options?: { readonly isBackground?: boole
 			return "icon-[solar--file-text-linear]";
 		case "spawn_agent":
 			return "icon-[solar--bot-plus-linear]";
+		case "subagent_master":
 		case "dispatch_workflows":
 		case "followup_task":
 			return "icon-[solar--users-group-rounded-linear]";
@@ -260,6 +261,20 @@ export function toolLabel(block: ToolCallBlock, aliased = false, cwd?: string | 
 
 	if (toolSearch?.kind === "not_loaded") {
 		detail = i18n.t("chat:toolLabel.notLoaded");
+	} else if (name === "subagent_master") {
+		const action = getStringArg(args, "action");
+		if (
+			action === "dispatch" ||
+			action === "append" ||
+			action === "list_types" ||
+			action === "list" ||
+			action === "stop" ||
+			action === "result"
+		) {
+			if (aliased) displayName = i18n.t(`chat:subagentCard.actions.${action}`);
+			detail = action === "append" ? (getStringArg(args, "summary")?.trim() ?? "") : "";
+			if (!aliased) detail = [action, detail].filter(Boolean).join(" · ");
+		}
 	} else if (name === "tool_search") {
 		const loaded = toolSearch?.kind === "loaded" ? toolSearch.activated.map((tool) => tool.name) : [];
 		const query = getStringArg(args, "query");

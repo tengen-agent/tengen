@@ -172,6 +172,34 @@ export function createCodingAgentSessionContextAssembly(
 	const subagentRuntime = createCodingAgentSubagentSessionAssembly({
 		enabled: profile.enableSubagents === true,
 		maxConcurrent: profile.subagentMaxConcurrent,
+		managed:
+			profile.readSubagentCatalog && !profile.subagentTypeRegistry
+				? {
+						readCatalog: () => profile.readSubagentCatalog!(profile.agentDir ?? ""),
+						readTools: () => {
+							const configuration = peripherals.sessionExtensions.services.require(AGENT_SESSION_CONFIGURATION);
+							const allowed = configuration.readAdmitted().tools;
+							const override = peripherals.configurationState.readActiveToolNamesOverride();
+							const activation = profile.activation;
+							const names =
+								override ??
+								(activation?.mode === "explicit" ? activation.toolNames : configuration.readCatalog().tools);
+							return [...new Set(names)].filter((name) => allowsAgentResource(allowed, name));
+						},
+						readSkills: () =>
+							peripherals.sessionExtensions.services.require(AGENT_SESSION_CONFIGURATION).readAdmitted().skills,
+						readMode: () => peripherals.executionRuntime.readMode(),
+						isPlan: () => peripherals.planModeRuntime.readPermissionMode() === "plan",
+						readModels: () => options.modelAdapter.listAvailable(),
+						readModel: () => modelRuntime.readCurrentModel(),
+						readThinkingLevel: () => modelRuntime.readThinkingLevel(),
+					}
+				: undefined,
+		childEnvironment: {
+			sandboxHostPath: sessionOptions.sandboxHostPath,
+			linuxBubblewrapPath: sessionOptions.linuxBubblewrapPath,
+			macosSandboxExecPath: sessionOptions.macosSandboxExecPath,
+		},
 		createEntryId: profile.createSubagentId,
 		pathPort: profile.subagentPathPort,
 		cwd: options.sessionCwd,

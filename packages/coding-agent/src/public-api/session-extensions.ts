@@ -82,6 +82,16 @@ export {
 	CODING_AGENT_PLUGIN_CONFIGURATION_APPLY,
 	CODING_AGENT_PLUGIN_CONFIGURATION_REFRESH,
 } from "../plugins/runtime/plugin-configuration-session-extension-contract.js";
+export {
+	builtinSubagentDefinitions,
+	defaultSubagentSettings,
+	parseSubagentSettings,
+	pluginSubagentDefinition,
+	type SubagentCatalog,
+	type SubagentDefinition,
+	type SubagentSelection,
+	type SubagentSettings,
+} from "../runtime-contracts/subagent-catalog.js";
 export type {
 	CodingAgentSubagentSnapshot,
 	CodingAgentSubagentTodoProgress,

@@ -3,6 +3,9 @@ import type { HookToolIdentity } from "../../../hooks/types.js";
 
 export function mapToolToLatestCodex(tool: EcosystemToolDescriptor): HookToolIdentity {
 	if (tool.kind === "shell") return { name: "Bash", matcherAliases: [] };
+	if (tool.kind === "agent" && tool.hostName === "subagent_master") {
+		return { name: "spawn_agent", matcherAliases: [tool.hostName, "Agent", "dispatch_workflows"] };
+	}
 	if (tool.kind === "agent" && tool.hostName === "spawn_agent") {
 		return { name: "spawn_agent", matcherAliases: ["Agent"] };
 	}

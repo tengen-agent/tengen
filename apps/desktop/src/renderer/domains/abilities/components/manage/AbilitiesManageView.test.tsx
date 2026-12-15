@@ -319,6 +319,13 @@ describe("Abilities home & management workflow", () => {
 		cleanup();
 	});
 
+	it("opens the subagent management shell without waiting for configuration", () => {
+		renderWithI18n(<AbilitiesFlowHarness initialRoute="manage" />);
+		fireEvent.click(screen.getByText(i18n.t("abilities:manage.tabs.subagents")));
+		expect(screen.getByRole("searchbox", { name: i18n.t("abilities:manage.subagents.search") })).toBeTruthy();
+		expect(screen.getByText(i18n.t("abilities:manage.subagents.loading"))).toBeTruthy();
+	});
+
 	it("switches between Abilities home and manage page via topbar buttons", () => {
 		renderWithI18n(<AbilitiesFlowHarness initialRoute="home" />);
 

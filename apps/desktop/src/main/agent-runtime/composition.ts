@@ -76,6 +76,7 @@ import { getDesktopCodingAgentPluginRuntimeSource } from "../plugins/plugin-runt
 import { getDesktopRuntimeConfigurationService } from "../runtime-configuration/runtime-configuration-composition.js";
 import { getSiblingProjectsService } from "../spaces/sibling-projects-instance.js";
 import { getSshConnection } from "../ssh/ssh-runtime.js";
+import { readSubagentCatalog } from "../subagents/catalog.js";
 import { getDesktopTurnSnapshotStore } from "../turn-changes/index.js";
 import { resolveCodemodeSandboxAssets } from "./codemode-assets.js";
 import { createCodingAgentObservationLogPort } from "./coding-agent-observation-log-port.js";
@@ -199,6 +200,7 @@ export function createDesktopRuntimeComposition(): DesktopRuntimeComposition {
 				agentRuntime: { runtime: agentRuntime },
 				conversationOwnershipManager,
 				modelRegistry: modelRuntime,
+				readSubagentCatalog,
 				resolveCompactionSettings: () => runtimeConfiguration.readCompactionSettings(),
 				resolveToolDisclosure: () => runtimeConfiguration.readToolDisclosureMode(),
 				resolveCodemodeLevel: () => runtimeConfiguration.readCodemodeLevel(),

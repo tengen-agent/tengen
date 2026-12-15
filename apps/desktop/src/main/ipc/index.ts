@@ -45,6 +45,7 @@ import { registerSpacesIpc } from "./spaces.js";
 import { registerSpeechInputIpc } from "./speech-input.js";
 import { registerSshIpc } from "./ssh.js";
 import { registerStorageIpc } from "./storage.js";
+import { registerSubagentsIpc } from "./subagents.js";
 import { registerTerminalIpc } from "./terminal.js";
 import { registerThemesIpc } from "./themes.js";
 import { registerTurnChangesIpc } from "./turn-changes.js";
@@ -81,6 +82,7 @@ interface IpcTeardown {
 	teardownSpaces: () => void;
 	teardownSsh: () => void;
 	teardownStorage: () => void;
+	teardownSubagents: () => void;
 	teardownWebhook: () => void;
 	teardownRuntimes: () => void;
 	teardownRuntimeConfiguration: () => void;
@@ -140,6 +142,7 @@ export function registerAllIpc(
 		teardownSpaces: registerSpacesIpc(),
 		teardownSsh: registerSshIpc(),
 		teardownStorage: registerStorageIpc(),
+		teardownSubagents: registerSubagentsIpc(webContents),
 		teardownWebhook: registerWebhookIpc(),
 		teardownRuntimes: registerRuntimesIpc(),
 		teardownRuntimeConfiguration: registerRuntimeConfigurationIpc(webContents),
@@ -191,6 +194,7 @@ export function teardownAllIpc(teardown: IpcTeardown): void {
 	teardown.teardownSpaces();
 	teardown.teardownSsh();
 	teardown.teardownStorage();
+	teardown.teardownSubagents();
 	teardown.teardownWebhook();
 	teardown.teardownRuntimes();
 	teardown.teardownRuntimeConfiguration();

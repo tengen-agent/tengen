@@ -35,6 +35,30 @@ describe("progressive tool disclosure", () => {
 		]);
 	});
 
+	it("discovers the master on demand without resurrecting legacy controllers or bypassing eligibility", async () => {
+		const disclosure = runtime();
+		const eligible = toolMap([tool("read"), tool("subagent_master")]);
+		const initial = disclosure.partition({ activation: SCOPE, eligible });
+		expect(initial.index.map(({ name }) => name)).toEqual(["subagent_master"]);
+		expect(initial.listed.has("subagent_master")).toBe(false);
+		const loaded = await initial.listed.get("tool_search")?.execute({
+			sessionId: "session",
+			turnId: "turn",
+			toolCallId: "search",
+			input: { query: "select:subagent_master,spawn_agent,dispatch_workflows" },
+			signal: new AbortController().signal,
+		});
+		expect(loaded?.content).toContainEqual(
+			expect.objectContaining({
+				text: expect.stringContaining("Not in the deferred list: spawn_agent, dispatch_workflows"),
+			}),
+		);
+		expect(disclosure.partition({ activation: SCOPE, eligible }).listed.has("subagent_master")).toBe(true);
+		const restricted = disclosure.partition({ activation: SCOPE, eligible: toolMap([tool("read")]) });
+		expect(restricted.listed.has("subagent_master")).toBe(false);
+		expect(restricted.unlisted.has("subagent_master")).toBe(false);
+	});
+
 	it("appends loaded tools after everything sent before, in load order, without changing the index", () => {
 		const eligible = toolMap([
 			tool("read", { modelOrder: 100 }),

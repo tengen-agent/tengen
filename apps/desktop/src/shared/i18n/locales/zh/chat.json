@@ -1224,6 +1224,21 @@
 		"emptyMessageLabel": "(图片)"
 	},
 	"subagentCard": {
+		"parent": "主会话",
+		"delegated": "已派发 {{count}} 项任务",
+		"planned": "计划：{{model}}",
+		"queueTime": "排队 {{duration}}",
+		"progress": "待办 {{progress}}",
+		"rounds": "{{count}} 轮结果",
+		"queued": "待执行 {{count}} 项",
+		"actions": {
+			"dispatch": "派发子代理",
+			"list_types": "查看子代理类型",
+			"list": "查看子代理状态",
+			"append": "追加任务",
+			"result": "读取子代理结果",
+			"stop": "停止子代理"
+		},
 		"dispatching": "正在派发",
 		"sent": "已派发",
 		"dispatchFailed": "派发失败",
@@ -1378,6 +1393,7 @@
 			"send_message": "发送消息",
 			"shell": "执行命令",
 			"spawn_agent": "派生子代理",
+			"subagent_master": "管理子代理",
 			"task_output": "查看后台输出",
 			"task_stop": "停止后台任务",
 			"todo": "待办",

@@ -90,13 +90,6 @@ function asToolInput(value: unknown): Readonly<Record<string, unknown>> | undefi
 		: undefined;
 }
 
-function toolDescriptor(tool: EcosystemHookAwareRuntimeTool): EcosystemToolDescriptor {
-	const metadata = tool.ecosystemHook;
-	if (metadata) return metadata;
-	const hostName = tool.name;
-	if (hostName === "bash" || hostName === "shell") return { hostName, kind: "shell" };
-	if (hostName === "edit" || hostName === "write") return { hostName, kind: "file-edit" };
-	if (hostName === "spawn_agent") return { hostName, kind: "agent" };
-	if (hostName.startsWith("mcp_")) return { hostName, kind: "mcp" };
-	return { hostName, kind: "function" };
+function toolDescriptor(tool: EcosystemHookAwareRuntimeTool): EcosystemToolDescriptor | string {
+	return tool.ecosystemHook ?? tool.name;
 }

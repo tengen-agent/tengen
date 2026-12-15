@@ -39,12 +39,18 @@ const READ_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
 
 /** 同一个工具既能读又能写：保留在工具面上，由调用参数决定是否放行。 */
 const COMMAND_TOOL_NAMES: ReadonlySet<string> = new Set(["bash", "shell"]);
+const MASTER = "subagent_master";
 const SPAWN_AGENT_TOOL_NAME = "spawn_agent";
 const READ_ONLY_SUBAGENT_TYPE = "explorer";
 
 /** 工具面（schema）闸门：Plan 模式下该工具是否出现在模型的工具数组里。 */
 export function isToolVisibleInPlanMode(toolName: string): boolean {
-	return READ_ONLY_TOOL_NAMES.has(toolName) || COMMAND_TOOL_NAMES.has(toolName) || toolName === SPAWN_AGENT_TOOL_NAME;
+	return (
+		READ_ONLY_TOOL_NAMES.has(toolName) ||
+		COMMAND_TOOL_NAMES.has(toolName) ||
+		toolName === SPAWN_AGENT_TOOL_NAME ||
+		toolName === MASTER
+	);
 }
 
 /**
@@ -75,6 +81,13 @@ export function evaluatePlanModeToolCall(
 		if (input.run_in_background === true) return deny(toolName, "background commands are not allowed");
 		const verdict = classifyPlanModeCommand(typeof input.command === "string" ? input.command : "");
 		return verdict.allowed ? ALLOWED : deny(toolName, verdict.reason);
+	}
+	if (toolName === MASTER) {
+		// 职责可编辑；派发和续做必须再经产品层按当轮实际工具、MCP 权限逐项裁决。
+		return typeof input.action === "string" &&
+			["list_types", "list", "stop", "result", "dispatch", "append"].includes(input.action)
+			? ALLOWED
+			: deny(toolName, "unknown subagent action");
 	}
 	if (toolName === SPAWN_AGENT_TOOL_NAME) {
 		return input.agent_type === READ_ONLY_SUBAGENT_TYPE
