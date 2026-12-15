@@ -37,7 +37,7 @@ export const MessageFeedLayoutVirtualizer = createFeedLayoutPart(
 );
 export const MessageFeedLayoutLeftRail = createFeedLayoutPart(
 	"LeftRail",
-	"pointer-events-none absolute top-1/2 left-3 z-20 -translate-y-1/2 @max-[52rem]:hidden",
+	"pointer-events-none absolute top-1/2 left-3 z-20 -translate-y-1/2 @max-[52rem]:left-1",
 );
 export const MessageFeedLayoutRailContent = createFeedLayoutPart(
 	"RailContent",
@@ -58,7 +58,7 @@ export const MessageFeedLayoutList = forwardRef<HTMLDivElement, ComponentPropsWi
 				className={cn(
 					// 不加 overflow-hidden：宽表要能用负 margin 探出阅读栏。
 					// 真正的横向裁剪由外层 Virtualizer（overflowX: hidden）在视口边界完成。
-					"mx-auto flex max-w-[var(--conversation-content-width,var(--container-3xl,48rem))] flex-col px-5 pb-8",
+					"mx-auto flex max-w-[var(--conversation-content-width,var(--container-3xl,48rem))] flex-col px-5 pb-8 @max-[52rem]:pl-7",
 					className,
 				)}
 				style={style}

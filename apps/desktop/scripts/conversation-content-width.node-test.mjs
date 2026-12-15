@@ -76,6 +76,7 @@ test("Electron: resize an open conversation, keep its history, temporarily compr
 		await writeFile(entry, '<!doctype html><div id="root"></div><script type="module" src="/apps/desktop/e2e/fixtures/conversation-content-width.tsx"></script>');
 		await build({
 			configFile: false, root: repo, logLevel: "error", base: "./", plugins: [tailwindcss()],
+			resolve: { alias: { "@shared": join(desktop, "src/renderer/shared") } },
 			oxc: { jsx: { runtime: "automatic" } },
 			build: { outDir: join(directory, "dist"), rolldownOptions: { input: entry } },
 		});
@@ -135,6 +136,23 @@ app.whenReady().then(()=>{const window=new BrowserWindow({show:false,width:1024,
 		await page.getByRole("article", { name: `Message ${beforeSwitch.index + 1}`, exact: true }).waitFor();
 		await assertBand(page, 896);
 		assert.ok((await viewPosition(page)).bottom > 500, "Returning at another width must not open at the tail");
+		await switchSession.click();
+		await panel.click();
+		await page.setViewportSize({ width: 940, height: 860 });
+		await page.waitForFunction(() => {
+			const el = document.querySelector("[data-virtuoso-scroller]");
+			return el.clientWidth < 540 && el.scrollTop > el.clientHeight && el.scrollHeight - el.clientHeight - el.scrollTop <= 2;
+		});
+		const tick = page.getByRole("button", { name: "Jump to Explain this change" });
+		const tickBox = await tick.boundingBox();
+		const answer = await page.getByRole("article", { name: "Answer" }).boundingBox();
+		assert.ok(tickBox && answer && tickBox.x + tickBox.width <= answer.x, "The rail must stay beside the narrow answer");
+		await tick.click();
+		await page.waitForFunction(() => document.querySelector("[data-virtuoso-scroller]").scrollTop <= 2);
+		const question = await page.getByRole("article", { name: "Question" }).boundingBox();
+		const viewport = await scroller.boundingBox();
+		assert.ok(question && viewport && question.y >= viewport.y + 52 && question.y + question.height <= viewport.y + viewport.height);
+
 		await application.close();
 		application = await launch();
 		const reopened = await conversationWindow(application);

@@ -8,8 +8,6 @@ import type { ChatConversationItem } from "./types";
 export type { RenderedFeedItem as RenderedMessageItem } from "@shared/components/message-feed/visibleItemModel";
 export { findTopVisibleItemIndex as findTopVisibleMessageIndex } from "@shared/components/message-feed/visibleItemModel";
 
-export const MESSAGE_NAVIGATION_MIN_TURNS = 8;
-
 function visibleMessageText(message: ChatConversationItem): string {
 	if (message.kind === "event") return "";
 	if (message.text?.trim()) return message.text;
@@ -38,34 +36,27 @@ function navigationTextOf(message: ChatConversationItem): NavigationText {
 
 /** Chat adapter: projects the domain message schema into the shared navigation contract. */
 export function buildMessageNavigationTurns(messages: readonly ChatConversationItem[]): MessageFeedNavigationTurn[] {
-	const turns: Array<{
-		id: string;
-		turnNumber: number;
-		entries: MessageFeedNavigationEntry[];
-	}> = [];
-	let current: (typeof turns)[number] | undefined;
+	const turns: MessageFeedNavigationTurn[] = [];
+	let entries: MessageFeedNavigationEntry[] = [];
 
 	for (let messageIndex = 0; messageIndex < messages.length; messageIndex++) {
 		const message = messages[messageIndex];
 		if (message.kind === "event") continue;
 
-		if (message.kind === "user" || !current) {
-			current = {
-				id: `turn-${message.id}`,
-				turnNumber: turns.length + 1,
-				entries: [],
-			};
-			turns.push(current);
+		if (message.kind === "user") {
+			// 历史可能从回复开始。保留开头正文供首轮搜索，但不为它单独生成提问刻度。
+			if (turns.length > 0) entries = [];
+			turns.push({ id: `turn-${message.id}`, turnNumber: turns.length + 1, entries });
 		}
 
 		const navigationText = navigationTextOf(message);
-		current.entries.push({
+		entries.push({
 			id: message.id,
 			itemIndex: messageIndex,
 			preview: navigationText.preview,
 			role: message.kind === "user" ? "request" : "response",
 			searchText: navigationText.searchText,
-			turnNumber: current.turnNumber,
+			turnNumber: Math.max(1, turns.length),
 		});
 	}
 

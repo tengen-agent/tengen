@@ -2,10 +2,7 @@ import { MessageFeedNavigationRecipe } from "@shared/components/message-feed/Mes
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { historySourceOf, searchHistoryRows } from "../../services/history-window-view";
-import {
-	buildMessageNavigationTurns,
-	MESSAGE_NAVIGATION_MIN_TURNS,
-} from "./messageNavigationModel";
+import { buildMessageNavigationTurns } from "./messageNavigationModel";
 import type { ChatConversationItem } from "./types";
 
 export function MessageTimeline({
@@ -47,7 +44,7 @@ export function MessageTimeline({
 		}),
 		[t],
 	);
-	if (turns.length < MESSAGE_NAVIGATION_MIN_TURNS) return null;
+	if (turns.length === 0) return null;
 	return (
 		<MessageFeedNavigationRecipe
 			activeItemIndex={activeMessageIndex}
