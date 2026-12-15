@@ -252,8 +252,8 @@ export function createSystemApi(
 			setShellPath: (path) => ipc.invoke("tengen:runtimes:set-shell-path", path),
 		},
 		settings: {
-			getModelHttp3: () => ipc.invoke("tengen:settings:get-model-http3"),
-			setModelHttp3: (enabled) => ipc.invoke("tengen:settings:set-model-http3", enabled),
+			getChromiumHttp3: () => ipc.invoke("tengen:settings:get-chromium-http3"),
+			setChromiumHttp3: (enabled) => ipc.invoke("tengen:settings:set-chromium-http3", enabled),
 		},
 		shell: {
 			showInFolder: (fullPath) => ipc.invoke("tengen:shell:show-in-folder", fullPath),

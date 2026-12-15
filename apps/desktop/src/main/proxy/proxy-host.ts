@@ -3,7 +3,6 @@
  */
 
 import { readDesktopConfig } from "../config/desktop-config-store.js";
-import { desktopLanFetch } from "../diagnostics.js";
 import { readModelsConfigSync } from "../models/model-settings-service.js";
 import { imModelProxyEnv } from "./proxy-routing.js";
 import { applyDesktopProxy, closeDesktopProxy, desktopProxyState } from "./proxy-runtime.js";
@@ -41,7 +40,7 @@ export async function refreshDesktopProxy(): Promise<void> {
 	const config = await readDesktopConfig();
 	if (requested !== revision) return;
 	invalidateProxyProviderRouting();
-	await applyDesktopProxy(config.proxy, { readProviderUseProxy, lanFetch: desktopLanFetch });
+	await applyDesktopProxy(config.proxy, { readProviderUseProxy });
 }
 
 export async function shutdownDesktopProxy(): Promise<void> {

@@ -46,7 +46,7 @@ export function findBlockReason(
 	homes: readonly string[],
 	usage: StorageUsageSnapshot,
 ): StorageBlockReason | undefined {
-	// macOS 局域网模型仍可能走 Chromium，清缓存可能打断正在进行的兼容请求。
+	// 清理 Chromium 缓存可能打断会话中的浏览器请求，模型传输本身由 Node 管理。
 	if (candidate.kind === "app-cache") return usage.hasRunningSession ? "running-session" : undefined;
 	const owners = candidate.owner ? homes.map((home) => join(home, candidate.owner ?? "")) : [];
 	if (owners.some((owner) => usage.runningCwds.some((cwd) => isWithin(cwd, owner) || isWithin(owner, cwd)))) {

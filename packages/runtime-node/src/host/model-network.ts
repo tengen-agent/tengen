@@ -33,7 +33,6 @@ export interface ModelNetworkOptions {
 	readonly proxy?: ProxyConfig;
 	readonly env?: NodeJS.ProcessEnv;
 	readonly useProxy?: (provider: string) => boolean | undefined;
-	readonly lanFetch?: FetchFunction;
 	readonly onFailure?: (details: { code: string; durationMs: number }) => void;
 }
 
@@ -121,7 +120,6 @@ export function createModelNetwork(options: ModelNetworkOptions = {}): ModelNetw
 			try {
 				const request = requestParts(input, init);
 				proxy = route(request.url);
-				if (options.lanFetch && shouldBypassProxy(request.url)) return options.lanFetch(request.url, request.init);
 				const { Agent, ProxyAgent, fetch } = await import("undici");
 				function pool(key: string | undefined) {
 					if (closing) throw new Error("Model transport retired");

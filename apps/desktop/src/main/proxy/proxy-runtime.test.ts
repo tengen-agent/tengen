@@ -1,3 +1,5 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
 import type { Api, AssistantMessage, Model, StreamOptions } from "@tengen/ai";
 import { currentProviderTransport, getDefaultAdapterRegistry, LanguageModelStream, streamSimple } from "@tengen/ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -83,19 +85,30 @@ async function optionsSeenByProvider(target: Model<Api>): Promise<StreamOptions 
 
 function harness(readProviderUseProxy: ProxyRuntimeOptions["readProviderUseProxy"] = () => undefined) {
 	const env: NodeJS.ProcessEnv = {};
-	const requests: string[] = [];
-	const options: ProxyRuntimeOptions = {
-		env,
-		readProviderUseProxy,
-		lanFetch: async (input) => {
-			requests.push(String(input));
-			return new Response("lan");
-		},
-	};
-	return { env, requests, options };
+	const options: ProxyRuntimeOptions = { env, readProviderUseProxy };
+	return { env, options };
 }
 
-afterEach(closeDesktopProxy);
+const servers = new Set<ReturnType<typeof createServer>>();
+async function localModel() {
+	const requests: string[] = [];
+	const server = createServer((request, response) => {
+		requests.push(`${request.method} ${request.url}`);
+		response.end("lan");
+	});
+	servers.add(server);
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	const address = server.address();
+	if (!address || typeof address === "string") throw new Error("Missing test listener");
+	return { url: `http://127.0.0.1:${address.port}/v1`, requests };
+}
+
+afterEach(async () => {
+	await closeDesktopProxy();
+	for (const server of servers) server.close();
+	servers.clear();
+});
 
 describe("应用代理设置流程", () => {
 	it("代理无效且本地 baseUrl 被公网 gatewayUrl 覆盖时不得漏到默认出口", async () => {
@@ -132,20 +145,12 @@ describe("应用代理设置流程", () => {
 		const h = harness();
 		const state = await applyDesktopProxy(proxyConfig({ host: "" }), h.options);
 		expect(state).toEqual({ mode: "invalid" });
-		const gatewayUrl = "http://127.0.0.1:8080/v1";
+		const { url: gatewayUrl, requests } = await localModel();
 		const remote = { ...model("gateway"), gatewayUrl };
 		const injected = (await optionsSeenByProvider(remote))?.fetch;
-		for (const url of [
-			gatewayUrl,
-			"http://192.168.1.1",
-			"http://10.1.2.3",
-			"http://[fe80::1]",
-			"http://gateway.local",
-		]) {
-			expect(await (await injected?.(url))?.text()).toBe("lan");
-		}
+		expect(await (await injected?.(gatewayUrl, { method: "POST", body: "prompt" }))?.text()).toBe("lan");
 		await expect(injected?.(remote.baseUrl)).rejects.toThrow(/invalid/i);
-		expect(h.requests).toHaveLength(5);
+		expect(requests).toEqual(["POST /v1"]);
 		expect(h.env.HTTPS_PROXY).toBeUndefined();
 	});
 
@@ -160,7 +165,8 @@ describe("应用代理设置流程", () => {
 		await applyDesktopProxy(proxyConfig({ host: "" }), h.options);
 		await expect(media("https://image.test")).rejects.toThrow(/invalid/i);
 		expect(await applyDesktopProxy(undefined, h.options)).toEqual({ mode: "direct" });
-		expect(await (await media("http://127.0.0.1")).text()).toBe("lan");
+		const { url } = await localModel();
+		expect(await (await media(url)).text()).toBe("lan");
 		await closeDesktopProxy();
 		expect(currentProviderTransport()).toBeUndefined();
 		await expect(media("https://image.test")).rejects.toThrow(/not initialized/);

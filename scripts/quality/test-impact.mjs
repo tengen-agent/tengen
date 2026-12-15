@@ -194,6 +194,31 @@ const SSH_PROMPT_BROKER_TEST = "src/main/ssh/ssh-prompt-broker.test.ts";
 const SSH_PROMPT_DIALOG_TEST = "src/renderer/shared/components/SshPromptDialog.test.tsx";
 const SSH_SETTINGS_TEST = "src/renderer/domains/settings/components/useSshHostsSettingsModel.test.tsx";
 const EXPLICIT_SOURCE_TESTS = new Map([
+	// HTTP/3 迁到通用设置；局域网模型直连和取消由 Node 的生产传输验证。
+	...["main/network/model-http3.ts", "main/network/model-http3.test.ts", "shared/model-http3.ts"].map((file) => [
+		`apps/desktop/src/${file}`,
+		desktopTests(
+			"src/main/network/chromium-http3.test.ts",
+			"src/main/ipc/settings.test.ts",
+			"src/main/entry.test.ts",
+		),
+	]),
+	...[
+		"ModelNetworkSettingsSection.tsx",
+		"ModelNetworkSettingsSection.test.tsx",
+		"useModelNetworkSettingsModel.ts",
+	].map((file) => [
+		`apps/desktop/src/renderer/domains/settings/components/${file}`,
+		desktopTests(
+			"src/renderer/domains/settings/components/ChromiumNetworkSettingsSection.test.tsx",
+			"src/renderer/domains/settings/components/GeneralSettings.test.tsx",
+			"src/renderer/domains/settings/components/ModelsSettingsView.test.tsx",
+		),
+	]),
+	...["fetch-diagnostics-policy.ts", "fetch-diagnostics-policy.test.ts"].map((file) => [
+		`apps/desktop/src/main/${file}`,
+		{ workspaceKey: "runtime-node", tests: ["test/model-network.test.ts"] },
+	]),
 	["apps/desktop/vite.main.config.ts", desktopTests("scripts/main-esm-build.test.ts")],
 	...["build-presets.d.mts", "build-presets.mjs", "build-themes.mjs", "run-open-source-build.mjs"].map((file) => [
 		`apps/desktop/scripts/${file}`,

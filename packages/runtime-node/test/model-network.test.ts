@@ -94,6 +94,26 @@ it("HTTPS 代理拒绝认证不直连，诊断不含请求和代理凭据", asyn
 	expect(failures).toEqual([{ code: "PROXY_AUTH_ERROR", durationMs: expect.any(Number) }]);
 });
 
+it("局域网请求取消不报网络故障，连接失败保留诊断且不切换出口", async () => {
+	const { hits, proxy } = await tunnel("unexpected");
+	const failures: string[] = [];
+	const fetch = network({ proxy, onFailure: ({ code }) => failures.push(code) }).fetchFor();
+	const server = createServer((_req, res) => res.end("ok"));
+	const port = await listen(server);
+	const target = `http://127.0.0.1:${port}`;
+	const controller = new AbortController();
+	controller.abort(new DOMException("cancelled", "McpSetupLoginCancelled"));
+	await expect(fetch(target, { signal: controller.signal })).rejects.toMatchObject({ name: "McpSetupLoginCancelled" });
+	expect(failures).toEqual([]);
+	expect(await (await fetch(target)).text()).toBe("ok");
+	server.close();
+	server.closeAllConnections();
+	await once(server, "close");
+	await expect(fetch(target)).rejects.toThrow();
+	expect(failures).toEqual([expect.stringMatching(/^CONNECTION_(REFUSED|RESET)$/)]);
+	expect(hits).toEqual([]);
+});
+
 it("旧池退役后流仍能读取，新请求被拒绝；取消不会重发", async () => {
 	let end: () => void = () => {
 		throw new Error("Stream not ready");

@@ -19,6 +19,7 @@ import { normalizeUiZoomFactor } from "../../shared/ui-zoom.js";
 import { DEFAULT_AGENT_MODE, isAgentMode } from "../agent-modes/index.js";
 import { DEFAULT_PROXY_CONFIG, type DesktopProxyConfig, normalizeProxyConfig } from "../proxy/proxy-settings.js";
 import { DESKTOP_CONFIG_SCHEMA_VERSION, migrateDesktopConfig } from "./desktop/migrate-config.js";
+import { chromiumHttp3Enabled, desktopConfigPath } from "./desktop/preferences.js";
 import { mergeSessionAssistancePreferences } from "./session-assistance-preferences.js";
 
 export interface ProjectEntry {
@@ -75,10 +76,9 @@ export interface DesktopConfig {
 	/** 应用代理（设置 → 通用设置 → 网络代理）。缺省不启用。 */
 	proxy?: DesktopProxyConfig;
 	/**
-	 * Chromium 请求是否允许 HTTP/3（设置 → 模型配置 → 网络协议）。缺省关，重启生效；
-	 * 实现是进程级的 Chromium 开关，见 main/network/model-http3.ts。
+	 * 通用设置中的 Chromium 网络偏好，缺省关闭，重启生效。
 	 */
-	modelHttp3?: boolean;
+	chromiumHttp3?: boolean;
 	imageGeneration?: ImageGenerationConfig;
 	sessionAssistance?: DesktopSessionAssistancePreferences;
 	knowledgeBase?: KnowledgeBaseConfig;
@@ -168,7 +168,7 @@ export const DEFAULT_IM_CONVERSATION_SESSION_DIR = join(DEFAULT_IM_CONVERSATION_
 export const KB_PROCESSING_CWD = join(getTengenHomePath(), "knowledges", "processing_records");
 export const KB_PROCESSING_SESSION_DIR = join(KB_PROCESSING_CWD, ".tengen", "sessions");
 
-const CONFIG_PATH = join(getTengenHomePath(), "desktop-config.json");
+const CONFIG_PATH = desktopConfigPath(getTengenHomePath());
 /**
  * SSH 主机单独成文件，而不是 desktop-config.json 的一个字段。
  *
@@ -319,6 +319,7 @@ export function readDesktopConfig(): Promise<DesktopConfig> {
 	return enqueueDesktopConfigOperation(async () => {
 		try {
 			const raw: unknown = JSON.parse(await readFile(CONFIG_PATH, "utf8"));
+			if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ...DEFAULT_CONFIG };
 			const result = migrateDesktopConfig(raw);
 			readSshHostsSync(result.config.sshHosts);
 			if (result.migrated) {
@@ -374,7 +375,7 @@ function parseDesktopConfig(parsed: Record<string, unknown>): DesktopConfig {
 		experimental: normalizeExperimental(parsed.experimental),
 		inputMcpReferences: parsed.inputMcpReferences === true,
 		proxy: normalizeProxyConfig(parsed.proxy),
-		modelHttp3: parsed.modelHttp3 === true,
+		chromiumHttp3: chromiumHttp3Enabled(parsed),
 		imageGeneration: normalizeImageGeneration(parsed.imageGeneration),
 		sessionAssistance: mergeSessionAssistancePreferences(undefined, parsed.sessionAssistance),
 		knowledgeBase: normalizeKnowledgeBase(parsed.knowledgeBase),
@@ -571,7 +572,8 @@ export function updateDesktopConfig(update: DesktopConfigUpdater): Promise<Deskt
 		// sshHosts 由 writeSshHosts 独占：调用方手里的 DesktopConfig 只是只读投影，不能写回。
 		const notificationPreferences = preserveFutureNotificationFields(raw, next.notificationPreferences);
 		await atomicWriteJSONAsync(CONFIG_PATH, {
-			...raw,
+			// 合并迁移后的原始文档，不能把迁移删除的旧字段再带回来。
+			...migrated,
 			...next,
 			projects: encodeProjectEntriesForDisk(next.projects),
 			archivedProjects: encodeProjectEntriesForDisk(next.archivedProjects),
@@ -607,14 +609,24 @@ function preserveFutureNotificationFields(
 }
 
 function readRawConfigSync(): Record<string, unknown> {
+	let raw: string;
 	try {
-		const parsed: unknown = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
-		return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-			? (parsed as Record<string, unknown>)
-			: {};
-	} catch {
-		return {};
+		raw = readFileSync(CONFIG_PATH, "utf8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+		throw error;
 	}
+	// 损坏的文件不能按首次启动处理，否则一次设置保存就会覆盖全部用户配置。
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		throw new Error("Cannot update invalid desktop configuration");
+	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		throw new Error("Cannot update invalid desktop configuration");
+	}
+	return parsed as Record<string, unknown>;
 }
 
 export async function persistTengenCliPaths(paths: { tengenAppPath: string; tengenCliAppPath: string }): Promise<void> {

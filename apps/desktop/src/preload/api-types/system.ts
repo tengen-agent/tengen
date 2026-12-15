@@ -1,6 +1,6 @@
 import type { GitToolStatus, RuntimeStatus, RuntimesStatus, RuntimeType } from "../../main/runtimes/types.js";
+import type { ChromiumHttp3Settings } from "../../shared/chromium-http3.js";
 import type { UserMessageClipboardPasteResult, UserMessageClipboardWriteRequest } from "../../shared/clipboard.js";
-import type { ModelHttp3Settings } from "../../shared/model-http3.js";
 
 export interface DesktopShellApi {
 	showInFolder(fullPath: string): Promise<void>;
@@ -41,8 +41,8 @@ export interface DesktopWindowApi {
 
 export interface DesktopSettingsApi {
 	/** Chromium 请求是否允许 HTTP/3；重启后生效。 */
-	getModelHttp3(): Promise<ModelHttp3Settings>;
-	setModelHttp3(enabled: boolean): Promise<ModelHttp3Settings>;
+	getChromiumHttp3(): Promise<ChromiumHttp3Settings>;
+	setChromiumHttp3(enabled: boolean): Promise<ChromiumHttp3Settings>;
 }
 
 export interface DesktopTrayApi {

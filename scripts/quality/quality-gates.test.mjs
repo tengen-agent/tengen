@@ -923,6 +923,31 @@ describe("affected package selection", () => {
 		]);
 	});
 
+	it("maps retired model HTTP/3 and LAN diagnostics to their new owners", () => {
+		const plan = createImpactTestPlan([
+			"apps/desktop/src/main/network/model-http3.ts",
+			"apps/desktop/src/main/network/model-http3.test.ts",
+			"apps/desktop/src/shared/model-http3.ts",
+			"apps/desktop/src/renderer/domains/settings/components/ModelNetworkSettingsSection.tsx",
+			"apps/desktop/src/renderer/domains/settings/components/ModelNetworkSettingsSection.test.tsx",
+			"apps/desktop/src/renderer/domains/settings/components/useModelNetworkSettingsModel.ts",
+			"apps/desktop/src/main/fetch-diagnostics-policy.ts",
+			"apps/desktop/src/main/fetch-diagnostics-policy.test.ts",
+		]);
+		expect(plan.selectionErrors).toEqual([]);
+		expect(plan.targets).toMatchObject([
+			{
+				key: "desktop",
+				directTests: expect.arrayContaining([
+					"src/main/network/chromium-http3.test.ts",
+					"src/renderer/domains/settings/components/GeneralSettings.test.tsx",
+					"src/renderer/domains/settings/components/ModelsSettingsView.test.tsx",
+				]),
+			},
+			{ key: "runtime-node", directTests: ["test/model-network.test.ts"] },
+		]);
+	});
+
 	it("maps deleted ExtensionsSettings files and shared sidebar/settings views (ADR-0167) to desktop tests", () => {
 		const plan = createImpactTestPlan([
 			"apps/desktop/src/renderer/domains/settings/components/ExtensionsSettings.tsx",

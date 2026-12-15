@@ -8,7 +8,7 @@ import {
 	refreshPresetModels,
 	startPresetModelsAutoSync,
 } from "../models/presets/sync.js";
-import { getModelHttp3Settings, setModelHttp3 } from "../network/model-http3.js";
+import { getChromiumHttp3Settings, setChromiumHttp3 } from "../network/chromium-http3.js";
 
 export function readSettings(): Record<string, unknown> {
 	return readAgentSettingsDocument();
@@ -38,9 +38,9 @@ export function registerSettingsIpc(): () => void {
 		});
 	}
 
-	ipcMain.handle("tengen:settings:get-model-http3", () => getModelHttp3Settings());
+	ipcMain.handle("tengen:settings:get-chromium-http3", () => getChromiumHttp3Settings());
 
-	ipcMain.handle("tengen:settings:set-model-http3", (_event, value: unknown) => setModelHttp3(value));
+	ipcMain.handle("tengen:settings:set-chromium-http3", (_event, value: unknown) => setChromiumHttp3(value));
 
 	// 预设服务商目录内置在客户端(见 ADR-0050);模型清单取自 models.dev 公共目录,免 key 可见。
 	ipcMain.handle("tengen:models:list-presets", async () => {
@@ -84,7 +84,7 @@ export function registerSettingsIpc(): () => void {
 		ipcMain.removeHandler("tengen:models:take-magpie-handover-notice");
 		ipcMain.removeHandler("tengen:models:refresh-preset-catalog");
 		ipcMain.removeHandler("tengen:models:refresh-preset-models");
-		ipcMain.removeHandler("tengen:settings:get-model-http3");
-		ipcMain.removeHandler("tengen:settings:set-model-http3");
+		ipcMain.removeHandler("tengen:settings:get-chromium-http3");
+		ipcMain.removeHandler("tengen:settings:set-chromium-http3");
 	};
 }

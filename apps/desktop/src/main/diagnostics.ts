@@ -1,7 +1,6 @@
 import { createSocket } from "node:dgram";
 import { createConnection } from "node:net";
-import { app, type Session, session } from "electron";
-import { shouldLogFetchFailure } from "./fetch-diagnostics-policy.js";
+import { app } from "electron";
 import {
 	type AppLogLevel,
 	configureAppLogging,
@@ -125,44 +124,6 @@ export function registerLocalNetworkAccess(): void {
 	probeUnicastLocalNetwork();
 	probeMulticastLocalNetwork();
 }
-
-// 非 persist 分区独立于浏览器的代理、Cookie 和缓存。首批并发请求必须一同等待
-// 直连配置生效；初始化失败则拒绝本批请求，仅允许后续新请求重新初始化。
-let lanSession: Promise<Session> | undefined;
-
-async function createLanSession(): Promise<Session> {
-	const isolated = session.fromPartition("tengen-model-lan");
-	await isolated.setProxy({ mode: "direct" });
-	return isolated;
-}
-
-// macOS 的局域网授权可能拦截 Node socket。仅供宿主在 ready 后为已判定的
-// 局域网直连目标注入；不替换全局 fetch，也不在失败后换网络栈重放请求。
-async function fetchLan(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-	const request = input instanceof URL ? input.href : input;
-	const signal = init?.signal ?? (typeof request === "string" ? undefined : request.signal);
-	try {
-		signal?.throwIfAborted();
-		lanSession ??= createLanSession().catch((error: unknown) => {
-			lanSession = undefined;
-			throw error;
-		});
-		const isolated = await lanSession;
-		signal?.throwIfAborted();
-		// 禁止自动跟随重定向到路由策略尚未检查的地址。
-		return await isolated.fetch(request, { ...init, credentials: "omit", redirect: "error" });
-	} catch (error) {
-		if (shouldLogFetchFailure(error, signal)) {
-			// Electron 错误消息可能包含完整 URL、凭据及路径，日志只保留网络错误码。
-			const code = error instanceof Error ? /^(?:net::)?(ERR_[A-Z0-9_]+)\b/.exec(error.message)?.[1] : undefined;
-			diagnosticsLog.error("fetch failed", { via: "chromium-lan", code });
-		}
-		throw error;
-	}
-}
-
-export const desktopLanFetch: typeof globalThis.fetch | undefined =
-	process.platform === "darwin" ? fetchLan : undefined;
 
 export function installMainDiagnostics(): void {
 	if (diagnosticsInstalled) return;

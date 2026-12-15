@@ -1,4 +1,10 @@
+// @vitest-environment jsdom
+
 import { describe, expect, it } from "vitest";
+import en from "@/shared/i18n/locales/en/settings.json";
+import zh from "@/shared/i18n/locales/zh/settings.json";
+import { matchCommandMenuEntry, tokenizeCommandMenuQuery } from "../command-menu/lib/match";
+import { buildSettingsEntries } from "../command-menu/lib/sources";
 import {
 	filterVisibleSettingsTabs,
 	getSettingsSectionsByTab,
@@ -47,6 +53,19 @@ describe("实验性功能入口", () => {
 describe("插件配置已迁出设置", () => {
 	it("设置标签列表不再包含 extensions", () => {
 		expect(SETTINGS_TABS.map((tab) => tab.key)).not.toContain("extensions");
+	});
+});
+
+describe("网络协议搜索", () => {
+	it.each(["HTTP/3", "quic"])("中英文命令菜单均可通过 %s 定位到通用设置", (query) => {
+		for (const locale of [zh, en]) {
+			const entries = buildSettingsEntries(BASE, (key) => locale[key]);
+			const matched = entries.filter((entry) => matchCommandMenuEntry(entry, tokenizeCommandMenuQuery(query)));
+			expect(matched.map((entry) => entry.action)).toEqual([
+				{ kind: "openSettingsSection", tab: "general", section: "general-network-protocol" },
+			]);
+		}
+		expect(getSettingsSectionsByTab("models").map((section) => section.id)).not.toContain("models-network");
 	});
 });
 
@@ -99,6 +118,7 @@ describe("设置侧栏分组与重排序", () => {
 			"general-basics",
 			"general-notifications",
 			"general-network",
+			"general-network-protocol",
 		]);
 		expect(getSettingsSectionsByTab("about").map((section) => section.id)).toEqual([
 			"about-updates",

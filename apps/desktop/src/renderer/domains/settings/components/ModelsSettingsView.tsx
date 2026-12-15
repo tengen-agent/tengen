@@ -3,17 +3,9 @@ import { SettingsPageShellView } from "@tengen-agent/theme-ui/settings";
 import { SettingsAiAssist } from "../ai-assist";
 import { ModelsAiServicesSection } from "./ModelsAiServicesSection";
 import { ModelsDefaultModelSection } from "./ModelsDefaultModelSection";
-import { ModelNetworkSettingsSection } from "./ModelNetworkSettingsSection";
-import type { ModelNetworkSettingsModel } from "./useModelNetworkSettingsModel";
 import type { ModelsSettingsModel } from "./useModelsSettingsModel";
 
-export function ModelsSettingsView({
-	model,
-	network,
-}: {
-	model: ModelsSettingsModel;
-	network: ModelNetworkSettingsModel;
-}): JSX.Element {
+export function ModelsSettingsView({ model }: { model: ModelsSettingsModel }): JSX.Element {
 	const { t } = useTranslation("settings");
 
 	const customProviderSet = new Set(model.providerNames ?? []);
@@ -69,7 +61,6 @@ export function ModelsSettingsView({
 					)}
 					<ModelsDefaultModelSection model={model} />
 					<ModelsAiServicesSection config={model.config} model={model} />
-					<ModelNetworkSettingsSection model={network} />
 				</>
 			)}
 		</SettingsPageShellView>

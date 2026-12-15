@@ -1,5 +1,5 @@
 import { NO_PROXY_HOSTS, resolveProxyConfig, setDefaultProviderTransport } from "@tengen/ai";
-import { createModelNetwork, type ModelNetwork, type ModelNetworkOptions } from "@tengen/runtime-node/host";
+import { createModelNetwork, type ModelNetwork } from "@tengen/runtime-node/host";
 import { getAppLogger } from "../logger.js";
 import type { DesktopProxyConfig } from "./proxy-settings.js";
 
@@ -10,7 +10,6 @@ const inherited = new WeakMap<NodeJS.ProcessEnv, NodeJS.ProcessEnv>();
 export interface ProxyRuntimeOptions {
 	readonly readProviderUseProxy: (providerId: string) => boolean | undefined;
 	readonly env?: NodeJS.ProcessEnv;
-	readonly lanFetch?: ModelNetworkOptions["lanFetch"];
 }
 
 interface ProxyRuntimeState {
@@ -68,7 +67,6 @@ export async function applyDesktopProxy(
 		proxy: config,
 		env: baseline(env),
 		useProxy: options.readProviderUseProxy,
-		lanFetch: options.lanFetch,
 		onFailure: (details) => log.warn("model HTTP request failed", details),
 	});
 	const state =
