@@ -2,6 +2,7 @@ import type { ErrorEvent, RuntimeTurnPromptOutcome, SessionEvent } from "../cont
 import { type RuntimeFailure, readRuntimeFailure } from "../failure-contract.js";
 import type { RuntimeObservationPublisher } from "../observation/index.js";
 import {
+	type RuntimeRetryStop,
 	RuntimeTurnRetryCoordinator,
 	type RuntimeTurnRetryEvent,
 	type RuntimeTurnRetryPolicy,
@@ -61,11 +62,20 @@ export function withRuntimeHostSessionRetry(
 	const isSuperseded = (result: unknown): boolean => events.isFailureSuperseded(readResultTurnId(result));
 	const run = async (execute: () => Promise<unknown>): Promise<unknown> => {
 		const release = events.enterDeferral();
+		// 仅当前操作持有策略结果；并发排队回执不能继承另一个 Turn 的停止原因。
+		let stop: RuntimeRetryStop | undefined;
 		try {
-			const result = await retry.run(execute, executeRetry, options.readFailure, isSuperseded);
+			const result = await retry.run(execute, executeRetry, options.readFailure, isSuperseded, (decision) => {
+				stop = decision;
+			});
 			if (isPromptReceipt(result)) return result;
-			if (options.readFailure(result)) events.flushPendingError();
-			else events.releasePendingLifecycle();
+			const failure = options.readFailure(result);
+			if (failure) {
+				events.flushPendingError(stop);
+				if (stop && result && typeof result === "object" && "error" in result) {
+					return { ...result, error: withRetryStop(failure, stop) };
+				}
+			} else events.releasePendingLifecycle();
 			return result;
 		} catch (error) {
 			if (!events.flushPendingError()) throw error;
@@ -160,6 +170,8 @@ export class DeferredRuntimeRetryEventStream implements RuntimeSessionEventStrea
 
 	/** 标记即将由重试协调器启动重试 Turn。 */
 	expectRetryTurn(): void {
+		// retry.start 仅表示进入退避，实际调用 session.retry 时才计次。
+		this.retryAttempts += 1;
 		this.awaitingRetryTurn = true;
 	}
 
@@ -200,7 +212,6 @@ export class DeferredRuntimeRetryEventStream implements RuntimeSessionEventStrea
 
 	emitRetry(event: RuntimeTurnRetryEvent): void {
 		if (event.type === "auto_retry_start") {
-			this.retryAttempts = event.attempt;
 			this.pendingAgentEnd = undefined;
 			this.broadcast(
 				mapRuntimeSessionObservationEvent(this.sessionId, {
@@ -216,6 +227,9 @@ export class DeferredRuntimeRetryEventStream implements RuntimeSessionEventStrea
 			return;
 		}
 		if (event.success) this.clearPendingError();
+		else if (event.failure?.code !== "RETRY_CANCELLED" && event.failure?.code !== "RETRY_SUPERSEDED") {
+			this.retryAttempts = event.attempt;
+		}
 		this.broadcast(
 			mapRuntimeSessionObservationEvent(this.sessionId, {
 				type: "retry.end",
@@ -260,15 +274,15 @@ export class DeferredRuntimeRetryEventStream implements RuntimeSessionEventStrea
 	 * 例外：另一个 Turn 已在运行时，失败 Turn 的 agent_end（无论暂扣的还是合成的）
 	 * 都已过时，放出去会把正在运行的接管 Turn 标成已结束，因此只放行 error。
 	 */
-	flushPendingError(): boolean {
+	flushPendingError(stop?: RuntimeRetryStop): boolean {
 		const pending = this.pendingError;
 		if (!pending) return false;
 		const pendingAgentEnd = this.pendingAgentEnd;
-		const retryAttempts = this.retryAttempts;
+		const retryAttempts = stop?.retryAttempts ?? this.retryAttempts;
 		const failedTurnId = this.pendingErrorTurnId;
 		const superseded = this.hasSupersedingTurn();
 		this.clearPendingError();
-		this.broadcast({ ...pending, retryAttempts });
+		this.broadcast({ ...pending, error: withRetryStop(pending.error, stop), retryAttempts });
 		if (!superseded) this.broadcast(pendingAgentEnd ?? this.syntheticAgentEnd(failedTurnId));
 		return true;
 	}
@@ -373,6 +387,10 @@ function isPromptReceipt(result: unknown): result is { status: "queued" | "handl
 		"status" in result &&
 		((result as { status: unknown }).status === "queued" || (result as { status: unknown }).status === "handled")
 	);
+}
+
+function withRetryStop(error: RuntimeFailure, stop?: RuntimeRetryStop): RuntimeFailure {
+	return stop ? { ...error, details: { ...error.details, ...stop } } : error;
 }
 
 function mapPromptOutcome(result: unknown): RuntimeTurnPromptOutcome {

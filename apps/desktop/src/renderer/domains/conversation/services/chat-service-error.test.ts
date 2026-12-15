@@ -5,7 +5,7 @@ import type { ChatConversationItem, ErrorBlock } from "@shared/store/chat-atoms"
 import { type ConversationFeedState, createConversationFeedState } from "@shared/store/chat-atoms";
 import type { AssistantMessage } from "@tengen/ai";
 import { describe, expect, it } from "vitest";
-import { fullHistoryToChat, historyToChat } from "./chat-service";
+import { fullHistoryToChat, historyToChat, toChatErrorDetails } from "./chat-service";
 import { type ConversationFeedAction, reduceConversationFeed } from "./conversation-feed";
 
 function feedWith(...actions: ConversationFeedAction[]): ConversationFeedState {
@@ -145,6 +145,60 @@ describe("feed error blocks", () => {
 			attempts: 1,
 			details: { code: "TRANSPORT_FAILED", origin: "provider", statusCode: 503, provider: "deepseek" },
 		});
+	});
+
+	it("实时错误保留重试停止原因和首事件耗时，不透传响应正文或地址", () => {
+		const details = {
+			faultLocation: "upstream",
+			transport: "websocket",
+			api: "openai-responses",
+			phase: "stream",
+			durationMs: 300,
+			firstEventMs: 0,
+			retryStopReason: "disabled",
+			retryAttempts: 0,
+		} as const;
+		const failure = { code: "AI_TRANSPORT_FAILED", origin: "provider", retryable: true } as const;
+		const state = feedWith({
+			type: "runtime.events",
+			events: [
+				{
+					schemaVersion: 1,
+					sessionId: "session-1",
+					eventId: "event-1",
+					channel: "runtime",
+					source: "runtime-core",
+					type: "error",
+					turnId: "turn-1",
+					timestamp: 2,
+					error: {
+						...failure,
+						message: "connection reset",
+						details: { ...details, responseBodyPreview: "private", url: "https://private.invalid" },
+					},
+				},
+			],
+		});
+		const errors = errorBlocksOf(state.items);
+		expect(errors.map((block) => block.kind)).toEqual(["upstream"]);
+		expect(errors[0].details).toEqual({ ...failure, ...details });
+	});
+
+	it("历史诊断逐项忽略未知枚举、地址和无效计时，不丢弃有效的旧字段", () => {
+		const details = toChatErrorDetails({
+			origin: "provider",
+			details: {
+				statusCode: 504,
+				transport: "proxy",
+				api: "https://private.invalid",
+				faultLocation: "unknown-node",
+				retryStopReason: "custom-reason",
+				retryAttempts: 0.5,
+				durationMs: -1,
+				firstEventMs: Number.NaN,
+			},
+		});
+		expect(details).toEqual({ origin: "provider", statusCode: 504 });
 	});
 
 	it("runtime error 事件里的版本号数字不会误判成服务端 5xx 错误", () => {

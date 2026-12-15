@@ -36,18 +36,7 @@ export interface AgentRunFailure {
 	readonly message: string;
 	readonly retryable?: boolean;
 	readonly origin?: "provider";
-	readonly details?: {
-		readonly statusCode?: number;
-		readonly provider?: string;
-		readonly modelId?: string;
-		readonly requestId?: string;
-		readonly providerCode?: string;
-		readonly phase?: "resolve" | "request" | "response" | "stream" | "decode";
-		readonly url?: string;
-		readonly responseHeaders?: Readonly<Record<string, string>>;
-		readonly responseBodyPreview?: string;
-		readonly retryAfterMs?: number;
-	};
+	readonly details?: Omit<AIErrorDetails, "code" | "message" | "retryable" | "responseValidation">;
 }
 
 export interface AgentRunResult {

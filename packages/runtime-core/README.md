@@ -129,6 +129,14 @@ fields are quarantined in the Session request factory instead of being spread ac
   `RuntimeCapabilityDefinition`, `FeatureCompiler`, `RuntimeCapabilityComposition`,
   `AtomicRuntimeSnapshotProvider`, `AgentCoreTurnEngine`, `createDefaultRuntimeCapabilityDefinition()` and Port contracts
 
+## 失败诊断与自动重试
+
+`RuntimeFailure.details` 可携带 `faultLocation`、`api`、`transport`、`durationMs` 和 `firstEventMs`。
+历史回放按字段校验这些可选值，不推断缺失的传输方式或耗时，不展示原始响应和地址。
+`retryable` 表示重试资格；宿主策略决定停止后，最终 `error`、失败回执和已启动重试的
+`retry.end.failure` 另带 `retryAttempts`（不计退避中尚未执行的尝试）与 `retryStopReason`。
+每次尝试的 `turn.failed` 先于策略决定写入，历史只展示记录中已有的诊断，不根据相邻回合猜测重试结果。
+
 ## Minimal streaming API
 
 The scoped API subscribes before prompting, so callers do not need to coordinate

@@ -584,6 +584,10 @@ Provider transports make one request by default and surface the first failure to
 const response = await complete(model, context, { maxRetries: 2 });
 ```
 
+`event.failure` carries structured diagnostics when available. Keep `AI_TRANSPORT_FAILED` for existing route policies: use `statusCode` and `faultLocation` to distinguish gateway failures (502/504), service failures (other 5xx), network failures, and explicit upstream signals without a status. A 502 is not proof of a timeout or protocol mismatch. `phase` describes the client boundary, not a gateway's internal operation.
+
+Built-in streaming adapters report `api`, `transport` (when observed), `durationMs`, and `firstEventMs` (only after a validated event) on request failures. Timing starts at SDK invocation and may include SDK retries; a WebSocket fallback starts a new SSE measurement. `retryable` is not an attempt counter. A statusless `upstream_timeout` can be transient; `upstream_protocol_error` alone is ambiguous. Partial output, including tool calls, prevents automatic replay. Do not share raw provider messages, headers, or body previews as redacted diagnostics.
+
 When a request ends with an error (including aborts and tool call validation errors), the streaming API emits an error event:
 
 ```typescript

@@ -774,6 +774,10 @@ describe("runAgentTurn", () => {
 						modelId: "deepseek-chat",
 						requestId: "request-2",
 						providerCode: "overloaded_error",
+						faultLocation: "server",
+						api: "openai-completions",
+						transport: "sse",
+						durationMs: 125,
 						phase: "response",
 						url: "https://api.deepseek.com/v1/chat",
 						responseHeaders: { "x-request-id": "request-2" },
@@ -789,6 +793,10 @@ describe("runAgentTurn", () => {
 			failure: {
 				details: {
 					providerCode: "overloaded_error",
+					faultLocation: "server",
+					api: "openai-completions",
+					transport: "sse",
+					durationMs: 125,
 					phase: "response",
 					url: "https://api.deepseek.com/v1/chat",
 					responseHeaders: { "x-request-id": "request-2" },

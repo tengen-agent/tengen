@@ -117,8 +117,10 @@ export interface ErrorBlockViewProps {
 	labels: ErrorBlockViewLabels;
 	/** provider 原文，只出现在折叠区。 */
 	detail: string;
-	/** Optional safe diagnostics, already localized/formatted by the host app. */
+	/** 本地展开的诊断，不自动写入剪贴板。 */
 	diagnostics?: string;
+	/** 宿主单独生成的脱敏内容；未提供时不允许复制原文。 */
+	copyDiagnostics?: string;
 	expanded: boolean;
 	onToggleExpanded: () => void;
 	/** 需要用户离开对话去处理时给一个落点（配额、鉴权）。 */
@@ -145,6 +147,7 @@ export function ErrorBlockView({
 	labels,
 	detail,
 	diagnostics,
+	copyDiagnostics,
 	expanded,
 	onToggleExpanded,
 	action,
@@ -190,11 +193,9 @@ export function ErrorBlockView({
 							/>
 							{open ? labels.hideDetail : labels.showDetail}
 						</button>
-						<CopyIconButton
-							getText={() => (diagnostics ? `${diagnostics}\n\n${detail}` : detail)}
-							label={labels.copy}
-							labels={{ label: labels.copy, copied: labels.copied }}
-						/>
+						{copyDiagnostics && !exportMode ? (
+							<CopyIconButton getText={() => copyDiagnostics} labels={{ label: labels.copy, copied: labels.copied }} />
+						) : null}
 					</div>
 				</div>
 				{primaryAction && !exportMode ? (

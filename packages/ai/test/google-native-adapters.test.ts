@@ -105,6 +105,10 @@ describe("Google Generative AI native adapter", () => {
 			type: "error",
 			error: { errorMessage: "No capacity available for model gpt-oss-120b-medium" },
 			failure: {
+				api: googleModel.api,
+				faultLocation: "server",
+				phase: "response",
+				durationMs: expect.any(Number),
 				message: "No capacity available for model gpt-oss-120b-medium",
 				statusCode: 503,
 				providerCode: "MODEL_CAPACITY_EXHAUSTED",

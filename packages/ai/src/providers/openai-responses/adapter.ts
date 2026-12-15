@@ -8,6 +8,7 @@ import {
 } from "../../protocol/index.js";
 import { resolveWebSocketRoute } from "../../provider-fetch.js";
 import { normalizeProviderError, requireProviderCredential } from "../../provider-kit/index.js";
+import { ProviderStreamDiagnostics } from "../../provider-kit/stream-errors.js";
 import {
 	failLanguageModelStream,
 	type LanguageModelAdapter,
@@ -18,7 +19,7 @@ import {
 import { createModelCallMetadataFromMessage } from "../../runtime/model-call-result.js";
 import type { Model, StreamOptions } from "../../types.js";
 import { normalizeOpenAISdkError } from "../sdk-connection-errors.js";
-import type { ResponsesEventSink } from "./events.js";
+import type { OpenAIResponsesStreamOptions } from "./events.js";
 import { processResponsesStream } from "./events.js";
 import type { OpenAIResponsesOptions } from "./options.js";
 import {
@@ -34,8 +35,8 @@ export interface ResponsesAdapterExecutionContext<
 	TOptions extends StreamOptions = StreamOptions,
 > {
 	readonly request: ModelCallRequest<TApi, TOptions>;
-	readonly output: AssistantMessage;
-	readonly stream: ResponsesEventSink;
+	beginRequest(transport: "sse" | "websocket"): void;
+	consume(events: AsyncIterable<unknown>, options?: OpenAIResponsesStreamOptions): Promise<void>;
 	readonly signal: AbortSignal | undefined;
 	start(): void;
 }
@@ -46,7 +47,7 @@ export type ResponsesAdapterExecutor<TApi extends Api, TOptions extends StreamOp
 
 export const openAIResponsesAdapter = createResponsesAdapter<"openai-responses", OpenAIResponsesOptions>(
 	"openai-responses",
-	async ({ request, output, stream, signal, start }) => {
+	async ({ request, signal, beginRequest, start, consume }) => {
 		const { model, context, options } = request;
 		const apiKey = requireProviderCredential(
 			model,
@@ -68,6 +69,7 @@ export const openAIResponsesAdapter = createResponsesAdapter<"openai-responses",
 			if (route) {
 				const { stream: _stream, background: _background, ...body } = params;
 				const payload = { type: "response.create" as const, ...body };
+				beginRequest("websocket");
 				const handled = await runResponsesWebSocket(
 					{
 						client,
@@ -82,16 +84,17 @@ export const openAIResponsesAdapter = createResponsesAdapter<"openai-responses",
 					payload,
 					transport === "auto",
 					start,
-					(events) => processResponsesStream(events, output, stream, model, streamOptions),
+					(events) => consume(events, streamOptions),
 				);
 				if (handled) return;
 			}
 		}
 		signal?.throwIfAborted();
 		options?.onPayload?.(params);
+		beginRequest("sse");
 		const providerStream = await client.responses.create(params, signal ? { signal } : undefined);
 		start();
-		await processResponsesStream(providerStream, output, stream, model, streamOptions);
+		await consume(providerStream, streamOptions);
 	},
 	normalizeOpenAISdkError,
 );
@@ -137,16 +140,23 @@ async function produceResponses<TApi extends Api, TOptions extends StreamOptions
 	const output = createAssistantMessage(model);
 	const signal = options?.signal;
 	let started = false;
+	const diagnostics = new ProviderStreamDiagnostics();
 	try {
 		if (signal?.aborted) throw new AIAbortedError();
 		await execute({
 			request,
-			output,
-			stream,
 			signal,
+			beginRequest: (selected) => diagnostics.begin(selected),
+			consume(events, streamOptions) {
+				return processResponsesStream(events, output, stream, model, {
+					...streamOptions,
+					onFirstEvent: () => diagnostics.event(),
+				});
+			},
 			start() {
 				if (started) return;
 				started = true;
+				diagnostics.streamStarted();
 				stream.push({ type: "start", partial: output });
 			},
 		});
@@ -157,9 +167,10 @@ async function produceResponses<TApi extends Api, TOptions extends StreamOptions
 		}
 		stream.push({ type: "done", reason: output.stopReason, message: output });
 	} catch (error) {
-		const normalizedError = signal?.aborted
+		const failure = signal?.aborted
 			? new AIAbortedError(undefined, { provider: model.provider, modelId: model.id, cause: error })
 			: normalizeError(error, model);
+		const normalizedError = diagnostics.failure(failure, output);
 		failLanguageModelStream(
 			stream,
 			model,

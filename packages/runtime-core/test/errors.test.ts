@@ -1,7 +1,7 @@
 import { AI_ERROR_CODES, AIError } from "@tengen/ai";
 import { describe, expect, it } from "vitest";
 import { isSessionError, runtimeError } from "../src/errors.js";
-import { runtimeFailureFromError } from "../src/failure-projection.js";
+import { runtimeFailureFromAIErrorDetails, runtimeFailureFromError } from "../src/failure-projection.js";
 import { readRuntimeFailure } from "../src/failures.js";
 
 describe("Runtime errors", () => {
@@ -52,6 +52,41 @@ describe("Runtime errors", () => {
 				retryAfterMs: 30_000,
 			},
 		});
+	});
+
+	it("保留模型调用诊断，跨边界不携带任意附加字段", () => {
+		const details = {
+			faultLocation: "gateway",
+			api: "openai-responses",
+			transport: "sse",
+			durationMs: 300,
+			firstEventMs: 0,
+		} as const;
+		const failure = runtimeFailureFromAIErrorDetails({
+			code: AI_ERROR_CODES.TRANSPORT_FAILED,
+			message: "Bad Gateway",
+			retryable: true,
+			...details,
+		});
+		expect(failure.details).toEqual(details);
+		const settled = { ...details, retryStopReason: "attempts-exhausted", retryAttempts: 2 };
+		expect(readRuntimeFailure({ ...failure, details: { ...settled, rawResponse: "secret" } })?.details).toEqual(
+			settled,
+		);
+	});
+
+	it.each([
+		{ api: "https://private.invalid" },
+		{ transport: "auto" },
+		{ faultLocation: "proxy" },
+		{ durationMs: -1 },
+		{ firstEventMs: Number.NaN },
+		{ retryAttempts: 1.5 },
+		{ retryStopReason: "untrusted" },
+	])("拒绝未通过校验的诊断字段 %o", (details) => {
+		expect(
+			readRuntimeFailure({ code: "ERROR", origin: "provider", message: "failed", retryable: true, details }),
+		).toBeUndefined();
 	});
 
 	it("uses an explicit safe projection for non-AI boundary errors", () => {

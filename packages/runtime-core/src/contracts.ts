@@ -195,12 +195,13 @@ export interface RetryStartEvent extends SessionEventBase {
 	failure?: RuntimeFailure;
 }
 
-/** 自动重试结束：success=false 表示重试次数耗尽，随后会有一条 error 事件。 */
+/** 重试结束时保留最终失败；取消或接管不等同于次数耗尽。 */
 export interface RetryEndEvent extends SessionEventBase {
 	type: "retry.end";
 	success: boolean;
 	attempt: number;
 	finalError?: string;
+	failure?: RuntimeFailure;
 }
 
 export interface SessionExtensionEvent extends SessionEventBase, SessionExtensionObservation {}

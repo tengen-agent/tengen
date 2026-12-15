@@ -14,10 +14,14 @@ describe.each([
 	it("recognizes real SDK timeout and connection objects without changing their names", () => {
 		expect(normalize(new sdk.APIConnectionTimeoutError(), model)).toMatchObject({
 			code: "AI_TIMEOUT",
+			faultLocation: "network",
+			api: model.api,
 			retryable: true,
 		});
 		expect(normalize(new sdk.APIConnectionError({}), model)).toMatchObject({
 			code: "AI_TRANSPORT_FAILED",
+			faultLocation: "network",
+			api: model.api,
 			retryable: true,
 		});
 	});

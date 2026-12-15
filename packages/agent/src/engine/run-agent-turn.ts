@@ -461,24 +461,8 @@ function abortError(reason: unknown): Error {
 
 function failureOf(error: unknown): AgentRunResult["failure"] {
 	if (isAIError(error)) {
-		return {
-			code: error.code,
-			message: error.message,
-			retryable: error.retryable,
-			origin: "provider",
-			details: {
-				...(error.statusCode === undefined ? {} : { statusCode: error.statusCode }),
-				...(error.provider === undefined ? {} : { provider: error.provider }),
-				...(error.modelId === undefined ? {} : { modelId: error.modelId }),
-				...(error.requestId === undefined ? {} : { requestId: error.requestId }),
-				...(error.providerCode === undefined ? {} : { providerCode: error.providerCode }),
-				...(error.phase === undefined ? {} : { phase: error.phase }),
-				...(error.url === undefined ? {} : { url: error.url }),
-				...(error.responseHeaders === undefined ? {} : { responseHeaders: error.responseHeaders }),
-				...(error.responseBodyPreview === undefined ? {} : { responseBodyPreview: error.responseBodyPreview }),
-				...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }),
-			},
-		};
+		const { code, message, retryable, responseValidation: _validation, ...details } = getAIErrorDetails(error);
+		return { code, message, retryable, origin: "provider", details };
 	}
 	if (error instanceof Error) {
 		const code = "code" in error && typeof error.code === "string" ? error.code : error.name;

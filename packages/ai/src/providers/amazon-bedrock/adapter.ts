@@ -10,6 +10,7 @@ import {
 	createAssistantMessage as createProtocolAssistantMessage,
 } from "../../protocol/index.js";
 import { EmptyProviderStreamError, normalizeProviderError, validateWirePayload } from "../../provider-kit/index.js";
+import { ProviderStreamDiagnostics } from "../../provider-kit/stream-errors.js";
 import {
 	failLanguageModelStream,
 	type LanguageModelAdapter,
@@ -71,6 +72,7 @@ async function produceBedrockStream(
 ): Promise<void> {
 	const { model, context, options = {} } = request;
 	const output = createAssistantMessage(model);
+	const diagnostics = new ProviderStreamDiagnostics();
 	let client: BedrockRuntimeClient | undefined;
 	try {
 		if (options.signal?.aborted) throw new AIAbortedError();
@@ -78,11 +80,14 @@ async function produceBedrockStream(
 		options.onPayload?.(commandInput);
 		let response: Pick<ConverseStreamCommandOutput, "stream">;
 		if (send) {
+			diagnostics.begin();
 			response = await send(commandInput, options);
 		} else {
 			client = await createBedrockClient(options);
+			diagnostics.begin();
 			response = await client.send(new ConverseStreamCommand(commandInput), { abortSignal: options.signal });
 		}
+		diagnostics.streamStarted();
 		if (!response.stream) throw new EmptyProviderStreamError();
 		const reducer = new BedrockEventReducer(output, stream, model);
 		let receivedProviderEvent = false;
@@ -92,6 +97,7 @@ async function produceBedrockStream(
 				provider: model.provider,
 				payloadType: "Amazon Bedrock Converse stream event",
 			});
+			diagnostics.event();
 			reducer.consume(item);
 		}
 		if (!receivedProviderEvent) throw new EmptyProviderStreamError();
@@ -104,7 +110,7 @@ async function produceBedrockStream(
 	} catch (error) {
 		const normalizedError = options.signal?.aborted
 			? new AIAbortedError(undefined, { provider: model.provider, modelId: model.id, cause: error })
-			: normalizeProviderError(error, model);
+			: diagnostics.failure(normalizeProviderError(error, model), output);
 		failLanguageModelStream(stream, model, normalizedError, options.signal?.aborted ? "aborted" : "error", {
 			...output,
 			stopReason: options.signal?.aborted ? "aborted" : "error",

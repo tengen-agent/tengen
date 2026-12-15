@@ -47,6 +47,28 @@ const SAMPLES: ReadonlyArray<{ text: string; kind: ChatErrorKind }> = [
 ];
 
 describe("classifyChatError", () => {
+	it.each([
+		[
+			{ statusCode: 502, providerCode: "upstream_protocol_error" },
+			"Upstream returned an unsupported response.",
+			"gateway",
+		],
+		[{ statusCode: 504, faultLocation: "gateway" }, "Connection timed out", "gateway_timeout"],
+		[{ code: "AI_TRANSPORT_FAILED", faultLocation: "upstream" }, "ETIMEDOUT", "upstream"],
+		[{ providerCode: "upstream_timeout" }, "No response", "upstream"],
+		[{ providerCode: "rate_limit_error" }, "Slow down", "rate_limit"],
+		[{ providerCode: "timeout" }, "Try later", "timeout"],
+		[{ code: "AI_TIMEOUT" }, "", "timeout"],
+		[{ code: "AI_BILLING_REQUIRED", statusCode: 429 }, "Limit reached", "quota"],
+		[{ code: "AI_RATE_LIMITED" }, "429 insufficient_quota", "quota"],
+		[{ code: "AI_AUTHENTICATION_FAILED" }, "fetch failed", "auth"],
+		[{ code: "AI_STREAM_PROTOCOL_FAILED" }, "connection closed", "protocol"],
+		[{ faultLocation: "network" }, "Request 503 timed out", "network"],
+		[{ statusCode: 503 }, "Request 401 timed out", "server"],
+	] as const)("已知结构化故障 %o 不被文本误导", (details, text, kind) => {
+		expect(classifyChatError(text, { origin: "provider", ...details })).toBe(kind);
+	});
+
 	for (const { text, kind } of SAMPLES) {
 		it(`归类「${text.slice(0, 40) || "(空串)"}」→ ${kind}`, () => {
 			expect(classifyChatError(text)).toBe(kind);

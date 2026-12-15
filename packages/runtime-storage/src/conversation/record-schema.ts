@@ -154,6 +154,13 @@ const FailurePhaseSchema = Type.Union([
 ]);
 
 const FailureDiagnosticProperties = {
+	faultLocation: Type.Optional(
+		Type.Union([Type.Literal("network"), Type.Literal("server"), Type.Literal("gateway"), Type.Literal("upstream")]),
+	),
+	api: Type.Optional(Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" })),
+	transport: Type.Optional(Type.Union([Type.Literal("sse"), Type.Literal("websocket")])),
+	durationMs: Type.Optional(Type.Number({ minimum: 0 })),
+	firstEventMs: Type.Optional(Type.Number({ minimum: 0 })),
 	statusCode: Type.Optional(Type.Number()),
 	provider: Type.Optional(Type.String()),
 	modelId: Type.Optional(Type.String()),
@@ -210,7 +217,22 @@ const RuntimeFailureOriginSchema = Type.Union([
 
 const ReadRuntimeFailureOriginSchema = Type.Union([RuntimeFailureOriginSchema, Type.Literal("mcp")]);
 
-const RuntimeFailureDetailsSchema = Type.Object(FailureDiagnosticProperties, { additionalProperties: false });
+const RuntimeFailureDetailsSchema = Type.Object(
+	{
+		...FailureDiagnosticProperties,
+		retryAttempts: Type.Optional(Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })),
+		retryStopReason: Type.Optional(
+			Type.Union([
+				Type.Literal("disabled"),
+				Type.Literal("not-retryable"),
+				Type.Literal("attempts-exhausted"),
+				Type.Literal("retry-after-exceeds-max-delay"),
+				Type.Literal("invalid-settings"),
+			]),
+		),
+	},
+	{ additionalProperties: false },
+);
 
 const RuntimeFailureSchema = Type.Object(
 	{

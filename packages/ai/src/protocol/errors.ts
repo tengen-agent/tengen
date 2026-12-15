@@ -18,7 +18,35 @@ export const AI_ERROR_CODES = {
 
 export type AIErrorCode = (typeof AI_ERROR_CODES)[keyof typeof AI_ERROR_CODES];
 
-export interface AIErrorOptions {
+/** 客户端实际观察到的调用信息。缺失代表未知，不从错误文案推断。 */
+export interface AIRequestDiagnostics {
+	readonly faultLocation?: "gateway" | "server" | "network" | "upstream";
+	readonly api?: string;
+	readonly transport?: "sse" | "websocket";
+	readonly durationMs?: number;
+	readonly firstEventMs?: number;
+}
+
+export function readAIRequestDiagnostics(value: unknown): AIRequestDiagnostics {
+	if (!isRecord(value)) return {};
+	const { faultLocation, api, transport, durationMs, firstEventMs } = value;
+	return {
+		...(faultLocation === "gateway" ||
+		faultLocation === "server" ||
+		faultLocation === "network" ||
+		faultLocation === "upstream"
+			? { faultLocation }
+			: {}),
+		...(typeof api === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(api) ? { api } : {}),
+		...(transport === "sse" || transport === "websocket" ? { transport } : {}),
+		...(typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs >= 0 ? { durationMs } : {}),
+		...(typeof firstEventMs === "number" && Number.isFinite(firstEventMs) && firstEventMs >= 0
+			? { firstEventMs }
+			: {}),
+	};
+}
+
+export interface AIErrorOptions extends AIRequestDiagnostics {
 	retryable?: boolean;
 	statusCode?: number;
 	provider?: Provider;
@@ -49,7 +77,7 @@ export interface AIResponseValidationDetails {
 }
 
 /** 可安全跨事件边界传递的 Provider 失败字段；不包含 cause 或原始请求/响应。 */
-export interface AIErrorDetails {
+export interface AIErrorDetails extends AIRequestDiagnostics {
 	readonly code: AIErrorCode;
 	readonly message: string;
 	readonly retryable: boolean;
@@ -84,6 +112,11 @@ const VALIDATION_PAYLOAD_TYPE_LIMIT = 120;
 
 export class AIError extends Error {
 	readonly [AI_ERROR_MARKER] = true;
+	readonly faultLocation?: AIRequestDiagnostics["faultLocation"];
+	readonly api?: string;
+	readonly transport?: AIRequestDiagnostics["transport"];
+	readonly durationMs?: number;
+	readonly firstEventMs?: number;
 	readonly code: AIErrorCode;
 	readonly retryable: boolean;
 	readonly statusCode?: number;
@@ -101,6 +134,7 @@ export class AIError extends Error {
 	constructor(code: AIErrorCode, message: string, options: AIErrorOptions = {}) {
 		super(message, options.cause === undefined ? undefined : { cause: options.cause });
 		this.name = "AIError";
+		Object.assign(this, readAIRequestDiagnostics(options));
 		this.code = code;
 		this.retryable = options.retryable ?? false;
 		this.statusCode = options.statusCode;
@@ -144,10 +178,16 @@ export function isAIError(value: unknown): value is AIError {
 export function isAIErrorDetails(value: unknown): value is AIErrorDetails {
 	if (typeof value !== "object" || value === null) return false;
 	const details = value as Record<string, unknown>;
+	const diagnostics = readAIRequestDiagnostics(details);
 	return (
 		typeof details.code === "string" &&
 		typeof details.message === "string" &&
 		typeof details.retryable === "boolean" &&
+		details.faultLocation === diagnostics.faultLocation &&
+		details.api === diagnostics.api &&
+		details.transport === diagnostics.transport &&
+		details.durationMs === diagnostics.durationMs &&
+		details.firstEventMs === diagnostics.firstEventMs &&
 		(details.statusCode === undefined || typeof details.statusCode === "number") &&
 		(details.retryAfterMs === undefined || typeof details.retryAfterMs === "number") &&
 		(details.responseValidation === undefined ||
@@ -162,6 +202,7 @@ export function getAIErrorDetails(error: AIError): AIErrorDetails {
 	const url = sanitizeUrl(error.url);
 	const responseValidation = sanitizeResponseValidation(error.code, error.metadata);
 	return {
+		...readAIRequestDiagnostics(error),
 		code: error.code,
 		message: error.message,
 		retryable: error.retryable,
@@ -269,6 +310,7 @@ export function createAIErrorFromDetails(details: AIErrorDetails): AIError {
 		? sanitizeResponseValidation(details.code, details.responseValidation)
 		: undefined;
 	return new AIError(details.code, details.message, {
+		...readAIRequestDiagnostics(details),
 		retryable: details.retryable,
 		statusCode: details.statusCode,
 		provider: details.provider,
@@ -301,8 +343,22 @@ export function isProviderBillingFailure(message: string, statusCode?: number, p
 	);
 }
 
-export function isRetryableProviderFailure(message: string, statusCode?: number): boolean {
-	if (isProviderBillingFailure(message, statusCode)) return false;
-	if (statusCode === 408 || statusCode === 409 || statusCode === 429) return true;
-	return statusCode !== undefined && statusCode >= 500;
+// HTTP、SSE 及 SDK 错误共用。单独的 upstream_protocol_error 不能证明故障是瞬时的。
+const TRANSIENT_PROVIDER_CODES = new Set([
+	"upstream_error",
+	"upstream_timeout",
+	"upstream_connection_error",
+	"upstream_stream_error",
+	"server_error",
+	"internal_error",
+	"overloaded_error",
+	"rate_limit_error",
+	"service_unavailable",
+	"timeout",
+]);
+
+export function isRetryableProviderFailure(message: string, statusCode?: number, providerCode?: string): boolean {
+	if (isProviderBillingFailure(message, statusCode, providerCode)) return false;
+	if (statusCode === undefined) return providerCode !== undefined && TRANSIENT_PROVIDER_CODES.has(providerCode);
+	return statusCode === 408 || statusCode === 409 || statusCode === 429 || statusCode >= 500;
 }

@@ -1,5 +1,6 @@
 import { AIAbortedError } from "../../protocol/index.js";
 import { EmptyProviderStreamError, normalizeProviderError, validateWirePayload } from "../../provider-kit/index.js";
+import { ProviderStreamDiagnostics } from "../../provider-kit/stream-errors.js";
 import {
 	failLanguageModelStream,
 	type LanguageModelAdapter,
@@ -58,6 +59,7 @@ async function produceGoogleGeminiCliStream(
 ): Promise<void> {
 	const { model, context, options } = request;
 	let output = createGoogleAssistantMessage(model);
+	const diagnostics = new ProviderStreamDiagnostics();
 	try {
 		if (options?.signal?.aborted) throw new AIAbortedError();
 		const { accessToken, projectId } = parseGoogleCloudCodeCredentials(model, options?.apiKey);
@@ -65,6 +67,7 @@ async function produceGoogleGeminiCliStream(
 		options?.onPayload?.(body);
 		const headers = buildGoogleCloudCodeHeaders(model, accessToken, options);
 		const bodyJson = JSON.stringify(body);
+		diagnostics.begin("sse");
 		const initial = await fetchGoogleCloudCodeResponse(
 			resolveGoogleCloudCodeEndpoints(model),
 			headers,
@@ -80,11 +83,13 @@ async function produceGoogleGeminiCliStream(
 			if (options?.signal?.aborted) throw new AIAbortedError();
 			if (attempt > 0) {
 				await sleepWithAbort(EMPTY_STREAM_BASE_DELAY_MS * 2 ** (attempt - 1), options?.signal);
+				diagnostics.begin("sse");
 				response = await assertGoogleCloudCodeResponse(
 					await fetchGoogleCloudCodeUrl(initial.requestUrl, headers, bodyJson, options),
 				);
 			}
 
+			diagnostics.streamStarted();
 			const reducer = new GeminiEventReducer(output, model, stream);
 			let receivedProviderEvent = false;
 			for await (const rawChunk of parseGoogleCloudCodeResponse(response, options?.signal)) {
@@ -97,6 +102,7 @@ async function produceGoogleGeminiCliStream(
 					provider: model.provider,
 					payloadType: "Cloud Code Assist stream event",
 				});
+				diagnostics.event();
 				if (chunk.response) reducer.consume(chunk.response);
 			}
 			if (!receivedProviderEvent) {
@@ -123,7 +129,7 @@ async function produceGoogleGeminiCliStream(
 			model,
 			options?.signal?.aborted
 				? new AIAbortedError(undefined, { provider: model.provider, modelId: model.id, cause: error })
-				: normalizeProviderError(error, model),
+				: diagnostics.failure(normalizeProviderError(error, model), output),
 			options?.signal?.aborted ? "aborted" : "error",
 			{
 				...output,

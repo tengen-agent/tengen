@@ -231,7 +231,10 @@ describe("OpenAI Responses SDK WebSocket", () => {
 		expect((await invoke()).stopReason).toBe("stop");
 		expect(posts).toHaveLength(1);
 		expect(upgrades).toHaveLength(1);
-		expect((await invoke({ transport: "websocket" })).stopReason).toBe("error");
+		expect(await invoke({ transport: "websocket" })).toMatchObject({
+			stopReason: "error",
+			failure: { transport: "websocket", phase: "response", statusCode: 426 },
+		});
 		expect(posts).toHaveLength(1);
 	});
 
@@ -244,7 +247,10 @@ describe("OpenAI Responses SDK WebSocket", () => {
 
 	it("does not replay a request when the socket closes before a terminal event", async () => {
 		const { invoke, posts, frames } = await endpoint((socket) => socket.close());
-		expect((await invoke()).stopReason).toBe("error");
+		expect(await invoke()).toMatchObject({
+			stopReason: "error",
+			failure: { transport: "websocket", phase: "stream", retryable: false },
+		});
 		expect(frames).toHaveLength(1);
 		expect(posts).toHaveLength(0);
 	});

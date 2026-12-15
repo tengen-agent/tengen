@@ -3,6 +3,7 @@ import { runtimeFailureFromError } from "../failure-projection.js";
 import type { RuntimeObservationContext, RuntimeObservationPublisher } from "../observation/index.js";
 import type {
 	RuntimeRetryDelay,
+	RuntimeRetryStop,
 	RuntimeTurnRetryController,
 	RuntimeTurnRetryEvent,
 	RuntimeTurnRetryPolicy,
@@ -69,6 +70,7 @@ export class RuntimeTurnRetryCoordinator implements RuntimeTurnRetryController {
 		executeRetry: () => Promise<T>,
 		readFailure: (result: T) => RuntimeFailure | undefined,
 		isSuperseded?: (result: T) => boolean,
+		onPolicyStop?: (stop: RuntimeRetryStop) => void,
 	): Promise<T> {
 		const operation = new AbortController();
 		this.activeOperations.add(operation);
@@ -81,6 +83,9 @@ export class RuntimeTurnRetryCoordinator implements RuntimeTurnRetryController {
 				if (isSuperseded?.(result)) return this.finishStopped(operation, result, completedRetries, "superseded");
 				const decision = this.options.policy.decide({ failure, completedRetries });
 				if (decision.action === "stop") {
+					const stop = { retryStopReason: decision.reason, retryAttempts: completedRetries };
+					failure = { ...failure, details: { ...failure.details, ...stop } };
+					onPolicyStop?.(stop);
 					if (failure.retryable && decision.reason !== "disabled") {
 						this.recordIssue(decision.reason, completedRetries, failure);
 					}

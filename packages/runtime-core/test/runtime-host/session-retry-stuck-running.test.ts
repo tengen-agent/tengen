@@ -16,6 +16,37 @@ import type { RuntimeSession } from "../../src/runtime-host/kernel-runtime-sessi
  * kernel Session 已经 idle，停止按钮的 cancel() 直接早退，用户彻底卡死。
  */
 describe("自动重试尝试抛错后的回合终结", () => {
+	it.each([
+		{ enabled: true, retryAttempts: 1, retryStopReason: "attempts-exhausted" },
+		{ enabled: false, retryAttempts: 0, retryStopReason: "disabled" },
+	])(
+		"用户发送请求失败后，反馈实际重试次数和策略停止原因 $retryStopReason",
+		async ({ enabled, retryAttempts, retryStopReason }) => {
+			const listeners: Array<(event: SessionEvent) => void> = [];
+			const observed: SessionEvent[] = [];
+			const fail = async (turnId: string) => {
+				emitFailedTurn(listeners, turnId);
+				return { status: "failed", sessionId: "session-1", turnId, error: failure(), messages: [] };
+			};
+			const session = { prompt: () => fail("initial"), retry: () => fail("retry") } as unknown as RuntimeSession;
+			const host = withRuntimeHostSessionRetry(session, baseAssembly(listeners), {
+				policy: new ConfigurableRuntimeTurnRetryPolicy({
+					readSettings: () => ({ enabled, baseDelayMs: 0, maxRetries: 1 }),
+				}),
+				readFailure: () => failure(),
+			});
+			host.corePorts.eventStream.subscribe((event) => observed.push(event));
+			const result = await host.corePorts.turnControl.prompt({ text: "继续" });
+			const details = { retryAttempts, retryStopReason };
+			expect(result).toMatchObject({ status: "failed", error: { ...failure(), details } });
+			expect(observed.at(-2)).toMatchObject({ type: "error", retryAttempts, error: { ...failure(), details } });
+			expect(observed.at(-1)).toMatchObject({ type: "session.lifecycle", phase: "agent_end" });
+			if (enabled) expect(observed.at(-3)).toMatchObject({ type: "retry.end", failure: { details } });
+			else expect(observed.some((event) => event.type === "retry.end")).toBe(false);
+			await host.lifecycle.dispose();
+		},
+	);
+
 	it("重试抛错也要把 running 落回 false", async () => {
 		const emitted: Array<(event: SessionEvent) => void> = [];
 		const reasons: Array<{ running: boolean; reason: RunningChangedReason | undefined }> = [];
@@ -264,6 +295,7 @@ describe("自动重试被其他回合接管", () => {
 			(event) => event.type === "conversation.turn.started" && event.turnId === "turn-c",
 		);
 		expect(observed[retryEnd]).toMatchObject({ success: false, failure: { code: "RETRY_SUPERSEDED" } });
+		expect(observed[failed]).toMatchObject({ retryAttempts: 0 });
 		expect(retryEnd).toBeLessThan(failed);
 		expect(failed).toBeLessThan(continuationStart);
 		expect(observed.filter((event) => event.type === "retry.end")).toHaveLength(1);

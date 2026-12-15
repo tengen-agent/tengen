@@ -7,6 +7,7 @@ import {
 	createAssistantMessage as createProtocolAssistantMessage,
 } from "../../protocol/index.js";
 import { EmptyProviderStreamError, requireProviderCredential, validateWirePayload } from "../../provider-kit/index.js";
+import { ProviderStreamDiagnostics } from "../../provider-kit/stream-errors.js";
 import {
 	failLanguageModelStream,
 	type LanguageModelAdapter,
@@ -99,6 +100,7 @@ async function produceOpenAICompletions(
 ): Promise<void> {
 	const { model, context, options } = request;
 	const output = createAssistantMessage(model);
+	const diagnostics = new ProviderStreamDiagnostics();
 	const requestAbort = createLinkedAbortSignal(options?.signal);
 	let rawFinishReason: string | undefined;
 	let responseId: string | undefined;
@@ -115,7 +117,9 @@ async function produceOpenAICompletions(
 		);
 		const params = buildOpenAICompletionsParams(model, context, options);
 		options?.onPayload?.(params);
+		diagnostics.begin("sse");
 		const response = await client.chat.completions.create(params, { signal: requestAbort.signal });
+		diagnostics.streamStarted();
 		stream.push({ type: "start", partial: output });
 
 		let currentBlock: TextContent | ThinkingContent | PartialToolCall | null = null;
@@ -169,6 +173,7 @@ async function produceOpenAICompletions(
 				provider: model.provider,
 				payloadType: "OpenAI chat completion chunk",
 			});
+			diagnostics.event();
 			if (chunk.usage) updateUsage(output, model, chunk);
 			const choice = chunk.choices[0];
 			if (!choice) continue;
@@ -276,7 +281,7 @@ async function produceOpenAICompletions(
 	} catch (error) {
 		const normalized = options?.signal?.aborted
 			? new AIAbortedError(undefined, { cause: error })
-			: normalizeOpenAISdkError(error, model);
+			: diagnostics.failure(normalizeOpenAISdkError(error, model), output);
 		resolveMetadata({
 			finishReason: { unified: normalized.code === "AI_ABORTED" ? "aborted" : "error" },
 			response: responseId ? { responseId } : undefined,
