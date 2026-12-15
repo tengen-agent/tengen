@@ -1,4 +1,4 @@
-import type { ModelTransportPreference } from "@tengen/ai/protocol";
+import type { AnthropicThinkingProtocol, ModelTransportPreference } from "@tengen/ai/protocol";
 
 export type ImageGenerationProtocol = "openai-images" | "google-gemini" | "openai-responses";
 
@@ -38,6 +38,7 @@ export interface ModelsConfigData {
 			/** 该服务商是否经应用代理出网；缺省跟随全局，显式 false 才排除。 */
 			useProxy?: boolean;
 			transportPreference?: ModelTransportPreference;
+			fineGrainedToolStreaming?: boolean;
 			/** 用户手动停用：保留配置与密钥，但不参与模型列表与请求。缺省视为启用。 */
 			disabled?: boolean;
 			models?: Array<{
@@ -47,6 +48,7 @@ export interface ModelsConfigData {
 				name?: string;
 				api?: string;
 				reasoning?: boolean;
+				thinkingProtocol?: AnthropicThinkingProtocol;
 				reasoningLevels?: string[];
 				defaultReasoningLevel?: string;
 				input?: string[];

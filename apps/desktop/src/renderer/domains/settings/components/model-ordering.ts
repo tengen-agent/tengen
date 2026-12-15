@@ -69,31 +69,3 @@ export function pinModelToTop<T extends { readonly id: string }>(models: readonl
 	if (!first || first.id === modelId) return null;
 	return reorderProviderModels(models, modelId, first.id);
 }
-
-/**
- * 刷新预设服务商模型列表时保留用户已调整的顺序：
- * - 仍在最新上游列表里的旧模型按本地既有顺序保留（并刷新为最新元数据）；
- * - 上游新增的模型按上游顺序追加在末尾，不打乱用户排在前面的常用模型。
- */
-export function mergePreservingModelOrder<T extends { readonly id: string }>(
-	existing: readonly T[] | undefined,
-	incoming: readonly T[],
-): T[] {
-	if (!existing || existing.length === 0) return [...incoming];
-	const incomingById = new Map(incoming.map((item) => [item.id, item]));
-	const merged: T[] = [];
-	const seen = new Set<string>();
-
-	for (const oldItem of existing) {
-		const refreshed = incomingById.get(oldItem.id);
-		if (!refreshed || seen.has(oldItem.id)) continue;
-		merged.push(refreshed);
-		seen.add(oldItem.id);
-	}
-	for (const freshItem of incoming) {
-		if (seen.has(freshItem.id)) continue;
-		merged.push(freshItem);
-		seen.add(freshItem.id);
-	}
-	return merged;
-}

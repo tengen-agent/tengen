@@ -55,6 +55,34 @@ const REASONING_FORM: ModelFormState = {
 	defaultReasoningLevel: "low",
 };
 
+describe("模型思考协议", () => {
+	it("模型覆盖端点 API 时更新选择器；关闭推理只禁用，不清空协议和档位", () => {
+		render(<Harness initial={REASONING_FORM} providerApi="openai-responses" />);
+		const name = "thinkingProtocol.label";
+		expect(screen.queryByRole("button", { name })).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "apiType" }));
+		fireEvent.click(screen.getByRole("button", { name: "modelApi.anthropic-messages" }));
+		const select = () => screen.getByRole("button", { name }) as HTMLButtonElement;
+		expect(select().textContent).toBe("thinkingProtocol.auto");
+		fireEvent.click(select());
+		fireEvent.click(screen.getByRole("button", { name: "thinkingProtocol.adaptive" }));
+		fireEvent.click(screen.getByText("supportsReasoning"));
+		expect(select().disabled).toBe(true);
+		fireEvent.click(screen.getByText("supportsReasoning"));
+		expect(select().textContent).toBe("thinkingProtocol.adaptive");
+		expect(levelInputs()).toEqual(REASONING_FORM.reasoningLevels);
+	});
+
+	it("继承端点时加载 Messages 档位预设，模型覆盖为 Bedrock 时隐藏协议", () => {
+		render(<Harness initial={{ ...emptyModel, reasoning: true }} providerApi="anthropic-messages" />);
+		fireEvent.click(screen.getByRole("button", { name: "reasoningLoadPreset" }));
+		expect(levelInputs()).toEqual(["low", "medium", "high"]);
+		fireEvent.click(screen.getByRole("button", { name: "apiType" }));
+		fireEvent.click(screen.getByRole("button", { name: "modelApi.bedrock-converse-stream" }));
+		expect(screen.queryByRole("button", { name: "thinkingProtocol.label" })).toBeNull();
+	});
+});
+
 describe("ModelsModelForm reasoning level drag", () => {
 	it("reorders the added levels when a row is dropped below another one", () => {
 		render(<Harness initial={REASONING_FORM} />);

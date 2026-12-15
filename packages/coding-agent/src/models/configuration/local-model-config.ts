@@ -1,5 +1,5 @@
 import { Value } from "@sinclair/typebox/value";
-import type { Api, Model } from "@tengen/ai";
+import { type Api, isAnthropicMessagesApi, type Model } from "@tengen/ai";
 import {
 	type CodingAgentConfigurationValueResolver,
 	literalCodingAgentConfigurationValueResolver,
@@ -116,6 +116,7 @@ export function loadLocalModelConfig(
 				headers: provider.headers,
 				apiKey: provider.apiKey,
 				transportPreference: provider.transportPreference,
+				fineGrainedToolStreaming: provider.fineGrainedToolStreaming,
 				retiredModelIds: retired?.length ? new Set(retired.map((model) => model.id)) : undefined,
 			});
 			validProviders[name] = provider;
@@ -192,6 +193,9 @@ function parseModels(
 				provider: providerName,
 				baseUrl: provider.baseUrl as string,
 				reasoning: definition.reasoning ?? Boolean(definition.reasoningLevels?.length),
+				...(isAnthropicMessagesApi(rawApi) && definition.thinkingProtocol
+					? { thinkingProtocol: definition.thinkingProtocol }
+					: {}),
 				...(definition.reasoningLevels === undefined ? {} : { reasoningLevels: [...definition.reasoningLevels] }),
 				...(definition.defaultReasoningLevel === undefined
 					? {}

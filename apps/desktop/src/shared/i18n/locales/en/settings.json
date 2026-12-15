@@ -655,6 +655,7 @@
     "endpointNamePlaceholder": "e.g. ollama, lm-studio",
     "endpointUrlPlaceholder": "e.g. http://localhost:11434/v1",
     "transportLabel": "Transport preference",
+    "fineGrainedToolStreaming": "Fine-grained tool streaming",
     "transportWebSocket": "Prefer WebSocket",
     "transportSse": "SSE only",
     "transportDescriptions": {
@@ -1080,6 +1081,20 @@
   "imageGenerationProtocol": "Image protocol",
   "imageGenerationProtocolAuto": "Auto (infer from provider API type)",
   "imageGenerationHint": "Checked models can be selected in Agent → Images, reusing this provider's base URL, API key, and headers.",
+  "thinkingProtocol": {
+    "label": "Thinking protocol",
+    "modelLabel": "Thinking protocol for {{model}}",
+    "auto": "Automatic",
+    "standard": "Standard",
+    "adaptive": "Adaptive",
+    "hints": {
+      "auto": "Choose standard or adaptive thinking based on the model ID.",
+      "standard": "Use a fixed thinking token budget for the selected reasoning level.",
+      "adaptive": "Let the model adjust thinking based on task complexity and the selected effort."
+    },
+    "disabled": "Enable reasoning support to select a thinking protocol.",
+    "saveFailed": "Could not save the model’s thinking protocol"
+  },
   "reasoningLevels": "Reasoning levels",
   "reasoningLevelsEmpty": "No levels set (non-reasoning model). When empty, the client falls back to the API-type preset.",
   "reasoningLevelPlaceholder": "low / medium / high / max",

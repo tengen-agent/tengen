@@ -7,13 +7,13 @@ import type {
 import { waitForCommittedPaint } from "@shared/lib/committed-paint";
 import { localModelsConfigAtom, modelCatalog } from "@shared/store/model-catalog";
 import { showToast } from "@shared/store/toast-atoms";
-import { supportsModelTransportPreference } from "@tengen/ai/protocol";
+import { type AnthropicThinkingProtocol, isAnthropicMessagesApi } from "@tengen/ai/protocol";
 import { useAtomValue } from "jotai";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isImageOnlyModelApi } from "../../../../shared/image-generation-models";
 import { deselectModels, filterFetchedModels, selectModels, toggleModelSelection } from "./fetched-models";
-import { REMOVED_CODEX_API, RESPONSES_API } from "./model-api-options";
+import { endpointPreferences, REMOVED_CODEX_API, RESPONSES_API } from "./model-api-options";
 import { pinModelToTop, pinProviderToTop, reorderProviderModels, reorderProvidersMap } from "./model-ordering";
 import { headersRecordToRows, type ProviderHeaderRow, rowsToHeadersRecord } from "./provider-headers";
 import { recordSettingsUsage } from "./recordSettingsUsage";
@@ -27,6 +27,7 @@ export interface ProviderFormState {
 	apiKey: string;
 	api: string;
 	transportPreference?: ProviderEntry["transportPreference"];
+	fineGrainedToolStreaming?: boolean;
 	headers: ProviderHeaderRow[];
 	authHeader: boolean;
 }
@@ -36,6 +37,7 @@ export interface ModelFormState {
 	name: string;
 	api: string;
 	reasoning: boolean;
+	thinkingProtocol: AnthropicThinkingProtocol;
 	reasoningLevels: string[];
 	defaultReasoningLevel: string;
 	input: string[];
@@ -152,6 +154,7 @@ export const emptyModel: ModelFormState = {
 	name: "",
 	api: "",
 	reasoning: false,
+	thinkingProtocol: "auto",
 	reasoningLevels: [],
 	defaultReasoningLevel: "",
 	input: ["text"],
@@ -219,9 +222,7 @@ export function useModelsSettingsModel(): ModelsSettingsModel {
 			baseUrl: providerForm.baseUrl.trim() || undefined,
 			apiKey: providerForm.apiKey.trim() || undefined,
 			api: providerForm.api || undefined,
-			...(supportsModelTransportPreference(providerForm.api) && providerForm.transportPreference
-				? { transportPreference: providerForm.transportPreference }
-				: {}),
+			...endpointPreferences(providerForm),
 			headers,
 			authHeader: providerForm.authHeader || undefined,
 		};
@@ -261,6 +262,7 @@ export function useModelsSettingsModel(): ModelsSettingsModel {
 			const providerData = providerFormToData();
 			const updated: ProviderEntry = { ...existing, ...providerData };
 			if (!providerData.transportPreference) delete updated.transportPreference;
+			if (providerData.fineGrainedToolStreaming === undefined) delete updated.fineGrainedToolStreaming;
 			// 退役的专用接入使用 OAuth，不能把旧凭据复用到新的 API 端点。
 			if (existing.api === REMOVED_CODEX_API) delete updated.credentialRef;
 			else if (!providerData.apiKey && existing.apiKey) updated.apiKey = existing.apiKey;
@@ -361,6 +363,7 @@ export function useModelsSettingsModel(): ModelsSettingsModel {
 				apiKey: "",
 				api: provider.api || "openai-completions",
 				transportPreference: provider.transportPreference,
+				fineGrainedToolStreaming: provider.fineGrainedToolStreaming,
 				headers: headersRecordToRows(provider.api === REMOVED_CODEX_API ? undefined : provider.headers),
 				authHeader: provider.authHeader ?? false,
 			});
@@ -750,7 +753,8 @@ function modelToForm(model: ModelEntry): ModelFormState {
 		id: model.id,
 		name: model.name || "",
 		api: model.api || "",
-		reasoning: model.reasoning ?? false,
+		reasoning: model.reasoning ?? Boolean(model.reasoningLevels?.length),
+		thinkingProtocol: model.thinkingProtocol ?? "auto",
 		reasoningLevels: model.reasoningLevels ?? [],
 		defaultReasoningLevel: model.defaultReasoningLevel ?? "",
 		input: model.input ?? ["text"],
@@ -768,7 +772,9 @@ function formToModelDef(form: ModelFormState, providerApi?: string): ModelEntry 
 	};
 	if (form.name.trim()) model.name = form.name.trim();
 	if (form.api) model.api = form.api;
-	const imageOnly = isImageOnlyModelApi(form.api || providerApi);
+	const api = form.api || providerApi;
+	if (isAnthropicMessagesApi(api) && form.thinkingProtocol !== "auto") model.thinkingProtocol = form.thinkingProtocol;
+	const imageOnly = isImageOnlyModelApi(api);
 	if (!imageOnly) {
 		if (form.reasoning) {
 			model.reasoning = true;

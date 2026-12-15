@@ -1,4 +1,5 @@
 import type { ImageGenerationProtocol } from "@preload/api.js";
+import { isAnthropicMessagesApi } from "@tengen/ai/protocol";
 import { getReasoningPreset } from "@tengen/ai/reasoning-presets";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -12,7 +13,7 @@ import {
 	IMAGE_GENERATION_PROTOCOL_OPTIONS,
 	isImageOnlyModelApi,
 } from "../../../../shared/image-generation-models";
-import { buildModelApiOptions, REMOVED_CODEX_API } from "./model-api-options";
+import { buildModelApiOptions, REMOVED_CODEX_API, thinkingProtocolSelect } from "./model-api-options";
 import {
 	CANDIDATE_REASONING_LEVELS,
 	INPUT_OPTIONS,
@@ -37,7 +38,9 @@ export function ModelsModelForm({
 		() => [{ value: "", label: imageProtocolAutoLabel }, ...IMAGE_GENERATION_PROTOCOL_OPTIONS],
 		[imageProtocolAutoLabel],
 	);
-	const imageOnly = isImageOnlyModelApi(form.api || providerApi);
+	const effectiveApi = form.api || providerApi || "";
+	const imageOnly = isImageOnlyModelApi(effectiveApi);
+	const messages = isAnthropicMessagesApi(effectiveApi);
 
 	const toggleInput = (value: string) => {
 		setForm((current) => {
@@ -85,7 +88,7 @@ export function ModelsModelForm({
 					}
 					options={apiOptions}
 				/>
-				{(form.api || providerApi) === REMOVED_CODEX_API && (
+				{effectiveApi === REMOVED_CODEX_API && (
 					<p role="alert" className="mt-1 text-[11px] text-destructive">{t("modelSettings.removedCodexHint")}</p>
 				)}
 			</div>
@@ -183,7 +186,24 @@ export function ModelsModelForm({
 							label={t("supportsReasoning")}
 						/>
 					</div>
-					{form.reasoning && <ReasoningLevelsEditor form={form} setForm={setForm} />}
+					{messages && (
+						<div className="col-span-2">
+							<div className="mb-1 text-[11px] text-muted-foreground">{t("thinkingProtocol.label")}</div>
+							<MotionSelect
+								aria-label={t("thinkingProtocol.label")}
+								triggerClassName="w-full"
+								{...thinkingProtocolSelect(t, form.thinkingProtocol, !form.reasoning, (thinkingProtocol) =>
+									setForm((current) => ({ ...current, thinkingProtocol })),
+								)}
+							/>
+							<p className="mt-1 text-[11px] text-muted-foreground">
+								{form.reasoning ? t(`thinkingProtocol.hints.${form.thinkingProtocol}`) : t("thinkingProtocol.disabled")}
+							</p>
+						</div>
+					)}
+					{form.reasoning && (
+						<ReasoningLevelsEditor form={form} setForm={setForm} api={messages ? "anthropic-messages" : effectiveApi} />
+					)}
 				</>
 			)}
 		</div>
@@ -210,18 +230,21 @@ function DropLine({ visible }: { visible: boolean }): JSX.Element {
 function ReasoningLevelsEditor({
 	form,
 	setForm,
+	api,
 }: {
+	api: string;
 	form: ModelFormState;
 	setForm: React.Dispatch<React.SetStateAction<ModelFormState>>;
 }): JSX.Element {
 	const { t } = useTranslation("settings");
 	const levels = form.reasoningLevels;
+	const preset = getReasoningPreset(api);
 	const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
 	/** 拖拽落点：插到该下标之前；等于档位数表示插到末尾。 */
 	const [dropIndex, setDropIndex] = useState<number | null>(null);
 
 	const candidates = [
-		...new Set([...(getReasoningPreset(form.api)?.levels ?? []), ...CANDIDATE_REASONING_LEVELS]),
+		...new Set([...(preset?.levels ?? []), ...CANDIDATE_REASONING_LEVELS]),
 	].filter((candidate) => !levels.includes(candidate));
 
 	const endDrag = (): void => {
@@ -360,20 +383,15 @@ function ReasoningLevelsEditor({
 					>
 						{t("reasoningAdd")}
 					</Button>
-					{getReasoningPreset(form.api) && (
+					{preset && (
 						<Button
 							variant="field"
 							size="xs"
-							onClick={() => {
-								const preset = getReasoningPreset(form.api);
-								if (preset) {
-									setForm((current) => ({
-										...current,
-										reasoningLevels: [...preset.levels],
-										defaultReasoningLevel: preset.default,
-									}));
-								}
-							}}
+							onClick={() => setForm((current) => ({
+								...current,
+								reasoningLevels: [...preset.levels],
+								defaultReasoningLevel: preset.default,
+							}))}
 						>
 							{t("reasoningLoadPreset")}
 						</Button>

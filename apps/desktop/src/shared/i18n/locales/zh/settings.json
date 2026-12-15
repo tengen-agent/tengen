@@ -655,6 +655,7 @@
     "endpointNamePlaceholder": "例如：ollama, lm-studio",
     "endpointUrlPlaceholder": "例如：http://localhost:11434/v1",
     "transportLabel": "传输偏好",
+    "fineGrainedToolStreaming": "细粒度流式传输",
     "transportWebSocket": "优先 WebSocket",
     "transportSse": "仅 SSE",
     "transportDescriptions": {
@@ -1080,6 +1081,20 @@
   "imageGenerationProtocol": "生图协议",
   "imageGenerationProtocolAuto": "自动推断（按服务商 API 类型）",
   "imageGenerationHint": "勾选后可在「Agent 配置 → 图片」中直接选用，自动复用当前服务商的地址、API Key 与请求头。",
+  "thinkingProtocol": {
+    "label": "思考协议",
+    "modelLabel": "{{model}} 的思考协议",
+    "auto": "自动",
+    "standard": "标准",
+    "adaptive": "自适应",
+    "hints": {
+      "auto": "根据模型 ID 自动选择标准或自适应思考协议。",
+      "standard": "按推理档位为思考分配固定的 Token 预算。",
+      "adaptive": "模型根据任务复杂度和所选推理强度动态调整思考量。"
+    },
+    "disabled": "开启「支持推理/思考」后可选择思考协议。",
+    "saveFailed": "无法保存模型的思考协议"
+  },
   "reasoningLevels": "推理档位",
   "reasoningLevelsEmpty": "未设置档位（非推理模型）。留空时客户端回退到 API 类型内置预设。",
   "reasoningLevelPlaceholder": "low / medium / high / max",

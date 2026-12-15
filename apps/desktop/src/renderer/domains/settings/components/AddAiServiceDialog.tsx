@@ -3,9 +3,8 @@ import {
 	type AddAiServicePresetOption,
 	type AddAiServiceSelectedPreset,
 } from "@tengen-agent/theme-ui/settings";
-import { type ModelTransportPreference, supportsModelTransportPreference } from "@tengen/ai/protocol";
 import { EndpointTransportField } from "./EndpointTransportField";
-import { apiLabel } from "./model-api-options";
+import { apiLabel, type EndpointPreferences, endpointPreferences } from "./model-api-options";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { PresetProviderRow, PresetProvidersSectionModel } from "./usePresetProvidersSectionModel";
@@ -33,7 +32,7 @@ export function AddAiServiceDialog({
 }): JSX.Element {
 	const { t } = useTranslation("settings");
 	const [search, setSearch] = useState("");
-	const [transportPreference, setTransportPreference] = useState<ModelTransportPreference>();
+	const [preferences, setPreferences] = useState<EndpointPreferences>({});
 	const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
 
 	useEffect(() => {
@@ -133,14 +132,14 @@ export function AddAiServiceDialog({
 			presetModel.onOpenManagedGuide();
 			return;
 		}
-		setTransportPreference(row.transportPreference);
+		setPreferences(endpointPreferences(row));
 		setSelectedPresetId(row.id);
 	};
 
 	const handleSubmitPresetKey = (): void => {
 		if (!selectedRow) return;
 		void (async () => {
-			const adopted = await presetModel.onAdopt({ ...selectedRow, transportPreference });
+			const adopted = await presetModel.onAdopt({ ...selectedRow, ...preferences });
 			if (adopted) {
 				onOpenChange(false);
 			}
@@ -192,8 +191,8 @@ export function AddAiServiceDialog({
 				copyApiKey: presetModel.labels.copyApiKey,
 			}}
 		>
-			{selectedRow && !selectedRow.managedBy && supportsModelTransportPreference(selectedRow.api) && (
-				<EndpointTransportField value={transportPreference} onChange={setTransportPreference} disabled={presetModel.saving} />
+			{selectedRow && !selectedRow.managedBy && (
+				<EndpointTransportField api={selectedRow.api} value={preferences} onChange={setPreferences} disabled={presetModel.saving} />
 			)}
 		</AddAiServiceDialogView>
 	);

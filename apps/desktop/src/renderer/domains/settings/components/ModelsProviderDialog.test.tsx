@@ -63,6 +63,29 @@ afterEach(() => {
 });
 
 describe("端点传输偏好", () => {
+	it("Messages 端点默认开启细粒度流式传输，关闭后重新编辑保留，换协议后清除", async () => {
+		const name = "modelSettings.fineGrainedToolStreaming";
+		const initial = { providers: { primary: { api: "anthropic-messages" }, other: { api: "anthropic-messages" } } };
+		const first = renderEditDialog(initial, "primary");
+		const toggle = await screen.findByRole("switch", { name });
+		expect(toggle.getAttribute("aria-checked")).toBe("true");
+		fireEvent.click(toggle);
+		fireEvent.click(screen.getByRole("button", { name: "save" }));
+		await waitFor(() => expect(first.savedConfigs).toHaveLength(1));
+		const saved = first.savedConfigs[0]!;
+		expect(saved.providers.primary?.fineGrainedToolStreaming).toBe(false);
+		expect(saved.providers.other).toEqual(initial.providers.other);
+		first.unmount();
+		const second = renderEditDialog(saved, "primary");
+		expect((await screen.findByRole("switch", { name })).getAttribute("aria-checked")).toBe("false");
+		fireEvent.click(screen.getByRole("button", { name: "apiType" }));
+		fireEvent.click(await screen.findByRole("button", { name: "modelApi.openai-responses" }));
+		expect(screen.queryByRole("switch", { name })).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "save" }));
+		await waitFor(() => expect(second.savedConfigs).toHaveLength(1));
+		expect(second.savedConfigs[0]?.providers.primary).not.toHaveProperty("fineGrainedToolStreaming");
+	});
+
 	it.each(["azure-openai-responses", "nvidia-openai-responses", "anthropic-messages"])(
 		"切换到 %s 时隐藏并清除传输偏好，不改动其他端点",
 		async (api) => {

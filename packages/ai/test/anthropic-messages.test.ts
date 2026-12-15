@@ -1,6 +1,7 @@
 import { Type } from "@sinclair/typebox";
 import { describe, expect, it } from "vitest";
 import { convertMessages } from "../src/providers/anthropic/messages.js";
+import { buildAnthropicParams } from "../src/providers/anthropic/request.js";
 import { convertTools } from "../src/providers/anthropic/tools.js";
 import type { Message, Model, Tool } from "../src/types.js";
 
@@ -149,6 +150,20 @@ describe("Anthropic message conversion", () => {
 				{ type: "text", text: "Done" },
 			],
 		});
+	});
+
+	it.each([false, true])("端点开关只改变工具参数的增量传输，OAuth=%s", (oauth) => {
+		const tools = ["edit", "write"].map((name) => ({ name, description: name, parameters: Type.Object({}) }));
+		const context = { messages: [], tools };
+		const enabled = buildAnthropicParams({ ...model, fineGrainedToolStreaming: true }, context, oauth);
+		const disabled = buildAnthropicParams({ ...model, fineGrainedToolStreaming: false }, context, oauth);
+		expect(enabled.tools).toMatchObject(
+			(oauth ? ["Edit", "Write"] : ["edit", "write"]).map((name) => ({ name, eager_input_streaming: true })),
+		);
+		expect(disabled.stream).toBe(true);
+		expect(disabled.tools).toHaveLength(2);
+		for (const tool of disabled.tools ?? []) expect(tool).not.toHaveProperty("eager_input_streaming");
+		expect({ ...enabled, tools: disabled.tools }).toEqual(disabled);
 	});
 
 	it("uses Claude Code tool casing only for OAuth requests", () => {

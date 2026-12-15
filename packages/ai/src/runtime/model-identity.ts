@@ -13,6 +13,7 @@ export interface ModelEndpoint {
 	readonly baseUrl: string;
 	readonly gatewayUrl?: string;
 	readonly transportPreference?: ModelTransportPreference;
+	readonly fineGrainedToolStreaming?: boolean;
 	readonly headers?: Readonly<Record<string, string>>;
 }
 
@@ -31,6 +32,7 @@ export function resolveModel(model: Model<Api>): ResolvedModel {
 			gatewayUrl: model.gatewayUrl,
 			headers: model.headers,
 			transportPreference: model.transportPreference,
+			fineGrainedToolStreaming: model.fineGrainedToolStreaming,
 		},
 		capabilities: resolveModelCapabilities(model),
 		limits: { contextWindow: model.contextWindow, maxTokens: model.maxTokens },

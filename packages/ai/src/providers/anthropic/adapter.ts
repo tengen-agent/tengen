@@ -27,7 +27,7 @@ import { adjustMaxTokensForThinking, buildBaseOptions } from "../simple-options.
 import { createAnthropicClient } from "./client.js";
 import { AnthropicEventReducer } from "./events.js";
 import type { AnthropicOptions } from "./options.js";
-import { mapThinkingLevelToEffort, supportsAdaptiveThinking } from "./options.js";
+import { mapThinkingLevelToEffort, resolveAnthropicThinkingProtocol } from "./options.js";
 import { resolveAnthropicOutputTokenLimit } from "./output-token-limit.js";
 import { buildAnthropicParams } from "./request.js";
 import { anthropicStreamEventSchema } from "./response-schema.js";
@@ -51,7 +51,7 @@ export const anthropicAdapter: LanguageModelAdapter<"anthropic-messages", Anthro
 				{ model, context, options: { ...base, thinkingEnabled: false } },
 				outputTokenLimit.warnings,
 			);
-		if (supportsAdaptiveThinking(model.id)) {
+		if (resolveAnthropicThinkingProtocol(model) === "adaptive") {
 			return createAnthropicModelStream(
 				{
 					model,

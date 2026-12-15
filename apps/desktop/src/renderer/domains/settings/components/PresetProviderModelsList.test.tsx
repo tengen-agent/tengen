@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PresetProviderModelsList } from "./PresetProviderModelsList";
 import type { PresetProviderRow, PresetProvidersSectionLabels } from "./usePresetProvidersSectionModel";
+
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
 const labels: PresetProvidersSectionLabels = {
 	title: "Preset providers",
@@ -87,6 +89,18 @@ const row: PresetProviderRow = {
 afterEach(cleanup);
 
 describe("PresetProviderModelsList", () => {
+	it("仅已启用的自管 Messages 模型可选协议，不支持思考的模型禁用选择", () => {
+		const enabled = { ...row, enabled: true, adopted: true, api: "anthropic-messages" };
+		const props = { labels, onThinkingProtocolChange: async () => {} };
+		const view = render(<PresetProviderModelsList {...props} row={enabled} />);
+		const selector = { name: "thinkingProtocol.modelLabel" };
+		expect(screen.getAllByRole("button", selector).map((button) => button.hasAttribute("disabled"))).toEqual([false, false, true]);
+		view.rerender(<PresetProviderModelsList {...props} row={{ ...enabled, managedBy: "magpie" }} />);
+		expect(screen.queryByRole("button", selector)).toBeNull();
+		view.rerender(<PresetProviderModelsList {...props} row={{ ...enabled, enabled: false }} />);
+		expect(screen.queryByRole("button", selector)).toBeNull();
+	});
+
 	it("按模型名称或 ID 即时过滤，并能清除搜索恢复完整列表", async () => {
 		const user = userEvent.setup();
 		render(<PresetProviderModelsList row={row} labels={labels} />);

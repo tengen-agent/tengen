@@ -97,7 +97,12 @@ describe("remote model runtime", () => {
 						gateway: {
 							api: "openai-responses",
 							transportPreference: "prefer-websocket",
-							models: [{ id: "codex-model" }, { id: "old", api: retired }, { id: "another", api: "custom" }],
+							models: [
+								{ id: "codex-model" },
+								{ id: "old", api: retired },
+								{ id: "another", api: "custom" },
+								{ id: "claude", api: "anthropic-messages", thinkingProtocol: "standard" },
+							],
 						},
 					},
 				},
@@ -109,6 +114,7 @@ describe("remote model runtime", () => {
 		expect(runtime.find("gateway", "old")).toBeUndefined();
 		expect(runtime.find("gateway", "codex-model")?.transportPreference).toBe("prefer-websocket");
 		expect(runtime.find("gateway", "another")).not.toHaveProperty("transportPreference");
+		expect(runtime.find("gateway", "claude")?.thinkingProtocol).toBe("standard");
 	});
 
 	test("reports unauthorized responses without mutating the catalog", async () => {

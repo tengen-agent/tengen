@@ -61,6 +61,9 @@ const modelDefinitionDetailType = Type.Object(
 		name: Type.Optional(Type.String()),
 		api: Type.Optional(Type.String()),
 		reasoning: Type.Optional(Type.Boolean()),
+		thinkingProtocol: Type.Optional(
+			Type.Union([Type.Literal("auto"), Type.Literal("standard"), Type.Literal("adaptive")]),
+		),
 		reasoningLevels: Type.Optional(Type.Array(Type.String())),
 		defaultReasoningLevel: Type.Optional(Type.String()),
 		input: Type.Optional(Type.Array(Type.String())),
@@ -82,6 +85,7 @@ const modelProviderConfigFields = {
 	/** 该服务商是否经应用代理出网；缺省跟随全局代理开关。 */
 	useProxy: Type.Optional(Type.Boolean()),
 	transportPreference: Type.Optional(transportPreferenceType),
+	fineGrainedToolStreaming: Type.Optional(Type.Boolean()),
 	headers: Type.Optional(modelStringMapType),
 	models: Type.Optional(Type.Array(modelDefinitionDetailType)),
 };
@@ -156,6 +160,7 @@ const modelProviderUpsertModelType = Type.Object(
 		name: Type.Optional(Type.String()),
 		api: Type.Optional(Type.String()),
 		reasoning: Type.Optional(Type.Boolean()),
+		thinkingProtocol: modelDefinitionDetailType.properties.thinkingProtocol,
 		reasoningLevels: modelDefinitionDetailType.properties.reasoningLevels,
 		defaultReasoningLevel: modelDefinitionDetailType.properties.defaultReasoningLevel,
 		input: Type.Optional(
@@ -177,6 +182,7 @@ const modelProviderUpsertDataType = Type.Object(
 		useProxy: Type.Optional(Type.Boolean()),
 		/** 省略表示不修改，null 显式恢复协议默认值。 */
 		transportPreference: Type.Optional(Type.Union([transportPreferenceType, Type.Null()])),
+		fineGrainedToolStreaming: Type.Optional(Type.Union([Type.Boolean(), Type.Null()])),
 		headers: Type.Optional(modelStringMapType),
 		models: Type.Optional(Type.Array(modelProviderUpsertModelType)),
 	},

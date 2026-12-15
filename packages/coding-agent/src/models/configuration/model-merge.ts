@@ -1,4 +1,11 @@
-import type { Api, Model, ModelTransportPreference, OpenAICompletionsCompat, OpenAIResponsesCompat } from "@tengen/ai";
+import {
+	type Api,
+	isAnthropicMessagesApi,
+	type Model,
+	type ModelTransportPreference,
+	type OpenAICompletionsCompat,
+	type OpenAIResponsesCompat,
+} from "@tengen/ai";
 import {
 	type CodingAgentConfigurationValueResolver,
 	literalCodingAgentConfigurationValueResolver,
@@ -9,6 +16,7 @@ import type { ModelOverride } from "./model-config-schema.js";
 export interface ProviderOverride {
 	readonly api?: string;
 	readonly transportPreference?: ModelTransportPreference;
+	readonly fineGrainedToolStreaming?: boolean;
 	readonly retiredModelIds?: ReadonlySet<string>;
 	readonly baseUrl?: string;
 	readonly headers?: Readonly<Record<string, string>>;
@@ -87,6 +95,9 @@ function applyModelOverride(
 	const result = { ...model };
 	if (override.name !== undefined) result.name = override.name;
 	if (override.reasoning !== undefined) result.reasoning = override.reasoning;
+	if (override.thinkingProtocol !== undefined && isAnthropicMessagesApi(model.api)) {
+		result.thinkingProtocol = override.thinkingProtocol;
+	}
 	if (override.reasoningLevels !== undefined) result.reasoningLevels = [...override.reasoningLevels];
 	if (override.defaultReasoningLevel !== undefined) result.defaultReasoningLevel = override.defaultReasoningLevel;
 	if (override.input !== undefined) result.input = override.input;

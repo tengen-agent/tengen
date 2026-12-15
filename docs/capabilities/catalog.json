@@ -9001,6 +9001,9 @@
                       }
                     ]
                   },
+                  "fineGrainedToolStreaming": {
+                    "type": "boolean"
+                  },
                   "headers": {
                     "type": "object",
                     "patternProperties": {
@@ -9032,6 +9035,22 @@
                         },
                         "reasoning": {
                           "type": "boolean"
+                        },
+                        "thinkingProtocol": {
+                          "anyOf": [
+                            {
+                              "const": "auto",
+                              "type": "string"
+                            },
+                            {
+                              "const": "standard",
+                              "type": "string"
+                            },
+                            {
+                              "const": "adaptive",
+                              "type": "string"
+                            }
+                          ]
                         },
                         "reasoningLevels": {
                           "type": "array",
@@ -9146,6 +9165,9 @@
               }
             ]
           },
+          "fineGrainedToolStreaming": {
+            "type": "boolean"
+          },
           "headers": {
             "type": "object",
             "patternProperties": {
@@ -9177,6 +9199,22 @@
                 },
                 "reasoning": {
                   "type": "boolean"
+                },
+                "thinkingProtocol": {
+                  "anyOf": [
+                    {
+                      "const": "auto",
+                      "type": "string"
+                    },
+                    {
+                      "const": "standard",
+                      "type": "string"
+                    },
+                    {
+                      "const": "adaptive",
+                      "type": "string"
+                    }
+                  ]
                 },
                 "reasoningLevels": {
                   "type": "array",
@@ -9381,6 +9419,16 @@
                   }
                 ]
               },
+              "fineGrainedToolStreaming": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "headers": {
                 "type": "object",
                 "patternProperties": {
@@ -9410,6 +9458,22 @@
                     },
                     "reasoning": {
                       "type": "boolean"
+                    },
+                    "thinkingProtocol": {
+                      "anyOf": [
+                        {
+                          "const": "auto",
+                          "type": "string"
+                        },
+                        {
+                          "const": "standard",
+                          "type": "string"
+                        },
+                        {
+                          "const": "adaptive",
+                          "type": "string"
+                        }
+                      ]
                     },
                     "reasoningLevels": {
                       "type": "array",
@@ -9486,6 +9550,9 @@
               }
             ]
           },
+          "fineGrainedToolStreaming": {
+            "type": "boolean"
+          },
           "headers": {
             "type": "object",
             "patternProperties": {
@@ -9517,6 +9584,22 @@
                 },
                 "reasoning": {
                   "type": "boolean"
+                },
+                "thinkingProtocol": {
+                  "anyOf": [
+                    {
+                      "const": "auto",
+                      "type": "string"
+                    },
+                    {
+                      "const": "standard",
+                      "type": "string"
+                    },
+                    {
+                      "const": "adaptive",
+                      "type": "string"
+                    }
+                  ]
                 },
                 "reasoningLevels": {
                   "type": "array",
@@ -9648,6 +9731,16 @@
                       }
                     ]
                   },
+                  "fineGrainedToolStreaming": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "headers": {
                     "type": "object",
                     "patternProperties": {
@@ -9677,6 +9770,22 @@
                         },
                         "reasoning": {
                           "type": "boolean"
+                        },
+                        "thinkingProtocol": {
+                          "anyOf": [
+                            {
+                              "const": "auto",
+                              "type": "string"
+                            },
+                            {
+                              "const": "standard",
+                              "type": "string"
+                            },
+                            {
+                              "const": "adaptive",
+                              "type": "string"
+                            }
+                          ]
                         },
                         "reasoningLevels": {
                           "type": "array",
@@ -9785,6 +9894,9 @@
                       }
                     ]
                   },
+                  "fineGrainedToolStreaming": {
+                    "type": "boolean"
+                  },
                   "headers": {
                     "type": "object",
                     "patternProperties": {
@@ -9816,6 +9928,22 @@
                         },
                         "reasoning": {
                           "type": "boolean"
+                        },
+                        "thinkingProtocol": {
+                          "anyOf": [
+                            {
+                              "const": "auto",
+                              "type": "string"
+                            },
+                            {
+                              "const": "standard",
+                              "type": "string"
+                            },
+                            {
+                              "const": "adaptive",
+                              "type": "string"
+                            }
+                          ]
                         },
                         "reasoningLevels": {
                           "type": "array",

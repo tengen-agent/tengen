@@ -70,6 +70,26 @@ describe("预设服务商启用", () => {
 		});
 	});
 
+	it("更换密钥时保留预设里同名 Messages 模型的协议，不能带给新模型", async () => {
+		const saved: ModelsConfigData[] = [];
+		const config: ModelsConfigData = { providers: {
+			claude: { source: "template", api: "anthropic-messages", apiKey: "old", models: [
+				{ id: "existing", thinkingProtocol: "adaptive" },
+			] },
+		} };
+		models.listPresets.mockResolvedValueOnce({ providers: [{
+			id: "claude", api: "anthropic-messages", displayName: "Claude", icon: "claude", baseUrl: "https://example.test", catalogModels: [],
+		}], catalogSource: "live" });
+		models.refreshPresetModels.mockResolvedValueOnce({ models: [{ id: "existing" }, { id: "new" }] });
+		const { result } = renderHook(() => usePresetProvidersSectionModel({
+			config, saveConfig: async (next) => { saved.push(next); },
+		}));
+		await waitFor(() => expect(result.current.rows[0]?.offline).toBe(false));
+		act(() => result.current.onDraftKeyChange("claude", "replacement"));
+		await act(async () => { await result.current.onAdopt(result.current.rows[0]!); });
+		expect(saved[0]?.providers.claude?.models).toEqual([{ id: "existing", thinkingProtocol: "adaptive" }, { id: "new" }]);
+	});
+
 	it("校验失败时返回 false 且不保存配置", async () => {
 		models.refreshPresetModels.mockResolvedValueOnce({
 			models: [],

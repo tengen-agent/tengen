@@ -1,4 +1,5 @@
 import type { ConverseStreamCommandInput, ConverseStreamOutput } from "@aws-sdk/client-bedrock-runtime";
+import { Type } from "@sinclair/typebox";
 import { describe, expect, it, vi } from "vitest";
 import type { AssistantMessage, Context, LanguageModelStreamEvent, Model, ModelStreamResponse } from "../src/index.js";
 import { AI_ERROR_CODES, type AIError } from "../src/protocol/index.js";
@@ -27,6 +28,44 @@ const bedrockModel: Model<"bedrock-converse-stream"> = {
 };
 
 describe("Anthropic native adapter", () => {
+	it.each([
+		["claude-opus-4-7", "standard", true, "enabled"],
+		["claude-opus-4-7", "standard", false, "enabled"],
+		["claude-sonnet-4-5", "adaptive", true, "adaptive"],
+		["custom-model", "adaptive", false, "adaptive"],
+		["claude-opus-4-7", "auto", false, "adaptive"],
+		["claude-sonnet-4-5", "auto", true, "enabled"],
+	] as const)(
+		"%s 思考协议 %s 与工具分片 %s 独立生效",
+		async (id, thinkingProtocol, fineGrainedToolStreaming, expected) => {
+			const transport = createProviderTestTransport([anthropicSse(anthropicSuccessfulRecords())]);
+			const response = await anthropicAdapter.streamSimple!({
+				model: {
+					...anthropicModel,
+					id,
+					reasoning: true,
+					maxTokens: 32000,
+					thinkingProtocol,
+					fineGrainedToolStreaming,
+				},
+				context: { ...context, tools: [{ name: "edit", description: "edit", parameters: Type.Object({}) }] },
+				options: { apiKey: "test", fetch: transport.fetch, reasoning: "medium", maxTokens: 4096 },
+			});
+			await settleNative(response);
+			const payload = JSON.parse(transport.requests[0]!.body!);
+			expect(payload.tools[0].eager_input_streaming).toBe(fineGrainedToolStreaming || undefined);
+			if (expected === "adaptive") {
+				expect(payload.thinking).toEqual({ type: "adaptive", display: "summarized" });
+				expect(payload.output_config).toEqual({ effort: "medium" });
+				expect(payload.max_tokens).toBe(4096);
+			} else {
+				expect(payload.thinking).toEqual({ type: "enabled", budget_tokens: 8192 });
+				expect(payload.output_config).toBeUndefined();
+				expect(payload.max_tokens).toBe(12288);
+			}
+		},
+	);
+
 	it("streams thinking, text, tools, signatures, cache usage, and a native terminal result", async () => {
 		const transport = createProviderTestTransport([anthropicSse(anthropicSuccessfulRecords())]);
 		const response = await anthropicAdapter.stream({

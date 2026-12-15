@@ -164,6 +164,40 @@ describe("RuntimeModel", () => {
 		expect(await secondBinding.credential?.resolve()).toBe("test-key");
 	});
 
+	it("已打开会话下一轮使用新思考协议，恢复自动不改变在途模型及推理档位", async () => {
+		const initial: Model<Api> = { ...INITIAL_MODEL, api: "anthropic-messages", reasoning: true };
+		const models = [initial];
+		const runtime = new RuntimeModel({
+			initialModel: initial,
+			initialThinkingLevel: "high",
+			catalog: catalog(models),
+			credentials: { resolve: async () => "test-key", refreshAuth: async () => {} },
+		});
+		const active = await runtime.bind();
+		models[0] = { ...initial, thinkingProtocol: "standard" };
+		const next = await runtime.bind();
+		models[0] = initial;
+		expect((await runtime.bind()).model.thinkingProtocol).toBeUndefined();
+		expect(active.model.thinkingProtocol).toBeUndefined();
+		expect(next.model.thinkingProtocol).toBe("standard");
+		expect(next.reasoning).toBe("high");
+	});
+
+	it("细粒度流式偏好随下轮请求更新，不修改在途快照", async () => {
+		const endpoint = { ...INITIAL_MODEL, api: "anthropic-messages", fineGrainedToolStreaming: true };
+		const models = [endpoint];
+		const runtime = new RuntimeModel({
+			initialModel: endpoint,
+			initialThinkingLevel: "off",
+			catalog: catalog(models),
+			credentials: { resolve: async () => "test-key", refreshAuth: async () => {} },
+		});
+		const active = await runtime.bind();
+		models[0] = { ...endpoint, fineGrainedToolStreaming: false };
+		expect((await runtime.bind()).model.fineGrainedToolStreaming).toBe(false);
+		expect(active.model.fineGrainedToolStreaming).toBe(true);
+	});
+
 	it("binds the latest endpoint transport before credential lookup, including reasoning-only turns", async () => {
 		const models: Model<Api>[] = [{ ...INITIAL_MODEL, transportPreference: "prefer-websocket" }];
 		const runtime = createRuntime({ catalog: catalog(models) });

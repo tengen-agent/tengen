@@ -9,6 +9,11 @@ describe("supportsClaudeAdaptiveThinking", () => {
 		"claude-opus-4-7-20260101",
 		"claude-sonnet-4.7",
 		"claude-opus-5",
+		"claude-opus-5-5",
+		"claude-opus-5.5",
+		"claude-fable-5-2",
+		"fable-5-2",
+		"fable-5.2",
 		"claude-sonnet-5",
 		"claude-haiku-5",
 		"claude-fable-5-1",
@@ -36,6 +41,8 @@ describe("supportsClaudeAdaptiveThinking", () => {
 		"claude-sonnet-4-5-thinking",
 		"kimi-k2",
 		"future-model",
+		// 自动判断读取协议 ID，不对自定义显示名的空格做替换。
+		"fable 5.2",
 	])("keeps budget thinking for %s", (id) => {
 		expect(supportsClaudeAdaptiveThinking(id)).toBe(false);
 	});

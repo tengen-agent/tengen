@@ -36,7 +36,11 @@ export function normalizeAnthropicToolCallId(id: string): string {
 	return id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
 }
 
-export function convertTools(tools: Tool[], isOAuthToken: boolean): Anthropic.Messages.Tool[] {
+export function convertTools(
+	tools: Tool[],
+	isOAuthToken: boolean,
+	fineGrainedToolStreaming = false,
+): Anthropic.Messages.Tool[] {
 	return tools.map((tool) => {
 		const jsonSchema = tool.parameters as {
 			properties?: Record<string, unknown>;
@@ -45,6 +49,8 @@ export function convertTools(tools: Tool[], isOAuthToken: boolean): Anthropic.Me
 		return {
 			name: isOAuthToken ? toClaudeCodeName(tool.name) : tool.name,
 			description: tool.description,
+			// 关闭时保留原始请求形状，兼容拒绝未知工具字段的端点。
+			...(fineGrainedToolStreaming ? { eager_input_streaming: true } : {}),
 			input_schema: {
 				type: "object",
 				properties: jsonSchema.properties || {},
