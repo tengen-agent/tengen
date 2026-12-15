@@ -7,6 +7,8 @@ import {
 	reduceConversationFeed,
 } from "./conversation-feed";
 
+import { historySourceOf } from "./history-window-view";
+
 type JotaiStore = ReturnType<typeof getDefaultStore>;
 
 /** Unconfirmed sends of feeds that are not shown, by Runtime. Restored when that Runtime is bound again. */
@@ -21,7 +23,17 @@ export function nextConversationHistoryRevision(): number {
 }
 
 export function dispatchConversationFeed(action: ConversationFeedAction, store: JotaiStore = getDefaultStore()): void {
+	const before =
+		action.type === "history.loaded" || action.type === "feed.replaced" || action.type === "feed.attached"
+			? historySourceOf(store.get(conversationFeedAtom).items)
+			: undefined;
 	store.set(conversationFeedAtom, (state) => reduceConversationFeed(state, action));
+	if (action.type === "history.loaded" || action.type === "feed.replaced" || action.type === "feed.attached") {
+		const retained = historySourceOf(store.get(conversationFeedAtom).items);
+		const incoming = historySourceOf(action.items);
+		if (before !== retained) before?.dispose?.();
+		if (incoming !== retained && incoming !== before) incoming?.dispose?.();
+	}
 	if (action.type === "user.discarded" && action.runtimeId) {
 		const suspended = store.get(suspendedOutboxesAtom).get(action.runtimeId);
 		if (suspended) {
@@ -42,6 +54,7 @@ export function dispatchConversationFeed(action: ConversationFeedAction, store: 
 /** Show an empty, unbound feed. Unconfirmed sends of the previous Runtime wait for it to be bound again. */
 export function resetConversationFeed(store: JotaiStore = getDefaultStore()): void {
 	const current = store.get(conversationFeedAtom);
+	historySourceOf(current.items)?.dispose?.();
 	if (current.runtimeId) {
 		const outbox = conversationFeedOutbox(current);
 		const runtimeId = current.runtimeId;

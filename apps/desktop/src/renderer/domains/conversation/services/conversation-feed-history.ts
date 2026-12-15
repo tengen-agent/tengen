@@ -6,6 +6,12 @@ import {
 } from "@shared/conversation";
 import type { ChatConversationItem, ConversationFeedState } from "@shared/store/atoms";
 import { classifyChatError } from "./classifyChatError";
+import {
+	historyPlaceholderHeight,
+	historySourceOf,
+	historyToolText,
+	inheritHistorySource,
+} from "./history-window-view";
 
 type AgentItem = Extract<ChatConversationItem, { readonly kind: "agent" }>;
 
@@ -28,7 +34,13 @@ export function mergeHistorySnapshot(
 		if (!current || current === durable) return durable;
 		// A reply waiting for an automatic retry stays in progress; history only holds the failed attempt.
 		if (current.id === state.awaitingRetry?.id) return current;
-		return mergeDurableItem(current, durable, state.activeTurnId);
+		// 目录行携带独立的窗口归属。不可将上一代内容或深比较后的旧对象写回新窗口。
+		if (historyPlaceholderHeight(current) !== undefined || historyPlaceholderHeight(durable) !== undefined)
+			return durable;
+		const merged = mergeDurableItem(current, durable, state.activeTurnId);
+		if (merged === current && historySourceOf([current])) return durable;
+		if (merged !== durable) inheritHistorySource(durable, merged);
+		return merged;
 	});
 
 	const localsAfter = new Map<string | null, ChatConversationItem[]>();
@@ -133,6 +145,8 @@ function mergeAgentItem(current: AgentItem, durable: AgentItem, running: boolean
 	);
 	const blocks = durable.blocks.map((block) => {
 		if (block.type === "tool_call" && current.turnId === durable.turnId) {
+			// 已按需读取的结果绑定在快照块本身。拷贝空结果会丢失详情加载器。
+			if (historyToolText(block)) return block;
 			const live = liveTools.get(block.toolCallId);
 			if (!live || live.toolName !== block.toolName || block.status === "pending") return block;
 			return {

@@ -3,6 +3,8 @@ import type { Api, Message, Model } from "@tengen/ai";
 import { RuntimeAgentRuntime } from "../agents/index.js";
 import type {
 	HistoryEntry,
+	HistoryWindowAttachment,
+	HistoryWindowVersion,
 	ProjectInfo,
 	PromptRequest,
 	RuntimeQueuePromptIfRunningOutcome,
@@ -389,6 +391,15 @@ export class RuntimeHost implements SessionFacade {
 
 	attach(sessionId: string, handler: (event: SessionEvent) => void): SessionAttachment {
 		return this.sessionOperations.attach(sessionId, handler);
+	}
+
+	/** 与 attach 同步回放整轮，但不投影完整历史。没有文档视图时不订阅、不回放。 */
+	attachHistoryWindow(sessionId: string, handler: (event: SessionEvent) => void): HistoryWindowAttachment | undefined {
+		return this.sessionOperations.attachHistoryWindow(sessionId, handler);
+	}
+
+	getHistoryWindowVersion(sessionId: string): HistoryWindowVersion | undefined {
+		return this.sessionOperations.getHistoryWindowVersion(sessionId);
 	}
 
 	subscribeExecutionObservations(

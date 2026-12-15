@@ -2,9 +2,10 @@ import { activeSessionStreamingAtom, retryProgressAtom } from "@shared/store/ato
 import type { SessionEvent } from "@tengen/runtime-core";
 import { useSetAtom } from "jotai";
 import { type MutableRefObject, useCallback, useEffect, useRef } from "react";
-import { fullHistoryToChat, getChatStreamOwner } from "../services/chat-service";
+import { getChatStreamOwner } from "../services/chat-service";
 import type { ConversationFeedAction } from "../services/conversation-feed";
 import { dispatchConversationFeed, nextConversationHistoryRevision } from "../services/conversation-feed-store";
+import { readDurableItems } from "../services/session-history-window";
 import { routeSessionEvent } from "./session-event-routes";
 import type { ActiveSessionHandle } from "./session-manager-types";
 import { usePromptPrediction } from "./usePromptPrediction";
@@ -141,10 +142,9 @@ export function useSessionEventController({ activeSessionRef }: SessionEventCont
 	const syncDurableHistory = useCallback(
 		(runtimeId: string, context: string) => {
 			const revision = nextConversationHistoryRevision();
-			void window.tengen.session
-				.getFullHistory(runtimeId)
-				.then((history) => {
-					writeFeed({ type: "history.loaded", runtimeId, items: fullHistoryToChat(history), revision });
+			void readDurableItems(runtimeId)
+				.then((items) => {
+					writeFeed({ type: "history.loaded", runtimeId, items, revision });
 				})
 				.catch((error) => {
 					console.warn(`[useSessionManager] history refresh after ${context} failed`, error);

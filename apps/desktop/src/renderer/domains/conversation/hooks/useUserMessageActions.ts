@@ -18,9 +18,10 @@ import { showToast } from "@shared/store/toast-atoms";
 import { atom, getDefaultStore, useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { fullHistoryToChat, isUserImageFile } from "../services/chat-service";
+import { isUserImageFile } from "../services/chat-service";
 import { dispatchConversationFeed } from "../services/conversation-feed-store";
 import { canEditUserMessage, isEditingUserMessage, messageEditMode } from "../services/message-edit";
+import { readDurableItems } from "../services/session-history-window";
 import { getSessionRuntimeWhenReady } from "../services/session-runtime-readiness";
 import { cancelStagedPendingSessionSend, restoreStagedPendingSessionSend } from "../services/staged-new-session-send";
 
@@ -148,10 +149,10 @@ async function abortAndWait(runtimeId: string): Promise<void> {
 }
 
 async function reloadChatHistory(runtimeId: string): Promise<void> {
-	const history = await window.tengen.session.getFullHistory(runtimeId);
+	const items = await readDurableItems(runtimeId);
 	const store = getDefaultStore();
 	if (store.get(activeSessionAtom)?.runtimeId === runtimeId) {
-		dispatchConversationFeed({ type: "feed.replaced", items: fullHistoryToChat(history) }, store);
+		dispatchConversationFeed({ type: "feed.replaced", items }, store);
 	}
 }
 

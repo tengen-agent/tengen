@@ -1,3 +1,4 @@
+import { Button } from "@shared/components/ui/button";
 import { ToolActivityIcon } from "./ToolActivityIcon";
 import { CODEMODE_TOOL } from "@shared/conversation/codemode-details";
 import { toCodemodeRun } from "@shared/conversation/codemode-runs";
@@ -14,7 +15,9 @@ import {
 	useToolCallPluginSlot,
 	useToolCallTiming,
 } from "../../hooks/useToolCallBlockCapabilities";
+import { historyToolText } from "../../services/history-window-view";
 import { isApprovedPlanBlock } from "../../services/plan-review";
+import { useExpansion } from "../message-list/expansionStore";
 import { McpAppSurface } from "../mcp-app/McpAppSurface";
 import { CodemodeEntryCard } from "../codemode/CodemodeEntryCard";
 import { PlanEntryCard } from "../PlanEntryCard";
@@ -287,11 +290,56 @@ function ToolSpecificContent({
 	if (block.status === "pending" && block.streamingOutput) {
 		return <StreamingToolOutput text={block.streamingOutput} />;
 	}
-	return projection.hasResult ? (
+	if (!projection.hasResult) return null;
+	const load = historyToolText(block);
+	return load ? <HistoryToolResult load={load} /> : <PlainToolResult text={block.result} />;
+}
+
+function PlainToolResult({ text }: { text?: string }) {
+	return (
 		<pre className="max-h-[300px] overflow-auto whitespace-pre-wrap break-words text-[11px] leading-[1.5] text-muted-foreground/60">
-			{block.result}
+			{text}
 		</pre>
-	) : null;
+	);
+}
+
+function HistoryToolResult({ load }: { load: () => Promise<string> }) {
+	const { t } = useTranslation("settings");
+	const [result, setResult] = useState<{ load: typeof load; attempt: number; text?: string }>();
+	const [attempt, retry] = useState(0);
+	useEffect(() => {
+		let disposed = false;
+		setResult(undefined);
+		void (async () => {
+			try {
+				const text = await load();
+				if (!disposed) setResult({ load, attempt, text });
+			} catch (error) {
+				if (disposed) return;
+				console.warn("[ToolCall] History read failed", error instanceof Error ? error.name : "unknown");
+				setResult({ load, attempt });
+			}
+		})();
+		return () => {
+			disposed = true;
+		};
+	}, [load, attempt]);
+	if (result?.load !== load || result.attempt !== attempt) {
+		return (
+			<div role="status" className="text-xs text-muted-foreground">
+				{t("loading")}
+			</div>
+		);
+	}
+	if (result.text !== undefined) return <PlainToolResult text={result.text} />;
+	return (
+		<div role="alert" className="flex items-center gap-2 text-xs text-destructive">
+			{t("loadFailed")}
+			<Button type="button" variant="ghost" size="sm" onClick={() => retry((value) => value + 1)}>
+				{t("retry")}
+			</Button>
+		</div>
+	);
 }
 
 function StreamingToolOutput({ text }: { text: string }) {
@@ -481,11 +529,20 @@ export function ToolCallBlockViewHost({
 					<ToolCall.Chevron />
 				</ToolCall.Trigger>
 				<ToolCall.Content>
-					<ToolCallContent block={block} exportMode={exportMode} backgroundTask={backgroundTask} />
+					{/* 折叠动画在空闲时才卸载子树；大正文需要在关闭时立即释放。 */}
+					{(expansion.expanded || exportMode || !historyToolText(block)) && (
+						<ToolCallContent block={block} exportMode={exportMode} backgroundTask={backgroundTask} />
+					)}
 				</ToolCall.Content>
 			</ToolCall.Frame>
 		</ToolCall.Root>
 	);
+}
+
+function ExpandedHistoryContent(props: Parameters<typeof ToolCallContent>[0]) {
+	// 阶段行由父级控制，收起时子树仍可能处于折叠动画中。直接嵌入的详情默认已展开。
+	const [expanded] = useExpansion(`row:${props.block.toolCallId}`, true);
+	return expanded ? <ToolCallContent {...props} /> : null;
 }
 
 /** 阶段行展开态：展示工具名与入参，并完整保留原始输出视图。 */
@@ -510,7 +567,11 @@ export function EmbeddedToolCallBlockView({
 				aliased={aliased}
 				hasShellCommand={projection.shellCommand !== null}
 			/>}
-			<ToolCallContent block={block} exportMode={exportMode} backgroundTask={backgroundTask} />
+			{!exportMode && historyToolText(block) ? (
+				<ExpandedHistoryContent block={block} exportMode={exportMode} backgroundTask={backgroundTask} />
+			) : (
+				<ToolCallContent block={block} exportMode={exportMode} backgroundTask={backgroundTask} />
+			)}
 		</ToolCall.Embedded>
 	);
 }

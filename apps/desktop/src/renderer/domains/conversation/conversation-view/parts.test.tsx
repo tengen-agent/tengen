@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import type { Usage } from "@tengen/ai";
 import { createConversationAgentMessage, createConversationUserMessage } from "@shared/conversation";
 import userEvent from "@testing-library/user-event";
 import { type ComponentProps, Fragment, type ReactNode, useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MessageListModel } from "../components/message-list/types";
+import { bindHistoryRow, registerHistoryPlaceholder } from "../services/history-window-view";
 import { ConversationExtensionRegistry } from "./extensions";
 import { ConversationFooter, ConversationMessages, ConversationScrollToBottom, ConversationTimelineRail } from "./parts";
 import { ConversationViewportFrame } from "./viewport-frame";
@@ -208,6 +209,82 @@ describe("MessageListView virtualization", () => {
 		expect(captured.virtuosoProps?.increaseViewportBy).toEqual({ top: 320, bottom: 80 });
 		expect(captured.virtuosoProps?.scrollSeekConfiguration).toBeUndefined();
 		expect(screen.queryByRole("button", { name: "message timeline" })).not.toBeNull();
+	});
+
+	it("按全局行号双向请求窗口，未加载行只有定位点，补页时不重挂相邻消息", () => {
+		const state = props(false);
+		const requested: number[][] = [];
+		const request = (start: number, end: number) => requested.push([start, end]);
+		const first = createConversationUserMessage({ id: "row-0", entryId: "entry-0", text: "preview" });
+		const middle = createConversationAgentMessage({ id: "row-1", text: "answer", blocks: [] });
+		const last = createConversationUserMessage({ id: "row-2", text: "end" });
+		registerHistoryPlaceholder(first, 176, request);
+		bindHistoryRow(middle, request);
+		state.model.messages = [first, middle, last];
+		state.model.modelSwitchLabels = new Map([[first.id, { from: "A", to: "B" }]]);
+		const { container, rerender } = render(<MessageListView {...state} />);
+		const placeholder = container.querySelector<HTMLElement>('[data-entry-id="entry-0"]');
+		expect(placeholder?.style.height).toBe("176px");
+		expect(placeholder?.getAttribute("aria-hidden")).toBe("true");
+		expect(placeholder?.querySelector("button, a, [tabindex]")).toBeNull();
+		expect(screen.queryByText("A → B")).toBeNull();
+		expect(screen.queryByText("row-0")).toBeNull();
+		const neighbor = screen.getByText("row-1");
+		expect(requested).toEqual([]);
+		const report = captured.virtuosoProps?.itemsRendered as (
+			rows: { index: number; offset: number; size: number }[],
+		) => void;
+		const rows = [0, 1, 2].map((index) => ({ index, offset: index * 176, size: 176 }));
+		report([]);
+		report(rows.slice(1));
+		report(rows.slice(0, 2));
+		expect(requested).toEqual([[1, 2], [0, 1]]);
+		state.model.messages = [{ ...first, text: "complete" }, middle, last];
+		rerender(<MessageListView {...state} />);
+		expect(screen.getByText("row-1")).toBe(neighbor);
+		expect(screen.getByText("row-0").closest("[data-entry-id]")?.getAttribute("data-entry-id")).toBe("entry-0");
+		expect(screen.getByText("A → B")).toBeTruthy();
+	});
+
+	it.each([false, true])("补页只校正虚拟列表尚未处理的偏移，新的滚动输入优先：%s", (interrupted) => {
+		vi.useFakeTimers();
+		try {
+			const state = props(false);
+			const scroller = document.createElement("div");
+			scroller.dataset.virtuosoScroller = "true";
+			scroller.scrollTop = 1000;
+			Object.defineProperty(scroller, "scrollHeight", { value: 5000 });
+			scroller.getBoundingClientRect = () => new DOMRect(0, 100, 600, 400);
+			const row = document.createElement("div");
+			row.dataset.index = row.dataset.itemIndex = "1";
+			let rowTop = 80;
+			row.getBoundingClientRect = () => new DOMRect(0, rowTop, 600, 100);
+			scroller.append(row);
+			state.model.scroll = { ...state.model.scroll, scrollerElement: scroller };
+			const first = createConversationUserMessage({ id: "question", text: "pending" });
+			const visible = state.model.messages[0];
+			registerHistoryPlaceholder(first, 120, () => undefined);
+			state.model.messages = [first, visible];
+			const { rerender, unmount } = render(<MessageListView {...state} />);
+			const report = captured.virtuosoProps?.itemsRendered as (items: { index: number }[]) => void;
+			report([{ index: 0 }, { index: 1 }]);
+			state.model.messages = [{ ...first, text: "complete" }, visible];
+			rerender(<MessageListView {...state} />);
+			act(() => {
+				vi.advanceTimersToNextFrame();
+			});
+			// 虚拟列表已补偿了 40px，还剩 24px。
+			scroller.scrollTop += 40;
+			rowTop += 24;
+			if (interrupted) scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -50 }));
+			act(() => {
+				vi.advanceTimersToNextFrame();
+			});
+			expect(scroller.scrollTop).toBe(interrupted ? 1040 : 1064);
+			unmount();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("缓存消息实测高度供同一会话后续渲染复用", () => {

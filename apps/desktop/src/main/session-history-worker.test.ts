@@ -2,11 +2,40 @@ import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
+import type { MessageAppendedEvent } from "@tengen/runtime-core/kernel";
 import { FileConversationRepository } from "@tengen/runtime-node/conversation";
 import { build } from "vite";
 import { expect, it } from "vitest";
+import { unpackHistoryWindow } from "../shared/history-window.js";
 import { SessionHistoryViewer } from "./conversations/session-history-viewer.js";
-import { readViewerHistory } from "./session-history-worker.js";
+import { packHistoryWindow, readViewerHistory } from "./session-history-worker.js";
+
+it("preserves the row directory across a compressed 10,000 row IPC round trip", async () => {
+	const rows = Array.from({ length: 10_000 }, (_, i) => ({
+		kind: "user" as const,
+		id: `m-${i}`,
+		entryId: `e-${i}`,
+		turnId: `t-${i}`,
+		height: 80,
+		text: `多字节💬 ${i}`,
+	}));
+	const pages = Array.from({ length: 250 }, (_, i) => ({
+		startIndex: i * 40,
+		bytes: 1024,
+		rows: rows.slice(i * 40, i * 40 + 40),
+	}));
+	const source = {
+		handleId: "directory",
+		version: { sessionId: "session", journalVersion: 1, documentRevision: 1, activeLeafId: null },
+		pages,
+		tail: { page: 249, history: [] },
+	};
+	const wire = packHistoryWindow(source);
+	if (!("packedPages" in wire)) throw new Error("Expected packed directory");
+	expect(wire.packedPages.length).toBeLessThan(512 * 1024);
+	expect(await unpackHistoryWindow(structuredClone(wire))).toEqual(source);
+	await expect(unpackHistoryWindow({ ...wire, pageCount: 1 })).rejects.toThrow(/directory/);
+});
 
 it("keeps the native revision through duplicate notifications and partial writes", async () => {
 	const rootDir = await mkdtemp(join(import.meta.dirname, ".viewer-"));
@@ -115,6 +144,50 @@ it("opens native and legacy snapshots off-thread without changing files and reco
 		expect(b.history).toMatchObject([{ message: { role: "user", content: "legacy question" } }]);
 		expect(Object.keys(a)).toEqual(["history"]);
 		expect(await readFile(native, "utf8")).toBe(original);
+		const body = `正文 ${"x".repeat(2 * 1024 * 1024)}`;
+		const base = { sessionId, turnId: "t1", timestamp: 4, type: "message.appended" } as const;
+		const toolEvents: MessageAppendedEvent[] = [
+			{
+				...base,
+				message: {
+					role: "assistant",
+					model: "sample",
+					provider: "openai",
+					api: "openai-responses",
+					stopReason: "toolUse",
+					timestamp: 4,
+					usage: {
+						input: 1,
+						output: 1,
+						totalTokens: 2,
+						cacheRead: 0,
+						cacheWrite: 0,
+						cost: { input: 0, output: 0, total: 0, cacheRead: 0, cacheWrite: 0 },
+					},
+					content: [{ type: "toolCall", id: "call", name: "read", arguments: {} }],
+				},
+			},
+			{
+				...base,
+				message: {
+					role: "toolResult",
+					toolName: "read",
+					toolCallId: "call",
+					timestamp: 5,
+					isError: false,
+					content: [{ type: "text", text: body }],
+				},
+			},
+		];
+		await repository.append(sessionId, 1, toolEvents);
+		const opened = await viewer.openWindow(native, join(rootDir, "cache"));
+		if (!opened) throw new Error("No indexed snapshot from worker");
+		expect(opened.tail.deferredTools).toEqual(["call"]);
+		expect(JSON.stringify(opened).length).toBeLessThan(8192);
+		expect(await viewer.readPage(opened.handleId, 0)).toEqual(opened.tail);
+		expect(await viewer.readToolText(opened.handleId, "call")).toBe(body);
+		viewer.closeWindow(opened.handleId);
+		await expect(viewer.readPage(opened.handleId, 0)).rejects.toThrow(/Invalid history page/);
 		expect(await readFile(legacy, "utf8")).toBe(text);
 	} finally {
 		viewer.reset();

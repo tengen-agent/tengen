@@ -48,6 +48,7 @@ import {
 	type KernelRuntimeAssembly,
 	KernelRuntimeSessionBackend,
 	KernelRuntimeSessionContextController,
+	RuntimeHost,
 	RuntimeModel,
 	type RuntimePromptAdapter,
 } from "../../src/runtime-host/index.js";
@@ -752,6 +753,72 @@ describe("KernelRuntimeSessionBackend", () => {
 		expect(setSteeringMode).toHaveBeenCalledWith("all");
 		expect(assessment.assembly.historyReader.readHistory()).toHaveLength(2);
 		expect(assessment.assembly.workspaceView.readWorkingDirectory()).toBe("workspace/session-1");
+	});
+
+	it("根据内存文档接入历史窗口，重放当前轮次并跟随结束，不读取完整历史", async () => {
+		const engine = new BlockingTurnEngine();
+		const { backend } = createBackend(engine, undefined, undefined, undefined, {
+			executionController: { isBusy: () => false, reconfigure: () => {} },
+			configurationController: { setSteeringMode: () => {}, setFollowUpMode: () => {} },
+		});
+		const session = await backend.create({ id: "window-test" });
+		const result = assessRuntimeHostSessionAssembly(session.createRuntimeHostAssemblyCandidate());
+		if (!result.ready) throw new Error("Missing test assembly ports");
+		const host = new RuntimeHost({
+			sessionBackend: {
+				createAssembly: async () => ({
+					...result.assembly,
+					historyReader: {
+						readHistory: () => {
+							throw new Error("Full history is not available");
+						},
+					},
+				}),
+			},
+		});
+		try {
+			const { sessionId } = await host.createSession();
+			const events: SessionEvent[] = [];
+			const initial = host.attachHistoryWindow(sessionId, (event) => events.push(event));
+			if (!initial) throw new Error("Missing initial attachment");
+			expect(initial.version).toEqual({ sessionId, journalVersion: 0, documentRevision: 0, activeLeafId: null });
+			expect(initial.runningTurnId).toBeUndefined();
+			expect(initial).not.toHaveProperty("history");
+			initial.unsubscribe();
+			initial.unsubscribe();
+			events.length = 0;
+			await host.renameSessionById(sessionId, "renamed");
+			expect(host.getHistoryWindowVersion(sessionId)).toMatchObject({ journalVersion: 0, documentRevision: 1 });
+			const turn = host.prompt(sessionId, { text: "continue", messageId: "user-1" });
+			await engine.started;
+			expect(events).toEqual([]);
+			const current = host.attachHistoryWindow(sessionId, (event) => events.push(event));
+			if (!current) throw new Error("Missing running attachment");
+			expect(current.runningTurnId).toBe("turn-1");
+			const doc = host.readSessionDocument(sessionId);
+			expect(current.version).toEqual({
+				sessionId,
+				journalVersion: doc.journalVersion,
+				documentRevision: doc.revision,
+				activeLeafId: doc.activeLeafId,
+			});
+			expect(current.version.activeLeafId).toBeTruthy();
+			expect(events.filter((event) => event.type.startsWith("conversation.")).map((event) => event.type)).toEqual([
+				"conversation.turn.started",
+				"conversation.message.appended",
+			]);
+			await host.abort(sessionId);
+			await expect(turn).resolves.toMatchObject({ status: "cancelled" });
+			expect(events.filter((event) => event.type === "conversation.turn.cancelled")).toHaveLength(1);
+			expect(host.getHistoryWindowVersion(sessionId)?.journalVersion).toBeGreaterThan(
+				current.version.journalVersion,
+			);
+			current.unsubscribe();
+			await host.disposeSession(sessionId);
+			expect(() => host.getHistoryWindowVersion(sessionId)).toThrow("Session not found");
+		} finally {
+			await host.close();
+		}
 	});
 
 	it("uses the explicit resume factory path and publishes interrupted recovery", async () => {

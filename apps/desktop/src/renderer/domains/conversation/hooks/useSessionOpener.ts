@@ -67,6 +67,9 @@ import {
 	nextConversationHistoryRevision,
 	resetConversationFeed,
 } from "../services/conversation-feed-store";
+import type { HistoryWindowController } from "../services/history-window-controller";
+import { historySourceOf } from "../services/history-window-view";
+import { tryHistoryWindow } from "../services/session-history-window";
 import { applySessionHydrationStateAtom } from "../services/session-hydration-state";
 import { isNoAvailableModelError, sessionOpenFailureToast } from "./session-open-failure";
 import { useSessionEventController } from "./useSessionEventController";
@@ -330,9 +333,8 @@ export function useSessionOpener(): SessionOpenerController {
 			// lock-free viewer path so the first meaningful content can render before Runtime
 			// capabilities, state and the live subscription begin restoring.
 			// Runtime hydration below remains canonical and will reconcile streaming drafts.
-			// The whole history is presented at once: the virtualized list sizes and places
-			// rows from the items it starts with, and history inserted above shown rows later
-			// cannot be placed without visible corrections while scrolling up (ADR-0147).
+			// 首次就固定所有逻辑行号；窗口只替换对应坐标的正文，不在可见行前插入数据。
+			let historyWindow: HistoryWindowController | undefined;
 			let previewPresentation: Promise<void> | undefined;
 			let preview:
 				| {
@@ -344,15 +346,23 @@ export function useSessionOpener(): SessionOpenerController {
 			if (stageExistingSessionOpen) {
 				markSessionSwitch("session-preview-history-start");
 				const previewRevision = nextConversationHistoryRevision();
-				previewPresentation = window.tengen.session
-					.openViewer(sessionPath, "preview")
+				const openPreview = async () => {
+					if (sessionPath.endsWith(".conversation.jsonl")) {
+						historyWindow = await tryHistoryWindow(sessionPath);
+						if (historyWindow || myOpenToken !== getOpenSessionToken()) return undefined;
+					}
+					return window.tengen.session.openViewer(sessionPath, "preview");
+				};
+				previewPresentation = openPreview()
 					.then(async (snapshot) => {
 						markSessionSwitch("session-preview-history-loaded");
 						if (myOpenToken !== getOpenSessionToken()) {
+							historyWindow?.dispose();
 							markSessionSwitch("session-preview-history-superseded");
 							return;
 						}
-						const previewMessages = fullHistoryToChat(snapshot.history);
+						const previewMessages = historyWindow?.items() ?? (snapshot && fullHistoryToChat(snapshot.history));
+						if (!previewMessages) return;
 						markSessionSwitch("session-preview-history-mapped");
 						if (myOpenToken !== getOpenSessionToken()) {
 							markSessionSwitch("session-preview-history-superseded");
@@ -363,7 +373,7 @@ export function useSessionOpener(): SessionOpenerController {
 							items: previewMessages,
 							revision: previewRevision,
 						});
-						if (snapshot.previewId)
+						if (snapshot?.previewId)
 							preview = { id: snapshot.previewId, history: snapshot.history, items: previewMessages };
 						markSessionSwitch("session-preview-history-committed");
 						const paintBarrierResult = await waitForCommittedPaint();
@@ -545,6 +555,19 @@ export function useSessionOpener(): SessionOpenerController {
 			// History and the running Turn's replay arrive as one snapshot (ADR-0146). The
 			// Turn is rebuilt from its events alone, so the snapshot has no gap or overlap.
 			const applyAttachSnapshot = (snapshot: DesktopSessionAttachmentSnapshot): void => {
+				if (myOpenToken !== getOpenSessionToken()) return;
+				const indexed = historyWindow;
+				// 预览期间若缺页已触发完整回退，不再把已释放窗口的空数组作为正式历史。
+				if (
+					snapshot.confirmedWindow &&
+					indexed &&
+					historySourceOf(getDefaultStore().get(conversationFeedAtom).items) !== indexed
+				) {
+					throw new Error("History window no longer owns the preview");
+				}
+				historyWindow = undefined;
+				if (snapshot.confirmedWindow && snapshot.confirmedWindow !== indexed?.handleId)
+					throw new Error("Mismatched history window");
 				const base = preview;
 				preview = undefined;
 				const prefix = snapshot.reusePrefix;
@@ -564,13 +587,16 @@ export function useSessionOpener(): SessionOpenerController {
 					const store = getDefaultStore();
 					const shown = store.get(conversationFeedAtom).items;
 					// 工具结果、重试、压缩可以跨越前缀边界，变化时必须按原顺序一起映射。
-					const items = confirmed
-						? base.items
-						: fullHistoryToChat(
-								base && prefix
-									? base.history.slice(0, prefix.count).concat(snapshot.history)
-									: snapshot.history,
-							);
+					const items =
+						snapshot.confirmedWindow && indexed
+							? indexed.items()
+							: confirmed
+								? base.items
+								: fullHistoryToChat(
+										base && prefix
+											? base.history.slice(0, prefix.count).concat(snapshot.history)
+											: snapshot.history,
+									);
 					if (confirmed) markSessionSwitch("session-history-preview-reused");
 					markSessionSwitch("session-history-mapped");
 					startTransition(() => {
@@ -595,7 +621,7 @@ export function useSessionOpener(): SessionOpenerController {
 				};
 				// A new session has nothing to map, and a running Turn streams onto this
 				// snapshot, so neither waits.
-				if (sessionPath === undefined || snapshot.runningTurnId || confirmed) {
+				if (sessionPath === undefined || snapshot.runningTurnId || confirmed || indexed) {
 					attach();
 					return;
 				}
@@ -620,7 +646,9 @@ export function useSessionOpener(): SessionOpenerController {
 							onSnapshot: applyAttachSnapshot,
 							onEvent: createSessionEventHandler(sessionId),
 						},
-						preview?.id,
+						historyWindow && historySourceOf(getDefaultStore().get(conversationFeedAtom).items) === historyWindow
+							? historyWindow.handleId
+							: preview?.id,
 					);
 				} catch (error) {
 					failSessionHydration("subscribe", error);

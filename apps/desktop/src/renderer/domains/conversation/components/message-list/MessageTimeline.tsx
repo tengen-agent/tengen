@@ -1,6 +1,7 @@
 import { MessageFeedNavigationRecipe } from "@shared/components/message-feed/MessageFeedNavigationRecipe";
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { historySourceOf, searchHistoryRows } from "../../services/history-window-view";
 import {
 	buildMessageNavigationTurns,
 	MESSAGE_NAVIGATION_MIN_TURNS,
@@ -18,6 +19,16 @@ export function MessageTimeline({
 }): JSX.Element | null {
 	const { t } = useTranslation("chat");
 	const turns = useMemo(() => buildMessageNavigationTurns(messages), [messages]);
+	const source = useMemo(() => historySourceOf(messages), [messages]);
+	// 翻页与流式更新会换掉数组，只有更换历史源才需要重启当前查询。
+	const current = useRef(messages);
+	useLayoutEffect(() => {
+		current.current = messages;
+	}, [messages]);
+	const searchEntries = useMemo(
+		() => source ? (query: string) => searchHistoryRows(current.current, query) : undefined,
+		[source],
+	);
 	const labels = useMemo(
 		() => ({
 			open: t("messageList.navigation.open"),
@@ -41,6 +52,7 @@ export function MessageTimeline({
 		<MessageFeedNavigationRecipe
 			activeItemIndex={activeMessageIndex}
 			turns={turns}
+			searchEntries={searchEntries}
 			onNavigate={onNavigate}
 			labels={labels}
 		/>

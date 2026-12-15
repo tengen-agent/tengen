@@ -68,6 +68,7 @@ import { isConversationSubCwd, readSessionCwdFromHeader } from "../conversations
 import { listRuntimeSessionProjects, listSessionHistory } from "../conversations/session-query-service.js";
 import { slimSessionEventForIpc } from "../conversations/slim-session-event-for-ipc.js";
 import { getDesktopUserQuestionBroker } from "../conversations/user-question-broker.js";
+import { attachWindowIfCurrent, sameHistoryVersion } from "../conversations/window-attachment.js";
 import { type DebugRequestData, writeDebugRequest } from "../debug-writer.js";
 import { getAppLogger } from "../logger.js";
 import { getDesktopMcpAppRegistry } from "../mcp/mcp-app-runtime.js";
@@ -255,6 +256,10 @@ const CHANNELS = {
 	// Read-only viewer for sessions we don't want to (or can't) take the
 	// write lock on — currently IM sessions, see ADR-0004. The viewer
 	// reads the .jsonl directly and tails fs.watch for new entries.
+	HISTORY_OPEN: "tengen:session:history-open",
+	HISTORY_PAGE: "tengen:session:history-page",
+	HISTORY_CLOSE: "tengen:session:history-close",
+	HISTORY_DETAIL: "tengen:session:history-detail",
 	VIEWER_OPEN: "tengen:session:viewer-open",
 	VIEWER_SUBSCRIBE: "tengen:session:viewer-subscribe",
 	VIEWER_UNSUBSCRIBE: "tengen:session:viewer-unsubscribe",
@@ -1731,17 +1736,23 @@ export function registerSessionIpc(webContents: WebContents): () => void {
 	// Subscribe and read history as one snapshot (ADR-0146): the running Turn is replayed
 	// from its start before this reply, and the preload holds those events until the
 	// renderer has applied the snapshot.
-	ipcMain.handle(CHANNELS.ATTACH, async (_event, sessionId: unknown, previewId?: unknown) => {
+	ipcMain.handle(CHANNELS.ATTACH, async (event, sessionId: unknown, previewId?: unknown) => {
+		if (event.sender !== webContents) throw new Error("Invalid session attachment owner");
 		assertNonEmptyString(sessionId, "sessionId");
 		const subscriptionId = `${sessionId}:${randomUUID()}`;
 		const forwarder = forwardSessionEvents(sessionId, subscriptionId);
-		const attachment = runtime.attach(sessionId, forwarder.listener);
+		const attachment =
+			attachWindowIfCurrent(runtime, viewer, sessionId, previewId, forwarder.listener) ??
+			runtime.attach(sessionId, forwarder.listener);
 		subscriptionMap.set(subscriptionId, () => {
 			attachment.unsubscribe();
 			forwarder.dispose();
 		});
 		try {
-			const snapshot = await preview.reconcile(previewId, attachment.history);
+			const snapshot =
+				"confirmedWindow" in attachment
+					? { history: [], confirmedWindow: attachment.confirmedWindow }
+					: await preview.reconcile(previewId, attachment.history);
 			await replaySessionRegistries(sessionId, subscriptionId);
 			return {
 				subscriptionId,
@@ -1817,6 +1828,50 @@ export function registerSessionIpc(webContents: WebContents): () => void {
 		pluginSystemPromptMap.clear();
 	};
 	webContents.on("render-process-gone", onRenderGone);
+
+	ipcMain.handle(CHANNELS.HISTORY_OPEN, async (event, path: unknown, runtimeId?: unknown) => {
+		if (event.sender !== webContents) throw new Error("Invalid history window owner");
+		assertNonEmptyString(path, "path");
+		if (runtimeId !== undefined) assertNonEmptyString(runtimeId, "runtimeId");
+		const source = resolve(path);
+		if (runtimeId && runtime.getSessionPath(runtimeId) !== source) return;
+		if (
+			listPlugins().some(
+				(plugin) =>
+					plugin.source !== "system" &&
+					plugin.enabled &&
+					plugin.grantedPermissions.includes("agent.session.read") &&
+					plugin.permissions.includes("agent.session.read"),
+			)
+		)
+			return;
+		const opened = await viewer.openWindow(source);
+		if (!opened || !runtimeId) return opened;
+		try {
+			if (sameHistoryVersion(opened.version, runtime.getHistoryWindowVersion(runtimeId))) return opened;
+		} catch (error) {
+			viewer.closeWindow(opened.handleId);
+			throw error;
+		}
+		viewer.closeWindow(opened.handleId);
+		return undefined;
+	});
+	ipcMain.handle(CHANNELS.HISTORY_PAGE, (event, handleId: unknown, page: unknown) => {
+		if (event.sender !== webContents || typeof page !== "number") throw new Error("Invalid history page request");
+		assertNonEmptyString(handleId, "handleId");
+		return viewer.readPage(handleId, page);
+	});
+	ipcMain.handle(CHANNELS.HISTORY_DETAIL, (event, handleId: unknown, toolCallId: unknown) => {
+		if (event.sender !== webContents) throw new Error("Invalid history detail owner");
+		assertNonEmptyString(handleId, "handleId");
+		assertNonEmptyString(toolCallId, "toolCallId");
+		return viewer.readToolText(handleId, toolCallId);
+	});
+	ipcMain.handle(CHANNELS.HISTORY_CLOSE, (event, handleId: unknown) => {
+		if (event.sender !== webContents) throw new Error("Invalid history window owner");
+		assertNonEmptyString(handleId, "handleId");
+		viewer.closeWindow(handleId);
+	});
 
 	// ----- read-only viewer (no lock) -----------------------------------
 	ipcMain.handle(CHANNELS.VIEWER_OPEN, async (_event, path: unknown, mode?: unknown) => {

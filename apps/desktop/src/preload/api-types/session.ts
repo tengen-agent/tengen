@@ -28,6 +28,7 @@ import type {
 	SessionStateSnapshot,
 	SettingsPatch,
 } from "@tengen/runtime-core";
+import type { HistoryWindowPage, HistoryWindowWire } from "../../shared/history-window.js";
 import type { DesktopMcpAppResourceRead, DesktopMcpAppSurface, DesktopMcpAppToolCall } from "../../shared/mcp-app.js";
 import type {
 	DesktopMcpElicitationRequest,
@@ -70,6 +71,8 @@ export type AgentMode = string;
 /** Desktop 在 Runtime 基础状态上组合的 Coding Agent 产品状态。 */
 /** Snapshot returned by `session.attach`: durable history plus the Turn replayed as events. */
 export interface DesktopSessionAttachmentSnapshot {
+	/** 与原子订阅一致的预览窗口；仅传回句柄，运行中的轮次仍通过事件重放。 */
+	readonly confirmedWindow?: string;
 	/** 仅显式传入预览 ID 时可能出现；history 为已核对的记录前缀之后的全部记录。 */
 	readonly reusePrefix?: { readonly previewId: string; readonly count: number };
 	readonly history: HistoryEntry[];
@@ -342,6 +345,10 @@ export interface DesktopSessionApi {
 	 * writing) can be viewed live without conflict.
 	 */
 	openViewer(path: string, mode?: "preview"): Promise<{ history: HistoryEntry[]; previewId?: string }>;
+	openHistoryWindow(path: string, runtimeId?: string): Promise<HistoryWindowWire | undefined>;
+	readHistoryPage(handleId: string, page: number): Promise<HistoryWindowPage>;
+	readHistoryToolText(handleId: string, toolCallId: string): Promise<string>;
+	closeHistoryWindow(handleId: string): Promise<void>;
 	/**
 	 * Subscribe to live updates for a viewer-mode session. Handler fires
 	 * whenever the underlying .jsonl is written. Returns an unsubscribe

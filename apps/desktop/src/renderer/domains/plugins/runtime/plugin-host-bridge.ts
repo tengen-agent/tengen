@@ -1,3 +1,4 @@
+import { placeholderTools } from "@domains/conversation/services/history-window-view";
 import { useSidebarState } from "@shared/app-shell/sidebar-state";
 import type { ChatConversationItem } from "@shared/store/atoms";
 import {
@@ -864,15 +865,16 @@ export function toPluginConversationMessage(message: ChatConversationItem): Conv
 	const cached = pluginMessageCache.get(message);
 	if (cached) return cached;
 	const toolNames =
-		message.kind === "agent"
+		placeholderTools(message) ??
+		(message.kind === "agent"
 			? [...new Set(message.blocks.flatMap((block) => (block.type === "tool_call" ? [block.toolName] : [])))]
-			: [];
+			: []);
 	const mapped: ConversationMessage = {
 		id: message.id,
 		role: message.role,
 		text: message.text ?? "",
 		timestamp: message.timestamp,
-		...(toolNames.length > 0 ? { toolNames } : {}),
+		...(toolNames.length > 0 ? { toolNames: [...toolNames] } : {}),
 	};
 	pluginMessageCache.set(message, mapped);
 	return mapped;

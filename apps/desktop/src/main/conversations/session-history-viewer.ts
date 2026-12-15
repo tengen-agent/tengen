@@ -3,7 +3,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import type { HistoryEntry } from "@tengen/runtime-core";
-import type { HistoryReadRequest, HistoryReadResponse } from "../session-history-worker.js";
+import type { HistoryWindowOpen, HistoryWindowPage, HistoryWindowWire } from "../../shared/history-window.js";
+import { getApplicationCacheService } from "../cache/application-cache-service.js";
+import type { HistoryReadRequest, HistoryReadResponse, HistoryWindowQuery } from "../session-history-worker.js";
 
 const HOST_DIR = dirname(fileURLToPath(import.meta.url));
 type Snapshot = { history: HistoryEntry[] };
@@ -19,12 +21,73 @@ export class SessionHistoryViewer {
 		{ resolve: (result: ReadResult) => void; reject: (error: Error) => void }
 	>();
 	private readonly subscriptions = new Map<string, () => void>();
+	private readonly windows = new Map<string, { path: string; version: HistoryWindowOpen["version"]; pages: number }>();
+	private readonly pendingPages = new Map<string, Promise<HistoryWindowPage>>();
 
 	constructor(
 		private readonly onWatchError: (error: unknown) => void,
 		private readonly spawn = () => new Worker(join(HOST_DIR, "session-history-worker.js")),
 		private readonly watchFile = (path: string, changed: () => void) => watch(path, { persistent: false }, changed),
 	) {}
+
+	async openWindow(
+		path: string,
+		cacheDir = getApplicationCacheService().namespace("conversation-history-index").rootDir,
+	): Promise<HistoryWindowWire | undefined> {
+		const request = this.send({ kind: "open", path, cacheDir });
+		const worker = this.worker;
+		const { window } = await request;
+		if (!worker || this.worker !== worker) return undefined;
+		if (window) {
+			clearTimeout(this.idleTimer);
+			this.windows.set(window.handleId, {
+				path,
+				version: window.version,
+				pages: "pages" in window ? window.pages.length : window.pageCount,
+			});
+			if (this.windows.size > 2) this.windows.delete(this.windows.keys().next().value as string);
+		}
+		return window;
+	}
+
+	windowVersion(handleId: string, path: string): HistoryWindowOpen["version"] | undefined {
+		const handle = this.windows.get(handleId);
+		return handle?.path === path ? handle.version : undefined;
+	}
+
+	async readPage(handleId: string, page: number): Promise<HistoryWindowPage> {
+		const handle = this.windows.get(handleId);
+		if (!handle || !Number.isSafeInteger(page) || page < 0 || page >= handle.pages)
+			throw new Error("Invalid history page");
+		const key = `${handleId}:${page}`;
+		const pending = this.pendingPages.get(key);
+		if (pending) return pending;
+		if (this.pendingPages.size >= 4) throw new Error("Too many pending history reads");
+		const read = this.send({ kind: "page", handleId, page })
+			.then((result) => {
+				if (this.windows.get(handleId) !== handle || result.page?.page !== page)
+					throw new Error("Stale history page");
+				return result.page;
+			})
+			.finally(() => this.pendingPages.delete(key));
+		this.pendingPages.set(key, read);
+		return read;
+	}
+
+	async readToolText(handleId: string, toolCallId: string): Promise<string> {
+		const handle = this.windows.get(handleId);
+		if (!handle || this.requests.size >= 8) throw new Error("History detail request unavailable");
+		const result = await this.send({ kind: "detail", handleId, toolCallId });
+		if (this.windows.get(handleId) !== handle || typeof result.text !== "string")
+			throw new Error("Stale history detail");
+		return result.text;
+	}
+
+	closeWindow(handleId: string): void {
+		if (this.windows.delete(handleId) && this.worker) {
+			void this.send({ kind: "close", handleId }).catch(this.onWatchError);
+		}
+	}
 
 	async open(path: string): Promise<Snapshot> {
 		const { history } = await this.read(path);
@@ -92,13 +155,17 @@ export class SessionHistoryViewer {
 	}
 
 	private read(path: string, previousRevision?: string): Promise<ReadResult> {
+		return this.send({ path, previousRevision });
+	}
+
+	private send(input: Omit<HistoryReadRequest, "requestId"> | HistoryWindowQuery): Promise<ReadResult> {
 		clearTimeout(this.idleTimer);
 		const worker = this.getWorker();
 		const requestId = ++this.sequence;
 		return new Promise<ReadResult>((resolve, reject) => {
 			this.requests.set(requestId, { resolve, reject });
 			try {
-				worker.postMessage({ requestId, path, previousRevision } satisfies HistoryReadRequest);
+				worker.postMessage({ requestId, ...input });
 			} catch (error) {
 				this.requests.delete(requestId);
 				this.scheduleIdleStop();
@@ -132,12 +199,14 @@ export class SessionHistoryViewer {
 	}
 
 	private rejectPending(error: Error): void {
+		this.windows.clear();
+		this.pendingPages.clear();
 		for (const request of this.requests.values()) request.reject(error);
 		this.requests.clear();
 	}
 
 	private scheduleIdleStop(): void {
-		if (!this.worker || this.requests.size > 0 || this.subscriptions.size > 0) return;
+		if (!this.worker || this.requests.size || this.subscriptions.size || this.windows.size) return;
 		clearTimeout(this.idleTimer);
 		this.idleTimer = setTimeout(() => {
 			const worker = this.worker;

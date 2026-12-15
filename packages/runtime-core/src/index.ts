@@ -9,6 +9,8 @@ export type {
 	ErrorEvent,
 	HistoryEntry,
 	HistoryMessageBranch,
+	HistoryWindowAttachment,
+	HistoryWindowVersion,
 	ProjectInfo,
 	PromptAttachmentRef,
 	PromptRequest,

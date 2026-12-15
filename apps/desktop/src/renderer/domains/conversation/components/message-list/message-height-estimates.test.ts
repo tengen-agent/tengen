@@ -2,6 +2,7 @@
 
 import { createConversationAgentMessage, createConversationUserMessage } from "@shared/conversation";
 import { describe, expect, it } from "vitest";
+import { registerHistoryPlaceholder } from "../../services/history-window-view";
 import { buildMessageHeightEstimates, createMessageItemSizeRecorder } from "./message-height-estimates";
 
 describe("message height estimates", () => {
@@ -31,6 +32,23 @@ describe("message height estimates", () => {
 		expect(estimates[0]).toBeGreaterThan(2_500);
 		expect(estimates[1]).toBeGreaterThan(2_000);
 		expect(new Set(estimates).size).toBe(2);
+	});
+
+	it("keeps placeholder measurements separate from the real row before and after eviction", () => {
+		const scope = "sparse-window";
+		const full = createConversationUserMessage({ id: "question", text: "preview" });
+		const placeholder = { ...full };
+		registerHistoryPlaceholder(placeholder, 128, () => {
+			throw new Error("measurement must not fetch");
+		});
+		const row = document.createElement("div");
+		row.dataset.index = "0";
+		Object.defineProperty(row, "offsetHeight", { configurable: true, value: 459 });
+		createMessageItemSizeRecorder([full], scope, 600)(row, "offsetHeight");
+		expect(buildMessageHeightEstimates([placeholder], scope, 600)).toEqual([128]);
+		Object.defineProperty(row, "offsetHeight", { value: 128 });
+		createMessageItemSizeRecorder([placeholder], scope, 600)(row, "offsetHeight");
+		expect(buildMessageHeightEstimates([full], scope, 600)).toEqual([459]);
 	});
 
 	it("keeps a long user request bounded by the visible ten-line collapsed state", () => {

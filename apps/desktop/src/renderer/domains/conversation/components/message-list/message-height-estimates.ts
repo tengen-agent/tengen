@@ -1,6 +1,7 @@
 import { conversationItemRenderKey } from "@shared/conversation";
 import type { ContentBlock } from "@shared/store/atoms";
 import type { SizeFunction } from "react-virtuoso";
+import { historyPlaceholderHeight } from "../../services/history-window-view";
 import { groupBlocks, standaloneToolCallIdsOf } from "./messageBlockModel";
 import type { ChatConversationItem } from "./types";
 
@@ -219,6 +220,8 @@ export function buildMessageHeightEstimates(
 	// The list's px-5 padding takes 40px from the measured outer band.
 	const proseWidth = bandWidth == null ? DEFAULT_MESSAGE_COLUMN_WIDTH : Math.max(1, bandWidth - 40);
 	return items.map((item) => {
+		const placeholder = historyPlaceholderHeight(item);
+		if (placeholder !== undefined) return placeholder;
 		const measured = bandWidth === null ? undefined : measuredHeightCache.get(measurementKey(scope, item, bandWidth));
 		return measured ?? inferMessageItemHeight(item, proseWidth);
 	});
@@ -235,7 +238,9 @@ export function createMessageItemSizeRecorder(
 		// `data-index` is the position in `items`; `data-item-index` is the list's anchored index.
 		const index = Number.parseInt(element.dataset.index ?? "", 10);
 		const item = Number.isInteger(index) ? items[index] : undefined;
-		if (item) cacheMeasuredHeight(measurementKey(scope, item, bandWidth), size);
+		if (item && historyPlaceholderHeight(item) === undefined) {
+			cacheMeasuredHeight(measurementKey(scope, item, bandWidth), size);
+		}
 		return size;
 	};
 }

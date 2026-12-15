@@ -78,6 +78,17 @@ not exported as alternative hosts:
 The root class wires these owners and forwards the existing `SessionFacade` contract. Product and platform compatibility
 fields are quarantined in the Session request factory instead of being spread across lifecycle code.
 
+### 窗口历史订阅
+
+`RuntimeHost.getHistoryWindowVersion(sessionId)` 从活动会话已加载的文档读取 `sessionId`、`journalVersion`、
+`documentRevision`、`activeLeafId`。`attachHistoryWindow(sessionId, handler)` 与 `attach` 一样在一个同步步骤内
+注册并回放当前整轮，但只返回上述 `version`、`unsubscribe` 和可选 `runningTurnId`，不生成完整历史。
+没有文档视图的后端两者都返回 `undefined`，不会安装窗口订阅或发送回放，调用方可使用原 `attach`。
+快照读取失败会撤销订阅并抛出异常，调用方须丢弃该次已缓冲的回放。不存在或已释放的会话仍报错。
+
+窗口读取方须另行确认数据源身份，并比对文档版本；版本号不能代替文件世代、内容校验或事件序号。
+应用快照时先排除 `runningTurnId` 对应的消息，再按顺序消费缓存的回放和后续事件。
+
 ## Who Depends On It
 
 - [packages/runtime-node](../runtime-node)

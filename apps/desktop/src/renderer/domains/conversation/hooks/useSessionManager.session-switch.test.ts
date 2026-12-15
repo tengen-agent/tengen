@@ -446,7 +446,7 @@ it("新会话先导航并完成一帧绘制，再创建 runtime，同时保留�
 	expect(store.get(chatMessagesAtom)).toEqual([stagedUser]);
 });
 
-it.each(["full", "confirmed", "appended"] as const)(
+it.each(["full", "confirmed", "appended", "window"] as const)(
 	"快速切换时只有最后一次打开可以提交：%s",
 	{ timeout: 10_000 },
 	async (mode) => {
@@ -464,6 +464,9 @@ it.each(["full", "confirmed", "appended"] as const)(
 		const idle: Array<() => void> = [];
 		vi.stubGlobal("requestIdleCallback", (callback: () => void) => idle.push(callback));
 		const secondViewer = deferred<{ history: ReturnType<typeof userHistory>; previewId?: string }>();
+		const secondSessionPath =
+			mode === "window" ? "C:\\sessions\\indexed.conversation.jsonl" : "C:\\sessions\\second.jsonl";
+		const indexedHistory = deferred<void>();
 		const sessionApi = {
 			autoTitle: vi.fn(),
 			create: vi.fn((config: { sessionPath?: string }) =>
@@ -474,9 +477,25 @@ it.each(["full", "confirmed", "appended"] as const)(
 				sessionId === "runtime-first" ? firstCanonicalPath : secondSessionPath,
 			),
 			openViewer: vi.fn((path: string) => (path === firstSessionPath ? firstViewer.promise : secondViewer.promise)),
+			openHistoryWindow: async () => {
+				await indexedHistory.promise;
+				return {
+					handleId: "window-id",
+					pages: ["first-entry", "second-preview"].map((id, index) => ({
+						startIndex: index,
+						bytes: 90,
+						rows: [{ kind: "user", id, turnId: id, entryId: id, height: 80, text: "preview" }],
+					})),
+					tail: { page: 1, history: userHistory("second preview", "second-preview") },
+				};
+			},
+			readHistoryPage: async () => ({ page: 0, history: userHistory("older question", "first-entry") }),
+			closeHistoryWindow: async () => undefined,
 			attach: vi.fn(
 				async (_id: string, handlers: Parameters<typeof window.tengen.session.attach>[1], previewId?: string) => {
-					if (mode === "full") handlers.onSnapshot({ history: userHistory("second preview", "second-preview") });
+					if (mode === "window") handlers.onSnapshot({ history: [], confirmedWindow: previewId });
+					else if (mode === "full")
+						handlers.onSnapshot({ history: userHistory("second preview", "second-preview") });
 					else
 						handlers.onSnapshot({
 							history: mode === "appended" ? userHistory("new turn", "next") : [],
@@ -547,11 +566,14 @@ it.each(["full", "confirmed", "appended"] as const)(
 		expect(store.get(pendingSessionOpenAtom)?.interactionId).toBe("open-second");
 
 		await act(async () => {
+			indexedHistory.resolve();
 			secondViewer.resolve({ history: userHistory("second preview", "second-preview"), previewId: "second-id" });
 			await Promise.resolve();
 		});
 		expect(store.get(activeSessionAtom)).toBeNull();
-		expect(visibleTexts(store.get(chatMessagesAtom))).toEqual(["second preview"]);
+		expect(visibleTexts(store.get(chatMessagesAtom))).toEqual(
+			mode === "window" ? ["preview", "second preview"] : ["second preview"],
+		);
 		expect(mocks.perfSessionSwitchMark).toHaveBeenCalledWith("session-preview-history-committed", "open-second");
 		expect(mocks.perfSessionSwitchMark).not.toHaveBeenCalledWith("session-create-end", "open-second");
 		expect(sessionApi.create).not.toHaveBeenCalled();
@@ -582,7 +604,11 @@ it.each(["full", "confirmed", "appended"] as const)(
 		const reconciled = store.get(chatMessagesAtom);
 		if (mode === "confirmed") expect(reconciled).toBe(previewMessages);
 		expect(visibleTexts(reconciled)).toEqual(
-			mode === "appended" ? ["second preview", "new turn"] : ["second preview"],
+			mode === "appended"
+				? ["second preview", "new turn"]
+				: mode === "window"
+					? ["preview", "second preview"]
+					: ["second preview"],
 		);
 		expect(reconciled[0]).toBe(previewMessages[0]);
 		if (mode !== "appended")
@@ -599,6 +625,11 @@ it.each(["full", "confirmed", "appended"] as const)(
 
 		expect(store.get(activeSessionAtom)?.runtimeId).toBe("runtime-second");
 		expect(store.get(chatMessagesAtom)).toBe(reconciled);
+		if (mode === "window") {
+			const { requestHistoryRange } = await import("../services/history-window-view");
+			await act(async () => requestHistoryRange(reconciled, 0, 0));
+			expect(visibleTexts(store.get(chatMessagesAtom))).toEqual(["older question", "second preview"]);
+		}
 		expect(mocks.perfSessionSwitchComplete).toHaveBeenCalledWith("cancelled", "open-first");
 		expect(mocks.perfSessionSwitchComplete).toHaveBeenCalledWith("completed", "open-second");
 	},
