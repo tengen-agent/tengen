@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { net } from "electron";
+import { desktopModelFetch } from "../proxy/proxy-host.js";
 import { getModelsConfigPath } from "./model-settings-service.js";
 
 /**
@@ -11,8 +11,7 @@ import { getModelsConfigPath } from "./model-settings-service.js";
  * Resolves the provider from local models.json (LAN servers like Ollama / vLLM).
  * The remote provider catalogue went away with the Tengen server (ADR-0156).
  *
- * Uses electron.net.fetch deliberately so we go through Chromium's network
- * stack and bypass macOS 15 LNP, same as the GUI session.
+ * Use the provider's inference route, without copying its credentials or URL path.
  *
  * Shared by the IM bridge model probe and the knowledge-base model probe.
  */
@@ -51,7 +50,9 @@ export async function probeModelProvider(ref: {
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), 5_000);
 	try {
-		await net.fetch(origin, { method: "GET", signal: controller.signal });
+		const response = await desktopModelFetch(ref.provider)(origin, { method: "GET", signal: controller.signal });
+		// 只需响应头；不读取或遗留上游首页的响应流。
+		await response.body?.cancel();
 		return {
 			ok: true,
 			message: "provider 可达（本地）",

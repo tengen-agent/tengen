@@ -1,7 +1,10 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { isBuiltin } from "node:module";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -105,6 +108,48 @@ afterEach(async () => {
 });
 
 describe("installed npm CLI artifact", () => {
+	it("routes installed IM turns through the inherited application proxy", async () => {
+		providerServer = await startOpenAiResponsesTestServer(() => ({
+			kind: "events",
+			events: textResponseEvents("proxied"),
+		}));
+		const port = Number(new URL(providerServer.baseUrl).port);
+		const tunnels: string[] = [];
+		const proxy = createServer();
+		proxy.on("connect", (req, downstream, head) => {
+			tunnels.push(req.url ?? "");
+			const upstream = connect(port, "127.0.0.1", () => {
+				downstream.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+				upstream.write(head);
+				downstream.pipe(upstream).pipe(downstream);
+			});
+			upstream.on("error", () => downstream.destroy());
+			downstream.on("error", () => upstream.destroy());
+			downstream.on("close", () => upstream.destroy());
+		});
+		proxy.listen(0, "127.0.0.1");
+		await once(proxy, "listening");
+		try {
+			const address = proxy.address();
+			if (!address || typeof address === "string") throw new Error("Missing proxy address");
+			fixture = await createAgentRpcFixture({ baseUrl: `http://[::ffff:7f00:1]:${port}` });
+			const env = createIsolatedArtifactEnv(fixture);
+			env.HTTPS_PROXY = `http://127.0.0.1:${address.port}`;
+			env.TENGEN_IM_MODEL_PROXY = JSON.stringify({ mode: "proxy", excluded: [] });
+			activeProcess = startInstalledCli(artifact.binaryPath, fixture, env, {
+				hostProfile: "im-claw",
+				noSkills: true,
+			});
+			const mark = activeProcess.mark();
+			await activeProcess.request("proxy", "prompt", { message: "Check IM proxy" });
+			await activeProcess.waitFor((frame) => frame.type === "agent_end", mark, 30_000);
+			expect(tunnels).toEqual([`[::ffff:7f00:1]:${port}`]);
+			expect(providerServer.requests).toHaveLength(1);
+			expect(observeRuntimeFrames(activeProcess.framesSince(mark)).finalText).toBe("proxied");
+		} finally {
+			proxy.close();
+		}
+	}, 60_000);
 	it("preserves the exact im-claw Provider frame through the production entry", async () => {
 		await expectStandaloneArtifact(artifact);
 

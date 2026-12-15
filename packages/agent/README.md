@@ -1,5 +1,7 @@
 # @tengen/agent-core
 
+运行要求：Node.js 24 或更高版本。
+
 Stateful agent with tool execution and event streaming. Built on `@tengen/ai`.
 
 ## Package Boundary

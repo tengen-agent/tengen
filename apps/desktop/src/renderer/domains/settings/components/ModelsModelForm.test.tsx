@@ -122,8 +122,8 @@ describe("ModelsModelForm image generation protocol", () => {
 		// 混合端点下将模型级 API 切换为 google-gemini-images 时，自动勾选文生图并隐藏对话参数。
 		render(<Harness initial={{ ...emptyModel, id: "gemini-2.5-flash-image" }} providerApi="openai-completions" />);
 		expect(screen.getByText("contextWindow")).toBeTruthy();
-		fireEvent.click(screen.getByRole("button", { name: "inheritedFromProvider" }));
-		fireEvent.click(screen.getByRole("button", { name: "google-gemini-images" }));
+		fireEvent.click(screen.getByRole("button", { name: "apiType" }));
+		fireEvent.click(screen.getByRole("button", { name: "modelApi.google-gemini-images" }));
 		expect(screen.queryByText("contextWindow")).toBeNull();
 		expect(screen.getByText("imageGenerationProtocol")).toBeTruthy();
 	});

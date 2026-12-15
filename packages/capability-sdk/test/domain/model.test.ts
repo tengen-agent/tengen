@@ -3,6 +3,17 @@ import { CAPABILITY_ERROR_CODES, CAPABILITY_PREFIXES } from "../../src/contracts
 import { DOMAIN_MODEL_CAPABILITIES, DOMAIN_MODEL_CAPABILITY_CATALOG } from "../../src/domain.js";
 
 describe("model domain capabilities", () => {
+	it("accepts endpoint preferences and allows explicit reset only on writes", () => {
+		const upsert = DOMAIN_MODEL_CAPABILITIES.UPSERT_PROVIDER;
+		for (const transportPreference of ["sse", "prefer-websocket", null]) {
+			const input = { provider: "local", data: { transportPreference } };
+			expect(upsert.parseInput(input)).toEqual(input);
+		}
+		expect(() => upsert.parseInput({ provider: "local", data: { transportPreference: "websocket" } })).toThrow();
+		expect(() => upsert.parseOutput({ transportPreference: null })).toThrow();
+		expect(upsert.parseOutput({ transportPreference: "sse" })).toEqual({ transportPreference: "sse" });
+	});
+
 	it("preserves reasoning and chat input declarations through both provider write contracts", () => {
 		const model = {
 			id: "gpt-6-astra",

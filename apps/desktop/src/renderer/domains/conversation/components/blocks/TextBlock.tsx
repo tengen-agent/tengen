@@ -30,6 +30,8 @@ interface MarkdownContentProps {
 		annotations: readonly InlineTokenAnnotation[];
 		getMember?: (participantId: string) => { label: string; avatar?: string; meta?: string } | undefined;
 	};
+	/** 用户消息传入：输入框里敲的单个换行按原样显示，不被 Markdown 折成空白。 */
+	preserveLineBreaks?: boolean;
 }
 
 /** 语法住在 shared/lib/input-tokens，theme-ui 只认结构，因此解析器由宿主注入。 */
@@ -64,6 +66,7 @@ export const MarkdownContent = memo(function MarkdownContent({
 	isStreamingTail = false,
 	className,
 	inlineTokens,
+	preserveLineBreaks,
 }: MarkdownContentProps) {
 	const { smoothStreaming } = useAtomValue(chatDisplayPreferencesAtom);
 	const effectiveStreamingTail = isStreamingTail && smoothStreaming;
@@ -88,6 +91,7 @@ export const MarkdownContent = memo(function MarkdownContent({
 			isStreamingTail={effectiveStreamingTail}
 			pacing="external"
 			className={className}
+			preserveLineBreaks={preserveLineBreaks}
 			{...(inlineTokenSupport ? { inlineTokens: inlineTokenSupport } : {})}
 		/>
 	);

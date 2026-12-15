@@ -51,6 +51,11 @@ export type AssistantSessionEvent = Omit<SessionEventBase, "channel" | "source">
 export interface SessionLifecycleEvent extends SessionEventBase {
 	type: "session.lifecycle";
 	phase: "created" | "agent_start" | "turn_start" | "turn_end" | "agent_end" | "aborted";
+	/**
+	 * 产生该生命周期信号的 Turn。`created` 与旧后端/fixture 事件不带该字段。
+	 * 运行态所有者据此忽略旧 Turn 迟到的 agent_end，避免关闭正在运行的新 Turn。
+	 */
+	turnId?: string;
 }
 
 /**
@@ -190,12 +195,13 @@ export interface RetryStartEvent extends SessionEventBase {
 	failure?: RuntimeFailure;
 }
 
-/** 自动重试结束：success=false 表示重试次数耗尽，随后会有一条 error 事件。 */
+/** 重试结束时保留最终失败；取消或接管不等同于次数耗尽。 */
 export interface RetryEndEvent extends SessionEventBase {
 	type: "retry.end";
 	success: boolean;
 	attempt: number;
 	finalError?: string;
+	failure?: RuntimeFailure;
 }
 
 export interface SessionExtensionEvent extends SessionEventBase, SessionExtensionObservation {}

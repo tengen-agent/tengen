@@ -1,3 +1,4 @@
+import { AsyncResource } from "node:async_hooks";
 import * as readline from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import type { RpcFrameTransport } from "@tengen/coding-agent/rpc";
@@ -22,8 +23,9 @@ export class NodeRpcJsonlTransport implements RpcFrameTransport {
 			terminal: false,
 		});
 		this.reader = reader;
-		reader.on("line", onLine);
-		reader.once("close", onClose);
+		// stdin 的异步资源可早于 Runtime 创建；不能让其上下文覆盖会话的传输策略。
+		reader.on("line", AsyncResource.bind(onLine));
+		reader.once("close", AsyncResource.bind(onClose));
 	}
 
 	close(): void {

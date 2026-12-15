@@ -38,9 +38,12 @@ export function normalizeProviderError<TApi extends Api>(error: unknown, model: 
 	const retryAfterMs = readRetryAfterMs(error, responseHeaders);
 	const responseBodyPreview = readResponseBodyPreview(error) ?? structuredError?.responseBodyPreview;
 	const url = readUrl(error);
-	const phase = readPhase(error);
+	const network = statusCode === undefined ? isKnownNetworkFailure(error) : undefined;
+	const phase = readPhase(error) ?? (statusCode !== undefined ? "response" : undefined);
 	const retryableOverride = readRetryableOverride(error);
 	const options: AIErrorOptions = {
+		api: model.api,
+		faultLocation: faultLocation(statusCode, providerCode, network),
 		provider: model.provider,
 		modelId: model.id,
 		statusCode,
@@ -70,10 +73,11 @@ export function normalizeProviderError<TApi extends Api>(error: unknown, model: 
 	if (statusCode === 429) {
 		return new AIError(AI_ERROR_CODES.RATE_LIMITED, message, {
 			...options,
-			retryable: isRetryableProviderFailure(message, statusCode),
+			retryable: retryableOverride ?? isRetryableProviderFailure(message, statusCode, providerCode),
 		});
 	}
-	if (statusCode === 408) return new AIError(AI_ERROR_CODES.TIMEOUT, message, { ...options, retryable: true });
+	if (statusCode === 408)
+		return new AIError(AI_ERROR_CODES.TIMEOUT, message, { ...options, retryable: retryableOverride ?? true });
 	if (statusCode === 400 || statusCode === 404 || statusCode === 409 || statusCode === 422) {
 		return new AIError(AI_ERROR_CODES.INVALID_REQUEST, message, { ...options, retryable: false });
 	}
@@ -81,9 +85,28 @@ export function normalizeProviderError<TApi extends Api>(error: unknown, model: 
 		...options,
 		retryable:
 			retryableOverride ??
-			isKnownNetworkFailure(error) ??
-			(/^Retryable HTTP Error:/i.test(message) || isRetryableProviderFailure(message, statusCode)),
+			network ??
+			(/^Retryable HTTP Error:/i.test(message) || isRetryableProviderFailure(message, statusCode, providerCode)),
 	});
+}
+
+function faultLocation(
+	status: number | undefined,
+	code: string | undefined,
+	network?: boolean,
+): AIErrorOptions["faultLocation"] {
+	if (status === 502 || status === 504) return "gateway";
+	if (status !== undefined) return status >= 500 && status < 600 ? "server" : undefined;
+	if (code?.startsWith("upstream_")) return "upstream";
+	if (network || code === "ENOTFOUND" || code === "EAI_AGAIN") return "network";
+	if (
+		code === "server_error" ||
+		code === "internal_error" ||
+		code === "service_unavailable" ||
+		code === "overloaded_error"
+	)
+		return "server";
+	return undefined;
 }
 
 function createErrorMessage<TApi extends Api>(

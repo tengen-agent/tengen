@@ -72,7 +72,11 @@ export class RuntimeHostSessionEventRelay {
 				buffer.events = [];
 				buffer.isActive = true;
 				buffer.terminalReason = undefined;
+				buffer.lifecycleTurnId = event.turnId;
 				this.markRunning(handle.lifecycle.sessionPath, true, handle.lifecycle.sessionId);
+			} else if (isStaleTurnSignal(buffer, event)) {
+				// 旧 Turn 迟到的终结信号不能关闭正在运行的新 Turn、改写它的结束原因，
+				// 也不能清掉它的回放缓冲。
 			} else if (event.type === "session.lifecycle" && event.phase === "aborted") {
 				buffer.terminalReason = "aborted";
 			} else if (event.channel !== "assistant" && event.type === "error" && buffer.isActive) {
@@ -80,6 +84,7 @@ export class RuntimeHostSessionEventRelay {
 			} else if (event.type === "session.lifecycle" && event.phase === "agent_end") {
 				buffer.events = [];
 				buffer.isActive = false;
+				buffer.lifecycleTurnId = undefined;
 				this.markRunning(
 					handle.lifecycle.sessionPath,
 					false,
@@ -292,6 +297,19 @@ export class RuntimeHostSessionEventRelay {
 		this.inFlightUnsubscribers.get(sessionKey)?.();
 		this.inFlightUnsubscribers.delete(sessionKey);
 	}
+}
+
+/**
+ * 带 Turn 身份的 agent_end / aborted / 运行时 error 不属于正在运行的 Turn 时即为迟到
+ * 信号。任一侧缺少 turnId（旧后端、fixture）时无法判断，保持原有语义。
+ */
+function isStaleTurnSignal(buffer: InFlightBuffer, event: SessionEvent): boolean {
+	const terminal =
+		(event.type === "session.lifecycle" && (event.phase === "agent_end" || event.phase === "aborted")) ||
+		(event.channel !== "assistant" && event.type === "error");
+	if (!terminal) return false;
+	const turnId = event.type === "session.lifecycle" || event.type === "error" ? event.turnId : undefined;
+	return turnId !== undefined && buffer.lifecycleTurnId !== undefined && turnId !== buffer.lifecycleTurnId;
 }
 
 /** Track the running Turn's events from `conversation.turn.*` facts for whole-Turn replay. */

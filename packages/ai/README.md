@@ -70,7 +70,6 @@ Unified LLM API with automatic model discovery, provider configuration, token an
 
 - **OpenAI**
 - **Azure OpenAI (Responses)**
-- **OpenAI Codex** (ChatGPT Plus/Pro subscription, requires OAuth, see below)
 - **Anthropic**
 - **Google**
 - **Vertex AI** (Gemini via Vertex AI)
@@ -91,6 +90,8 @@ Unified LLM API with automatic model discovery, provider configuration, token an
 - **Any OpenAI-compatible API**: Ollama, vLLM, LM Studio, etc.
 
 ## Installation
+
+Requires Node.js 24 or newer.
 
 ```bash
 npm install @tengen/ai
@@ -583,6 +584,10 @@ Provider transports make one request by default and surface the first failure to
 const response = await complete(model, context, { maxRetries: 2 });
 ```
 
+`event.failure` carries structured diagnostics when available. Keep `AI_TRANSPORT_FAILED` for existing route policies: use `statusCode` and `faultLocation` to distinguish gateway failures (502/504), service failures (other 5xx), network failures, and explicit upstream signals without a status. A 502 is not proof of a timeout or protocol mismatch. `phase` describes the client boundary, not a gateway's internal operation.
+
+Built-in streaming adapters report `api`, `transport` (when observed), `durationMs`, and `firstEventMs` (only after a validated event) on request failures. Timing starts at SDK invocation and may include SDK retries; a WebSocket fallback starts a new SSE measurement. `retryable` is not an attempt counter. A statusless `upstream_timeout` can be transient; `upstream_protocol_error` alone is ambiguous. Partial output, including tool calls, prevents automatic replay. Do not share raw provider messages, headers, or body previews as redacted diagnostics.
+
 When a request ends with an error (including aborts and tool call validation errors), the streaming API emits an error event:
 
 ```typescript
@@ -693,7 +698,6 @@ The library uses a registry of API implementations. Built-in APIs include:
 - **`zai-openai-completions`**: Z.ai OpenAI-compatible Chat Completions API with GLM thinking controls
 - **`zhipu-openai-completions`**: 智谱 OpenAI-compatible Chat Completions API with GLM thinking controls
 - **`openai-responses`**: OpenAI Responses API (`streamOpenAIResponses`, `OpenAIResponsesOptions`)
-- **`openai-codex-responses`**: OpenAI Codex Responses API (`streamOpenAICodexResponses`, `OpenAICodexResponsesOptions`)
 - **`azure-openai-responses`**: Azure OpenAI Responses API (`streamAzureOpenAIResponses`, `AzureOpenAIResponsesOptions`)
 - **`bedrock-converse-stream`**: Amazon Bedrock Converse API (`streamBedrock`, `BedrockOptions`)
 
@@ -1026,7 +1030,6 @@ const key = getEnvApiKey('openai');  // checks OPENAI_API_KEY
 Several providers require OAuth authentication instead of static API keys:
 
 - **Anthropic** (Claude Pro/Max subscription)
-- **OpenAI Codex** (ChatGPT Plus/Pro subscription, access to GPT-5.x Codex models)
 - **GitHub Copilot** (Copilot subscription)
 - **Google Gemini CLI** (Gemini 2.0/2.5 via Google Cloud Code Assist; free tier or paid subscription)
 - **Antigravity** (Free Gemini 3, Claude, GPT-OSS via Google Cloud)
@@ -1091,7 +1094,6 @@ The library provides login and token refresh functions. Credential storage is th
 import {
   // Login functions (return credentials, do not store)
   loginAnthropic,
-  loginOpenAICodex,
   loginGitHubCopilot,
   loginGeminiCli,
   loginAntigravity,
@@ -1101,7 +1103,7 @@ import {
   getOAuthApiKey,      // (provider, credentialsMap) => { newCredentials, apiKey } | null
 
   // Types
-  type OAuthProvider,  // 'anthropic' | 'openai-codex' | 'github-copilot' | 'google-gemini-cli' | 'google-antigravity'
+  type OAuthProvider,  // 'anthropic' | 'github-copilot' | 'google-gemini-cli' | 'google-antigravity'
   type OAuthCredentials,
 } from '@tengen/ai';
 ```
@@ -1156,7 +1158,11 @@ const response = await complete(model, {
 
 ### Provider Notes
 
-**OpenAI Codex**: Requires a ChatGPT Plus or Pro subscription. Provides access to GPT-5.x Codex models with extended context windows and reasoning capabilities. The library automatically handles session-based prompt caching when `sessionId` is provided in stream options. You can set `transport` in stream options to `"sse"`, `"websocket"`, or `"auto"` for Codex Responses transport selection. When using WebSocket with a `sessionId`, connections are reused per session and expire after 5 minutes of inactivity.
+**宿主传输**：导入 `@tengen/ai` 不再写入全局 dispatcher。独立嵌入方如依赖环境代理，需在 Node 宿主创建 `createModelNetwork`（`@tengen/runtime-node/host`），通过 `runWithProviderTransport(network, callback)` 包住请求和流消费，在宿主关闭时 `await network.dispose()`。若输入流早于宿主创建，请将事件回调绑定到注册时的异步上下文。未装配时沿用 SDK 原生传输。旧 `setProviderFetchResolver` 仅作为兼容入口。
+
+调用方显式 `fetch` 优先，但没有等价路由的自定义传输不得绕开强制代理或改用 WebSocket。Gemini 与 Vertex 使用 SDK 的 `HttpOptions.fetch`；Bedrock 不接受任意 fetch，由受管 SDK 路由按实际请求目标分流。云厂商自身的凭据发现不属于模型出网合同。参见[模型网络 ADR](../../docs/adr/model-network-runtime.md)。
+
+**OpenAI Responses**: Use the OpenAI SDK for SSE (default) and WebSocket. Set `transportPreference` on a Responses endpoint to `prefer-websocket` (fallback only before sending) or `sse`, or omit it to inherit the protocol default. The low-level `transport` option overrides this preference. Idle connections expire after five minutes. The standalone `openai-codex-responses` endpoint is retired; configure a standard Responses endpoint with its own API key. Never reuse a ChatGPT OAuth token as an API key.
 
 **Azure OpenAI (Responses)**: Uses the Responses API only. Set `AZURE_OPENAI_API_KEY` and either `AZURE_OPENAI_BASE_URL` or `AZURE_OPENAI_RESOURCE_NAME`. Use `AZURE_OPENAI_API_VERSION` (defaults to `v1`) to override the API version if needed. Deployment names are treated as model IDs by default, override with `azureDeploymentName` or `AZURE_OPENAI_DEPLOYMENT_NAME_MAP` using comma-separated `model-id=deployment` pairs (for example `gpt-4o-mini=my-deployment,gpt-4o=prod`). Legacy deployment-based URLs are intentionally unsupported.
 

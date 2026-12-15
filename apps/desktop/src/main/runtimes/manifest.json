@@ -1,17 +1,17 @@
 {
 	"$comment": "Tengen 私有运行时的固定下载清单。系统运行时优先；私有版本仅用户显式安装。SHA-256 取自 Node.js SHASUMS256.txt 与 python-build-standalone GitHub release asset digest。",
 	"node": {
-		"version": "22.22.2",
+		"version": "24.24.0",
 		"sources": [
 			"https://nodejs.org/dist/v{version}/{filename}"
 		],
 		"platforms": {
-			"darwin-arm64": { "filename": "node-v22.22.2-darwin-arm64.tar.gz", "dir": "node-v22.22.2-darwin-arm64", "archive": "tar.gz", "sha256": "db4b275b83736df67533529a18cc55de2549a8329ace6c7bcc68f8d22d3c9000" },
-			"darwin-x64": { "filename": "node-v22.22.2-darwin-x64.tar.gz", "dir": "node-v22.22.2-darwin-x64", "archive": "tar.gz", "sha256": "12a6abb9c2902cf48a21120da13f87fde1ed1b71a13330712949e8db818708ba" },
-			"linux-x64": { "filename": "node-v22.22.2-linux-x64.tar.gz", "dir": "node-v22.22.2-linux-x64", "archive": "tar.gz", "sha256": "978978a635eef872fa68beae09f0aad0bbbae6757e444da80b570964a97e62a3" },
-			"linux-arm64": { "filename": "node-v22.22.2-linux-arm64.tar.gz", "dir": "node-v22.22.2-linux-arm64", "archive": "tar.gz", "sha256": "b2f3a96f31486bfc365192ad65ced14833ad2a3c2e1bcefec4846902f264fa28" },
-			"win32-x64": { "filename": "node-v22.22.2-win-x64.zip", "dir": "node-v22.22.2-win-x64", "archive": "zip", "sha256": "7c93e9d92bf68c07182b471aa187e35ee6cd08ef0f24ab060dfff605fcc1c57c" },
-			"win32-arm64": { "filename": "node-v22.22.2-win-arm64.zip", "dir": "node-v22.22.2-win-arm64", "archive": "zip", "sha256": "380d375cf650c5a7f2ef3ce29ac6ea9a1c9d2ec8ea8e8391e1a34fd543886ab3" }
+			"darwin-arm64": { "filename": "node-v24.24.0-darwin-arm64.tar.gz", "dir": "node-v24.24.0-darwin-arm64", "archive": "tar.gz", "sha256": "a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14" },
+			"darwin-x64": { "filename": "node-v24.24.0-darwin-x64.tar.gz", "dir": "node-v24.24.0-darwin-x64", "archive": "tar.gz", "sha256": "584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272" },
+			"linux-x64": { "filename": "node-v24.24.0-linux-x64.tar.gz", "dir": "node-v24.24.0-linux-x64", "archive": "tar.gz", "sha256": "dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937" },
+			"linux-arm64": { "filename": "node-v24.24.0-linux-arm64.tar.gz", "dir": "node-v24.24.0-linux-arm64", "archive": "tar.gz", "sha256": "b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8" },
+			"win32-x64": { "filename": "node-v24.24.0-win-x64.zip", "dir": "node-v24.24.0-win-x64", "archive": "zip", "sha256": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc" },
+			"win32-arm64": { "filename": "node-v24.24.0-win-arm64.zip", "dir": "node-v24.24.0-win-arm64", "archive": "zip", "sha256": "e182bd1026a6811c5ef22d8380dcc0bbb78006f752ee911f830f9b418e0da22f" }
 		}
 	},
 	"python": {

@@ -18,7 +18,7 @@ import type {
 	ToolCallUiDetails,
 	ToolImagePreview,
 } from "@shared/store/atoms";
-import type { Usage } from "@tengen/ai";
+import { readAIRequestDiagnostics, type Usage } from "@tengen/ai/protocol";
 import type { HistoryEntry, PromptAttachmentRef, PromptResourceRef } from "@tengen/runtime-core";
 import { readMcpAppAttachment, selectMcpMediaCandidates } from "@tengen/runtime-mcp/browser";
 import type { CardDescriptor } from "@tengen-agent/plugin-sdk";
@@ -43,7 +43,7 @@ export function toChatErrorDetails(
 ): ChatErrorDetails | undefined {
 	const details = error?.details && typeof error.details === "object" ? error.details : undefined;
 	const source = details && !Array.isArray(details) ? (details as Record<string, unknown>) : {};
-	const result: ChatErrorDetails = {};
+	const result: ChatErrorDetails = { ...readAIRequestDiagnostics(source) };
 	if (typeof error?.code === "string" && error.code.trim()) result.code = error.code.trim();
 	if (
 		error?.origin === "runtime" ||
@@ -72,8 +72,21 @@ export function toChatErrorDetails(
 	) {
 		result.phase = source.phase;
 	}
-	if (typeof source.retryAfterMs === "number" && Number.isFinite(source.retryAfterMs))
-		result.retryAfterMs = source.retryAfterMs;
+	const { retryStopReason } = source;
+	if (
+		retryStopReason === "disabled" ||
+		retryStopReason === "not-retryable" ||
+		retryStopReason === "attempts-exhausted" ||
+		retryStopReason === "retry-after-exceeds-max-delay" ||
+		retryStopReason === "invalid-settings"
+	)
+		result.retryStopReason = retryStopReason;
+	for (const key of ["retryAfterMs", "retryAttempts"] as const) {
+		const value = source[key];
+		if (typeof value !== "number" || !Number.isFinite(value) || value < 0) continue;
+		if (key === "retryAttempts" && !Number.isSafeInteger(value)) continue;
+		result[key] = value;
+	}
 	return Object.keys(result).length > 0 ? result : undefined;
 }
 

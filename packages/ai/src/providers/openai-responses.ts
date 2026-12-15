@@ -9,6 +9,8 @@ import { buildBaseOptions } from "./simple-options.js";
 export { openAIResponsesAdapter } from "./openai-responses/adapter.js";
 export type { OpenAIResponsesOptions } from "./openai-responses/options.js";
 
+export { retireResponsesConnections } from "./openai-responses/websocket.js";
+
 export const streamOpenAIResponses: StreamFunction<"openai-responses", OpenAIResponsesOptions> = (
 	model: Model<"openai-responses">,
 	context: Context,

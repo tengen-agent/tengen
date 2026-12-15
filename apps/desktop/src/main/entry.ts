@@ -1,8 +1,8 @@
-import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getTengenHomePath, readPendingHomeMigration, TENGEN_HOME_ENV } from "@tengen/action-rpc";
 import { app, protocol } from "electron";
+import { configureChromiumHttp3 } from "./bootstrap/chromium-http3.js";
 import { resolveCliUserDataDirName } from "./bootstrap/cli-detection.js";
 import {
 	migrateLegacyUserDataIfNeeded,
@@ -10,18 +10,6 @@ import {
 } from "./bootstrap/legacy-userdata-migration.js";
 import { registerDesktopPrivilegedSchemes } from "./bootstrap/privileged-schemes.js";
 import { configureRemoteVideoEncoding } from "./remote-control/remote-video-encoding.js";
-
-const DISABLE_QUIC_SWITCH = "disable-quic";
-
-function readEarlyModelHttp3Enabled(tengenHome: string): boolean {
-	try {
-		const raw = readFileSync(join(tengenHome, "desktop-app", "config.json"), "utf8");
-		const parsed: unknown = JSON.parse(raw);
-		return typeof parsed === "object" && parsed !== null && (parsed as { modelHttp3?: unknown }).modelHttp3 === true;
-	} catch {
-		return false;
-	}
-}
 
 function applyEarlyPreReadySwitches(options: {
 	readonly isCliMode: boolean;
@@ -65,10 +53,7 @@ function applyEarlyPreReadySwitches(options: {
 		}
 	}
 
-	// 模型请求走 Chromium 网络栈，HTTP/3 偏好必须在 app ready 前以进程级开关生效。
-	if (!readEarlyModelHttp3Enabled(options.tengenHome) && !app.commandLine.hasSwitch(DISABLE_QUIC_SWITCH)) {
-		app.commandLine.appendSwitch(DISABLE_QUIC_SWITCH);
-	}
+	configureChromiumHttp3(app.commandLine, options.tengenHome, options.isCliMode);
 }
 
 /**

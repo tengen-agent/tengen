@@ -4,6 +4,7 @@ import { getDefaultAdapterRegistry } from "../src/runtime/default-adapter-regist
 import { LanguageModelStream } from "../src/runtime/language-model-adapter.js";
 import { collectResponse, streamModel } from "../src/runtime/stream-model.js";
 import type { Api, AssistantMessage, Model } from "../src/types.js";
+import { getOAuthProviders } from "../src/utils/oauth/index.js";
 
 const model: Model<Api> = {
 	id: "test-model",
@@ -19,6 +20,16 @@ const model: Model<Api> = {
 };
 
 describe("streamModel", () => {
+	it("does not expose a retired Codex login or resolve it as a Responses alias", async () => {
+		expect(getOAuthProviders().map(({ id }) => id)).not.toContain("openai-codex");
+		await expect(
+			streamModel({
+				model: { ...model, compat: undefined, api: "openai-codex-responses" },
+				context: { messages: [] },
+			}),
+		).rejects.toMatchObject({ code: "AI_UNSUPPORTED_CAPABILITY" });
+	});
+
 	it("registers every built-in API in the default registry", () => {
 		expect(
 			getDefaultAdapterRegistry()
@@ -29,7 +40,6 @@ describe("streamModel", () => {
 			"openai-completions",
 			"openai-responses",
 			"azure-openai-responses",
-			"openai-codex-responses",
 			"google-generative-ai",
 			"google-gemini-cli",
 			"google-vertex",

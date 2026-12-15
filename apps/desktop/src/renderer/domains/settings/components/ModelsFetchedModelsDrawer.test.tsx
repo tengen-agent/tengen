@@ -52,7 +52,7 @@ function clickInDrawer(name: string | RegExp): void {
 
 async function openFetchDrawer(user: ReturnType<typeof userEvent.setup>): Promise<void> {
 	// 服务商行默认收起，先展开再点「从接口拉取」。
-	await user.click(screen.getByRole("button", { name: /openai-completions/ }));
+	await user.click(screen.getByRole("button", { name: /modelApi\.openai-completions/ }));
 	await user.click(screen.getByRole("button", { name: "fetchModels" }));
 	await screen.findByRole("button", { name: "addSelectedModels" });
 	await screen.findByText("llama3");

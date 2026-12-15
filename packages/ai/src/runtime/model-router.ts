@@ -17,8 +17,8 @@ import {
 	type ModelStreamResponse,
 } from "./language-model-adapter.js";
 import { normalizeLegacyProviderError } from "./legacy-error-classifier.js";
-import { collectModelCallResult } from "./model-call-result.js";
 import { resolveEffectiveModelCapabilities } from "./model-capabilities.js";
+import { generateModel, streamModel } from "./stream-model.js";
 
 export interface ModelRouteCandidate {
 	readonly model: Model<Api>;
@@ -68,10 +68,7 @@ export class ModelRouter {
 		let lastError: unknown;
 		for (const candidate of candidates) {
 			try {
-				const source = await this.#registry.get(candidate.model.api)!.stream({
-					...request,
-					model: candidate.model,
-				});
+				const source = await streamModel({ ...request, model: candidate.model }, this.#registry);
 				const response = await prepareRoutedStream(candidate.model, source);
 				return { model: candidate.model, response };
 			} catch (error) {
@@ -93,14 +90,7 @@ export class ModelRouter {
 		let lastError: unknown;
 		for (const candidate of candidates) {
 			try {
-				const adapter = this.#registry.get(candidate.model.api)!;
-				if (adapter.generate) {
-					const response = await adapter.generate({ ...request, model: candidate.model });
-					await response.result;
-					return { model: candidate.model, response };
-				}
-				const stream = await adapter.stream({ ...request, model: candidate.model });
-				const response = { result: collectModelCallResult(stream) };
+				const response = await generateModel({ ...request, model: candidate.model }, this.#registry);
 				await response.result;
 				return { model: candidate.model, response };
 			} catch (error) {

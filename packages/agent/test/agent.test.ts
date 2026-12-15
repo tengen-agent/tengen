@@ -64,6 +64,26 @@ function createMockModel(): Model<"openai-responses"> {
 }
 
 describe("Agent", () => {
+	it("defers to endpoint preferences unless a transport is explicitly selected", async () => {
+		const observed: unknown[] = [];
+		const agent = new Agent({
+			initialState: { model: { ...createMockModel(), transportPreference: "prefer-websocket" } },
+			streamFn: (model, _context, options) => {
+				observed.push([model.transportPreference, options?.transport]);
+				const stream = new MockAssistantStream();
+				stream.push({ type: "done", reason: "stop", message: createAssistantMessage("ok") });
+				return stream;
+			},
+		});
+		await agent.prompt("inherit");
+		agent.setTransport("sse");
+		await agent.prompt("override");
+		expect(observed).toEqual([
+			["prefer-websocket", undefined],
+			["prefer-websocket", "sse"],
+		]);
+	});
+
 	it("should create an agent instance with default state", () => {
 		const agent = new Agent();
 

@@ -66,6 +66,41 @@ describe("conversation error history projection", () => {
 		expect(commandResult.document.entries.at(-1)?.parentId).toBe("event-2");
 	});
 
+	it("历史回放按白名单恢复网络与重试诊断，不显示原始响应和不合法值", () => {
+		const diagnostics = {
+			statusCode: 502,
+			faultLocation: "gateway",
+			api: "openai-responses",
+			transport: "websocket",
+			durationMs: 40,
+			retryStopReason: "disabled",
+			retryAttempts: 0,
+		};
+		const { document } = applyConversationDocumentCommand(
+			createEmptyConversationDocument({ sessionId: "s1", createdAt: 0 }),
+			{
+				type: "custom.append",
+				entryId: "failed-1",
+				customType: "turn_failed",
+				data: {
+					error: {
+						message: "Bad gateway",
+						details: {
+							...diagnostics,
+							firstEventMs: -1,
+							responseBodyPreview: "secret",
+							url: "https://private.invalid",
+						},
+					},
+				},
+				timestamp: "2026-08-13T00:00:00.000Z",
+			},
+		);
+		expect(projectConversationDocumentHistory(document)).toEqual([
+			expect.objectContaining({ type: "error", details: diagnostics }),
+		]);
+	});
+
 	it("projects a rejected prompt as the attempted user input followed by its error", () => {
 		const initial = createEmptyConversationDocument({ sessionId: "session-1", createdAt: 0 });
 		const { document } = applyConversationDocumentCommand(initial, {

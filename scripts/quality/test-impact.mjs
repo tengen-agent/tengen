@@ -49,6 +49,12 @@ const EXPLICIT_LOCKFILE_DEPENDENCY_TESTS = new Map([
 			["scripts/quality/mise-toolchain.test.mjs"],
 		]),
 	),
+	["ai:canvas", ["scripts/quality/mise-toolchain.test.mjs"]],
+	// 这些插件只在根 vite.config.ts 中启用 hostUi，常规源码导入扫描不包含该配置。
+	...["image-gen", "media-viewer", "office-viewer", "svg-viewer"].map((preset) => [
+		`presets/${preset}:@tengen-agent/plugin-vite`,
+		["packages/plugins/plugin-vite/test/build-shared-react.test.ts"],
+	]),
 	// remote-desktop 仅在独立 Chromium E2E 脚本中加载 Electron，不属于 Vitest 入口。
 	["remote-desktop:electron", [DESKTOP_E2E_CONTRACT_TEST]],
 	// WDIO E2E 运行器与 Electron service 在打包 E2E 时由 wdio CLI 动态加载，
@@ -66,8 +72,13 @@ const EXPLICIT_LOCKFILE_DEPENDENCY_TESTS = new Map([
 	].map((dependency) => [`desktop:${dependency}`, [DESKTOP_E2E_CONTRACT_TEST, DESKTOP_PACKAGING_SCOPE_TEST]]),
 ]);
 const REPOSITORY_CONTRACT_TESTS = new Map([
+	// Vitest 配置不进入被测源码依赖图；直接验证默认、集成和真实服务三个入口的收集范围。
+	["packages/ai/vitest.suites.ts", [QUALITY_GATES_TEST]],
+	["packages/ai/scripts/generate-test-image.ts", ["scripts/quality/mise-toolchain.test.mjs"]],
+	["packages/ai/test/data/red-circle.png", ["scripts/quality/mise-toolchain.test.mjs"]],
 	[".github/workflows/npm-release.yml", ["scripts/release/npm-release.test.mjs", QUALITY_GATES_TEST]],
 	["scripts/release/npm-consumer.mjs", ["scripts/release/npm-release.test.mjs"]],
+	["scripts/release/npm-scheduler.mjs", ["scripts/release/npm-release.test.mjs"]],
 	["scripts/sync-versions.js", ["scripts/release.test.mjs"]],
 	[
 		"apps/desktop/scripts/packaged-native-dependencies.mjs",
@@ -183,6 +194,31 @@ const SSH_PROMPT_BROKER_TEST = "src/main/ssh/ssh-prompt-broker.test.ts";
 const SSH_PROMPT_DIALOG_TEST = "src/renderer/shared/components/SshPromptDialog.test.tsx";
 const SSH_SETTINGS_TEST = "src/renderer/domains/settings/components/useSshHostsSettingsModel.test.tsx";
 const EXPLICIT_SOURCE_TESTS = new Map([
+	// HTTP/3 迁到通用设置；局域网模型直连和取消由 Node 的生产传输验证。
+	...["main/network/model-http3.ts", "main/network/model-http3.test.ts", "shared/model-http3.ts"].map((file) => [
+		`apps/desktop/src/${file}`,
+		desktopTests(
+			"src/main/network/chromium-http3.test.ts",
+			"src/main/ipc/settings.test.ts",
+			"src/main/entry.test.ts",
+		),
+	]),
+	...[
+		"ModelNetworkSettingsSection.tsx",
+		"ModelNetworkSettingsSection.test.tsx",
+		"useModelNetworkSettingsModel.ts",
+	].map((file) => [
+		`apps/desktop/src/renderer/domains/settings/components/${file}`,
+		desktopTests(
+			"src/renderer/domains/settings/components/ChromiumNetworkSettingsSection.test.tsx",
+			"src/renderer/domains/settings/components/GeneralSettings.test.tsx",
+			"src/renderer/domains/settings/components/ModelsSettingsView.test.tsx",
+		),
+	]),
+	...["fetch-diagnostics-policy.ts", "fetch-diagnostics-policy.test.ts"].map((file) => [
+		`apps/desktop/src/main/${file}`,
+		{ workspaceKey: "runtime-node", tests: ["test/model-network.test.ts"] },
+	]),
 	["apps/desktop/vite.main.config.ts", desktopTests("scripts/main-esm-build.test.ts")],
 	...["build-presets.d.mts", "build-presets.mjs", "build-themes.mjs", "run-open-source-build.mjs"].map((file) => [
 		`apps/desktop/scripts/${file}`,
@@ -369,6 +405,22 @@ const EXPLICIT_SOURCE_TESTS = new Map([
 		"packages/ai/src/providers/google-stream/request.ts",
 		{ workspaceKey: "ai", tests: ["test/google-native-adapters.test.ts"] },
 	],
+	// 模型目录由测试 setup 注入，不是可以直接执行的测试文件。
+	["packages/ai/test/fixtures/model-catalog.ts", { workspaceKey: "ai", tests: ["test/model-fixtures.test.ts"] }],
+	// Codex 专用协议下线：注册表锁定内置 API，标准 Responses 流由离线适配器合同承接。
+	...[
+		"src/providers/openai-codex-responses.ts",
+		"src/providers/openai-codex/adapter.ts",
+		"src/providers/openai-codex/events.ts",
+		"src/providers/openai-codex/options.ts",
+		"src/providers/openai-codex/request.ts",
+		"src/providers/openai-codex/stream.ts",
+		"src/providers/openai-codex/websocket.ts",
+		"test/openai-codex-stream.test.ts",
+	].map((source) => [
+		`packages/ai/${source}`,
+		{ workspaceKey: "ai", tests: ["test/openai-responses-adapters.test.ts", "test/stream-model.test.ts"] },
+	]),
 	["packages/coding-agent/src/features/goal/goal-feature.ts", goalTests],
 	["packages/coding-agent/src/features/goal/goal-runtime.ts", goalTests],
 	["packages/coding-agent/src/features/goal/goal-session-extension.ts", goalTests],
@@ -443,7 +495,32 @@ const EXPLICIT_SOURCE_TESTS = new Map([
 		"packages/theme-ui/src/settings/index.ts",
 		desktopTests("src/renderer/domains/settings/components/ModelsFetchedModelsDrawer.test.tsx"),
 	],
+	// 原全局设置和测试已删除，历史偏好的读取与落盘由一次性迁移测试覆盖。
+	...["model-transport-settings.ts", "model-transport-settings.test.ts"].map((file) => [
+		`apps/desktop/src/main/agent-settings/${file}`,
+		desktopTests("src/main/models/legacy-model-transport.test.ts"),
+	]),
+	// 删除全局传输设置后，端点表单负责选择与保存，模型设置页保留全局网络选项。
+	...[
+		"ModelTransportSettingsSection.tsx",
+		"ModelTransportSettingsSection.test.tsx",
+		"useModelTransportSettingsModel.ts",
+	].map((file) => [
+		`apps/desktop/src/renderer/domains/settings/components/${file}`,
+		desktopTests(
+			"src/renderer/domains/settings/components/ModelsAiServicesSection.test.tsx",
+			"src/renderer/domains/settings/components/ModelsProviderDialog.test.tsx",
+			"src/renderer/domains/settings/components/ModelsSettingsView.test.tsx",
+		),
+	]),
 	// 模型配置共享视图由桌面端对应组件测试以真实渲染与交互覆盖。
+	[
+		"packages/theme-ui/src/settings/MotionSelect.tsx",
+		desktopTests(
+			"src/renderer/domains/settings/components/ModelsAiServicesSection.test.tsx",
+			"src/renderer/domains/settings/components/ModelsProviderDialog.test.tsx",
+		),
+	],
 	[
 		"packages/theme-ui/src/settings/AddAiServiceDialogView.tsx",
 		desktopTests("src/renderer/domains/settings/components/ModelsAiServicesSection.test.tsx"),

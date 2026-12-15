@@ -1,5 +1,3 @@
-import type { Transport } from "@tengen/ai";
-
 export interface CompactionSettings {
 	enabled?: boolean;
 	reserveTokens?: number;
@@ -56,8 +54,6 @@ export interface MarkdownSettings {
 	codeBlockIndent?: string;
 }
 
-export type TransportSetting = Transport;
-
 export type PackageSource =
 	| string
 	| {
@@ -73,7 +69,6 @@ export interface SettingsDocument {
 	defaultProvider?: string;
 	defaultModel?: string;
 	defaultThinkingLevel?: string;
-	transport?: TransportSetting;
 	steeringMode?: "all" | "one-at-a-time";
 	followUpMode?: "all" | "one-at-a-time";
 	theme?: string;

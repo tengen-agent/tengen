@@ -173,6 +173,90 @@ describe("RuntimeHostSessionEventRelay", () => {
 		relay.release("session-key", handle.lifecycle.sessionPath, handle.lifecycle.sessionId);
 	});
 
+	it("ignores a late agent_end of an older Turn while a newer Turn is running", () => {
+		const stream = createEventStream();
+		const handle = {
+			lifecycle: { sessionId: "session-1", sessionPath: "C:/sessions/session-1.jsonl" },
+			stateReader: { readState: () => ({ activeToolNames: [] }) },
+			eventStream: stream,
+		} as unknown as RuntimeHostSessionRecord;
+		const relay = new RuntimeHostSessionEventRelay({
+			queueSidecar: { persist: () => undefined } as unknown as RuntimeHostQueueSidecar,
+			synchronizeSessionIdentity: () => undefined,
+			reportFailure: () => undefined,
+		});
+		const changes: Array<{ running: boolean; reason: string | undefined }> = [];
+		relay.onRunningChanged((_path, running, _sessionId, reason) => changes.push({ running, reason }));
+		relay.attach("session-key", handle, stream);
+		const lifecycle = (phase: "agent_start" | "agent_end", turnId: string): SessionEvent =>
+			mapRuntimeSessionObservationEvent(
+				"session-1",
+				{ type: "lifecycle", phase, source: "runtime-core" },
+				undefined,
+				{ turnId },
+			);
+		const staleError: SessionEvent = mapRuntimeSessionObservationEvent("session-1", {
+			type: "error",
+			turnId: "turn-a",
+			error: { code: "AI_TRANSPORT_FAILED", message: "502", retryable: true, origin: "provider" },
+			source: "runtime-core",
+		});
+
+		stream.emit(lifecycle("agent_start", "turn-a"));
+		stream.emit(lifecycle("agent_start", "turn-c"));
+		stream.emit(
+			mapRuntimeSessionObservationEvent(
+				"session-1",
+				{ type: "model.request.started", modelCallIndex: 0, source: "agent" },
+				undefined,
+				{ turnId: "turn-c" },
+			),
+		);
+		stream.emit(staleError);
+		stream.emit(lifecycle("agent_end", "turn-a"));
+
+		expect(relay.getRunningSessionPaths()).toEqual(["C:/sessions/session-1.jsonl"]);
+		const replayed: SessionEvent[] = [];
+		relay.subscribe("session-key", handle, (event) => replayed.push(event))();
+		expect(replayed.some((event) => event.type === "model.request.started")).toBe(true);
+
+		stream.emit(lifecycle("agent_end", "turn-c"));
+		expect(relay.getRunningSessionPaths()).toEqual([]);
+		expect(changes).toEqual([
+			{ running: true, reason: undefined },
+			{ running: false, reason: "agent_end" },
+		]);
+		relay.release("session-key", handle.lifecycle.sessionPath, handle.lifecycle.sessionId);
+	});
+
+	it("keeps legacy lifecycle events without Turn identity ending the running state", () => {
+		const stream = createEventStream();
+		const handle = {
+			lifecycle: { sessionId: "session-1", sessionPath: "C:/sessions/session-1.jsonl" },
+			stateReader: { readState: () => ({ activeToolNames: [] }) },
+			eventStream: stream,
+		} as unknown as RuntimeHostSessionRecord;
+		const relay = new RuntimeHostSessionEventRelay({
+			queueSidecar: { persist: () => undefined } as unknown as RuntimeHostQueueSidecar,
+			synchronizeSessionIdentity: () => undefined,
+			reportFailure: () => undefined,
+		});
+		relay.attach("session-key", handle, stream);
+
+		stream.emit(
+			mapRuntimeSessionObservationEvent(
+				"session-1",
+				{ type: "lifecycle", phase: "agent_start", source: "runtime-core" },
+				undefined,
+				{ turnId: "turn-a" },
+			),
+		);
+		stream.emit(lifecycleSessionEvent("session-1", "agent_end", 2));
+
+		expect(relay.getRunningSessionPaths()).toEqual([]);
+		relay.release("session-key", handle.lifecycle.sessionPath, handle.lifecycle.sessionId);
+	});
+
 	it("replays the whole running Turn with adjacent deltas merged for turn subscribers", () => {
 		const stream = createEventStream();
 		const handle = {

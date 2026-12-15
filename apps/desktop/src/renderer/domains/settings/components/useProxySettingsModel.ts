@@ -1,5 +1,4 @@
 import type { DesktopProxyConfigPatchData, DesktopProxyProtocol } from "@preload/api-types/config";
-import { supportsProviderFetchInjection } from "@tengen/ai/protocol";
 import { shouldBypassProxy } from "@tengen/ai/proxy";
 import type { ProxyProviderRowView } from "@tengen-agent/theme-ui/settings";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -8,15 +7,12 @@ import { useTranslation } from "react-i18next";
 /** 文本字段逐字保存会让每个按键都触发一次落盘与代理重建。 */
 const TEXT_COMMIT_DELAY_MS = 400;
 
-/** 供应商开关被锁住的原因；`undefined` 表示可自由开关。 */
-type ProxyProviderLock = "local" | "vendor-sdk";
-
 /** 列表数据本身，不含任何文案；展示用的行由 `t` 在渲染期拼出来。 */
 interface LoadedProxyProvider {
 	readonly id: string;
 	readonly displayName: string;
 	readonly useProxy: boolean;
-	readonly lock?: ProxyProviderLock;
+	readonly local: boolean;
 }
 
 export interface ProxySettingsDraft {
@@ -115,16 +111,12 @@ export function useProxySettingsModel(): ProxySettingsModel {
 				Object.entries(config.providers ?? {}).map(([id, provider]) => {
 					// 上游在本机或内网时，这一跳根本没出网，开关没有意义。
 					const local = Boolean(provider.baseUrl && shouldBypassProxy(provider.baseUrl));
-					const supported = supportsProviderFetchInjection(
-						provider.api ?? provider.models?.[0]?.api ?? "openai-completions",
-					);
-					const lock: ProxyProviderLock | undefined = local ? "local" : supported ? undefined : "vendor-sdk";
 					return {
 						id,
 						displayName: provider.displayName ?? id,
 						// 缺省跟随全局：开启代理后默认走代理，显式 false 才排除。
 						useProxy: local ? false : provider.useProxy !== false,
-						...(lock ? { lock } : {}),
+						local,
 					};
 				}),
 			);
@@ -227,12 +219,7 @@ export function useProxySettingsModel(): ProxySettingsModel {
 				id: provider.id,
 				displayName: provider.displayName,
 				useProxy: provider.useProxy,
-				...(provider.lock
-					? {
-							lockedReason:
-								provider.lock === "local" ? t("proxy.providerLocal") : t("proxy.providerFollowsGlobal"),
-						}
-					: {}),
+				...(provider.local ? { lockedReason: t("proxy.providerLocal") } : {}),
 			})),
 		[providers, t],
 	);

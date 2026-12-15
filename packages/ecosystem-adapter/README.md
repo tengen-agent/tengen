@@ -1,5 +1,7 @@
 # @tengen/ecosystem-adapter
 
+运行要求：Node.js 24 或更高版本。
+
 外部 Agent 生态兼容层。包内的通用能力与具体生态 profile 分离：
 
 - `@tengen/ecosystem-adapter/hooks`：Hook 领域模型、调度器和命令执行器。

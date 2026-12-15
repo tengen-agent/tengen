@@ -1,6 +1,7 @@
 import { DEFAULT_IM_CONVERSATION_CWD } from "../ipc/fs.js";
 import { getAppLogger } from "../logger.js";
 import { probeModelProvider } from "../models/probe.js";
+import { windowsImProxyEnv } from "../proxy/proxy-host.js";
 import { resolveImGatewayBinary } from "./binary-resolver.js";
 import { getImChannelDescriptor } from "./channels.js";
 import { buildCodingAgentSpec } from "./coding-agent-spec.js";
@@ -1207,19 +1208,8 @@ export class ImHost {
 	// =========================================================================
 
 	/**
-	 * Probe the given (provider, model)'s baseUrl to see if the model
-	 * server is reachable. Returns ok=true on a 2xx/4xx response (4xx
-	 * still proves the host answered — auth issue is a separate concern
-	 * and shouldn't block the bridge), ok=false on network / DNS / TLS
-	 * failures.
-	 *
-	 * Uses electron.net.fetch deliberately so we go through Chromium's
-	 * network stack and bypass macOS 15 LNP — the same reason the main
-	 * process swaps globalThis.fetch for the GUI session. We don't rely
-	 * on globalThis.fetch here because installChromiumFetchForMain might
-	 * not have run yet at probe time.
-	 *
-	 * Public so the renderer can re-probe on demand (test-connect button).
+	 * 检查模型服务是否可达。只要收到 HTTP 响应即为可达，不代替鉴权检查。
+	 * 复用桌面模型探测入口，供 IM 桥接和设置页按需调用。
 	 */
 	async probeAgentModel(ref: {
 		provider: string;
@@ -1359,7 +1349,7 @@ export class ImHost {
 			conversationCwd: DEFAULT_IM_CONVERSATION_CWD,
 			state: this.stateAsEntries(),
 			codingAgent,
-			proxyEnv: this.proxyEnv,
+			proxyEnv: codingAgent.runAsNode ? { ...this.proxyEnv, ...windowsImProxyEnv() } : this.proxyEnv,
 			...this.channelSlotBuilders[this.config.transport](),
 		};
 	}

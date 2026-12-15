@@ -1,4 +1,4 @@
-import { type JSX, useState } from "react";
+import { type JSX, type ReactNode, useState } from "react";
 import {
 	Button,
 	DropdownMenu,
@@ -7,7 +7,8 @@ import {
 	DropdownMenuTrigger,
 	cn,
 } from "@tengen-agent/ui";
-import { InputField, SelectField } from "./SettingsFormFields";
+import { MotionSelect } from "./MotionSelect";
+import { InputField } from "./SettingsFormFields";
 
 export interface ProviderHeaderRowView {
 	readonly id: string;
@@ -33,6 +34,8 @@ export interface ModelsProviderFormStateView {
 export interface ModelsProviderFormViewLabels {
 	readonly providerName: string;
 	readonly apiType: string;
+	readonly baseUrl: string;
+	readonly apiKey: string;
 	readonly apiKeyPlaceholder: string;
 	readonly customHeaders: string;
 	readonly headerKeyPlaceholder: string;
@@ -59,7 +62,9 @@ export interface ModelsProviderFormViewProps {
 	readonly onCancel: () => void;
 	readonly saving: boolean;
 	readonly saveLabel: string;
-	readonly apiOptions: readonly { value: string; label: string }[];
+	readonly apiOptions: readonly { value: string; label: string; group?: string }[];
+	readonly apiError?: string;
+	readonly children?: ReactNode;
 	readonly labels: ModelsProviderFormViewLabels;
 	readonly onCopyApiKey?: () => void;
 	readonly commonHeaders?: readonly CommonHeaderPresetView[];
@@ -81,6 +86,8 @@ export function ModelsProviderFormView({
 	saving,
 	saveLabel,
 	apiOptions,
+	apiError,
+	children,
 	labels,
 	onCopyApiKey,
 	commonHeaders = [],
@@ -121,7 +128,7 @@ export function ModelsProviderFormView({
 	return (
 		<div className="flex flex-col gap-4">
 			<div className="grid grid-cols-2 gap-3">
-				<div>
+				<div className="col-span-2">
 					<label htmlFor="provider-name-input" className="mb-1 block text-[11px] font-medium text-muted-foreground">
 						{labels.providerName}
 					</label>
@@ -132,19 +139,9 @@ export function ModelsProviderFormView({
 						placeholder={labels.namePlaceholder}
 					/>
 				</div>
-				<div>
-					<label className="mb-1 block text-[11px] font-medium text-muted-foreground">
-						{labels.apiType}
-					</label>
-					<SelectField
-						value={form.api}
-						onChange={(value) => onChange({ api: value })}
-						options={[...apiOptions]}
-					/>
-				</div>
 				<div className="col-span-2">
 					<label htmlFor="provider-base-url-input" className="mb-1 block text-[11px] font-medium text-muted-foreground">
-						Base URL
+						{labels.baseUrl}
 					</label>
 					<InputField
 						id="provider-base-url-input"
@@ -154,9 +151,24 @@ export function ModelsProviderFormView({
 						className="font-mono text-[12px]"
 					/>
 				</div>
+				<div className="col-span-2 grid grid-cols-[repeat(auto-fit,minmax(min(100%,200px),1fr))] gap-3">
+					<div className="min-w-0">
+						<div className="mb-1 text-[11px] font-medium text-muted-foreground">{labels.apiType}</div>
+						<MotionSelect
+							aria-label={labels.apiType}
+							value={form.api}
+							onValueChange={(value) => onChange({ api: value })}
+							options={apiOptions}
+							placeholder={labels.apiType}
+							triggerClassName="w-full"
+						/>
+					</div>
+					{children}
+				</div>
+				{apiError && <div role="alert" className="col-span-2 text-[12px] text-destructive">{apiError}</div>}
 				<div className="col-span-2">
 					<label htmlFor="provider-api-key-input" className="mb-1 block text-[11px] font-medium text-muted-foreground">
-						API Key
+						{labels.apiKey}
 					</label>
 					<div className="flex items-center gap-1.5">
 						<div className="min-w-0 flex-1">
@@ -366,7 +378,7 @@ export function ModelsProviderFormView({
 				<Button variant="ghost" size="sm" onClick={onCancel}>
 					{labels.cancel}
 				</Button>
-				<Button variant="primary" size="sm" onClick={onSave} disabled={!form.name.trim() || saving}>
+				<Button variant="primary" size="sm" onClick={onSave} disabled={!form.name.trim() || Boolean(apiError) || saving}>
 					{saveLabel}
 				</Button>
 			</div>

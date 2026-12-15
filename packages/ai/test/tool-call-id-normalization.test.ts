@@ -1,7 +1,7 @@
 /**
  * Tool Call ID Normalization Tests
  *
- * Tests that tool call IDs from OpenAI Responses API (github-copilot, openai-codex, opencode)
+ * Tests that tool call IDs from OpenAI Responses API (github-copilot, openai, opencode)
  * are properly normalized when sent to other providers.
  *
  * OpenAI Responses API generates IDs in format: {call_id}|{id}
@@ -20,7 +20,7 @@ import { resolveApiKey } from "./oauth.js";
 // Resolve API keys
 const copilotToken = await resolveApiKey("github-copilot");
 const openrouterKey = getEnvApiKey("openrouter");
-const codexToken = await resolveApiKey("openai-codex");
+const openaiToken = await resolveApiKey("openai");
 
 // Simple echo tool for testing
 const echoToolSchema = Type.Object({
@@ -38,7 +38,7 @@ const echoTool: Tool<typeof echoToolSchema> = {
  *
  * 1. Use github-copilot gpt-5.2-codex to generate a tool call
  * 2. Switch to openrouter openai/gpt-5.2-codex and complete
- * 3. Switch to openai-codex gpt-5.2-codex and complete
+ * 3. Switch to openai gpt-5.2-codex and complete
  *
  * Both should succeed without "call_id too long" errors.
  */
@@ -113,11 +113,11 @@ describe("Tool Call ID Normalization - Live Handoff", () => {
 		60000,
 	);
 
-	it.skipIf(!copilotToken || !codexToken)(
-		"github-copilot -> openai-codex should normalize pipe-separated IDs",
+	it.skipIf(!copilotToken || !openaiToken)(
+		"github-copilot -> openai should normalize pipe-separated IDs",
 		async () => {
 			const copilotModel = getModel("github-copilot", "gpt-5.2-codex");
-			const codexModel = getModel("openai-codex", "gpt-5.2-codex");
+			const codexModel = getModel("openai", "gpt-5.2-codex");
 
 			// Step 1: Generate tool call with github-copilot
 			const userMessage: Message = {
@@ -151,7 +151,7 @@ describe("Tool Call ID Normalization - Live Handoff", () => {
 				timestamp: Date.now(),
 			};
 
-			// Step 2: Complete with openai-codex (uses openai-codex-responses API)
+			// Step 2: Complete with openai (uses openai-responses API)
 			const codexResponse = await completeSimple(
 				codexModel,
 				{
@@ -164,7 +164,7 @@ describe("Tool Call ID Normalization - Live Handoff", () => {
 					],
 					tools: [echoTool],
 				},
-				{ apiKey: codexToken },
+				{ apiKey: openaiToken },
 			);
 
 			// Should NOT fail with ID validation error
@@ -263,10 +263,10 @@ describe("Tool Call ID Normalization - Prefilled Context", () => {
 		30000,
 	);
 
-	it.skipIf(!codexToken)(
-		"openai-codex should handle prefilled context with long pipe-separated IDs",
+	it.skipIf(!openaiToken)(
+		"openai should handle prefilled context with long pipe-separated IDs",
 		async () => {
-			const model = getModel("openai-codex", "gpt-5.2-codex");
+			const model = getModel("openai", "gpt-5.2-codex");
 			const messages = buildPrefilledMessages();
 
 			const response = await completeSimple(
@@ -276,7 +276,7 @@ describe("Tool Call ID Normalization - Prefilled Context", () => {
 					messages,
 					tools: [echoTool],
 				},
-				{ apiKey: codexToken },
+				{ apiKey: openaiToken },
 			);
 
 			// Should NOT fail with ID validation error

@@ -135,10 +135,18 @@ it("persists and clears each session assistance preference independently", async
 });
 
 describe("desktop config schema migration", () => {
-	it("migrates an unversioned config to v2 and writes the new preferences back", async () => {
+	it("removes the legacy protocol property even on a write before the first read", async () => {
+		const store = await loadStoreWithConfig({ schemaVersion: 2, modelHttp3: true, custom: 1 });
+		await store.updateDesktopConfig((config) => ({ ...config, debugMode: true }));
+		const disk = await store.readDisk();
+		expect(disk).toMatchObject({ schemaVersion: 3, chromiumHttp3: true, custom: 1, debugMode: true });
+		expect(disk).not.toHaveProperty("modelHttp3");
+	});
+
+	it("migrates an unversioned config to v3 and writes the new preferences back", async () => {
 		const store = await loadStoreWithConfig({ projects: [], fieldFromNewerVersion: { keep: true } });
 		const config = await store.readDesktopConfig();
-		expect(config.schemaVersion).toBe(2);
+		expect(config.schemaVersion).toBe(3);
 		expect(config.notificationPreferences).toEqual({
 			soundEnabled: true,
 			systemScope: "away-from-session",
@@ -151,7 +159,8 @@ describe("desktop config schema migration", () => {
 			},
 		});
 		expect(await store.readDisk()).toMatchObject({
-			schemaVersion: 2,
+			schemaVersion: 3,
+			chromiumHttp3: false,
 			fieldFromNewerVersion: { keep: true },
 		});
 	});

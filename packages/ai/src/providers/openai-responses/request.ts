@@ -35,8 +35,9 @@ export function createOpenAIResponsesClient(
 	apiKey: string,
 	options?: OpenAIResponsesOptions,
 ): OpenAI {
-	const baseURL = model.gatewayUrl || model.baseUrl;
-	const isOfficialOpenAI = baseURL.includes("api.openai.com");
+	// 旧 WS 端点允许直接填完整路径；SDK 在 HTTP 和 WebSocket 下都会追加 /responses。
+	const baseURL = (model.gatewayUrl || model.baseUrl).replace(/\/responses\/*(?=[?#]|$)/, "");
+	const isOfficialOpenAI = URL.parse(baseURL)?.origin === "https://api.openai.com";
 	return new OpenAI({
 		apiKey,
 		adminAPIKey: null,

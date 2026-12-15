@@ -6,8 +6,12 @@ const mocks = vi.hoisted(() => ({
 	fetch: vi.fn(),
 }));
 
-vi.mock("electron", () => ({
-	net: { fetch: mocks.fetch },
+vi.mock("electron", () => ({ net: { fetch: async () => Response.error() } }));
+vi.mock("../proxy/proxy-host.js", () => ({
+	desktopModelFetch: (id: string) => {
+		if (!mocks.config.providers[id]) throw new Error("Unknown provider");
+		return mocks.fetch;
+	},
 }));
 
 vi.mock("./model-settings-host.js", () => ({
@@ -102,6 +106,17 @@ describe("fetchProviderModels", () => {
 		expect(result.error).toBeUndefined();
 		expect(urls).toEqual(["https://cc.example.com/custom/v1/models", "https://cc.example.com/custom/models"]);
 		expect(result.models.map((m) => m.id)).toEqual(["claude-sonnet-5-5"]);
+	});
+
+	it("列表鉴权失败时返回状态码且释放未消费的响应体", async () => {
+		mocks.config = { providers: { demo: { baseUrl: "https://list.test/v1" } } };
+		const response = new Response("Credentials expired", { status: 401, statusText: "Unauthorized" });
+		mocks.fetch.mockResolvedValue(response);
+		const { fetchProviderModels } = await import("./fetch-models.js");
+		const result = await fetchProviderModels("demo");
+		expect(result.models).toEqual([]);
+		expect(result.error).toContain("401 Unauthorized");
+		expect(response.bodyUsed).toBe(true);
 	});
 
 	it("anthropic-messages 显式配置 x-api-key 自定义头时保留自定义头且不注入 Bearer", async () => {

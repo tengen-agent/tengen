@@ -16,11 +16,6 @@ import { googleGeminiCliAdapter, streamGoogleGeminiCli, streamSimpleGoogleGemini
 import { googleVertexAdapter, streamGoogleVertex, streamSimpleGoogleVertex } from "./google-vertex.js";
 import { nvidiaAdapter, streamNvidia, streamSimpleNvidia } from "./nvidia.js";
 import {
-	openAICodexResponsesAdapter,
-	streamOpenAICodexResponses,
-	streamSimpleOpenAICodexResponses,
-} from "./openai-codex-responses.js";
-import {
 	openAICompletionsAdapter,
 	streamOpenAICompletions,
 	streamSimpleOpenAICompletions,
@@ -72,15 +67,6 @@ function visitBuiltInProviders(visitor: BuiltInProviderVisitor): void {
 			streamSimple: streamSimpleAzureOpenAIResponses,
 		},
 		azureOpenAIResponsesAdapter,
-	);
-
-	visitor.register(
-		{
-			api: "openai-codex-responses",
-			stream: streamOpenAICodexResponses,
-			streamSimple: streamSimpleOpenAICodexResponses,
-		},
-		openAICodexResponsesAdapter,
 	);
 
 	visitor.register(

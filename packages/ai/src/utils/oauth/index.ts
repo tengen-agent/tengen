@@ -9,9 +9,6 @@
  * - Antigravity (Gemini 3, Claude, GPT-OSS via Google Cloud)
  */
 
-// Set up HTTP proxy for fetch() calls (respects HTTP_PROXY, HTTPS_PROXY env vars)
-import "../http-proxy.js";
-
 // Anthropic
 export { anthropicOAuthProvider, loginAnthropic, refreshAnthropicToken } from "./anthropic.js";
 // GitHub Copilot
@@ -39,7 +36,6 @@ import { anthropicOAuthProvider } from "./anthropic.js";
 import { githubCopilotOAuthProvider } from "./github-copilot.js";
 import { antigravityOAuthProvider } from "./google-antigravity.js";
 import { geminiCliOAuthProvider } from "./google-gemini-cli.js";
-import { openaiCodexOAuthProvider } from "./openai-codex.js";
 import type { OAuthCredentials, OAuthProviderId, OAuthProviderInfo, OAuthProviderInterface } from "./types.js";
 
 const oauthProviderRegistry = new Map<string, OAuthProviderInterface>([
@@ -47,7 +43,6 @@ const oauthProviderRegistry = new Map<string, OAuthProviderInterface>([
 	[githubCopilotOAuthProvider.id, githubCopilotOAuthProvider],
 	[geminiCliOAuthProvider.id, geminiCliOAuthProvider],
 	[antigravityOAuthProvider.id, antigravityOAuthProvider],
-	[openaiCodexOAuthProvider.id, openaiCodexOAuthProvider],
 ]);
 
 /**

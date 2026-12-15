@@ -1,9 +1,21 @@
 import type { DesktopMcpAppAttachment } from "@preload/api";
+import type { RuntimeFailureDetails } from "@tengen/runtime-core";
 import type { CardDescriptor } from "@tengen-agent/plugin-sdk";
 import type { CodemodeUiDetails } from "./codemode-details";
 import type { ToolSearchUiDetails } from "./tool-search-details";
 
-export type ChatErrorKind = "rate_limit" | "quota" | "network" | "auth" | "server" | "unknown";
+export type ChatErrorKind =
+	| "rate_limit"
+	| "quota"
+	| "network"
+	| "auth"
+	| "server"
+	| "gateway"
+	| "gateway_timeout"
+	| "upstream"
+	| "timeout"
+	| "protocol"
+	| "unknown";
 
 export interface TextBlock {
 	type: "text";
@@ -170,6 +182,13 @@ export interface ChatErrorDetails {
 	modelId?: string;
 	requestId?: string;
 	providerCode?: string;
+	faultLocation?: RuntimeFailureDetails["faultLocation"];
+	transport?: RuntimeFailureDetails["transport"];
+	api?: string;
+	durationMs?: number;
+	firstEventMs?: number;
+	retryAttempts?: number;
+	retryStopReason?: RuntimeFailureDetails["retryStopReason"];
 	phase?: "resolve" | "request" | "response" | "stream" | "decode";
 	retryAfterMs?: number;
 }

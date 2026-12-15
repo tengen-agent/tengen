@@ -1,4 +1,8 @@
-export const AI_INTEGRATION_TEST_FILES = ["test/cache-retention.test.ts"] as const;
+export const AI_INTEGRATION_TEST_FILES = [
+	"test/cache-retention.test.ts",
+	"test/responses-websocket.integration.test.ts",
+	"test/bedrock-transport.integration.test.ts",
+] as const;
 
 export const AI_LIVE_TEST_FILES = [
 	"test/abort.test.ts",

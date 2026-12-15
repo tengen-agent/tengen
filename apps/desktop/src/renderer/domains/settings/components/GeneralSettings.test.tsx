@@ -23,7 +23,18 @@ async function renderGeneralSettings({ availableShells, configuredShell }: Rende
 	const store = createStore();
 	const savedPatches: Array<Record<string, unknown>> = [];
 
+	const savedHttp3: boolean[] = [];
+	const events: unknown[] = [];
+	const initial = { enabled: false, enabledAtLaunch: false, restartRequired: false, disabledByCommandLine: false };
 	vi.stubGlobal("tengen", {
+		appMonitor: { recordEvent: (event: unknown) => events.push(event) },
+		settings: {
+			getChromiumHttp3: async () => initial,
+			setChromiumHttp3: async (enabled: boolean) => {
+				savedHttp3.push(enabled);
+				return { ...initial, enabled, restartRequired: enabled };
+			},
+		},
 		config: {
 			get: async () => ({
 				notificationPreferences: DEFAULT_NOTIFICATION_PREFERENCES,
@@ -47,13 +58,31 @@ async function renderGeneralSettings({ availableShells, configuredShell }: Rende
 		</Provider>,
 	);
 
-	return { savedPatches, user: userEvent.setup() };
+	return { savedPatches, savedHttp3, events, user: userEvent.setup() };
 }
 
-describe("GeneralSettings 默认终端选择流程", () => {
+describe("GeneralSettings", () => {
 	afterEach(() => {
 		cleanup();
 		vi.unstubAllGlobals();
+	});
+
+	it("代理关闭时仍可独立切换 HTTP/3，切回启动状态后不再提示重启", async () => {
+		const { user, savedHttp3, events, savedPatches } = await renderGeneralSettings({ availableShells: [] });
+		const proxy = await screen.findByRole("switch", { name: settingsZh.proxy.enableTitle });
+		expect(proxy.getAttribute("aria-checked")).toBe("false");
+		const toggle = screen.getByRole("switch", { name: /HTTP\/3/ });
+		expect(screen.getByRole("heading", { name: settingsZh.chromiumNetwork.networkTitle }).id).toBe("general-network-protocol");
+		await waitFor(() => expect(toggle.hasAttribute("disabled")).toBe(false));
+		await user.click(toggle);
+		expect(await screen.findByText(settingsZh.chromiumNetwork.http3RestartRequired)).toBeTruthy();
+		expect(toggle.getAttribute("aria-checked")).toBe("true");
+		expect(events).toContainEqual({ type: "settings.changed", tab: "general", action: "changed", target: "http3", value: "true" });
+		await user.click(toggle);
+		await waitFor(() => expect(screen.queryByText(settingsZh.chromiumNetwork.http3RestartRequired)).toBeNull());
+		expect(screen.getByRole("button", { name: settingsZh.chromiumNetwork.http3Description })).toBeTruthy();
+		expect(savedHttp3).toEqual([true, false]);
+		expect(savedPatches).toEqual([]);
 	});
 
 	it("仅列出本机检测到的终端并按优先级默认选中，切换后持久化配置", async () => {

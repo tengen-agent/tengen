@@ -21,7 +21,6 @@ export type {
 	SettingsScope,
 	TerminalSettings,
 	ThinkingBudgetsSettings,
-	TransportSetting,
 } from "./contracts/settings-document.js";
 export type { SettingsError, SettingsLifecyclePort } from "./contracts/settings-lifecycle.js";
 export type { SettingsStoragePort } from "./contracts/settings-storage.js";

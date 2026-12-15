@@ -4,6 +4,7 @@
 
 import { getModels } from "../../models.js";
 import type { Api, Model } from "../../types.js";
+import { oauthFetch } from "../http-proxy.js";
 import type { OAuthCredentials, OAuthLoginCallbacks, OAuthProviderInterface } from "./types.js";
 
 type CopilotCredentials = OAuthCredentials & {
@@ -89,7 +90,7 @@ export function getGitHubCopilotBaseUrl(token?: string, enterpriseDomain?: strin
 }
 
 async function fetchJson(url: string, init: RequestInit): Promise<unknown> {
-	const response = await fetch(url, init);
+	const response = await oauthFetch(url, init);
 	if (!response.ok) {
 		const text = await response.text();
 		throw new Error(`${response.status} ${response.statusText}: ${text}`);
@@ -270,7 +271,7 @@ async function enableGitHubCopilotModel(token: string, modelId: string, enterpri
 	const url = `${baseUrl}/models/${modelId}/policy`;
 
 	try {
-		const response = await fetch(url, {
+		const response = await oauthFetch(url, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",

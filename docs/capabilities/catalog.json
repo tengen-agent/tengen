@@ -8989,6 +8989,18 @@
                   "useProxy": {
                     "type": "boolean"
                   },
+                  "transportPreference": {
+                    "anyOf": [
+                      {
+                        "const": "prefer-websocket",
+                        "type": "string"
+                      },
+                      {
+                        "const": "sse",
+                        "type": "string"
+                      }
+                    ]
+                  },
                   "headers": {
                     "type": "object",
                     "patternProperties": {
@@ -9121,6 +9133,18 @@
           },
           "useProxy": {
             "type": "boolean"
+          },
+          "transportPreference": {
+            "anyOf": [
+              {
+                "const": "prefer-websocket",
+                "type": "string"
+              },
+              {
+                "const": "sse",
+                "type": "string"
+              }
+            ]
           },
           "headers": {
             "type": "object",
@@ -9338,6 +9362,25 @@
               "useProxy": {
                 "type": "boolean"
               },
+              "transportPreference": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "const": "prefer-websocket",
+                        "type": "string"
+                      },
+                      {
+                        "const": "sse",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "headers": {
                 "type": "object",
                 "patternProperties": {
@@ -9430,6 +9473,18 @@
           },
           "useProxy": {
             "type": "boolean"
+          },
+          "transportPreference": {
+            "anyOf": [
+              {
+                "const": "prefer-websocket",
+                "type": "string"
+              },
+              {
+                "const": "sse",
+                "type": "string"
+              }
+            ]
           },
           "headers": {
             "type": "object",
@@ -9574,6 +9629,25 @@
                   "useProxy": {
                     "type": "boolean"
                   },
+                  "transportPreference": {
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "const": "prefer-websocket",
+                            "type": "string"
+                          },
+                          {
+                            "const": "sse",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "headers": {
                     "type": "object",
                     "patternProperties": {
@@ -9698,6 +9772,18 @@
                   },
                   "useProxy": {
                     "type": "boolean"
+                  },
+                  "transportPreference": {
+                    "anyOf": [
+                      {
+                        "const": "prefer-websocket",
+                        "type": "string"
+                      },
+                      {
+                        "const": "sse",
+                        "type": "string"
+                      }
+                    ]
                   },
                   "headers": {
                     "type": "object",

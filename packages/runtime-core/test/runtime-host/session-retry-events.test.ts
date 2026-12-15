@@ -77,6 +77,22 @@ describe("DeferredRuntimeRetryEventStream", () => {
 	});
 });
 
+function turnStarted(turnId: string): SessionEvent {
+	return { ...base(`${turnId}-started`), type: "conversation.turn.started", turnId };
+}
+
+function emitFailedTurn(source: TestEventStream, turnId: string): void {
+	source.emit(turnStarted(turnId));
+	source.emit({ ...errorEvent("502 upstream_protocol_error", `${turnId}-error`), turnId } as SessionEvent);
+	source.emit({
+		...base(`${turnId}-failed`),
+		type: "conversation.turn.failed",
+		turnId,
+		error: { code: "TRANSPORT_FAILED", message: "502", retryable: true, origin: "provider" },
+	});
+	source.emit({ ...lifecycle("agent_end", `${turnId}-end`), turnId } as SessionEvent);
+}
+
 function base(eventId: string) {
 	return {
 		schemaVersion: 1 as const,
@@ -168,6 +184,88 @@ describe("DeferredRuntimeRetryEventStream 重试尝试抛错", () => {
 
 		expect(stream.flushPendingError()).toBe(true);
 		expect(observed.map(eventName)).toContain("agent_end");
+	});
+});
+
+describe("DeferredRuntimeRetryEventStream 失败 Turn 被接管", () => {
+	it("接管 Turn 开始时先通知协调器，再只放行失败 error，最后放出接管 Turn", () => {
+		const source = new TestEventStream();
+		const stream = new DeferredRuntimeRetryEventStream("session-1", source, { deferOnlyWhileActive: true });
+		const observed: string[] = [];
+		stream.subscribe((event) => observed.push(eventName(event)));
+		stream.onSupersede(() => observed.push("supersede"));
+		const release = stream.enterDeferral();
+
+		emitFailedTurn(source, "turn-a");
+		source.emit(turnStarted("turn-c"));
+
+		expect(observed).toEqual([
+			"conversation.turn.started",
+			"conversation.turn.failed",
+			"supersede",
+			"error",
+			"conversation.turn.started",
+		]);
+		expect(stream.isFailureSuperseded("turn-a")).toBe(true);
+		expect(stream.isFailureSuperseded("turn-c")).toBe(false);
+		release();
+		expect(observed).not.toContain("agent_end");
+	});
+
+	it("重试自己启动的 Turn 不算接管", () => {
+		const source = new TestEventStream();
+		const stream = new DeferredRuntimeRetryEventStream("session-1", source, { deferOnlyWhileActive: true });
+		const observed: string[] = [];
+		stream.subscribe((event) => observed.push(eventName(event)));
+		stream.onSupersede(() => observed.push("supersede"));
+		const release = stream.enterDeferral();
+
+		emitFailedTurn(source, "turn-a");
+		stream.expectRetryTurn();
+		source.emit(turnStarted("turn-r"));
+
+		// 失败 error 仍被扣住，等待重试结果决定是否放行。
+		expect(observed).toEqual(["conversation.turn.started", "conversation.turn.failed", "conversation.turn.started"]);
+		release();
+	});
+
+	it("另一个 Turn 运行时放行扣住的失败也不补发 agent_end", () => {
+		const source = new TestEventStream();
+		const stream = new DeferredRuntimeRetryEventStream("session-1", source, { deferOnlyWhileActive: true });
+		const observed: SessionEvent[] = [];
+		stream.subscribe((event) => observed.push(event));
+		const release = stream.enterDeferral();
+
+		emitFailedTurn(source, "turn-a");
+		// 重试已标记启动，但开始的却是别处的 Turn（session.retry() 随后被 sessionBusy 拒绝）。
+		stream.expectRetryTurn();
+		source.emit(turnStarted("turn-c"));
+		stream.endRetryAttempt();
+
+		expect(stream.flushPendingError()).toBe(true);
+		expect(observed.map(eventName)).toEqual([
+			"conversation.turn.started",
+			"conversation.turn.failed",
+			"conversation.turn.started",
+			"error",
+		]);
+		release();
+		expect(observed.some((event) => eventName(event) === "agent_end")).toBe(false);
+	});
+
+	it("没有其他 Turn 运行时合成的 agent_end 带上失败 Turn 的身份", () => {
+		const source = new TestEventStream();
+		const stream = new DeferredRuntimeRetryEventStream("session-1", source, { deferOnlyWhileActive: true });
+		const observed: SessionEvent[] = [];
+		stream.subscribe((event) => observed.push(event));
+		const release = stream.enterDeferral();
+
+		emitFailedTurn(source, "turn-a");
+		stream.emitRetry({ type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 1, errorMessage: "x" });
+		expect(stream.flushPendingError()).toBe(true);
+
+		expect(observed.at(-1)).toMatchObject({ type: "session.lifecycle", phase: "agent_end", turnId: "turn-a" });
+		release();
 	});
 });
 

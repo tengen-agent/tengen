@@ -2,17 +2,20 @@ import { NOTIFICATION_SOUND_WAVEFORMS } from "@shared/audio/notification-sound-w
 import { GeneralSettingsView as ThemeGeneralSettingsView } from "@tengen-agent/theme-ui/settings";
 import { BUILTIN_NOTIFICATION_SOUND_IDS, isBuiltinNotificationSoundId } from "@/shared/notification-preferences";
 import { SETTINGS_SECTION } from "../registry";
+import { ChromiumNetworkSettingsSection } from "./ChromiumNetworkSettingsSection";
 import { ProxySettingsSection } from "./ProxySettingsSection";
+import type { ChromiumNetworkSettingsModel } from "./useChromiumNetworkSettingsModel";
 import type { GeneralSettingsModel } from "./useGeneralSettingsModel";
-import { useProxySettingsModel } from "./useProxySettingsModel";
+import type { ProxySettingsModel } from "./useProxySettingsModel";
 
 export interface GeneralSettingsViewProps {
 	model: GeneralSettingsModel;
+	proxy: ProxySettingsModel;
+	chromium: ChromiumNetworkSettingsModel;
 }
 
 /** Thin host adapter for general preferences (no components/ui host chrome). */
-export function GeneralSettingsView({ model }: GeneralSettingsViewProps): JSX.Element {
-	const proxy = useProxySettingsModel();
+export function GeneralSettingsView({ model, proxy, chromium }: GeneralSettingsViewProps): JSX.Element {
 
 	return (
 		<ThemeGeneralSettingsView
@@ -72,7 +75,12 @@ export function GeneralSettingsView({ model }: GeneralSettingsViewProps): JSX.El
 				},
 			}}
 			onStartAppGuide={model.actions.startAppGuide}
-			networkSection={<ProxySettingsSection model={proxy} />}
+			networkSection={
+				<>
+					<ProxySettingsSection model={proxy} />
+					<ChromiumNetworkSettingsSection model={chromium} />
+				</>
+			}
 		/>
 	);
 }

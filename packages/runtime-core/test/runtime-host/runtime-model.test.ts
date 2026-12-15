@@ -164,6 +164,42 @@ describe("RuntimeModel", () => {
 		expect(await secondBinding.credential?.resolve()).toBe("test-key");
 	});
 
+	it("binds the latest endpoint transport before credential lookup, including reasoning-only turns", async () => {
+		const models: Model<Api>[] = [{ ...INITIAL_MODEL, transportPreference: "prefer-websocket" }];
+		const runtime = createRuntime({ catalog: catalog(models) });
+		const first = runtime.bind();
+		models[0] = { ...INITIAL_MODEL, transportPreference: "sse" };
+		const second = await runtime.bind({
+			sessionId: "session-1",
+			operationId: "turn-2",
+			reason: "turn",
+			signal: new AbortController().signal,
+			request: { payload: "hello", displayText: "hello", model: { reasoning: "off" } },
+		});
+		expect((await first).model.transportPreference).toBe("prefer-websocket");
+		expect(second.model.transportPreference).toBe("sse");
+		expect(runtime.readCurrentModel().transportPreference).toBe("sse");
+		models[0] = INITIAL_MODEL;
+		expect((await runtime.bind()).model.transportPreference).toBeUndefined();
+		expect(second.model.transportPreference).toBe("sse");
+	});
+
+	it("does not mix a session endpoint with another route, protocol or missing catalog entry", async () => {
+		const models: Model<Api>[] = [];
+		const runtime = createRuntime({ catalog: catalog(models) });
+		expect((await runtime.bind()).model).toBe(INITIAL_MODEL);
+		for (const different of [
+			{ baseUrl: "https://other.example.test" },
+			{ gatewayUrl: "https://gateway.example.test" },
+			{ api: "custom-protocol" },
+		]) {
+			models[0] = { ...INITIAL_MODEL, ...different, transportPreference: "sse" };
+			expect((await runtime.bind()).model).toBe(INITIAL_MODEL);
+		}
+		models[0] = { ...INITIAL_MODEL, name: "catalog name", transportPreference: "sse" };
+		expect((await runtime.bind()).model).toEqual({ ...INITIAL_MODEL, transportPreference: "sse" });
+	});
+
 	it("captures thinking policy before asynchronous credential resolution yields", async () => {
 		let releaseCredential: () => void = () => {};
 		const credentialBarrier = new Promise<void>((resolve) => {

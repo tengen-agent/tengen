@@ -2,18 +2,16 @@
  * 把 provider / 网关吐出来的原始错误串归成有限几类，供消息流里的错误卡选择
  * 图标、人话文案与恢复动作。
  *
- * 与 coding-agent `src/core/session/retry-controller.ts:57-81` 的关系：那边判
- * 「要不要自动重试」，这边判「怎么跟用户措辞」，两套正则**故意不共享**——重试
- * 策略和文案分类的演进方向不同，绑死会让改文案时动到重试行为。代价是两边可能
- * 漂移，所以 classifyChatError.test.ts 用同一组真实样本锁住二者不矛盾：
- * quota 必不可重试，rate_limit / server / network 必可重试。改任一侧的正则前
- * 先跑那个测试。
+ * 只决定界面提示。重试资格由运行时判断，不能从展示分类反推。
  */
 import type { ChatErrorDetails, ChatErrorKind } from "@shared/conversation";
 
 export type { ChatErrorKind } from "@shared/conversation";
 
-export type ChatErrorClassificationDetails = Pick<ChatErrorDetails, "origin" | "statusCode">;
+export type ChatErrorClassificationDetails = Pick<
+	ChatErrorDetails,
+	"origin" | "statusCode" | "code" | "providerCode" | "faultLocation"
+>;
 
 /**
  * 配额 / 余额耗尽。重置时间通常在数小时后，重试无意义，只能等或充值。
@@ -43,23 +41,38 @@ const NETWORK =
  * 明确来自本地非 provider（runtime / tool / extension）且未携带 HTTP statusCode
  * 的错误直接归为 unknown，避免把版本号、行号等普通数字误判成 HTTP 状态码。
  *
- * 顺序即优先级，按「用户能做什么」从确定到模糊排：配额和鉴权要人工介入，必须
- * 先于泛化的限流 / 5xx 命中（网关把配额耗尽也报成 429，只看状态码会误判成
- * 「等等就好」）。server 早于 network：`upstream connect error` 一类同时含连接
- * 词和上游语义，归到服务端更接近真相。
+ * 配额耗尽有时也报 429，保留这条优先规则。其余先看结构化信息，
+ * 老会话缺字段时才按原文兜底。网关异常本身不能证明端点协议配置错误。
  */
 export function classifyChatError(text: string, details?: ChatErrorClassificationDetails): ChatErrorKind {
-	const statusCode = details?.statusCode;
-	if (details?.origin && details.origin !== "provider" && statusCode === undefined) {
-		return "unknown";
-	}
-	if (!text && statusCode === undefined) return "unknown";
-	if ((text && QUOTA.test(text)) || statusCode === 402) return "quota";
-	if ((text && AUTH.test(text)) || statusCode === 401 || statusCode === 403) return "auth";
-	if ((text && RATE_LIMIT.test(text)) || statusCode === 429) return "rate_limit";
-	if ((text && SERVER.test(text)) || (statusCode !== undefined && statusCode >= 500 && statusCode < 600)) {
-		return "server";
-	}
-	if (text && NETWORK.test(text)) return "network";
+	const { statusCode, origin, code, providerCode, faultLocation } = details ?? {};
+	if (origin && origin !== "provider" && statusCode === undefined) return "unknown";
+	if (
+		code === "AI_BILLING_REQUIRED" ||
+		statusCode === 402 ||
+		providerCode === "insufficient_quota" ||
+		QUOTA.test(text)
+	)
+		return "quota";
+	if (
+		code === "AI_AUTHENTICATION_FAILED" ||
+		code === "AI_PERMISSION_DENIED" ||
+		statusCode === 401 ||
+		statusCode === 403
+	)
+		return "auth";
+	if (code === "AI_RATE_LIMITED" || statusCode === 429) return "rate_limit";
+	if (statusCode === 504) return "gateway_timeout";
+	if (statusCode === 502) return "gateway";
+	if (statusCode !== undefined && statusCode >= 500 && statusCode < 600) return "server";
+	if (faultLocation === "upstream" || providerCode?.startsWith("upstream_")) return "upstream";
+	if (code === "AI_TIMEOUT" || statusCode === 408 || providerCode === "timeout") return "timeout";
+	if (providerCode === "rate_limit_error" || providerCode === "rate_limit_exceeded") return "rate_limit";
+	if (code === "AI_STREAM_PROTOCOL_FAILED" || code === "AI_RESPONSE_VALIDATION_FAILED") return "protocol";
+	if (faultLocation) return faultLocation;
+	if (AUTH.test(text)) return "auth";
+	if (RATE_LIMIT.test(text)) return "rate_limit";
+	if (SERVER.test(text)) return "server";
+	if (NETWORK.test(text)) return "network";
 	return "unknown";
 }

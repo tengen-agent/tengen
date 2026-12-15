@@ -46,6 +46,12 @@ afterEach(async () => {
 });
 
 describe("ErrorBlockView primary action", () => {
+	it("never offers to copy the local error or diagnostics without a redacted payload", async () => {
+		const card = await renderCard({ expanded: true, diagnostics: "private-provider", detail: "private message" });
+		expect(card.textContent).toContain("private message");
+		expect(card.querySelector('[aria-label="Copy"]')).toBeNull();
+	});
+
 	it("places the primary action beside the title row and runs it on click", async () => {
 		let clicks = 0;
 		const card = await renderCard({

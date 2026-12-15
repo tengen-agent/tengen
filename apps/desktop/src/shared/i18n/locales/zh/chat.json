@@ -947,8 +947,29 @@
 				"providerCode": "供应商错误码：{{value}}",
 				"phase": "阶段：{{value}}",
 				"requestId": "请求 ID：{{value}}",
-				"retryAfter": "建议等待：{{value}} ms"
+				"retryAfter": "建议等待：{{value}} ms",
+				"api": "API 协议：{{value}}",
+				"transport": "请求传输方式：{{value}}",
+				"duration": "本次请求耗时：{{value}} ms",
+				"firstEvent": "首个流事件等待时间：{{value}} ms",
+				"retryable": "可重试：是",
+				"notRetryable": "可重试：否",
+				"attempts": "实际自动重试次数：{{value}}",
+				"location": {
+					"gateway": "故障位置：模型网关",
+					"upstream": "故障位置：供应商的上游服务",
+					"network": "故障位置：网络连接",
+					"server": "故障位置：模型服务"
+				},
+				"stopReason": {
+					"disabled": "停止原因：未启用自动重试",
+					"not-retryable": "停止原因：此错误不适合自动重试",
+					"attempts-exhausted": "停止原因：已达到重试次数上限",
+					"retry-after-exceeds-max-delay": "停止原因：供应商要求的等待时间超出重试上限",
+					"invalid-settings": "停止原因：重试设置或等待时间无效"
+				}
 			},
+			"copyDiagnostics": "复制脱敏诊断",
 			"kinds": {
 				"rate_limit": {
 					"title": "请求太频繁了",
@@ -969,8 +990,28 @@
 					"action": "去设置"
 				},
 				"server": {
-					"title": "服务方暂时出了点问题",
-					"hint": "通常几分钟内会自行恢复，稍后再发一次。"
+					"title": "模型服务暂时不可用",
+					"hint": "请稍后重试。如果问题持续，请查看供应商的服务状态。"
+				},
+				"gateway": {
+					"title": "模型网关返回异常",
+					"hint": "请稍后重试。若反复出现，请联系供应商检查网关与上游服务的连接。"
+				},
+				"gateway_timeout": {
+					"title": "模型网关等待上游响应超时",
+					"hint": "请稍后重试。若反复出现，请联系供应商检查上游响应时间。"
+				},
+				"upstream": {
+					"title": "供应商报告上游服务异常",
+					"hint": "请稍后重试。若问题持续，请将脱敏诊断信息提供给供应商。"
+				},
+				"timeout": {
+					"title": "模型请求超时",
+					"hint": "请稍后重试。若问题持续，请检查网络连接和模型服务状态。"
+				},
+				"protocol": {
+					"title": "无法解析模型响应",
+					"hint": "响应格式异常或流式传输不完整。若反复出现，请核对端点支持的 API 协议。"
 				},
 				"unknown": {
 					"title": "本次回复中断了",

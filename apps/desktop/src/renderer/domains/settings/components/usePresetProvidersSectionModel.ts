@@ -2,6 +2,7 @@ import type { ModelsConfigData, PresetError, PresetProviderInfo } from "@preload
 import { confirmDialogAtom } from "@shared/store/atoms";
 import { magpieHandoverDialogAtom } from "@shared/store/magpie-handover-atoms";
 import { showToast } from "@shared/store/toast-atoms";
+import { supportsModelTransportPreference } from "@tengen/ai/protocol";
 import type { TFunction } from "i18next";
 import { useSetAtom } from "jotai";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -24,6 +25,7 @@ export interface PresetProviderModelRow {
 }
 
 export interface PresetProviderRow {
+	transportPreference?: ProviderEntry["transportPreference"];
 	id: string;
 	displayName: string;
 	api: string;
@@ -99,6 +101,7 @@ export interface PresetProvidersSectionModel {
 	onToggleEditor: (row: PresetProviderRow) => void;
 	onDraftKeyChange: (rowId: string, key: string) => void;
 	onAdopt: (row: PresetProviderRow) => Promise<boolean>;
+	onTransportChange: (id: string, value: ProviderEntry["transportPreference"]) => Promise<void>;
 	onToggleEnabled: (row: PresetProviderRow, next: boolean) => Promise<void>;
 	onRemove: (row: PresetProviderRow) => Promise<void>;
 	onRefreshModels: (row: PresetProviderRow) => Promise<void>;
@@ -201,6 +204,7 @@ export function usePresetProvidersSectionModel({
 			return {
 				...row,
 				modelRows: row.models.map((model) => toModelRow(model, t)),
+				transportPreference: adopted ? config.providers[row.id]?.transportPreference : undefined,
 				adopted,
 				enabled: adopted && !config.providers[row.id]?.disabled,
 				isOpen: openId === row.id,
@@ -247,6 +251,25 @@ export function usePresetProvidersSectionModel({
 		[t],
 	);
 
+	const changeTransport = useCallback(
+		async (id: string, value: ProviderEntry["transportPreference"]) => {
+			const provider = config.providers[id];
+			if (provider?.source !== "template" || !supportsModelTransportPreference(provider.api)) return;
+			const updated = { ...provider };
+			if (value) updated.transportPreference = value;
+			else delete updated.transportPreference;
+			setSaving(true);
+			try {
+				await saveConfig({ ...config, providers: { ...config.providers, [id]: updated } });
+			} catch {
+				showToast({ variant: "error", message: t("modelSettings.transportSaveFailed") });
+			} finally {
+				setSaving(false);
+			}
+		},
+		[config, saveConfig, t],
+	);
+
 	const adopt = useCallback(
 		async (row: PresetProviderRow): Promise<boolean> => {
 			const baseUrl = row.baseUrl;
@@ -278,6 +301,9 @@ export function usePresetProvidersSectionModel({
 							displayName: row.displayName,
 							icon: row.icon,
 							api: row.api,
+							...(supportsModelTransportPreference(row.api) && row.transportPreference
+								? { transportPreference: row.transportPreference }
+								: {}),
 							baseUrl,
 							apiKey: key,
 							...(headers ? { headers } : {}),
@@ -506,6 +532,7 @@ export function usePresetProvidersSectionModel({
 		onToggleEditor: handleToggleEditor,
 		onDraftKeyChange: handleDraftKeyChange,
 		onAdopt: adopt,
+		onTransportChange: changeTransport,
 		onToggleEnabled: toggleEnabled,
 		onRemove: remove,
 		onRefreshModels: refresh,

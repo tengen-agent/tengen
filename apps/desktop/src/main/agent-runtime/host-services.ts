@@ -17,6 +17,7 @@ import {
 	nodeSyncTextFileSource,
 } from "@tengen/runtime-node/host";
 import { getAppLogger } from "../logger.js";
+import { migrateDesktopModelTransport } from "../models/legacy-model-transport.js";
 import { getDesktopModelCredentialStore, type ModelCredentialStore } from "../models/model-credential-store.js";
 import { readModelsConfigSync } from "../models/model-settings-service.js";
 
@@ -28,6 +29,7 @@ let syncedCredentialProviderIds = new Set<string>();
 
 export function getOrCreateSharedModelRuntime(): CodingAgentModelRuntime {
 	if (sharedModelRuntime) return sharedModelRuntime;
+	migrateDesktopModelTransport();
 	const agentDir = getAgentDir();
 	const authStorage = AuthStorage.fromStorage(new NodeTransactionalTextStorage(join(agentDir, "auth.json")), {
 		configurationValueResolver: nodeConfigurationValueResolver,

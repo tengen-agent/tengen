@@ -5,15 +5,15 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@tengen-agent/ui";
 import { cn } from "@shared/lib/utils";
 import { CheckboxField } from "./McpSettings";
-import { InputField, SelectField } from "@tengen-agent/theme-ui/settings";
+import { InputField, MotionSelect, SelectField } from "@tengen-agent/theme-ui/settings";
 import { CONTEXT_WINDOW_PICKS, MAX_OUTPUT_PICKS, NumberQuickPicks } from "./NumberQuickPicks";
 import { moveReasoningLevel } from "./reasoning-levels";
 import {
 	IMAGE_GENERATION_PROTOCOL_OPTIONS,
 	isImageOnlyModelApi,
 } from "../../../../shared/image-generation-models";
+import { buildModelApiOptions, REMOVED_CODEX_API } from "./model-api-options";
 import {
-	buildModelApiOptions,
 	CANDIDATE_REASONING_LEVELS,
 	INPUT_OPTIONS,
 	type ModelFormState,
@@ -31,7 +31,7 @@ export function ModelsModelForm({
 }): JSX.Element {
 	const { t } = useTranslation("settings");
 	const inheritLabel = t("inheritedFromProvider");
-	const apiOptions = useMemo(() => buildModelApiOptions(form.api, inheritLabel), [form.api, inheritLabel]);
+	const apiOptions = useMemo(() => buildModelApiOptions(form.api, t, inheritLabel), [form.api, inheritLabel, t]);
 	const imageProtocolAutoLabel = t("imageGenerationProtocolAuto");
 	const imageProtocolOptions = useMemo(
 		() => [{ value: "", label: imageProtocolAutoLabel }, ...IMAGE_GENERATION_PROTOCOL_OPTIONS],
@@ -66,9 +66,12 @@ export function ModelsModelForm({
 			</div>
 			<div className={cn(imageOnly && "col-span-2")}>
 				<label className="mb-1 block text-[11px] text-muted-foreground">{t("apiType")}</label>
-				<SelectField
+				<MotionSelect
 					value={form.api}
-					onChange={(value) =>
+					aria-label={t("apiType")}
+					placeholder={t("modelSettings.removedApi")}
+					triggerClassName="w-full"
+					onValueChange={(value) =>
 						setForm((current) => {
 							const nextImageOnly = isImageOnlyModelApi(value || providerApi);
 							const shouldDefaultTextToImage =
@@ -82,6 +85,9 @@ export function ModelsModelForm({
 					}
 					options={apiOptions}
 				/>
+				{(form.api || providerApi) === REMOVED_CODEX_API && (
+					<p role="alert" className="mt-1 text-[11px] text-destructive">{t("modelSettings.removedCodexHint")}</p>
+				)}
 			</div>
 			{!imageOnly && (
 				<>

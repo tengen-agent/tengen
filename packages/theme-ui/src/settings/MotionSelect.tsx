@@ -1,4 +1,4 @@
-import { useState, type JSX, type ReactNode } from "react";
+import { Fragment, useState, type JSX, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { cn, Popover, PopoverContent, PopoverTrigger, SELECT_PANEL_CLASS, SELECT_TRIGGER_CLASS } from "@tengen-agent/ui";
 
@@ -15,6 +15,8 @@ import { cn, Popover, PopoverContent, PopoverTrigger, SELECT_PANEL_CLASS, SELECT
 export interface MotionSelectOption {
 	readonly value: string;
 	readonly label: ReactNode;
+	/** 相邻选项的分组变化时绘制分隔线，不增加可选项。 */
+	readonly group?: string;
 	readonly disabled?: boolean;
 	/** 禁用时 title / 提示 */
 	readonly title?: string;
@@ -77,7 +79,7 @@ export function MotionSelect({
 							// 面板宽度按选项内容撑开，只保证不窄于触发器：触发器按当前值自适应后可能很窄，
 							// 固定成触发器宽度会把别的选项截成省略号。
 							"z-50 w-max min-w-[var(--radix-popover-trigger-width)] max-w-[min(360px,var(--radix-popover-content-available-width))]",
-							"gap-0 overflow-hidden rounded-lg bg-popover p-1 text-popover-foreground shadow-md outline-hidden",
+							"gap-0 max-h-[var(--radix-popover-content-available-height)] overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md outline-hidden",
 							SELECT_PANEL_CLASS,
 							"data-open:animate-none data-closed:animate-none",
 						)}
@@ -89,33 +91,38 @@ export function MotionSelect({
 							exit={{ opacity: 0 }}
 							transition={{ duration: 0.12, ease: "easeOut" }}
 						>
-							{options.map((option) => {
+							{options.map((option, index) => {
 								const isSelected = option.value === value;
+								const previousGroup = options[index - 1]?.group;
 								return (
-									<button
-										key={option.value}
-										type="button"
-										disabled={option.disabled}
-										title={option.title}
-										onClick={() => {
-											if (option.disabled) return;
-											setOpen(false);
-											onValueChange(option.value);
-										}}
-										className={cn(
-											// 与 @tengen-agent/ui SelectItem / 原 Agent 菜单项同皮
-											"flex w-full items-center gap-2 rounded-md px-2 py-[5px] text-[12px] font-medium transition-colors outline-none",
-											"disabled:pointer-events-none disabled:opacity-50",
-											isSelected
-												? "bg-accent text-foreground"
-												: "text-foreground hover:bg-accent",
+									<Fragment key={option.value}>
+										{previousGroup && option.group && option.group !== previousGroup && (
+											<hr className="mx-1 my-1 border-border/50" />
 										)}
-									>
-										<span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">{option.label}</span>
-										{isSelected ? (
-											<span className="icon-[mdi--check] ml-auto h-3.5 w-3.5 shrink-0 text-primary" />
-										) : null}
-									</button>
+										<button
+											type="button"
+											disabled={option.disabled}
+											title={option.title}
+											onClick={() => {
+												if (option.disabled) return;
+												setOpen(false);
+												onValueChange(option.value);
+											}}
+											className={cn(
+												// 与 @tengen-agent/ui SelectItem / 原 Agent 菜单项同皮
+												"flex w-full items-center gap-2 rounded-md px-2 py-[5px] text-[12px] font-medium transition-colors outline-none",
+												"disabled:pointer-events-none disabled:opacity-50",
+												isSelected
+													? "bg-accent text-foreground"
+													: "text-foreground hover:bg-accent",
+											)}
+										>
+											<span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">{option.label}</span>
+											{isSelected ? (
+												<span className="icon-[mdi--check] ml-auto h-3.5 w-3.5 shrink-0 text-primary" />
+											) : null}
+										</button>
+									</Fragment>
 								);
 							})}
 						</motion.div>

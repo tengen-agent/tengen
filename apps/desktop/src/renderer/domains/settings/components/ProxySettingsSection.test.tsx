@@ -36,7 +36,8 @@ function installTengen(options: { proxyEnabled?: boolean } = {}): {
 		providers: {
 			anthropic: { displayName: "Anthropic", api: "anthropic-messages", baseUrl: "https://api.anthropic.com" },
 			deepseek: { displayName: "DeepSeek", api: "openai-completions", baseUrl: "https://api.deepseek.com" },
-			// 厂商 SDK 自己发请求，注入的传输到不了它。
+			bedrock: { displayName: "Bedrock", api: "bedrock-converse-stream" },
+			// Google SDK 通过 HttpOptions.fetch 使用宿主传输。
 			google: {
 				displayName: "Google",
 				api: "google-generative-ai",
@@ -136,15 +137,15 @@ describe("网络代理设置", () => {
 		expect(isOn(switchByName("Anthropic"))).toBe(true);
 	});
 
-	it("厂商 SDK 自己发请求的服务商显示为跟随全局、开关只读，并说明原因", async () => {
-		installTengen({ proxyEnabled: true });
+	it.each(["Google", "Bedrock"])("%s 可单独排除代理", async (name) => {
+		const { modelsSet } = installTengen({ proxyEnabled: true });
+		const user = userEvent.setup();
 		render(<Harness />);
-
-		await waitFor(() => expect(switchByName("Google")).toBeTruthy());
-		// 它确实走代理，只是拨不动——显示成关着会让人以为漏了它。
-		expect(isOn(switchByName("Google"))).toBe(true);
-		expect(switchByName("Google").disabled).toBe(true);
-		expect(screen.getByRole("button", { name: "proxy.providerFollowsGlobal" })).toBeTruthy();
+		await user.click(await screen.findByRole("switch", { name }));
+		expect(isOn(switchByName(name))).toBe(false);
+		await waitFor(() => expect(modelsSet).toHaveBeenCalledWith(expect.objectContaining({
+					providers: expect.objectContaining({ [name.toLowerCase()]: expect.objectContaining({ useProxy: false }) }),
+		})));
 	});
 
 	it("上游在本机的服务商显示为始终直连、开关只读，并说明原因", async () => {

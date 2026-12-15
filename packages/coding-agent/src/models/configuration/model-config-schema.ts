@@ -75,7 +75,10 @@ export const ModelOverrideSchema = Type.Object({
 	compat: Type.Optional(OpenAICompatSchema),
 });
 
+const transportPreference = Type.Optional(Type.Union([Type.Literal("sse"), Type.Literal("prefer-websocket")]));
+
 export const ProviderModelConfigSchema = Type.Object({
+	transportPreference,
 	baseUrl: Type.Optional(Type.String({ minLength: 1 })),
 	apiKey: Type.Optional(Type.String({ minLength: 1 })),
 	api: Type.Optional(Type.String({ minLength: 1 })),
@@ -118,6 +121,7 @@ const RemoteModelDefinitionSchema = Type.Object({
 });
 
 const RemoteProviderConfigSchema = Type.Object({
+	transportPreference,
 	api: Type.Optional(Type.String()),
 	baseUrl: Type.Optional(Type.String()),
 	headers: Type.Optional(Type.Record(Type.String(), Type.String())),

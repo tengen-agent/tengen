@@ -71,6 +71,8 @@ const modelDefinitionDetailType = Type.Object(
 	{ additionalProperties: false },
 );
 
+const transportPreferenceType = Type.Union([Type.Literal("prefer-websocket"), Type.Literal("sse")]);
+
 const modelProviderConfigFields = {
 	baseUrl: Type.Optional(Type.String()),
 	apiKey: Type.Optional(Type.String()),
@@ -79,6 +81,7 @@ const modelProviderConfigFields = {
 	authHeader: Type.Optional(Type.Boolean()),
 	/** 该服务商是否经应用代理出网；缺省跟随全局代理开关。 */
 	useProxy: Type.Optional(Type.Boolean()),
+	transportPreference: Type.Optional(transportPreferenceType),
 	headers: Type.Optional(modelStringMapType),
 	models: Type.Optional(Type.Array(modelDefinitionDetailType)),
 };
@@ -172,6 +175,8 @@ const modelProviderUpsertDataType = Type.Object(
 		displayName: Type.Optional(Type.String()),
 		authHeader: Type.Optional(Type.Boolean()),
 		useProxy: Type.Optional(Type.Boolean()),
+		/** 省略表示不修改，null 显式恢复协议默认值。 */
+		transportPreference: Type.Optional(Type.Union([transportPreferenceType, Type.Null()])),
 		headers: Type.Optional(modelStringMapType),
 		models: Type.Optional(Type.Array(modelProviderUpsertModelType)),
 	},

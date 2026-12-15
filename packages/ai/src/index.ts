@@ -5,7 +5,17 @@ export * from "./api-registry.js";
 export * from "./env-api-keys.js";
 export * from "./models.js";
 export * from "./protocol/index.js";
-export * from "./provider-fetch.js";
+export {
+	bindSdkRoute,
+	currentProviderTransport,
+	type ProviderFetchResolver,
+	type ProviderTransport,
+	resolveProviderFetch,
+	runWithProviderTransport,
+	setDefaultProviderTransport,
+	setProviderFetchResolver,
+	withProviderFetch,
+} from "./provider-fetch.js";
 export * from "./provider-kit/index.js";
 export * from "./providers/anthropic.js";
 export * from "./providers/azure-openai-responses.js";

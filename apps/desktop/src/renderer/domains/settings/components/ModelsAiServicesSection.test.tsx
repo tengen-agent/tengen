@@ -25,7 +25,8 @@ vi.mock("react-i18next", () => {
 	return { useTranslation: () => translation };
 });
 vi.mock("./recordSettingsUsage", () => ({ recordSettingsUsage: vi.fn() }));
-vi.mock("@shared/store/toast-atoms", () => ({ showToast: vi.fn() }));
+const notices = vi.hoisted(() => [] as unknown[]);
+vi.mock("@shared/store/toast-atoms", () => ({ showToast: (notice: unknown) => notices.push(notice) }));
 vi.mock("@shared/store/model-catalog", async () => {
 	const { atom } = await import("jotai");
 	return {
@@ -35,6 +36,14 @@ vi.mock("@shared/store/model-catalog", async () => {
 });
 
 const PRESETS: PresetProviderInfo[] = [
+	{
+		id: "openai",
+		displayName: "OpenAI",
+		api: "openai-responses",
+		baseUrl: "https://api.openai.com/v1",
+		icon: "openai",
+		catalogModels: [{ id: "gpt-5" }],
+	},
 	{
 		id: "claude",
 		displayName: "Claude",
@@ -115,6 +124,7 @@ afterEach(() => {
 describe("ModelsAiServicesSection", () => {
 	beforeEach(() => {
 		mockRevalidate.mockClear();
+		notices.length = 0;
 	});
 
 	it("renders only configured providers on the main page and hides unconfigured presets", async () => {
@@ -209,20 +219,73 @@ describe("ModelsAiServicesSection", () => {
 		// 切换到自定义服务商表单弹窗并填写保存。
 		const formDialog = await screen.findByRole("dialog");
 		expect(within(formDialog).getByText("addProvider")).toBeTruthy();
-		fireEvent.change(within(formDialog).getByPlaceholderText("e.g. ollama, lm-studio"), {
+		expect(within(formDialog).getByRole("button", { name: "apiType" }).textContent).toBe("modelApi.openai-responses");
+		const preference = within(formDialog).getByRole("button", { name: "modelSettings.transportLabel" });
+		expect(preference.textContent).toBe("default");
+		fireEvent.click(preference);
+		fireEvent.click(await screen.findByRole("button", { name: "modelSettings.transportWebSocket" }));
+		fireEvent.change(within(formDialog).getByPlaceholderText("modelSettings.endpointNamePlaceholder"), {
 			target: { value: "my-local" },
 		});
-		fireEvent.change(within(formDialog).getByPlaceholderText("e.g. http://localhost:11434/v1"), {
+		fireEvent.change(within(formDialog).getByPlaceholderText("modelSettings.endpointUrlPlaceholder"), {
 			target: { value: "http://127.0.0.1:11434/v1" },
 		});
 		fireEvent.click(within(formDialog).getByRole("button", { name: "add" }));
 
 		await waitFor(() => expect(savedConfigs).toHaveLength(1));
 		expect(savedConfigs[0]?.providers["my-local"]).toMatchObject({
+			api: "openai-responses",
+			transportPreference: "prefer-websocket",
 			baseUrl: "http://127.0.0.1:11434/v1",
 			models: [],
 		});
 		expect(screen.getByText("my-local")).toBeTruthy();
+	});
+
+	it("saves a transport with a new preset and lets the user reset it without entering the key again", async () => {
+		const { savedConfigs } = renderWithStore({ providers: {} });
+		fireEvent.click((await screen.findAllByRole("button", { name: "addAiService" }))[0]!);
+		fireEvent.click(await screen.findByRole("button", { name: /OpenAI/ }));
+		fireEvent.change(screen.getByLabelText("apiKeyDirect:OpenAI"), { target: { value: "test-key" } });
+		fireEvent.click(screen.getByRole("button", { name: "modelSettings.transportLabel" }));
+		fireEvent.click(await screen.findByRole("button", { name: "modelSettings.transportSse" }));
+		fireEvent.click(screen.getByRole("button", { name: "enable" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(savedConfigs[0]?.providers.openai?.transportPreference).toBe("sse");
+		fireEvent.click(screen.getByText("OpenAI"));
+		const preference = await screen.findByRole("button", { name: "modelSettings.transportLabel" });
+		expect(preference.textContent).toBe("modelSettings.transportSse");
+		fireEvent.click(preference);
+		fireEvent.click(await screen.findByRole("button", { name: "default" }));
+		await waitFor(() => expect(savedConfigs).toHaveLength(2));
+		expect(savedConfigs[1]?.providers.openai).not.toHaveProperty("transportPreference");
+		expect(savedConfigs[1]?.providers.openai).toMatchObject({ apiKey: "test-key", source: "template" });
+	});
+
+	it("外部托管的 Responses 端点只展示模型，不提供传输偏好", async () => {
+		const { savedConfigs } = renderWithStore({ providers: {
+			magpie: { source: "magpie", api: "openai-responses", models: [{ id: "managed-model" }] },
+		} });
+		fireEvent.click(await screen.findByText("Magpie"));
+		expect(await screen.findByText("managed-model")).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "modelSettings.transportLabel" })).toBeNull();
+		expect(savedConfigs).toEqual([]);
+	});
+
+	it("保存预设偏好失败时提示错误并继续显示之前的偏好", async () => {
+		const { savedConfigs } = renderWithStore({ providers: {
+			openai: { source: "template", api: "openai-responses", transportPreference: "sse", models: [] },
+		} });
+		vi.spyOn(window.tengen.models, "set").mockRejectedValueOnce(new Error("write failed"));
+		fireEvent.click(await screen.findByText("OpenAI"));
+		const preference = await screen.findByRole("button", { name: "modelSettings.transportLabel" });
+		fireEvent.click(preference);
+		fireEvent.click(await screen.findByRole("button", { name: "modelSettings.transportWebSocket" }));
+		await waitFor(() => expect(notices).toContainEqual({
+			variant: "error", message: "modelSettings.transportSaveFailed",
+		}));
+		expect(preference.textContent).toBe("modelSettings.transportSse");
+		expect(savedConfigs).toEqual([]);
 	});
 
 	it("opens the Magpie connection guide when Magpie is chosen in the modal", async () => {

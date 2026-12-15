@@ -1,16 +1,18 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Api, type AssistantMessage, AssistantMessageEventStream, type Model, type Transport } from "@tengen/ai";
+import { type Api, type AssistantMessage, AssistantMessageEventStream, type Model } from "@tengen/ai";
 import { RuntimeAgentRuntime } from "@tengen/runtime-core";
 import type { RuntimeSnapshotLease } from "@tengen/runtime-core/kernel";
 import { afterEach, describe, expect, it } from "vitest";
 import type { CodingAgentRuntimeModelSource } from "../../src/adapters/runtime-core/model-runtime-adapter.js";
+import { AuthStorage } from "../../src/auth/index.js";
 import {
 	CODING_AGENT_BUILTIN_SOURCE,
 	createCodingAgentExecutionRuntimeDefinition,
 	publishCodingAgentExecutionRuntimeDefinition,
 } from "../../src/composition/index.js";
+import { createCodingAgentModelRuntime } from "../../src/models/index.js";
 import { createCodingAgentRuntimeComposition } from "../fixtures/conversation-persistence.js";
 
 describe("Coding Agent Runtime Agent production composition", () => {
@@ -107,25 +109,29 @@ describe("Coding Agent Runtime Agent production composition", () => {
 		}
 	});
 
-	it("reads the configured provider transport for every model call", async () => {
+	it("switches the same model between endpoints without overriding its transport in the turn engine", async () => {
 		const runtime = new RuntimeAgentRuntime();
 		runtimes.push(runtime);
 		publishCodingAgentExecutionRuntimeDefinition(runtime);
 		const conversationDir = await mkdtemp(join(tmpdir(), "coding-agent-runtime-transport-"));
 		directories.push(conversationDir);
-		let transport: Transport = "sse";
-		const observed: Array<Transport | undefined> = [];
+		const preferred: Model<Api> = { ...MODEL, transportPreference: "prefer-websocket" };
+		const sse: Model<Api> = { ...MODEL, provider: "second", transportPreference: "sse" };
+		const observed: unknown[] = [];
 		const composition = await createCodingAgentRuntimeComposition({
 			conversationDir,
-			modelRegistry: modelRegistry(),
-			initialModel: MODEL,
+			modelRegistry: {
+				...modelRegistry(),
+				getAvailable: () => [preferred, sse],
+				find: (provider, id) => [preferred, sse].find((model) => model.provider === provider && model.id === id),
+			},
+			initialModel: preferred,
 			initialThinkingLevel: "off",
 			enableSubagents: false,
 			activation: { mode: "explicit", toolNames: [] },
 			agentRuntime: { runtime },
-			runtimeHostModelSettings: { getTransport: () => transport },
-			streamFn: (_model, _context, options) => {
-				observed.push(options?.transport);
+			streamFn: (model, _context, options) => {
+				observed.push([model.provider, model.transportPreference, options?.transport]);
 				return recordedResponse();
 			},
 		});
@@ -133,9 +139,67 @@ describe("Coding Agent Runtime Agent production composition", () => {
 			const session = await composition.createSession({ sessionId: "transport-session" });
 			try {
 				await session.prompt({ text: "first" });
-				transport = "websocket";
+				await session.selectModel(`${sse.provider}/${sse.id}`);
 				await session.prompt({ text: "second" });
-				expect(observed).toEqual(["sse", "websocket"]);
+				expect(observed).toEqual([
+					["test", "prefer-websocket", undefined],
+					["second", "sse", undefined],
+				]);
+			} finally {
+				await session.dispose();
+			}
+		} finally {
+			await composition.dispose();
+		}
+	});
+
+	it("adopts a refreshed endpoint preference next turn without reselecting or altering the in-flight model", async () => {
+		const runtime = new RuntimeAgentRuntime();
+		runtimes.push(runtime);
+		publishCodingAgentExecutionRuntimeDefinition(runtime);
+		const conversationDir = await mkdtemp(join(tmpdir(), "coding-agent-endpoint-refresh-"));
+		directories.push(conversationDir);
+		const endpoint = {
+			api: MODEL.api,
+			baseUrl: MODEL.baseUrl,
+			apiKey: "test-key",
+			models: [{ id: MODEL.id }],
+			transportPreference: "prefer-websocket" as Model<Api>["transportPreference"],
+		};
+		const registry = createCodingAgentModelRuntime(AuthStorage.inMemory(), {
+			builtInModels: [],
+			modelsJsonPath: "models.json",
+			configFileSource: { exists: () => true, read: () => JSON.stringify({ providers: { test: endpoint } }) },
+		});
+		const observed: Array<Model<Api>["transportPreference"]> = [];
+		const composition = await createCodingAgentRuntimeComposition({
+			conversationDir,
+			modelRegistry: registry,
+			initialModel: registry.getAvailable()[0]!,
+			initialThinkingLevel: "off",
+			enableSubagents: false,
+			activation: { mode: "explicit", toolNames: [] },
+			agentRuntime: { runtime },
+			streamFn: (model) => {
+				// 首个请求已交给 Provider，此时模拟宿主保存偏好并刷新同一个注册表。
+				if (!observed.length) {
+					endpoint.transportPreference = "sse";
+					registry.refresh();
+				}
+				observed.push(model.transportPreference);
+				return recordedResponse();
+			},
+		});
+		try {
+			const session = await composition.createSession({ sessionId: "hot-transport" });
+			try {
+				await session.prompt({ text: "first" });
+				expect(registry.find(MODEL.provider, MODEL.id)?.transportPreference).toBe("sse");
+				await session.prompt({ text: "second" });
+				endpoint.transportPreference = undefined;
+				registry.refresh();
+				await session.prompt({ text: "third" });
+				expect(observed).toEqual(["prefer-websocket", "sse", undefined]);
 			} finally {
 				await session.dispose();
 			}

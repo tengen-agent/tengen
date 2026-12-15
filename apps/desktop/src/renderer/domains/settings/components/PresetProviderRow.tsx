@@ -1,10 +1,12 @@
 import { ProviderIcon } from "@tengen-agent/theme-ui/shared";
 import { PresetProviderRowView } from "@tengen-agent/theme-ui/settings";
 import type { DragEvent } from "react";
+import { EndpointTransportField } from "./EndpointTransportField";
 import { PresetProviderModelsList } from "./PresetProviderModelsList";
 import type {
 	PresetProviderRow as PresetProviderRowModel,
 	PresetProvidersSectionLabels,
+	PresetProvidersSectionModel,
 } from "./usePresetProvidersSectionModel";
 
 export function PresetProviderRow({
@@ -16,6 +18,7 @@ export function PresetProviderRow({
 	onToggleEditor,
 	onDraftKeyChange,
 	onAdopt,
+	onTransportChange,
 	onToggleEnabled,
 	onRemove,
 	onRefreshModels,
@@ -36,6 +39,7 @@ export function PresetProviderRow({
 	onToggleEditor: (row: PresetProviderRowModel) => void;
 	onDraftKeyChange: (rowId: string, key: string) => void;
 	onAdopt: (row: PresetProviderRowModel) => Promise<boolean> | Promise<void>;
+	onTransportChange?: PresetProvidersSectionModel["onTransportChange"];
 	onToggleEnabled: (row: PresetProviderRowModel, next: boolean) => Promise<void>;
 	onRemove: (row: PresetProviderRowModel) => Promise<void>;
 	onRefreshModels: (row: PresetProviderRowModel) => Promise<void>;
@@ -65,14 +69,25 @@ export function PresetProviderRow({
 			onOpenManagedGuide={row.managedBy ? onOpenManagedGuide : undefined}
 			icon={<ProviderIcon symbol={row.icon} className="h-7 w-7 shrink-0" />}
 			modelsList={
-				<PresetProviderModelsList
-					row={row}
-					labels={labels}
-					onReorderModels={
-						onReorderModels ? (fromId, beforeId) => void onReorderModels(row, fromId, beforeId) : undefined
-					}
-					onPinModel={onPinModel ? (modelId) => void onPinModel(row, modelId) : undefined}
-				/>
+				<>
+					{row.adopted && !row.managedBy && onTransportChange && (
+						<div className="max-w-xs px-4 py-2">
+							<EndpointTransportField
+								value={row.transportPreference}
+								onChange={(value) => void onTransportChange(row.id, value)}
+								disabled={saving || row.refreshing}
+							/>
+						</div>
+					)}
+					<PresetProviderModelsList
+						row={row}
+						labels={labels}
+						onReorderModels={
+							onReorderModels ? (fromId, beforeId) => void onReorderModels(row, fromId, beforeId) : undefined
+						}
+						onPinModel={onPinModel ? (modelId) => void onPinModel(row, modelId) : undefined}
+					/>
+				</>
 			}
 			onReorderDragStart={onReorderDragStart}
 			onReorderDragEnd={onReorderDragEnd}

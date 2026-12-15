@@ -62,6 +62,48 @@ afterEach(() => {
 	vi.clearAllMocks();
 });
 
+describe("端点传输偏好", () => {
+	it.each(["azure-openai-responses", "nvidia-openai-responses", "anthropic-messages"])(
+		"切换到 %s 时隐藏并清除传输偏好，不改动其他端点",
+		async (api) => {
+			const { savedConfigs } = renderEditDialog({ providers: {
+				primary: { api: "openai-responses", transportPreference: "prefer-websocket", apiKey: "***" },
+				second: { api: "openai-responses", transportPreference: "sse" },
+			} }, "primary");
+			const transport = await screen.findByRole("button", { name: "modelSettings.transportLabel" });
+			expect(transport.textContent).toBe("modelSettings.transportWebSocket");
+			fireEvent.click(screen.getByRole("button", { name: "apiType" }));
+			expect(screen.getAllByRole("separator")).toHaveLength(3);
+			fireEvent.click(await screen.findByRole("button", { name: `modelApi.${api}` }));
+			expect(screen.queryByRole("button", { name: "modelSettings.transportLabel" })).toBeNull();
+			fireEvent.click(screen.getByRole("button", { name: "save" }));
+			await waitFor(() => expect(savedConfigs).toHaveLength(1));
+			expect(savedConfigs[0]?.providers.primary).toMatchObject({ api, apiKey: "***" });
+			expect(savedConfigs[0]?.providers.primary).not.toHaveProperty("transportPreference");
+			expect(savedConfigs[0]?.providers.second?.transportPreference).toBe("sse");
+		},
+	);
+
+	it("旧 Codex 端点必须重新选择协议，不把旧凭据转给新协议", async () => {
+		const { savedConfigs } = renderEditDialog({ providers: {
+			legacy: { api: "openai-codex-responses", apiKey: "***", credentialRef: "old-reference" },
+		} }, "legacy");
+		expect((await screen.findByRole("alert")).textContent).toBe("modelSettings.removedCodexHint");
+		expect((screen.getByRole("button", { name: "save" }) as HTMLButtonElement).disabled).toBe(true);
+		fireEvent.click(screen.getByRole("button", { name: "apiType" }));
+		expect(screen.queryByText(/openai-codex-responses/)).toBeNull();
+		fireEvent.click(await screen.findByRole("button", { name: "modelApi.openai-responses" }));
+		expect(screen.getByRole("button", { name: "modelSettings.transportLabel" }).textContent).toBe("default");
+		fireEvent.click(screen.getByRole("button", { name: "save" }));
+		await waitFor(() => expect(savedConfigs).toHaveLength(1));
+		const provider = savedConfigs[0]?.providers.legacy;
+		expect(provider?.api).toBe("openai-responses");
+		expect(provider?.credentialRef).toBeUndefined();
+		expect(provider?.apiKey).toBeUndefined();
+		expect(provider).not.toHaveProperty("transportPreference");
+	});
+});
+
 describe("ModelsProviderDialog key-value headers editor", () => {
 	it("edits, adds, and removes header rows and saves them as a record", async () => {
 		const { savedConfigs } = renderEditDialog(

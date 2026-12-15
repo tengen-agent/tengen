@@ -11,6 +11,7 @@ import {
 	requireProviderCredential,
 	validateWirePayload,
 } from "../../provider-kit/index.js";
+import { ProviderStreamDiagnostics } from "../../provider-kit/stream-errors.js";
 import {
 	failLanguageModelStream,
 	type LanguageModelAdapter,
@@ -120,6 +121,7 @@ async function produceAnthropicStream(
 	const { model, context, options } = request;
 	const output = createAssistantMessage(model);
 	let receivedProviderEvent = false;
+	const diagnostics = new ProviderStreamDiagnostics();
 	try {
 		if (options?.signal?.aborted) throw new AIAbortedError();
 		const apiKey = requireProviderCredential(model, options?.apiKey ?? getEnvApiKey(model.provider));
@@ -141,6 +143,7 @@ async function produceAnthropicStream(
 		);
 		const params = buildAnthropicParams(model, context, isOAuthToken, options);
 		options?.onPayload?.(params);
+		diagnostics.begin("sse");
 		const response = client.messages.stream({ ...params, stream: true }, { signal: options?.signal });
 		const reducer = new AnthropicEventReducer(output, model, context, isOAuthToken, stream);
 		stream.push({ type: "start", partial: output });
@@ -151,6 +154,7 @@ async function produceAnthropicStream(
 				provider: model.provider,
 				payloadType: "Anthropic stream event",
 			});
+			diagnostics.event();
 			reducer.consume(event);
 		}
 		if (!receivedProviderEvent) throw new EmptyProviderStreamError();
@@ -164,7 +168,7 @@ async function produceAnthropicStream(
 		const normalizedSdkError = normalizeAnthropicSdkStreamError(error, receivedProviderEvent, model);
 		const normalizedError = options?.signal?.aborted
 			? new AIAbortedError(undefined, { provider: model.provider, modelId: model.id, cause: normalizedSdkError })
-			: normalizeAnthropicSdkError(normalizedSdkError, model);
+			: diagnostics.failure(normalizeAnthropicSdkError(normalizedSdkError, model), output);
 		failLanguageModelStream(
 			stream,
 			model,

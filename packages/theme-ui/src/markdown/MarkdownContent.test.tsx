@@ -160,6 +160,38 @@ describe("MarkdownContent", () => {
 		expect(container.textContent).toContain("| 3999 | usr_3999 | 11997 | ok |");
 	});
 
+	describe("软换行", () => {
+		function renderMarkdown(text: string, preserveLineBreaks?: boolean) {
+			const container = document.createElement("div");
+			const root = createRoot(container);
+			mounted.push(root);
+			act(() => root.render(<MarkdownContent text={text} preserveLineBreaks={preserveLineBreaks} {...hostProps} />));
+			return container;
+		}
+
+		it("默认按 CommonMark 把段内单个换行当作空白，不插入 <br>", () => {
+			const container = renderMarkdown("第一行\n第二行");
+			expect(container.querySelector("br")).toBeNull();
+			expect(container.querySelector("p")?.textContent).toBe("第一行\n第二行");
+		});
+
+		it("preserveLineBreaks 时段落、强调与列表续行里的单个换行都显示为换行", () => {
+			const container = renderMarkdown("第一行\n第二行 **粗\n体**\n\n- 列表项\n  续行", true);
+			const paragraph = container.querySelector("p");
+			// 一处在正文、一处在粗体内部。
+			expect(paragraph?.querySelectorAll("br")).toHaveLength(2);
+			expect(paragraph?.querySelector("strong")?.querySelectorAll("br")).toHaveLength(1);
+			expect(container.querySelector("li")?.querySelectorAll("br")).toHaveLength(1);
+			expect(paragraph?.textContent).toBe("第一行\n第二行 粗\n体");
+		});
+
+		it("preserveLineBreaks 不改动代码块与链接文字", () => {
+			const container = renderMarkdown("```\nconst a = 1;\nconst b = 2;\n```\n\n[链接\n文字](#part)", true);
+			expect(container.querySelectorAll("br")).toHaveLength(0);
+			expect(container.querySelector('[title="#part"]')?.textContent).toBe("链接\n文字");
+		});
+	});
+
 	it("短表格仍然按表格渲染", () => {
 		const container = document.createElement("div");
 		const root = createRoot(container);

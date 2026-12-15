@@ -282,6 +282,7 @@ export function mapStopReason(reason: FinishReason): StopReason {
 	switch (reason) {
 		case FinishReason.STOP:
 			return "stop";
+		case FinishReason.CONTINUATION:
 		case FinishReason.MAX_TOKENS:
 			return "length";
 		case FinishReason.BLOCKLIST:
@@ -299,6 +300,12 @@ export function mapStopReason(reason: FinishReason): StopReason {
 		case FinishReason.MALFORMED_FUNCTION_CALL:
 		case FinishReason.UNEXPECTED_TOOL_CALL:
 		case FinishReason.NO_IMAGE:
+		case FinishReason.TOO_MANY_TOOL_CALLS:
+		case FinishReason.MISSING_THOUGHT_SIGNATURE:
+		case FinishReason.MALFORMED_RESPONSE:
+		case FinishReason.ESCALATION:
+		case FinishReason.PUP_LIMITED_DISABLED:
+		case FinishReason.MODEL_ARMOR:
 			return "error";
 		default: {
 			const _exhaustive: never = reason;
@@ -311,12 +318,9 @@ export function mapStopReason(reason: FinishReason): StopReason {
  * Map string finish reason to our StopReason (for raw API responses).
  */
 export function mapStopReasonString(reason: string): StopReason {
-	switch (reason) {
-		case "STOP":
-			return "stop";
-		case "MAX_TOKENS":
-			return "length";
-		default:
-			return "error";
+	// CLI 和兼容网关可能返回 SDK 未声明的终止原因。
+	for (const known of Object.values(FinishReason)) {
+		if (reason === known) return mapStopReason(known);
 	}
+	return "error";
 }

@@ -1,5 +1,6 @@
-import { BrowserWindow, net } from "electron";
+import { BrowserWindow } from "electron";
 import { getAppLogger } from "../../logger.js";
+import { desktopModelFetch } from "../../proxy/proxy-host.js";
 import { getDesktopModelSettingsService } from "../model-settings-host.js";
 import type { ModelDefinition, ModelsConfig } from "../model-settings-service.js";
 import { getPresetProvider, PRESET_PROVIDERS, type PresetProviderDef, presetCatalogId } from "./catalog.js";
@@ -150,7 +151,7 @@ async function ensureCatalog(force = false): Promise<ModelsDevCatalog | null> {
 		const controller = new AbortController();
 		const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 		try {
-			const fresh = await fetchModelsDevCatalog(net.fetch, now, controller.signal);
+			const fresh = await fetchModelsDevCatalog(desktopModelFetch(), now, controller.signal);
 			rememberModelsDevCatalog(fresh);
 			catalogLastError = null;
 			writeModelsDevCatalogCache(fresh);
@@ -183,8 +184,10 @@ export async function refreshPresetModels(
 	providerId: string,
 	apiKey?: string,
 	baseUrl?: string,
+	templateId = providerId,
 ): Promise<PresetModelsResult> {
-	const preset = getPresetProvider(providerId);
+	// 模板只决定上游协议，代理排除及已保存的配置始终属于实际服务商。
+	const preset = getPresetProvider(templateId);
 	if (!preset) return { models: [], error: { code: "unknown-provider", params: { provider: providerId } } };
 
 	let key = apiKey?.trim();
@@ -202,7 +205,7 @@ export async function refreshPresetModels(
 	const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 	let result: PresetModelsResult;
 	try {
-		result = await fetchPresetModels(def, key, net.fetch, controller.signal, FETCH_TIMEOUT_MS);
+		result = await fetchPresetModels(def, key, desktopModelFetch(providerId), controller.signal, FETCH_TIMEOUT_MS);
 	} finally {
 		clearTimeout(timer);
 	}
@@ -243,9 +246,10 @@ export async function syncAdoptedPresets(): Promise<void> {
 		ids.map(async (id) => {
 			const templateId = config.providers[id]?.templateId ?? id;
 			const result = await refreshPresetModels(
-				templateId,
+				id,
 				config.providers[id]?.apiKey,
 				config.providers[id]?.baseUrl,
+				templateId,
 			);
 			return { id, result };
 		}),

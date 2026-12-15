@@ -12,6 +12,8 @@ export interface RendererMarkdownContentProps {
 	readonly pacing?: "internal" | "external";
 	readonly className?: string;
 	readonly inlineTokens?: InlineTokenSupport;
+	/** 段内单个换行按原样换行显示，见 theme-ui `MarkdownContent` 的同名属性。 */
+	readonly preserveLineBreaks?: boolean;
 	readonly definition?: MarkdownDefinition;
 }
 
@@ -29,6 +31,7 @@ export const RendererMarkdownContent = memo(function RendererMarkdownContent(
 				pacing={props.pacing}
 				className={props.className}
 				inlineTokens={props.inlineTokens}
+				preserveLineBreaks={props.preserveLineBreaks}
 				definition={props.definition}
 			/>
 		);
@@ -43,6 +46,7 @@ function ConnectedMarkdownContent({
 	pacing,
 	className,
 	inlineTokens,
+	preserveLineBreaks,
 	definition,
 }: RendererMarkdownContentProps): JSX.Element {
 	const model = useRendererMarkdownModel(cwdOverride);
@@ -55,6 +59,7 @@ function ConnectedMarkdownContent({
 			pacing={pacing}
 			className={className}
 			inlineTokens={inlineTokens}
+			preserveLineBreaks={preserveLineBreaks}
 			definition={definition}
 		/>
 	);

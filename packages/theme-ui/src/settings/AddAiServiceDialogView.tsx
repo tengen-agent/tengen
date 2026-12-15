@@ -1,4 +1,4 @@
-import type { JSX } from "react";
+import type { JSX, ReactNode } from "react";
 import {
 	Button,
 	Dialog,
@@ -67,6 +67,7 @@ export interface AddAiServiceDialogViewProps {
 	readonly apiKeyPresets: readonly AddAiServicePresetOption[];
 	readonly externalPresets: readonly AddAiServicePresetOption[];
 	readonly selectedPreset: AddAiServiceSelectedPreset | null;
+	readonly children?: ReactNode;
 	readonly draftKey: string;
 	readonly saving: boolean;
 	readonly onSelectCustom: () => void;
@@ -93,6 +94,7 @@ export function AddAiServiceDialogView({
 	apiKeyPresets,
 	externalPresets,
 	selectedPreset,
+	children,
 	draftKey,
 	saving,
 	onSelectCustom,
@@ -199,6 +201,7 @@ export function AddAiServiceDialogView({
 								</div>
 							)}
 						</div>
+						{children}
 						<DialogFooter>
 							<Button
 								variant="ghost"

@@ -1,6 +1,7 @@
 import type { GenerateContentParameters } from "@google/genai";
 import { AIAbortedError, type Api, type AssistantMessage, createAssistantMessage } from "../../protocol/index.js";
 import { EmptyProviderStreamError, normalizeProviderError, validateWirePayload } from "../../provider-kit/index.js";
+import { ProviderStreamDiagnostics } from "../../provider-kit/stream-errors.js";
 import {
 	failLanguageModelStream,
 	type LanguageModelAdapter,
@@ -52,11 +53,14 @@ async function produceGoogleSdkStream<TApi extends Api, TOptions extends StreamO
 ): Promise<void> {
 	const { model, options } = request;
 	const output = createGoogleAssistantMessage(model);
+	const diagnostics = new ProviderStreamDiagnostics();
 	try {
 		if (options?.signal?.aborted) throw new AIAbortedError();
 		const params = config.buildParams(request);
 		options?.onPayload?.(params);
+		diagnostics.begin();
 		const source = await sendGoogleSdkRequestWithRetries(() => config.send(params, request), request);
+		diagnostics.streamStarted();
 		const reducer = new GeminiEventReducer(output, model, stream);
 		let receivedProviderEvent = false;
 		stream.push({ type: "start", partial: output });
@@ -66,6 +70,7 @@ async function produceGoogleSdkStream<TApi extends Api, TOptions extends StreamO
 				provider: model.provider,
 				payloadType: "Gemini stream chunk",
 			});
+			diagnostics.event();
 			reducer.consume(chunk);
 		}
 		if (!receivedProviderEvent) throw new EmptyProviderStreamError();
@@ -78,7 +83,7 @@ async function produceGoogleSdkStream<TApi extends Api, TOptions extends StreamO
 	} catch (error) {
 		const normalizedError = options?.signal?.aborted
 			? new AIAbortedError(undefined, { provider: model.provider, modelId: model.id, cause: error })
-			: normalizeProviderError(error, model);
+			: diagnostics.failure(normalizeProviderError(error, model), output);
 		failLanguageModelStream(stream, model, normalizedError, options?.signal?.aborted ? "aborted" : "error", {
 			...output,
 			stopReason: options?.signal?.aborted ? "aborted" : "error",

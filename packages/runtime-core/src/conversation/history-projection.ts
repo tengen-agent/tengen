@@ -6,7 +6,7 @@ import type {
 	PromptAttachmentRef,
 	PromptResourceRef,
 } from "../contracts.js";
-import type { RuntimeFailureDetails, RuntimeFailureOrigin } from "../failure-contract.js";
+import { type RuntimeFailureDetails, type RuntimeFailureOrigin, readFailureDiagnostics } from "../failure-contract.js";
 import { parseToolTiming, TOOL_TIMING_TYPE } from "../tool-timing.js";
 import {
 	parseTurnFileChangeStateData,
@@ -248,15 +248,8 @@ function parseFailureOrigin(value: unknown): RuntimeFailureOrigin | undefined {
 
 function parseFailureDetails(value: unknown): RuntimeFailureDetails | undefined {
 	if (!isRecord(value)) return undefined;
-	const details: {
-		statusCode?: number;
-		provider?: string;
-		modelId?: string;
-		requestId?: string;
-		providerCode?: string;
-		phase?: RuntimeFailureDetails["phase"];
-		retryAfterMs?: number;
-	} = {};
+	const details: { -readonly [K in keyof RuntimeFailureDetails]: RuntimeFailureDetails[K] } =
+		readFailureDiagnostics(value);
 	if (typeof value.statusCode === "number" && Number.isFinite(value.statusCode)) details.statusCode = value.statusCode;
 	if (typeof value.provider === "string" && value.provider.trim()) details.provider = value.provider.trim();
 	if (typeof value.modelId === "string" && value.modelId.trim()) details.modelId = value.modelId.trim();

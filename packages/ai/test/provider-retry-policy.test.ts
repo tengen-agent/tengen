@@ -7,7 +7,6 @@ import { createGoogleClient } from "../src/providers/google/client.js";
 import { fetchGoogleCloudCodeResponse } from "../src/providers/google-gemini-cli/retry.js";
 import { sendGoogleSdkRequestWithRetries } from "../src/providers/google-stream/retry.js";
 import { createGoogleVertexClient } from "../src/providers/google-vertex/client.js";
-import { fetchCodexResponse } from "../src/providers/openai-codex/request.js";
 import { createOpenAICompletionsClient } from "../src/providers/openai-completions/request.js";
 import { createOpenAIResponsesClient } from "../src/providers/openai-responses/request.js";
 import type { Model } from "../src/types.js";
@@ -62,34 +61,13 @@ describe("provider retry ownership", () => {
 		expect(await optedInBedrock.config.maxAttempts()).toBe(3);
 	});
 
-	it("surfaces retryable Codex and Gemini CLI failures after one request by default", async () => {
+	it("surfaces retryable Gemini CLI failures after one request by default", async () => {
 		const responseBody = JSON.stringify({
 			error: {
 				message: "No capacity available for model test-model",
 				code: "MODEL_CAPACITY_EXHAUSTED",
 			},
 		});
-		const codexFetch = vi.fn(
-			async () =>
-				new Response(responseBody, {
-					status: 503,
-					headers: { "Retry-After": "2", "X-Request-Id": "codex-1" },
-				}),
-		);
-		let codexError: unknown;
-		try {
-			await fetchCodexResponse("https://provider.test", new Headers(), "{}", undefined, codexFetch);
-		} catch (error) {
-			codexError = error;
-		}
-		expect(normalizeProviderError(codexError, responsesModel)).toMatchObject({
-			message: "No capacity available for model test-model",
-			statusCode: 503,
-			providerCode: "MODEL_CAPACITY_EXHAUSTED",
-			responseBodyPreview: responseBody,
-		});
-		expect(codexFetch).toHaveBeenCalledTimes(1);
-
 		const geminiFetch = vi.fn(
 			async () =>
 				new Response(responseBody, {

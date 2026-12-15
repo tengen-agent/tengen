@@ -1,3 +1,5 @@
+import { isRetryStopReason, type RuntimeRetryStop } from "./retry/contracts.js";
+
 export type RuntimeFailureOrigin = "runtime" | "provider" | "tool" | "extension";
 
 /** Safe process-owner fields for a generic Session ownership conflict. */
@@ -7,8 +9,17 @@ export interface RuntimeFailureLockHolder {
 	readonly openedAt: string;
 }
 
+/** 独立于供应商实现，供轻量 failures 入口及历史记录读取。 */
+interface RuntimeCallDiagnostics {
+	readonly faultLocation?: "gateway" | "server" | "network" | "upstream";
+	readonly api?: string;
+	readonly transport?: "sse" | "websocket";
+	readonly durationMs?: number;
+	readonly firstEventMs?: number;
+}
+
 /** Safe diagnostic fields shared by persisted Turn failures and host events. */
-export interface RuntimeFailureDetails {
+export interface RuntimeFailureDetails extends RuntimeCallDiagnostics, Partial<RuntimeRetryStop> {
 	readonly statusCode?: number;
 	readonly provider?: string;
 	readonly modelId?: string;
@@ -67,10 +78,51 @@ export function readRuntimeFailure(value: unknown): RuntimeFailure | undefined {
 	};
 }
 
+function isElapsed(value: unknown): value is number {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+/** 模型调用本身不拥有宿主的重试次数和策略停止原因。 */
+function readCallDiagnostics(value: object): RuntimeCallDiagnostics {
+	const { faultLocation, api, transport, durationMs, firstEventMs } = value as Record<string, unknown>;
+	return {
+		...(faultLocation === "gateway" ||
+		faultLocation === "server" ||
+		faultLocation === "network" ||
+		faultLocation === "upstream"
+			? { faultLocation }
+			: {}),
+		...(typeof api === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(api) ? { api } : {}),
+		...(transport === "sse" || transport === "websocket" ? { transport } : {}),
+		...(isElapsed(durationMs) ? { durationMs } : {}),
+		...(isElapsed(firstEventMs) ? { firstEventMs } : {}),
+	};
+}
+
+/** 历史记录允许逐项忽略无效值，实时合同则整条拒绝。 */
+export function readFailureDiagnostics(
+	value: Record<string, unknown>,
+): RuntimeCallDiagnostics & Partial<RuntimeRetryStop> {
+	const { retryAttempts, retryStopReason } = value;
+	return {
+		...readCallDiagnostics(value),
+		...(isElapsed(retryAttempts) && Number.isSafeInteger(retryAttempts) ? { retryAttempts } : {}),
+		...(isRetryStopReason(retryStopReason) ? { retryStopReason } : {}),
+	};
+}
+
 function readRuntimeFailureDetails(value: unknown): RuntimeFailureDetails | undefined {
 	if (!value || typeof value !== "object") return undefined;
 	const candidate = value as Record<string, unknown>;
+	const diagnostics = readFailureDiagnostics(candidate);
 	if (
+		(candidate.faultLocation !== undefined && diagnostics.faultLocation === undefined) ||
+		(candidate.api !== undefined && diagnostics.api === undefined) ||
+		(candidate.transport !== undefined && diagnostics.transport === undefined) ||
+		(candidate.durationMs !== undefined && diagnostics.durationMs === undefined) ||
+		(candidate.firstEventMs !== undefined && diagnostics.firstEventMs === undefined) ||
+		(candidate.retryAttempts !== undefined && diagnostics.retryAttempts === undefined) ||
+		(candidate.retryStopReason !== undefined && diagnostics.retryStopReason === undefined) ||
 		(candidate.statusCode !== undefined && typeof candidate.statusCode !== "number") ||
 		(candidate.provider !== undefined && typeof candidate.provider !== "string") ||
 		(candidate.modelId !== undefined && typeof candidate.modelId !== "string") ||
@@ -86,6 +138,7 @@ function readRuntimeFailureDetails(value: unknown): RuntimeFailureDetails | unde
 		return undefined;
 	}
 	return {
+		...diagnostics,
 		...(candidate.statusCode === undefined ? {} : { statusCode: candidate.statusCode as number }),
 		...(candidate.provider === undefined ? {} : { provider: candidate.provider as string }),
 		...(candidate.modelId === undefined ? {} : { modelId: candidate.modelId as string }),

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useFailureRecoveryEntry } from "../../conversation-view/failure-recovery";
 import type { ChatErrorKind } from "../../services/classifyChatError";
 import { useExpansion } from "../message-list/expansionStore";
+import { errorDiagnostics } from "./error-diagnostics";
 
 /** 每类错误的图标。中性表意，不用红色警报。 */
 const ICON_BY_KIND: Record<ChatErrorKind, string> = {
@@ -12,13 +13,16 @@ const ICON_BY_KIND: Record<ChatErrorKind, string> = {
 	network: "icon-[mdi--wifi-off]",
 	auth: "icon-[mdi--key-outline]",
 	server: "icon-[mdi--server-network-off]",
+	gateway: "icon-[solar--server-linear]",
+	gateway_timeout: "icon-[solar--clock-circle-linear]",
+	upstream: "icon-[solar--server-linear]",
+	timeout: "icon-[solar--clock-circle-linear]",
+	protocol: "icon-[solar--danger-circle-linear]",
 	unknown: "icon-[mdi--alert-circle-outline]",
 };
 
 /**
- * 需要人工介入的一类（凭证失效）的设置页落点与按钮文案。其余五类是暂时性状况或
- * 配额问题——后者过去指向账户页，账户页随服务端下线移除后不再提供跳转，给按钮
- * 反而制造「我该做点什么」的错觉。
+ * 仅鉴权错误提供模型设置入口，网关故障不引导用户修改本地配置。
  */
 const ACTION_BY_KIND = {
 	auth: { tab: "models", labelKey: "messageList.errorBlock.kinds.auth.action" },
@@ -36,36 +40,21 @@ export function ErrorBlockView({ block, exportMode = false }: ErrorBlockProps): 
 
 	const kind = block.kind;
 	const action = kind === "auth" ? ACTION_BY_KIND[kind] : undefined;
-	// 「已自动重试 N 次」（live）与「重复出现 N 次」（历史回放）互斥：前者是本次
-	// 请求内部的重试，后者是会话文件里连续同类错误折叠后的条数。
-	const note = block.attempts
-		? t("messageList.errorBlock.retriedNote", { count: block.attempts })
+	// 优先采用运行时的实际次数（含 0），仅旧历史回退到连续失败推算值。
+	const attempts = block.details?.retryAttempts ?? block.attempts;
+	const note = attempts
+		? t("messageList.errorBlock.retriedNote", { count: attempts })
 		: block.repeated && block.repeated > 1
 			? t("messageList.errorBlock.repeatedNote", { count: block.repeated })
 			: undefined;
-	const diagnosticLines = [
-		block.details?.code ? t("messageList.errorBlock.diagnostic.code", { value: block.details.code }) : undefined,
-		block.details?.origin ? t("messageList.errorBlock.diagnostic.origin", { value: block.details.origin }) : undefined,
-		block.details?.statusCode !== undefined
-			? t("messageList.errorBlock.diagnostic.statusCode", { value: block.details.statusCode })
-			: undefined,
-		block.details?.provider ? t("messageList.errorBlock.diagnostic.provider", { value: block.details.provider }) : undefined,
-		block.details?.modelId ? t("messageList.errorBlock.diagnostic.model", { value: block.details.modelId }) : undefined,
-		block.details?.providerCode
-			? t("messageList.errorBlock.diagnostic.providerCode", { value: block.details.providerCode })
-			: undefined,
-		block.details?.phase ? t("messageList.errorBlock.diagnostic.phase", { value: block.details.phase }) : undefined,
-		block.details?.requestId ? t("messageList.errorBlock.diagnostic.requestId", { value: block.details.requestId }) : undefined,
-		block.details?.retryAfterMs !== undefined
-			? t("messageList.errorBlock.diagnostic.retryAfter", { value: block.details.retryAfterMs })
-			: undefined,
-	].filter((line): line is string => Boolean(line));
+	const { diagnostics, copyDiagnostics } = errorDiagnostics(t, block.details);
 
 	return (
 		<ThemeErrorBlockView
 			iconClass={ICON_BY_KIND[kind]}
 			detail={block.text}
-			diagnostics={diagnosticLines.length > 0 ? diagnosticLines.join("\n") : undefined}
+			diagnostics={diagnostics}
+			copyDiagnostics={copyDiagnostics}
 			expanded={expanded}
 			onToggleExpanded={toggleExpanded}
 			exportMode={exportMode}
@@ -94,7 +83,7 @@ export function ErrorBlockView({ block, exportMode = false }: ErrorBlockProps): 
 				note,
 				showDetail: t("messageList.errorBlock.showDetail"),
 				hideDetail: t("messageList.errorBlock.hideDetail"),
-				copy: t("messageList.copyButton.copy"),
+				copy: t("messageList.errorBlock.copyDiagnostics"),
 				copied: t("messageList.copyButton.copied"),
 			}}
 		/>

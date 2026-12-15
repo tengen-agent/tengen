@@ -1,3 +1,4 @@
+import { currentProviderTransport, runWithProviderTransport } from "@tengen/ai";
 import { resolveCodingAgentSessionDir } from "@tengen/coding-agent/bootstrap";
 import { getAgentDir } from "@tengen/coding-agent/config";
 import type { CodingAgentHtmlExportRuntime } from "@tengen/coding-agent/export-html";
@@ -11,6 +12,7 @@ import { runCodingAgentCliControl } from "./coding-agent-cli-control.js";
 import { createCliResourcePackageRuntime, createCliSettingsRuntime } from "./coding-agent-resource-runtime.js";
 import { ExtensionCompatibilityError } from "./extension-compatibility-error.js";
 import { CliFileInputError } from "./file-processor.js";
+import { createCliNetwork } from "./model-network.js";
 import { createCliRuntimeSessionCatalog } from "./rpc/cli-session-format-compatibility.js";
 import {
 	prepareImRuntimeHost,
@@ -39,6 +41,18 @@ export async function runAgentRuntimeCli(
 	args: readonly string[],
 	options: RunAgentRuntimeCliOptions = {},
 ): Promise<void> {
+	// Electron RPC 已由 Desktop 装配，不能再创建一套仅含环境变量的代理策略。
+	const parent = currentProviderTransport();
+	if (parent) return runWithProviderTransport(parent, () => runInHost(args, options));
+	const network = createCliNetwork(process.env);
+	try {
+		await runWithProviderTransport(network, () => runInHost(args, options));
+	} finally {
+		await network.dispose();
+	}
+}
+
+async function runInHost(args: readonly string[], options: RunAgentRuntimeCliOptions): Promise<void> {
 	assertSupportedSessionSelection(args);
 	const intent = classifyAgentCliIntent(args);
 	if (intent === "control") {

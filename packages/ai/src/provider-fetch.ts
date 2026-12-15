@@ -1,39 +1,87 @@
-/**
- * 宿主级的 Provider 传输注入点。
- *
- * 模型请求的调用点散落在 compaction、记忆抽取、会话辅助、Agent Loop 等处，挨个
- * 往 `options.fetch` 里塞传输层必然漏。这里让宿主注册一次解析器，由 `stream.ts`
- * 的四个入口统一兜住：调用方显式传的 `fetch` 永远优先，解析器只填空缺。
- */
-
-import { APIS_WITHOUT_FETCH_INJECTION, supportsProviderFetchInjection } from "./protocol/identity.js";
+import type { AsyncLocalStorage } from "node:async_hooks";
 import type { Api, FetchFunction, Model, StreamOptions } from "./types.js";
 
-export { APIS_WITHOUT_FETCH_INJECTION, supportsProviderFetchInjection };
+export { APIS_WITHOUT_FETCH_INJECTION, supportsProviderFetchInjection } from "./protocol/identity.js";
 
-/** 返回 `undefined` 表示该 Model 沿用默认传输（直连 / 全局 dispatcher）。 */
 export type ProviderFetchResolver = (model: Model<Api>) => FetchFunction | undefined;
+export interface ProviderTransport {
+	readonly resolve: ProviderFetchResolver;
+	readonly fetchFor: (provider?: string) => FetchFunction;
+}
 
-let providerFetchResolver: ProviderFetchResolver | undefined;
+// 浏览器使用显式 fetch；仅 Node 宿主需要隔离同进程的并发 CLI / RPC 生命周期。
+let scopes: AsyncLocalStorage<ProviderTransport> | undefined;
+let desktop: ProviderTransport | undefined;
+let legacy: ProviderFetchResolver | undefined;
+let webSocketRoute: ((model: Model<Api>) => string | undefined) | undefined;
 
-/** 注册解析器；传 `undefined` 清除。宿主应在启动时和配置变更后各调一次。 */
-export function setProviderFetchResolver(resolver: ProviderFetchResolver | undefined): void {
-	providerFetchResolver = resolver;
+export function runWithProviderTransport<T>(transport: ProviderTransport, run: () => T): T {
+	const hooks = process.getBuiltinModule("node:async_hooks");
+	scopes ??= new hooks.AsyncLocalStorage<ProviderTransport>();
+	return scopes.run(transport, run);
+}
+
+/** Desktop 的 IPC 和定时任务不共享调用栈，按宿主生命周期安装一个默认实例。 */
+export function setDefaultProviderTransport(transport: ProviderTransport | undefined): void {
+	desktop = transport;
+}
+
+export function currentProviderTransport(): ProviderTransport | undefined {
+	return scopes?.getStore() ?? desktop;
+}
+
+/** 兼容使用旧接口的宿主；不覆盖显式运行时作用域。 */
+export function setProviderFetchResolver(
+	resolver: ProviderFetchResolver | undefined,
+	resolveWebSocketProxy?: (model: Model<Api>) => string | undefined,
+): void {
+	legacy = resolver;
+	webSocketRoute = resolveWebSocketProxy;
+}
+
+type SdkRoute = { proxyUrl?: string; owner?: string };
+// 与本次请求的函数关联，不把带凭据的代理 URL 放在可序列化的模型、options 或日志上。
+type ResolveSdkRoute = (target?: string) => SdkRoute;
+const sdkRoutes = new WeakMap<FetchFunction, ResolveSdkRoute>();
+export function bindSdkRoute(fetch: FetchFunction, resolve: ResolveSdkRoute): FetchFunction {
+	sdkRoutes.set(fetch, resolve);
+	return fetch;
+}
+
+export function isSdkRouteBound(fetch: FetchFunction | undefined): boolean {
+	return fetch !== undefined && sdkRoutes.has(fetch);
+}
+
+export function resolveSdkRoute(fetch: FetchFunction | undefined, target?: string): SdkRoute | undefined {
+	return fetch && sdkRoutes.get(fetch)?.(target);
+}
+
+export function resolveWebSocketRoute(model: Model<Api>, fetch: FetchFunction | undefined): SdkRoute | undefined {
+	const managed = resolveSdkRoute(fetch);
+	if (managed) return managed;
+	if (currentProviderTransport()) return undefined;
+	const injectedFetch = legacy?.(model);
+	if (fetch && fetch !== injectedFetch) return undefined;
+	if (injectedFetch && !webSocketRoute) return undefined;
+	return { proxyUrl: webSocketRoute?.(model) };
 }
 
 export function resolveProviderFetch(model: Model<Api>): FetchFunction | undefined {
-	return providerFetchResolver?.(model);
+	const transport = currentProviderTransport();
+	return transport ? transport.resolve(model) : legacy?.(model);
 }
 
-/**
- * 补齐 options 上的 `fetch`。没有解析器、解析器不接管、或调用方已显式指定时，
- * 原样返回入参（含 `undefined`），避免凭空造出一个 options 对象改变既有行为。
- */
 export function withProviderFetch<TOptions extends StreamOptions>(
 	model: Model<Api>,
 	options: TOptions | undefined,
 ): TOptions | undefined {
-	if (options?.fetch) return options;
+	if (options?.fetch) {
+		// 未托管的自定义传输没有等价代理合同，不能绕过强制代理。
+		if (!sdkRoutes.has(options.fetch) && resolveSdkRoute(currentProviderTransport()?.resolve(model))?.proxyUrl) {
+			throw new Error("Custom fetch cannot enforce the configured model proxy");
+		}
+		return options;
+	}
 	const fetch = resolveProviderFetch(model);
 	if (!fetch) return options;
 	return { ...(options ?? ({} as TOptions)), fetch };

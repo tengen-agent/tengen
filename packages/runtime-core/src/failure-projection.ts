@@ -1,4 +1,4 @@
-import { type AIErrorDetails, getAIErrorDetails, isAIError } from "@tengen/ai";
+import { type AIErrorDetails, getAIErrorDetails, isAIError, readAIRequestDiagnostics } from "@tengen/ai";
 import type { RuntimeFailure, RuntimeFailureDetails, RuntimeFailureOrigin } from "./failure-contract.js";
 
 /**
@@ -52,21 +52,8 @@ function aiDetailsToRuntimeDetails(details: ReturnType<typeof getAIErrorDetails>
 		responseBodyPreview,
 		retryAfterMs,
 	} = details;
-	if (
-		statusCode === undefined &&
-		provider === undefined &&
-		modelId === undefined &&
-		requestId === undefined &&
-		providerCode === undefined &&
-		phase === undefined &&
-		url === undefined &&
-		responseHeaders === undefined &&
-		responseBodyPreview === undefined &&
-		retryAfterMs === undefined
-	) {
-		return undefined;
-	}
-	return {
+	const projected: RuntimeFailureDetails = {
+		...readAIRequestDiagnostics(details),
 		...(statusCode === undefined ? {} : { statusCode }),
 		...(provider === undefined ? {} : { provider }),
 		...(modelId === undefined ? {} : { modelId }),
@@ -78,4 +65,5 @@ function aiDetailsToRuntimeDetails(details: ReturnType<typeof getAIErrorDetails>
 		...(responseBodyPreview === undefined ? {} : { responseBodyPreview }),
 		...(retryAfterMs === undefined ? {} : { retryAfterMs }),
 	};
+	return Object.keys(projected).length > 0 ? projected : undefined;
 }

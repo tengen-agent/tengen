@@ -155,6 +155,31 @@ describe("desktop main entry pre-ready bootstrap order", () => {
 		expect(state.commandLineSwitches.some((s) => s.name === "disable-quic" && s.beforeReady)).toBe(true);
 	});
 
+	it.each([
+		[{ modelHttp3: true }, true],
+		[{ chromiumHttp3: true }, true],
+		[{ modelHttp3: true, chromiumHttp3: false }, false],
+		[{ modelHttp3: true, chromiumHttp3: "invalid" }, false],
+	] as const)("reads the real desktop preference %j before ready", async (config, enabled) => {
+		writeFileSync(join(state.tengenHome, "desktop-config.json"), JSON.stringify(config));
+		await import("./entry.js");
+		expect(state.switches.has("disable-quic")).toBe(!enabled);
+	});
+
+	it("disables QUIC for the RPC process regardless of browser preference", async () => {
+		writeFileSync(join(state.tengenHome, "desktop-config.json"), JSON.stringify({ chromiumHttp3: true }));
+		const argv = process.argv;
+		try {
+			process.argv = [...argv, "--agent-rpc"];
+			await import("./entry.js");
+			expect(state.commandLineSwitches).toContainEqual(
+				expect.objectContaining({ name: "disable-quic", beforeReady: true }),
+			);
+		} finally {
+			process.argv = argv;
+		}
+	});
+
 	it("handles pending cold migration without registering desktop schemes or importing main.ts", async () => {
 		state.pendingMigration = {
 			schemaVersion: 1,

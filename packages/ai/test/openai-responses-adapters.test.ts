@@ -1,7 +1,6 @@
 import { Type } from "@sinclair/typebox";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { azureOpenAIResponsesAdapter, streamAzureOpenAIResponses } from "../src/providers/azure-openai-responses.js";
-import { openAICodexResponsesAdapter, streamOpenAICodexResponses } from "../src/providers/openai-codex-responses.js";
 import { openAIResponsesAdapter, streamOpenAIResponses } from "../src/providers/openai-responses.js";
 import type { ModelStreamResponse } from "../src/runtime/language-model-adapter.js";
 import { streamModel } from "../src/runtime/stream-model.js";
@@ -34,11 +33,8 @@ const context: Context = {
 	],
 };
 
-const codexToken = createCodexToken();
-const originalWebSocket = (globalThis as { WebSocket?: unknown }).WebSocket;
 const openAIModel = createModel("openai-responses", "openai", "https://provider.test/v1");
 const azureModel = createModel("azure-openai-responses", "azure-openai-responses", "https://azure.test/openai/v1");
-const codexModel = createModel("openai-codex-responses", "openai-codex", "https://chatgpt.test/backend-api");
 
 const fixtures: readonly ResponsesFamilyFixture[] = [
 	{
@@ -68,35 +64,7 @@ const fixtures: readonly ResponsesFamilyFixture[] = [
 				fetch,
 			}),
 	},
-	{
-		api: "openai-codex-responses",
-		model: codexModel,
-		stream: (fetch, signal) =>
-			openAICodexResponsesAdapter.stream({
-				model: codexModel,
-				context,
-				options: { apiKey: codexToken, fetch, signal, transport: "sse" },
-			}),
-		legacy: (fetch) =>
-			streamOpenAICodexResponses(codexModel, context, {
-				apiKey: codexToken,
-				fetch,
-				transport: "sse",
-			}),
-	},
 ];
-
-afterEach(() => {
-	const globals = globalThis as { WebSocket?: unknown };
-	if (originalWebSocket === undefined) {
-		Reflect.deleteProperty(globals, "WebSocket");
-	} else {
-		globals.WebSocket = originalWebSocket;
-	}
-	FakeWebSocket.connectError = undefined;
-	FakeWebSocket.onSend = undefined;
-	FakeWebSocket.instances = [];
-});
 
 for (const fixture of fixtures) {
 	describe(`${fixture.api} native adapter`, () => {
@@ -274,7 +242,7 @@ describe("Responses family streaming laws", () => {
 				model: fixture.model,
 				context,
 				options: {
-					apiKey: fixture.api === "openai-codex-responses" ? codexToken : "test",
+					apiKey: "test",
 					fetch: transport.fetch,
 					transport: "sse",
 				},
@@ -539,19 +507,6 @@ describe("Responses family streaming laws", () => {
 			await expect(iterator.next()).rejects.toMatchObject({ code: "AI_ABORTED" });
 		}
 	});
-
-	it("classifies malformed Codex SSE JSON as response validation failure", async () => {
-		const transport = createProviderTestTransport([responsesSse(["{not-json"])]);
-		const response = await openAICodexResponsesAdapter.stream({
-			model: codexModel,
-			context,
-			options: { apiKey: codexToken, fetch: transport.fetch, transport: "sse" },
-		});
-		const settled = await settleResponse(response);
-
-		expect(settled.eventError).toMatchObject({ code: "AI_RESPONSE_VALIDATION_FAILED" });
-		expect(settled.resultError).toMatchObject({ code: "AI_RESPONSE_VALIDATION_FAILED" });
-	});
 });
 
 describe("Responses family request mapping", () => {
@@ -679,324 +634,6 @@ describe("Responses family request mapping", () => {
 			include: ["reasoning.encrypted_content"],
 		});
 		expect(transport.requests[0]?.url).toContain("resource.test");
-	});
-
-	it("maps Codex session identity to headers and in-memory prompt caching", async () => {
-		const transport = createProviderTestTransport([responsesSse(textEvents())]);
-		const response = await openAICodexResponsesAdapter.stream({
-			model: codexModel,
-			context,
-			options: {
-				apiKey: codexToken,
-				fetch: transport.fetch,
-				transport: "sse",
-				sessionId: "session-1",
-			},
-		});
-		await response.result;
-
-		const request = transport.requests[0];
-		expect(request?.headers.get("conversation_id")).toBe("session-1");
-		expect(request?.headers.get("session_id")).toBe("session-1");
-		expect(JSON.parse(request?.body ?? "{}")).toMatchObject({
-			prompt_cache_key: "session-1",
-			prompt_cache_retention: "in-memory",
-		});
-	});
-});
-
-describe("OpenAI Responses WebSocket transport", () => {
-	it("streams successful frames with the Responses URL, auth headers, and one lifecycle start", async () => {
-		installFakeWebSocket((socket) => {
-			queueMicrotask(() => {
-				for (const event of textEvents()) socket.emit("message", { data: JSON.stringify(event) });
-			});
-		});
-		const response = await openAIResponsesAdapter.stream({
-			model: openAIModel,
-			context,
-			options: { apiKey: "test-key", transport: "websocket", headers: { "X-Custom": "value" } },
-		});
-		const events = await collectEvents(response.events);
-		const result = await response.result;
-
-		expect(textOf(result)).toBe("hello");
-		expect(events.filter((event) => event.type === "start")).toHaveLength(1);
-		expect(FakeWebSocket.instances[0]).toMatchObject({
-			url: "wss://provider.test/v1/responses",
-			options: {
-				headers: {
-					Authorization: "Bearer test-key",
-					"OpenAI-Beta": "responses_websockets=2026-02-06",
-					"X-Custom": "value",
-				},
-			},
-		});
-		expect(JSON.parse(FakeWebSocket.instances[0]?.sent[0] ?? "{}")).toMatchObject({
-			type: "response.create",
-			model: "test-model",
-			stream: true,
-		});
-	});
-
-	it("settles response.incomplete as a successful length terminal", async () => {
-		installFakeWebSocket((socket) => {
-			queueMicrotask(() => {
-				for (const event of incompleteEvents()) socket.emit("message", { data: JSON.stringify(event) });
-			});
-		});
-		const response = await openAIResponsesAdapter.stream({
-			model: openAIModel,
-			context,
-			options: { apiKey: "test", transport: "websocket" },
-		});
-
-		expect((await response.result).stopReason).toBe("length");
-	});
-
-	it("rejects malformed JSON frames", async () => {
-		installFakeWebSocket((socket) => {
-			queueMicrotask(() => socket.emit("message", { data: "{not-json" }));
-		});
-		const response = await openAIResponsesAdapter.stream({
-			model: openAIModel,
-			context,
-			options: { apiKey: "test", transport: "websocket" },
-		});
-		const settled = await settleResponse(response);
-
-		expect(settled.eventError).toMatchObject({ code: "AI_RESPONSE_VALIDATION_FAILED" });
-		expect(settled.resultError).toMatchObject({ code: "AI_RESPONSE_VALIDATION_FAILED" });
-	});
-
-	it("rejects a socket that closes before a terminal response", async () => {
-		installFakeWebSocket((socket) => {
-			queueMicrotask(() => socket.emit("close", { code: 1006, reason: "lost" }));
-		});
-		const response = await openAIResponsesAdapter.stream({
-			model: openAIModel,
-			context,
-			options: { apiKey: "test", transport: "websocket" },
-		});
-		const settled = await settleResponse(response);
-
-		expect(settled.eventError).toMatchObject({ code: "AI_TRANSPORT_FAILED", retryable: true });
-		expect(settled.resultError).toMatchObject({ code: "AI_TRANSPORT_FAILED", retryable: true });
-	});
-
-	it("marks WebSocket handshake failures as retryable in explicit websocket mode", async () => {
-		installFailingFakeWebSocket("upgrade rejected");
-		const response = await openAIResponsesAdapter.stream({
-			model: openAIModel,
-			context,
-			options: { apiKey: "test", transport: "websocket" },
-		});
-		const settled = await settleResponse(response);
-
-		expect(settled.resultError).toMatchObject({ code: "AI_TRANSPORT_FAILED", retryable: true });
-	});
-
-	it.each([
-		["Unexpected server response: 401", "AI_AUTHENTICATION_FAILED"],
-		["Unexpected server response: 403", "AI_PERMISSION_DENIED"],
-		["Unexpected server response: 400", "AI_INVALID_REQUEST"],
-		["Unexpected server response: 422", "AI_INVALID_REQUEST"],
-	])("does not retry handshake failure %s", async (message, code) => {
-		installFailingFakeWebSocket(message);
-		const response = await openAIResponsesAdapter.stream({
-			model: openAIModel,
-			context,
-			options: { apiKey: "test", transport: "websocket" },
-		});
-		const settled = await settleResponse(response);
-
-		expect(settled.resultError).toMatchObject({ code, retryable: false });
-	});
-
-	it.each(["Unexpected server response: 502", "Unexpected server response: 429"])(
-		"retries handshake failure %s",
-		async (message) => {
-			installFailingFakeWebSocket(message);
-			const response = await openAIResponsesAdapter.stream({
-				model: openAIModel,
-				context,
-				options: { apiKey: "test", transport: "websocket" },
-			});
-			const settled = await settleResponse(response);
-
-			expect(settled.resultError).toMatchObject({ retryable: true });
-		},
-	);
-
-	it("does not retry a disconnect after output was already emitted", async () => {
-		installFakeWebSocket((socket) => {
-			queueMicrotask(() => {
-				for (const event of textEvents().slice(0, 3)) socket.emit("message", { data: JSON.stringify(event) });
-				socket.emit("close", { code: 1006, reason: "lost" });
-			});
-		});
-		const response = await openAIResponsesAdapter.stream({
-			model: openAIModel,
-			context,
-			options: { apiKey: "test", transport: "websocket" },
-		});
-		const settled = await settleResponse(response);
-
-		expect(settled.resultError).toMatchObject({ code: "AI_TRANSPORT_FAILED", retryable: false });
-	});
-
-	it("still retries a disconnect that only followed lifecycle frames", async () => {
-		installFakeWebSocket((socket) => {
-			queueMicrotask(() => {
-				socket.emit("message", { data: JSON.stringify({ type: "response.created", response: { id: "r" } }) });
-				socket.emit("close", { code: 1006, reason: "lost" });
-			});
-		});
-		const response = await openAIResponsesAdapter.stream({
-			model: openAIModel,
-			context,
-			options: { apiKey: "test", transport: "websocket" },
-		});
-		const settled = await settleResponse(response);
-
-		expect(settled.resultError).toMatchObject({ code: "AI_TRANSPORT_FAILED", retryable: true });
-	});
-
-	it("never retries a user abort", async () => {
-		let markRequestSent: (() => void) | undefined;
-		const requestSent = new Promise<void>((resolve) => {
-			markRequestSent = resolve;
-		});
-		installFakeWebSocket(() => markRequestSent?.());
-		const controller = new AbortController();
-		const response = await openAIResponsesAdapter.stream({
-			model: openAIModel,
-			context,
-			options: { apiKey: "test", transport: "websocket", signal: controller.signal },
-		});
-		const settled = settleResponse(response);
-		await requestSent;
-
-		controller.abort();
-		expect(await settled).toMatchObject({ resultError: { code: "AI_ABORTED", retryable: false } });
-	});
-
-	it("falls back to SSE when auto WebSocket setup fails before the request starts", async () => {
-		installFailingFakeWebSocket("upgrade rejected");
-		const transport = createProviderTestTransport([responsesSse(textEvents())]);
-		const response = await openAIResponsesAdapter.stream({
-			model: openAIModel,
-			context,
-			options: { apiKey: "test", transport: "auto", fetch: transport.fetch },
-		});
-
-		expect(textOf(await response.result)).toBe("hello");
-		expect(transport.requests).toHaveLength(1);
-	});
-});
-
-describe("Codex Responses WebSocket transport", () => {
-	it("streams successful frames through the native adapter", async () => {
-		installFakeWebSocket((socket) => {
-			queueMicrotask(() => {
-				for (const event of textEvents()) socket.emit("message", { data: JSON.stringify(event) });
-			});
-		});
-		const response = await openAICodexResponsesAdapter.stream({
-			model: codexModel,
-			context,
-			options: { apiKey: codexToken, transport: "websocket" },
-		});
-		const events = await collectEvents(response.events);
-		const result = await response.result;
-
-		expect(textOf(result)).toBe("hello");
-		expect(events.filter((event) => event.type === "start")).toHaveLength(1);
-		expect(FakeWebSocket.instances[0]?.url).toBe("wss://chatgpt.test/backend-api/codex/responses");
-		expect(JSON.parse(FakeWebSocket.instances[0]?.sent[0] ?? "{}")).toMatchObject({
-			type: "response.create",
-			stream: true,
-		});
-	});
-
-	it("rejects malformed JSON frames", async () => {
-		installFakeWebSocket((socket) => {
-			queueMicrotask(() => socket.emit("message", { data: "{not-json" }));
-		});
-		const response = await openAICodexResponsesAdapter.stream({
-			model: codexModel,
-			context,
-			options: { apiKey: codexToken, transport: "websocket" },
-		});
-		const settled = await settleResponse(response);
-
-		expect(settled.eventError).toMatchObject({ code: "AI_RESPONSE_VALIDATION_FAILED" });
-		expect(settled.resultError).toMatchObject({ code: "AI_RESPONSE_VALIDATION_FAILED" });
-	});
-
-	it("rejects a socket that closes before a terminal response", async () => {
-		installFakeWebSocket((socket) => {
-			queueMicrotask(() => socket.emit("close", { code: 1006, reason: "lost" }));
-		});
-		const response = await openAICodexResponsesAdapter.stream({
-			model: codexModel,
-			context,
-			options: { apiKey: codexToken, transport: "websocket" },
-		});
-		const settled = await settleResponse(response);
-
-		expect(settled.eventError).toMatchObject({ code: "AI_TRANSPORT_FAILED", retryable: true });
-		expect(settled.resultError).toMatchObject({ code: "AI_TRANSPORT_FAILED", retryable: true });
-	});
-
-	it("does not retry a disconnect after output was already emitted", async () => {
-		installFakeWebSocket((socket) => {
-			queueMicrotask(() => {
-				for (const event of textEvents().slice(0, 3)) socket.emit("message", { data: JSON.stringify(event) });
-				socket.emit("close", { code: 1006, reason: "lost" });
-			});
-		});
-		const response = await openAICodexResponsesAdapter.stream({
-			model: codexModel,
-			context,
-			options: { apiKey: codexToken, transport: "websocket" },
-		});
-		const settled = await settleResponse(response);
-
-		expect(settled.resultError).toMatchObject({ code: "AI_TRANSPORT_FAILED", retryable: false });
-	});
-
-	it("does not retry a 401 handshake failure", async () => {
-		installFailingFakeWebSocket("Unexpected server response: 401");
-		const response = await openAICodexResponsesAdapter.stream({
-			model: codexModel,
-			context,
-			options: { apiKey: codexToken, transport: "websocket" },
-		});
-		const settled = await settleResponse(response);
-
-		expect(settled.resultError).toMatchObject({ code: "AI_AUTHENTICATION_FAILED", retryable: false });
-	});
-
-	it("propagates cancellation after the socket starts", async () => {
-		let markRequestSent: (() => void) | undefined;
-		const requestSent = new Promise<void>((resolve) => {
-			markRequestSent = resolve;
-		});
-		installFakeWebSocket(() => markRequestSent?.());
-		const controller = new AbortController();
-		const response = await openAICodexResponsesAdapter.stream({
-			model: codexModel,
-			context,
-			options: { apiKey: codexToken, transport: "websocket", signal: controller.signal },
-		});
-		const events = collectEvents(response.events);
-		await requestSent;
-
-		controller.abort();
-		const [eventResult, messageResult] = await Promise.allSettled([events, response.result]);
-		expect(eventResult).toMatchObject({ status: "rejected", reason: { code: "AI_ABORTED" } });
-		expect(messageResult).toMatchObject({ status: "rejected", reason: { code: "AI_ABORTED" } });
 	});
 });
 
@@ -1215,76 +852,4 @@ function createModel<TApi extends Api>(api: TApi, provider: string, baseUrl: str
 		contextWindow: 1_000,
 		maxTokens: 100,
 	};
-}
-
-function createCodexToken(): string {
-	const payload = Buffer.from(
-		JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "account-1" } }),
-		"utf8",
-	).toString("base64");
-	return `header.${payload}.signature`;
-}
-
-type FakeWebSocketEventType = "open" | "message" | "error" | "close";
-type FakeWebSocketListener = (event: unknown) => void;
-
-class FakeWebSocket {
-	static instances: FakeWebSocket[] = [];
-	static connectError: string | undefined;
-	static onSend: ((socket: FakeWebSocket, data: string) => void) | undefined;
-
-	readonly url: string;
-	readonly options: unknown;
-	readonly sent: string[] = [];
-	readyState = 0;
-	readonly #listeners = new Map<FakeWebSocketEventType, Set<FakeWebSocketListener>>();
-
-	constructor(url: string, options?: unknown) {
-		this.url = url;
-		this.options = options;
-		FakeWebSocket.instances.push(this);
-		queueMicrotask(() => {
-			if (FakeWebSocket.connectError) {
-				this.emit("error", { message: FakeWebSocket.connectError });
-				return;
-			}
-			this.readyState = 1;
-			this.emit("open", {});
-		});
-	}
-
-	send(data: string): void {
-		this.sent.push(data);
-		FakeWebSocket.onSend?.(this, data);
-	}
-
-	close(code = 1000, reason = "done"): void {
-		this.readyState = 3;
-		this.emit("close", { code, reason });
-	}
-
-	addEventListener(type: FakeWebSocketEventType, listener: FakeWebSocketListener): void {
-		const listeners = this.#listeners.get(type) ?? new Set<FakeWebSocketListener>();
-		listeners.add(listener);
-		this.#listeners.set(type, listeners);
-	}
-
-	removeEventListener(type: FakeWebSocketEventType, listener: FakeWebSocketListener): void {
-		this.#listeners.get(type)?.delete(listener);
-	}
-
-	emit(type: FakeWebSocketEventType, event: unknown): void {
-		for (const listener of this.#listeners.get(type) ?? []) listener(event);
-	}
-}
-
-function installFakeWebSocket(onSend: (socket: FakeWebSocket, data: string) => void): void {
-	FakeWebSocket.onSend = onSend;
-	(globalThis as { WebSocket?: unknown }).WebSocket = FakeWebSocket;
-}
-
-function installFailingFakeWebSocket(message: string): void {
-	FakeWebSocket.connectError = message;
-	FakeWebSocket.onSend = undefined;
-	(globalThis as { WebSocket?: unknown }).WebSocket = FakeWebSocket;
 }

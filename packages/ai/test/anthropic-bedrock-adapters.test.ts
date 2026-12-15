@@ -506,6 +506,9 @@ describe("Amazon Bedrock native adapter", () => {
 		await expectNativeFailure(adapter.stream({ model: bedrockModel, context }), AI_ERROR_CODES.RATE_LIMITED, {
 			message: "Throttling error: slow down",
 			providerCode: "ThrottlingException",
+			phase: "stream",
+			api: "bedrock-converse-stream",
+			firstEventMs: expect.any(Number),
 		});
 	});
 
@@ -519,6 +522,9 @@ describe("Amazon Bedrock native adapter", () => {
 		await expectNativeFailure(adapter.stream({ model: bedrockModel, context }), AI_ERROR_CODES.PERMISSION_DENIED, {
 			message: "denied",
 			providerCode: "AccessDeniedException",
+			phase: "response",
+			api: "bedrock-converse-stream",
+			durationMs: expect.any(Number),
 		});
 	});
 

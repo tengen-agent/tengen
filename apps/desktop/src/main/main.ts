@@ -28,12 +28,7 @@ import { parseOcrCliCommand, runOcrCliCommand } from "./cli/ocr-command.js";
 import { parsePdfCliCommand, runPdfCliCommand } from "./cli/pdf-command.js";
 import { shutdownApiKeyClipboard } from "./clipboard/api-key-clipboard.js";
 import { ensureDevCliShim, ensureDevTengenCliShim, ensureTengenCommandShim } from "./dev-cli-shim.js";
-import {
-	getDiagnosticsLogPath,
-	installChromiumFetchForMain,
-	installMainDiagnostics,
-	registerLocalNetworkAccess,
-} from "./diagnostics.js";
+import { getDiagnosticsLogPath, installMainDiagnostics, registerLocalNetworkAccess } from "./diagnostics.js";
 import { registerFileProtocolHandler } from "./file-protocol.js";
 import { fixPath } from "./fix-path.js";
 import { initAppLanguage } from "./i18n/index.js";
@@ -57,7 +52,6 @@ import { getLocalRpcServerEndpointFilePath } from "./local-rpc/endpoint-file.js"
 import { type DesktopLocalRpcServerHandle, startDesktopLocalRpcServer } from "./local-rpc/server.js";
 import { getAppLogger } from "./logger.js";
 import { registerMediaProtocolHandler } from "./media-protocol.js";
-import { applyModelHttp3Preference } from "./network/model-http3.js";
 import { openExternalUrl } from "./open-external.js";
 import { startPetIdleGuard } from "./pet/pet-idle-guard.js";
 import { initializePetWindow } from "./pet-window.js";
@@ -69,7 +63,7 @@ import { stopAllPluginDevWatches } from "./plugins/plugin-dev-watch.js";
 import { migrateLegacyPluginSettings } from "./plugins/plugin-legacy-settings-migration.js";
 import { createDesktopPluginPackageOpenService } from "./plugins/plugin-package-open.js";
 import { registerPluginProtocols } from "./plugins/plugin-protocol.js";
-import { refreshDesktopProxy } from "./proxy/proxy-host.js";
+import { refreshDesktopProxy, shutdownDesktopProxy } from "./proxy/proxy-host.js";
 import { isQuitCleanupStarted, runQuitCleanup, setQuitCleanup } from "./quit-cleanup.js";
 import {
 	getDesktopRemoteAccessManager,
@@ -164,8 +158,7 @@ if (!isCliMode) {
 //      logger. coding-agent's RPC output goes through `console.log` so
 //      the patch would swallow every response and the sidecar hangs on
 //      handshake. Skip it.
-//   2) Other main-process modules (installChromiumFetchForMain,
-//      registerLocalNetworkAccess, sandbox probes…) call `console.log`
+//   2) Other main-process modules (LAN and sandbox probes) call `console.log`
 //      for status. With (1) skipped, those land on raw stdout and
 //      interleave with RPC NDJSON, corrupting the protocol. Redirect
 //      every console method to stderr in agent-rpc mode so the only
@@ -236,10 +229,6 @@ if (isCliMode) {
 	// NDJSON progress + errors only.
 	process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = "true";
 }
-
-// 模型请求走 Chromium 网络栈，HTTP/3 偏好只能在 ready 之前以进程级开关生效。
-// agent-rpc 子进程同样发模型请求，走的也是这里。
-applyModelHttp3Preference(app.commandLine);
 
 // app 名字必须在任何 safeStorage 调用之前固定，且开发态与打包版取同一个值：
 // safeStorage 按 app 名字定位主密钥，名字分叉会让两侧各持一把密钥，
@@ -387,17 +376,9 @@ if (!gotSingleLock) {
 		}
 
 		if (agentRpcArgs) {
-			// agent-rpc 子进程会发出 LLM 网络请求；macOS 15 Local Network
-			// Privacy 在 socket 层拦截 Node 默认 fetch 对 192.168.x / 10.x
-			// 等私网地址的访问，OpenAI/Anthropic SDK 在这种情况下只能抛
-			// "Connection error."。必须复用主进程对话页同款的两步规避：
-			// 先触发 TCC 探针让 com.tengen.desktop 拿到 LAN 授权，再把
-			// globalThis.fetch 换成 electron.net.fetch（Chromium 网络栈，
-			// 不被 LNP 拦截）。PDF / OCR CLI 不需要这条，因为它们不发
-			// 跨进程网络请求。
 			registerLocalNetworkAccess();
-			installChromiumFetchForMain();
-			const exitCode = await runAgentRpcCommand(agentRpcArgs);
+			await refreshDesktopProxy();
+			const exitCode = await runAgentRpcCommand(agentRpcArgs).finally(shutdownDesktopProxy);
 			app.exit(exitCode);
 			return;
 		}
@@ -430,9 +411,8 @@ if (!gotSingleLock) {
 		// 探针白发。
 		registerLocalNetworkAccess();
 
-		// 走 Chromium 网络栈替代 Node undici，绕过 macOS 15 LNP 对裸 socket 的拦截。
-		// 必须在 ready 之后调用（net.fetch 依赖 session）。
-		installChromiumFetchForMain();
+		// 早于预设同步、IPC 和模型任务，避免启动期间使用未配置的 SDK 默认出口。
+		await refreshDesktopProxy();
 		registerPluginProtocols();
 		registerThemeProtocol();
 		registerAppAssetProtocol();
@@ -659,13 +639,6 @@ if (!gotSingleLock) {
 		// 先应用现有 MinGit 后备，使其余启动逻辑仍可使用 Git。
 		const runtimeManager = getRuntimeManager();
 		runtimeManager.applyEnv();
-		// 应用代理紧跟托管运行时的 env 注入：它既装 Provider 传输解析器，也写代理
-		// 环境变量，必须早于 im sidecar bootstrap 和任何模型请求。
-		try {
-			await refreshDesktopProxy();
-		} catch (err) {
-			mainLog.error("failed to apply application proxy", err);
-		}
 		const initializeManagedRuntimeAndCli = async (): Promise<void> => {
 			try {
 				const runtimeStartedAt = Date.now();
@@ -957,6 +930,7 @@ setQuitCleanup(async () => {
 	} catch (err) {
 		mainLog.warn("app monitor shutdown failed", err);
 	}
+	await shutdownDesktopProxy();
 	await flushWindowPlacement();
 	mainLog.info("quit cleanup finished");
 });

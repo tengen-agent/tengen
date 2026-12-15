@@ -947,8 +947,29 @@
 				"providerCode": "Provider error code: {{value}}",
 				"phase": "Phase: {{value}}",
 				"requestId": "Request ID: {{value}}",
-				"retryAfter": "Suggested wait: {{value}} ms"
+				"retryAfter": "Suggested wait: {{value}} ms",
+				"api": "API: {{value}}",
+				"transport": "Request transport: {{value}}",
+				"duration": "Request duration: {{value}} ms",
+				"firstEvent": "Time to first stream event: {{value}} ms",
+				"retryable": "Retryable: yes",
+				"notRetryable": "Retryable: no",
+				"attempts": "Automatic retries made: {{value}}",
+				"location": {
+					"gateway": "Failure location: model gateway",
+					"upstream": "Failure location: upstream service",
+					"network": "Failure location: network connection",
+					"server": "Failure location: model service"
+				},
+				"stopReason": {
+					"disabled": "Stopped: automatic retries are disabled",
+					"not-retryable": "Stopped: this error is not eligible for automatic retry",
+					"attempts-exhausted": "Stopped: Retry limit reached",
+					"retry-after-exceeds-max-delay": "Stopped: the provider's requested delay exceeds the retry limit",
+					"invalid-settings": "Stopped: invalid retry settings or delay"
+				}
 			},
+			"copyDiagnostics": "Copy redacted diagnostics",
 			"kinds": {
 				"rate_limit": {
 					"title": "Too many requests",
@@ -969,8 +990,28 @@
 					"action": "Open settings"
 				},
 				"server": {
-					"title": "The service is having trouble",
-					"hint": "It usually recovers within minutes — try again shortly."
+					"title": "The model service is unavailable",
+					"hint": "Try again shortly. If this continues, check the provider's service status."
+				},
+				"gateway": {
+					"title": "The model gateway returned an error",
+					"hint": "Try again shortly. If this continues, ask the provider to check the gateway's upstream connection."
+				},
+				"gateway_timeout": {
+					"title": "The gateway timed out waiting for the upstream service",
+					"hint": "Try again shortly. If this continues, ask the provider to check upstream response times."
+				},
+				"upstream": {
+					"title": "The provider reported an upstream error",
+					"hint": "Try again shortly. If this continues, share the redacted diagnostics with your provider."
+				},
+				"timeout": {
+					"title": "The model request timed out",
+					"hint": "Try again shortly. If this continues, check your network and the model service status."
+				},
+				"protocol": {
+					"title": "Could not read the model response",
+					"hint": "The format was unexpected or the stream was incomplete. If this continues, check which API the endpoint supports."
 				},
 				"unknown": {
 					"title": "This reply was interrupted",

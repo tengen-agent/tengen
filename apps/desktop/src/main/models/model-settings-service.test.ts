@@ -36,6 +36,60 @@ function createCredentialStore(initial: Record<string, string> = {}): ModelCrede
 }
 
 describe("ModelSettingsService", () => {
+	it("round trips preferences through the vault and supports partial updates, reset and API changes", async () => {
+		let config = createConfig();
+		const credentials = createCredentialStore({ "openai-credential": "secret" });
+		const changed: string[] = [];
+		const onProviderAccessChanged = (providers: readonly string[]) => changed.push(...providers);
+		const service = new ModelSettingsService({
+			readConfig: async () => config,
+			writeConfig: async (next) => {
+				config = next;
+			},
+			credentials,
+			refreshRegistry: async () => {},
+			onProviderAccessChanged,
+		});
+		await service.upsertProvider("openai", { api: "openai-responses" });
+		changed.length = 0;
+		const draft = await service.getRendererConfig();
+		draft.providers.openai!.transportPreference = "prefer-websocket";
+		await service.replaceConfig(draft);
+		expect(changed).toEqual(["openai"]);
+		expect((await service.upsertProvider("openai", { displayName: "test" })).transportPreference).toBe(
+			"prefer-websocket",
+		);
+		expect((await service.getSanitizedConfig()).providers.openai?.transportPreference).toBe("prefer-websocket");
+		await service.upsertProvider("openai", { transportPreference: null });
+		expect(config.providers.openai).not.toHaveProperty("transportPreference");
+		await service.upsertProvider("openai", { transportPreference: "sse" });
+		await service.upsertProvider("openai", { api: "anthropic-messages" });
+		expect(config.providers.openai).not.toHaveProperty("transportPreference");
+		expect(await service.getProviderApiKey("openai")).toBe("secret");
+	});
+
+	it("keeps retired endpoints editable without forwarding OAuth credentials", async () => {
+		let config = createConfig();
+		config.providers.openai!.api = "openai-codex-responses";
+		const credentials = createCredentialStore({ "openai-credential": "legacy" });
+		const service = new ModelSettingsService({
+			readConfig: async () => config,
+			writeConfig: async (next) => {
+				config = next;
+			},
+			credentials,
+			refreshRegistry: async () => {},
+		});
+		expect((await service.list()).providers).toEqual([]);
+		const draft = await service.getRendererConfig();
+		draft.providers.openai!.api = "openai-responses";
+		await expect(service.replaceConfig(draft)).rejects.toThrow("Reconfigure credentials");
+		expect(credentials.values.get("openai-credential")).toBe("legacy");
+		draft.providers.openai = { api: "openai-responses", apiKey: "new-key" };
+		await service.replaceConfig(draft);
+		expect(await service.getProviderApiKey("openai")).toBe("new-key");
+	});
+
 	it("persists plugin reasoning and chat input choices through capability parsing and model read-back", async () => {
 		let config: ModelsConfig = { providers: {} };
 		const service = new ModelSettingsService({

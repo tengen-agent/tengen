@@ -1,7 +1,6 @@
 import { createSocket } from "node:dgram";
 import { createConnection } from "node:net";
-import { app, net } from "electron";
-import { shouldLogFetchFailure } from "./fetch-diagnostics-policy.js";
+import { app } from "electron";
 import {
 	type AppLogLevel,
 	configureAppLogging,
@@ -126,69 +125,6 @@ export function registerLocalNetworkAccess(): void {
 	probeMulticastLocalNetwork();
 }
 
-// macOS 15 (Sequoia) 的 Local Network Privacy 在 socket 层拦截私网访问，
-// 但仅针对**直接调 BSD connect(2) 的网络栈**（Node undici / 裸 socket）。
-// Electron 的 Chromium 网络栈走自己注册的网络客户端路径，不被同样拦截 ——
-// 这也是为什么登录到 LAN 服务器（renderer fetch 走 Chromium）正常，
-// 而 main 进程里的 OpenAI/Anthropic SDK 调用（默认用 Node undici）报
-// EHOSTUNREACH 的原因。
-//
-// 这里把 main 进程的 globalThis.fetch 换成 electron.net.fetch，让所有
-// 走全局 fetch 的 SDK（OpenAI / Anthropic / 自家代码）都自动走 Chromium
-// 网络栈，绕过 LNP 对裸 socket 的拦截。必须在 app.whenReady() 之后调用，
-// 因为 net.fetch 依赖 session 初始化。
-export function installChromiumFetchForMain(): void {
-	if (typeof net?.fetch !== "function") {
-		diagnosticsLog.warn("electron.net.fetch unavailable; keeping default fetch");
-		return;
-	}
-	const chromiumFetch = net.fetch.bind(net);
-	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-		try {
-			return await chromiumFetch(input as Parameters<typeof net.fetch>[0], init);
-		} catch (err) {
-			if (!shouldLogFetchFailure(err, init?.signal)) throw err;
-			const url = typeof input === "string" ? input : input instanceof URL ? input.href : (input as Request).url;
-			try {
-				const parsed = new URL(url);
-				diagnosticsLog.error(
-					"fetch failed",
-					{ hostname: parsed.hostname, pathname: parsed.pathname, via: "chromium" },
-					err,
-				);
-			} catch {
-				diagnosticsLog.error("fetch failed (invalid url)", { url, via: "chromium" }, err);
-			}
-			throw err;
-		}
-	}) as typeof fetch;
-	diagnosticsLog.info("swapped globalThis.fetch to electron.net.fetch (Chromium network stack)");
-}
-
-// 包裹 globalThis.fetch：fetch 失败时把请求 URL 和完整 cause 链记下来。诊断
-// "Connection error." 必备：anthropic-ai-sdk / openai-node 在网络层失败时只会
-// 抛 "Connection error." 占位文案，真正的 ECONNREFUSED / EHOSTUNREACH / DNS
-// 错误都藏在底层 fetch 的 cause 里，不在这里捕获就拿不到。
-function patchFetch(): void {
-	const orig = globalThis.fetch;
-	if (typeof orig !== "function") return;
-	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-		try {
-			return await orig(input, init);
-		} catch (err) {
-			if (!shouldLogFetchFailure(err, init?.signal)) throw err;
-			const url = typeof input === "string" ? input : input instanceof URL ? input.href : (input as Request).url;
-			try {
-				const parsed = new URL(url);
-				diagnosticsLog.error("fetch failed", { hostname: parsed.hostname, pathname: parsed.pathname }, err);
-			} catch {
-				diagnosticsLog.error("fetch failed (invalid url)", { url }, err);
-			}
-			throw err;
-		}
-	}) as typeof fetch;
-}
-
 export function installMainDiagnostics(): void {
 	if (diagnosticsInstalled) return;
 	diagnosticsInstalled = true;
@@ -227,8 +163,6 @@ export function installMainDiagnostics(): void {
 	app.on("quit", (_event, exitCode) => {
 		writeDiagnosticLog("log", "quit", { exitCode });
 	});
-
-	patchFetch();
 
 	// 启动时打印关键 env —— 排查 "终端启动 OK / Finder 启动异常" 这类
 	// launchd vs shell 环境差异问题（PATH / proxy / TENGEN_SERVER_URL 等）的

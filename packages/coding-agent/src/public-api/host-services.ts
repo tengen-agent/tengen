@@ -56,6 +56,7 @@ export {
 	SettingsRuntime,
 };
 export type { HostBashExecutor } from "../host/command-execution/index.js";
+export { migrateLegacyModelTransport } from "../models/configuration/endpoint-transport.js";
 export type {
 	CodingAgentAuthRuntime,
 	CodingAgentConfigurationValueResolver,

@@ -6,6 +6,7 @@ import {
 	DialogTitle,
 } from "@tengen-agent/ui";
 import { useTranslation } from "react-i18next";
+import { REMOVED_CODEX_API } from "./model-api-options";
 import { ModelsProviderForm } from "./ModelsProviderForm";
 import type { ModelsSettingsModel } from "./useModelsSettingsModel";
 
@@ -19,6 +20,8 @@ export function ModelsProviderDialog({ model }: { model: ModelsSettingsModel }):
 	const editingName = model.editingProvider;
 	const open = model.addingProvider || editingName !== null;
 	const editingProvider = editingName ? model.config?.providers[editingName] : undefined;
+
+	const hasReusableKey = Boolean(editingProvider?.apiKey) && editingProvider?.api !== REMOVED_CODEX_API;
 
 	const close = (): void => {
 		if (model.addingProvider) model.onCancelAddProvider();
@@ -54,9 +57,9 @@ export function ModelsProviderDialog({ model }: { model: ModelsSettingsModel }):
 					onCancel={close}
 					saving={model.saving}
 					saveLabel={model.addingProvider ? t("add") : t("save")}
-					replacingApiKey={Boolean(editingProvider?.apiKey)}
+					replacingApiKey={hasReusableKey}
 					onCopyApiKey={
-						editingName && editingProvider?.apiKey ? () => void model.onCopyProviderApiKey(editingName) : undefined
+						editingName && hasReusableKey ? () => void model.onCopyProviderApiKey(editingName) : undefined
 					}
 				/>
 			</DialogContent>

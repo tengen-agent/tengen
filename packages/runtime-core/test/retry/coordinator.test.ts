@@ -133,6 +133,133 @@ describe("RuntimeTurnRetryCoordinator", () => {
 	});
 });
 
+describe("RuntimeTurnRetryCoordinator 被其他 Turn 接管", () => {
+	it("接管时立即终止退避、只宣告一次结束，且不执行重试", async () => {
+		let notifyWaiting: (() => void) | undefined;
+		const waiting = new Promise<void>((resolve) => {
+			notifyWaiting = resolve;
+		});
+		const delay: RuntimeRetryDelay = {
+			wait: (_delayMs, signal) =>
+				new Promise((_resolve, reject) => {
+					notifyWaiting?.();
+					signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+				}),
+		};
+		const events: RuntimeTurnRetryEvent[] = [];
+		const records: RuntimeObservationRecord[] = [];
+		const executeRetry = async () => ({ status: "completed" });
+		const coordinator = createCoordinator({
+			settings: { enabled: true, maxRetries: 2, baseDelayMs: 1_000 },
+			delay,
+			events,
+			records,
+		});
+		const run = coordinator.run(async () => failed("TEMPORARY"), executeRetry, readFailure);
+		await waiting;
+
+		coordinator.supersedeRetry();
+		// 宣告必须同步发生，宿主才能在接管 Turn 的事件之前看到重试结束。
+		expect(events.at(-1)).toMatchObject({ type: "auto_retry_end", failure: { code: "RETRY_SUPERSEDED" } });
+
+		await expect(run).resolves.toMatchObject({ status: "failed" });
+		expect(events.filter(({ type }) => type === "auto_retry_end")).toHaveLength(1);
+		expect(records.at(-1)).toMatchObject({ payload: { phase: "cancelled", attempt: 1, reason: "superseded" } });
+		expect(coordinator.isRetrying).toBe(false);
+	});
+
+	it("失败结果已被接管时不安排重试，也不发出重试事件", async () => {
+		const events: RuntimeTurnRetryEvent[] = [];
+		const executeRetry = async () => ({ status: "completed" });
+		const coordinator = createCoordinator({
+			settings: { enabled: true, maxRetries: 2, baseDelayMs: 1 },
+			delay: { wait: async () => expect.unreachable() },
+			events,
+		});
+
+		await expect(
+			coordinator.run(
+				async () => failed("TEMPORARY"),
+				executeRetry,
+				readFailure,
+				() => true,
+			),
+		).resolves.toMatchObject({ status: "failed" });
+		expect(events).toEqual([]);
+	});
+
+	it("退避结束时发现已被接管则放弃这次重试", async () => {
+		let superseded = false;
+		const events: RuntimeTurnRetryEvent[] = [];
+		const executeRetry = async () => ({ status: "completed" });
+		const coordinator = createCoordinator({
+			settings: { enabled: true, maxRetries: 2, baseDelayMs: 1 },
+			delay: {
+				wait: async () => {
+					superseded = true;
+				},
+			},
+			events,
+		});
+
+		await expect(
+			coordinator.run(
+				async () => failed("TEMPORARY"),
+				executeRetry,
+				readFailure,
+				() => superseded,
+			),
+		).resolves.toMatchObject({ status: "failed" });
+		expect(events.map(({ type }) => type)).toEqual(["auto_retry_start", "auto_retry_end"]);
+		expect(events.at(-1)).toMatchObject({ failure: { code: "RETRY_SUPERSEDED" } });
+	});
+
+	it("没有重试所有者时 supersedeRetry 不影响其他操作", async () => {
+		const coordinator = createCoordinator({
+			settings: { enabled: true, maxRetries: 1, baseDelayMs: 1 },
+			delay: { wait: async () => undefined },
+		});
+		coordinator.supersedeRetry();
+		const results = [failed("TEMPORARY"), { status: "completed" }];
+		await expect(
+			coordinator.run(
+				async () => results.shift(),
+				async () => results.shift(),
+				readFailure,
+			),
+		).resolves.toEqual({ status: "completed" });
+	});
+
+	it("重试执行抛错时在观测中保留错误码", async () => {
+		const records: RuntimeObservationRecord[] = [];
+		const coordinator = createCoordinator({
+			settings: { enabled: true, maxRetries: 1, baseDelayMs: 1 },
+			delay: { wait: async () => undefined },
+			records,
+		});
+		const busy = Object.assign(new Error("Session already has an active turn"), { code: "session_busy" });
+
+		await expect(
+			coordinator.run(
+				async () => failed("TEMPORARY"),
+				async () => {
+					throw busy;
+				},
+				readFailure,
+			),
+		).rejects.toBe(busy);
+		expect(records.find(({ token }) => token.id === "runtime.retry.issue")).toMatchObject({
+			payload: {
+				reason: "retry-execution-failed",
+				attempt: 1,
+				failureCode: "session_busy",
+				failureOrigin: "runtime",
+			},
+		});
+		expect(JSON.stringify(records)).not.toContain("active turn");
+	});
+});
+
 function createCoordinator(options: {
 	readonly settings: {
 		readonly enabled: boolean;

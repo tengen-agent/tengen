@@ -1,5 +1,6 @@
 export type {
 	RuntimeRetryDelay,
+	RuntimeRetryStop,
 	RuntimeTurnRetryController,
 	RuntimeTurnRetryDecision,
 	RuntimeTurnRetryDecisionInput,

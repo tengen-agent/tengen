@@ -1,7 +1,6 @@
 import { getEnvApiKey } from "../../env-api-keys.js";
 import { requireProviderCredential } from "../../provider-kit/index.js";
 import { createResponsesAdapter } from "../openai-responses/adapter.js";
-import { processResponsesStream } from "../openai-responses/events.js";
 import { normalizeOpenAISdkError } from "../sdk-connection-errors.js";
 import type { AzureOpenAIResponsesOptions } from "./options.js";
 import { buildAzureOpenAIResponsesParams, createAzureOpenAIResponsesClient, resolveDeploymentName } from "./request.js";
@@ -11,7 +10,7 @@ export const azureOpenAIResponsesAdapter = createResponsesAdapter<
 	AzureOpenAIResponsesOptions
 >(
 	"azure-openai-responses",
-	async ({ request, output, stream, signal, start }) => {
+	async ({ request, signal, beginRequest, start, consume }) => {
 		const { model, context, options } = request;
 		const apiKey = requireProviderCredential(
 			model,
@@ -21,9 +20,10 @@ export const azureOpenAIResponsesAdapter = createResponsesAdapter<
 		const client = createAzureOpenAIResponsesClient(model, apiKey, options);
 		const params = buildAzureOpenAIResponsesParams(model, context, options, resolveDeploymentName(model, options));
 		options?.onPayload?.(params);
+		beginRequest("sse");
 		const providerStream = await client.responses.create(params, signal ? { signal } : undefined);
 		start();
-		await processResponsesStream(providerStream, output, stream, model);
+		await consume(providerStream);
 	},
 	normalizeOpenAISdkError,
 );
