@@ -46,6 +46,7 @@ import type { HastElement } from "./nodes";
 import { useMarkdownDefinition } from "./definition";
 import type { MarkdownDefinition } from "./definition";
 import { splitStableMarkdownBlocks } from "./stable-blocks";
+import { remarkSoftLineBreaks } from "./soft-line-breaks";
 import { exceedsMarkdownParseBudget } from "./render-budget";
 
 /** 文件 / 链接 badge 的公共样式：半透明主题色底 + 主题色描边与文字。 */
@@ -81,6 +82,8 @@ export interface MarkdownContentProps {
 	onOpenUrl: OpenUrlHandler;
 	/** 传入即启用行内 token 渲染；仅用户消息需要，助手 markdown 不受影响。 */
 	inlineTokens?: InlineTokenSupport;
+	/** 段内单个换行按原样换行显示，而不是 CommonMark 默认的空白；用于用户手写的消息。 */
+	preserveLineBreaks?: boolean;
 }
 
 /** 绝对路径形式的链接文字（POSIX、Windows 盘符、UNC、~/）。相对路径保留原样，用于同名文件的区分。 */
@@ -97,6 +100,7 @@ interface MarkdownDocumentProps {
 	definition: MarkdownDefinition;
 	inlineTokens?: InlineTokenSupport;
 	live: boolean;
+	preserveLineBreaks?: boolean;
 	text: string;
 	/** 流式尾块里仍在淡入的放出区间，与本文档在整段显示文本中的起始下标。 */
 	reveals?: readonly StreamingReveal[];
@@ -112,6 +116,7 @@ const MarkdownDocumentContent = memo(function MarkdownDocumentContent({
 	definition,
 	inlineTokens,
 	live,
+	preserveLineBreaks = false,
 	text,
 	reveals,
 	revealOffset = 0,
@@ -133,17 +138,13 @@ const MarkdownDocumentContent = memo(function MarkdownDocumentContent({
 				: undefined,
 		[text, inlineTokens?.annotations, markdownSource],
 	);
-	const activeRemarkPlugins = useMemo(
-		() =>
-			normalizedAnnotations?.length
-				? [
-						...remarkPlugins,
-						...(definition.remarkPlugins ?? []),
-						() => remarkInlineTokenAnnotations(normalizedAnnotations),
-					]
-				: [...remarkPlugins, ...(definition.remarkPlugins ?? [])],
-		[normalizedAnnotations, definition],
-	);
+	const activeRemarkPlugins = useMemo(() => {
+		const plugins: NonNullable<Options["remarkPlugins"]> = [...remarkPlugins, ...(definition.remarkPlugins ?? [])];
+		if (normalizedAnnotations?.length) plugins.push(() => remarkInlineTokenAnnotations(normalizedAnnotations));
+		// 软换行拆分会丢掉 position，排在所有按源码 offset 定位的插件之后。
+		if (preserveLineBreaks) plugins.push(remarkSoftLineBreaks);
+		return plugins;
+	}, [normalizedAnnotations, definition, preserveLineBreaks]);
 	const resolvedComponents = useMemo(
 		() => ({ ...components, ...definition.components, ...definition.elements }),
 		[components, definition],
@@ -204,6 +205,7 @@ export const MarkdownContent = memo(function MarkdownContent({
 	onRevealFile,
 	onOpenUrl,
 	inlineTokens,
+	preserveLineBreaks,
 	definition: definitionOverride,
 	host,
 }: MarkdownContentProps): JSX.Element {
@@ -460,6 +462,7 @@ export const MarkdownContent = memo(function MarkdownContent({
 					components={components}
 					definition={definition}
 					live={false}
+					preserveLineBreaks={preserveLineBreaks}
 					text={block}
 				/>
 			))}
@@ -470,6 +473,7 @@ export const MarkdownContent = memo(function MarkdownContent({
 					definition={definition}
 					inlineTokens={inlineTokens}
 					live={isStreamingTail}
+					preserveLineBreaks={preserveLineBreaks}
 					text={tail}
 					// 长尾块降频解析时不淡入：放出记录每次都变，会绕过降频逐次重解析。
 					reveals={renderInterval === 0 ? reveals : undefined}

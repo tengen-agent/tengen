@@ -151,6 +151,7 @@ export const UserMessage = memo(function UserMessage({
 												<TextBlockView
 													text={projection.displayText}
 													inlineTokens={inlineTokens}
+													preserveLineBreaks
 													className="max-w-full overflow-x-auto [overflow-wrap:anywhere] [&_code]:break-all"
 												/>
 											</UserMessagePrimitive.Text>
