@@ -118,11 +118,13 @@ export function mapKernelEventToSessionEvents(event: KernelEvent): SessionEvent[
 				event.sessionId,
 				{ type: "lifecycle", phase: "aborted", source: "runtime-core" },
 				event.timestamp,
+				{ turnId: event.turnId },
 			),
 			mapRuntimeSessionObservationEvent(
 				event.sessionId,
 				{ type: "lifecycle", phase: "agent_end", source: "runtime-core" },
 				event.timestamp,
+				{ turnId: event.turnId },
 			),
 		];
 	}
@@ -150,6 +152,7 @@ export function mapKernelEventToSessionEvents(event: KernelEvent): SessionEvent[
 				event.sessionId,
 				{ type: "lifecycle", phase: "agent_end", source: "runtime-core" },
 				event.timestamp,
+				{ turnId: event.turnId },
 			),
 		];
 	}
@@ -193,6 +196,7 @@ export function mapKernelEventToSessionEvents(event: KernelEvent): SessionEvent[
 					source: "runtime-core",
 				},
 				event.timestamp,
+				{ turnId: event.turnId },
 			),
 		];
 	}

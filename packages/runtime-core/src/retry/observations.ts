@@ -12,7 +12,12 @@ export type RuntimeTurnRetryLifecycleObservation =
 			readonly failureOrigin: RuntimeFailureOrigin;
 	  }
 	| { readonly phase: "completed"; readonly attempt: number }
-	| { readonly phase: "cancelled"; readonly attempt: number };
+	| {
+			readonly phase: "cancelled";
+			readonly attempt: number;
+			/** `superseded`：另一个 Turn 已接管 Session，失败 Turn 不再重跑；缺省为显式取消。 */
+			readonly reason?: "superseded";
+	  };
 
 export interface RuntimeTurnRetryIssueObservation {
 	readonly reason: RuntimeTurnRetryStopReason | "concurrent-owner" | "retry-execution-failed";

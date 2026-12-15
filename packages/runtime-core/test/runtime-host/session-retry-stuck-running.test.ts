@@ -185,6 +185,185 @@ describe("自动重试尝试抛错后的回合终结", () => {
 	});
 });
 
+/**
+ * 失败回合结束时，后台任务/子代理通知会经 requestContinuation 让内核立刻开出续跑
+ * 回合。此时自动重试已经没有意义：session.retry() 只会被 sessionBusy 拒绝。旧实现
+ * 随后放行失败回合扣住的 error 与（合成的）agent_end，把正在运行的续跑回合标成
+ * 已结束，侧边栏因此丢失运行态。
+ */
+describe("自动重试被其他回合接管", () => {
+	it("失败后内核立即开出续跑回合时放弃重试且保持 running", async () => {
+		const emitted: Array<(event: SessionEvent) => void> = [];
+		const reasons: Array<{ running: boolean; reason: RunningChangedReason | undefined }> = [];
+		const session = {
+			prompt: async () => {
+				emitFailedTurn(emitted, "turn-a");
+				// 内核在失败回合收尾时同步开出续跑回合，早于重试协调器拿到结果。
+				emitTurnStart(emitted, "turn-c");
+				return { status: "failed", sessionId: "session-1", turnId: "turn-a", error: failure(), messages: [] };
+			},
+			retry: async () => runRetryTurn(emitted),
+			continue: async () => undefined,
+			abort: async () => undefined,
+		} as unknown as RuntimeSession;
+		const host = await createRetryHost(session, emitted, 0);
+		const observed: SessionEvent[] = [];
+		host.subscribe("session-1", (event) => observed.push(event));
+		host.onRunningChanged((_path, running, _sessionId, reason) => reasons.push({ running, reason }));
+
+		await host.prompt("session-1", { text: "继续" });
+
+		expect(host.getRunningSessionPaths()).toEqual(["/tmp/session-1.jsonl"]);
+		expect(observed.some(isRetryTurn)).toBe(false);
+		expect(observed.some((event) => event.type === "retry.start")).toBe(false);
+		const continuationStart = observed.findIndex(
+			(event) => event.type === "conversation.turn.started" && event.turnId === "turn-c",
+		);
+		expect(observed.findIndex((event) => isRuntimeError(event, "turn-a"))).toBeGreaterThanOrEqual(0);
+		expect(observed.slice(continuationStart).some(isAgentEnd)).toBe(false);
+
+		emitTurnCompleted(emitted, "turn-c");
+		expect(host.getRunningSessionPaths()).toEqual([]);
+		expect(reasons.at(-1)).toEqual({ running: false, reason: "agent_end" });
+		await host.close();
+	});
+
+	it("退避期间开出的回合会立即终止重试，并先宣告重试结束再放行失败", async () => {
+		const emitted: Array<(event: SessionEvent) => void> = [];
+		const session = {
+			prompt: async () => {
+				emitFailedTurn(emitted, "turn-a");
+				return { status: "failed", sessionId: "session-1", turnId: "turn-a", error: failure(), messages: [] };
+			},
+			retry: async () => runRetryTurn(emitted),
+			continue: async () => undefined,
+			abort: async () => undefined,
+		} as unknown as RuntimeSession;
+		const host = await createRetryHost(session, emitted, 60_000);
+		const observed: SessionEvent[] = [];
+		let notifyScheduled: (() => void) | undefined;
+		const scheduled = new Promise<void>((resolve) => {
+			notifyScheduled = resolve;
+		});
+		host.subscribe("session-1", (event) => {
+			observed.push(event);
+			if (event.type === "retry.start") notifyScheduled?.();
+		});
+
+		const prompt = host.prompt("session-1", { text: "继续" });
+		await scheduled;
+		emitTurnStart(emitted, "turn-c");
+		// 退避 60s：只有接管后立即终止重试，prompt 才会在测试超时前返回。
+		await prompt;
+
+		expect(observed.some(isRetryTurn)).toBe(false);
+		expect(host.getRunningSessionPaths()).toEqual(["/tmp/session-1.jsonl"]);
+		const retryEnd = observed.findIndex((event) => event.type === "retry.end");
+		const failed = observed.findIndex((event) => isRuntimeError(event, "turn-a"));
+		const continuationStart = observed.findIndex(
+			(event) => event.type === "conversation.turn.started" && event.turnId === "turn-c",
+		);
+		expect(observed[retryEnd]).toMatchObject({ success: false, failure: { code: "RETRY_SUPERSEDED" } });
+		expect(retryEnd).toBeLessThan(failed);
+		expect(failed).toBeLessThan(continuationStart);
+		expect(observed.filter((event) => event.type === "retry.end")).toHaveLength(1);
+		expect(observed.slice(continuationStart).some(isAgentEnd)).toBe(false);
+
+		emitTurnCompleted(emitted, "turn-c");
+		expect(host.getRunningSessionPaths()).toEqual([]);
+		await host.close();
+	}, 5_000);
+
+	it("接管回合在退避期内跑完后不再重试失败回合", async () => {
+		const emitted: Array<(event: SessionEvent) => void> = [];
+		const session = {
+			prompt: async () => {
+				emitFailedTurn(emitted, "turn-a");
+				emitTurnStart(emitted, "turn-c");
+				emitTurnCompleted(emitted, "turn-c");
+				return { status: "failed", sessionId: "session-1", turnId: "turn-a", error: failure(), messages: [] };
+			},
+			retry: async () => runRetryTurn(emitted),
+			continue: async () => undefined,
+			abort: async () => undefined,
+		} as unknown as RuntimeSession;
+		const host = await createRetryHost(session, emitted, 0);
+		const observed: SessionEvent[] = [];
+		host.subscribe("session-1", (event) => observed.push(event));
+
+		await host.prompt("session-1", { text: "继续" });
+
+		expect(observed.some(isRetryTurn)).toBe(false);
+		expect(host.getRunningSessionPaths()).toEqual([]);
+		// 失败回合的 error 不能被接管回合的正常收尾静默吞掉。
+		expect(observed.some((event) => isRuntimeError(event, "turn-a"))).toBe(true);
+		await host.close();
+	});
+});
+
+async function createRetryHost(
+	session: RuntimeSession,
+	emitted: Array<(event: SessionEvent) => void>,
+	baseDelayMs: number,
+): Promise<RuntimeHost> {
+	const host = new RuntimeHost({
+		sessionBackend: {
+			createAssembly: async () =>
+				withRuntimeHostSessionRetry(session, baseAssembly(emitted), {
+					policy: new ConfigurableRuntimeTurnRetryPolicy({
+						readSettings: () => ({ enabled: true, maxRetries: 3, baseDelayMs, maxDelayMs: baseDelayMs }),
+					}),
+					readFailure: (result) =>
+						typeof result === "object" && result !== null && "error" in result ? failure() : undefined,
+				}),
+		},
+	});
+	await host.createSession({});
+	return host;
+}
+
+/** 与 kernel-session-events 对齐的失败回合事件顺序。 */
+function emitFailedTurn(listeners: Array<(event: SessionEvent) => void>, turnId: string): void {
+	emitTurnStart(listeners, turnId);
+	emit(listeners, { ...errorEvent(), turnId } as SessionEvent);
+	emit(listeners, { ...base(), type: "conversation.turn.failed", turnId, error: failure() } as SessionEvent);
+	emit(listeners, turnLifecycle("agent_end", turnId));
+}
+
+function emitTurnStart(listeners: Array<(event: SessionEvent) => void>, turnId: string): void {
+	emit(listeners, { ...base(), type: "conversation.turn.started", turnId } as SessionEvent);
+	emit(listeners, turnLifecycle("agent_start", turnId));
+}
+
+/** 引擎先发 agent_end，Kernel 随后落盘 turn.completed。 */
+function emitTurnCompleted(listeners: Array<(event: SessionEvent) => void>, turnId: string): void {
+	emit(listeners, turnLifecycle("agent_end", turnId));
+	emit(listeners, { ...base(), type: "conversation.turn.completed", turnId, stopReason: "stop" } as SessionEvent);
+}
+
+/** 真正执行的重试会开出自己的 Turn；用它作为「重试是否被执行」的可观察证据。 */
+async function runRetryTurn(listeners: Array<(event: SessionEvent) => void>) {
+	emitTurnStart(listeners, "turn-r");
+	emitTurnCompleted(listeners, "turn-r");
+	return { status: "completed", sessionId: "session-1", turnId: "turn-r", messages: [] };
+}
+
+function isRetryTurn(event: SessionEvent): boolean {
+	return event.type === "conversation.turn.started" && event.turnId === "turn-r";
+}
+
+function turnLifecycle(phase: "agent_start" | "agent_end", turnId: string): SessionEvent {
+	return { ...base(), type: "session.lifecycle", phase, turnId } as SessionEvent;
+}
+
+function isRuntimeError(event: SessionEvent, turnId: string): boolean {
+	return event.channel !== "assistant" && event.type === "error" && event.turnId === turnId;
+}
+
+function isAgentEnd(event: SessionEvent): boolean {
+	return event.type === "session.lifecycle" && event.phase === "agent_end";
+}
+
 function emit(listeners: Array<(event: SessionEvent) => void>, event: SessionEvent): void {
 	for (const listener of listeners) listener(event);
 }

@@ -59,6 +59,18 @@ describe("Greenfield KernelEvent to SessionEvent adapter", () => {
 		});
 	});
 
+	it("tags engine lifecycle observations with the Turn that produced them", () => {
+		const [event] = mapKernelEventToSessionEvents({
+			type: "session.observation",
+			sessionId: "session-1",
+			turnId: "turn-1",
+			observation: { type: "lifecycle", phase: "agent_start", source: "runtime-core" },
+			timestamp: 1,
+		});
+
+		expect(event).toMatchObject({ type: "session.lifecycle", phase: "agent_start", turnId: "turn-1" });
+	});
+
 	it("keeps persisted assistant messages off the raw stream and publishes usage separately", () => {
 		const events = mapKernelEventToSessionEvents({
 			type: "message.appended",
@@ -135,10 +147,11 @@ describe("Greenfield KernelEvent to SessionEvent adapter", () => {
 		]);
 		expect(cancelled.map(payload)).toMatchObject([
 			{ turnId: "turn-1", reason: "user" },
-			{ phase: "aborted" },
-			{ phase: "agent_end" },
+			{ phase: "aborted", turnId: "turn-1" },
+			{ phase: "agent_end", turnId: "turn-1" },
 		]);
 		expect(failed.map((event) => event.type)).toEqual(["error", "conversation.turn.failed", "session.lifecycle"]);
+		expect(payload(failed[2])).toMatchObject({ phase: "agent_end", turnId: "turn-1" });
 		expect(payload(failed[0])).toMatchObject({ turnId: "turn-1", error: { code: "turn_failed", origin: "runtime" } });
 		expect(payload(failed[1])).toMatchObject({ turnId: "turn-1", error: { code: "turn_failed", origin: "runtime" } });
 		expect(compacted.map(payload)).toMatchObject([
@@ -180,6 +193,7 @@ describe("Greenfield KernelEvent to SessionEvent adapter", () => {
 		});
 
 		expect(events.map((event) => event.type)).toEqual(["error", "session.lifecycle"]);
+		expect(payload(events[1])).toMatchObject({ phase: "agent_end", turnId: "turn-1" });
 		expect(payload(events[0])).toMatchObject({
 			type: "error",
 			turnId: "turn-1",

@@ -43,7 +43,12 @@ export function mapRuntimeSessionObservationEvent(
 			if (!context?.turnId) throw new Error("Model request observation requires Turn identity");
 			return { ...base, type: event.type, turnId: context.turnId, modelCallIndex: event.modelCallIndex };
 		case "lifecycle":
-			return { ...base, type: "session.lifecycle", phase: event.phase };
+			return {
+				...base,
+				type: "session.lifecycle",
+				phase: event.phase,
+				...(context?.turnId ? { turnId: context.turnId } : {}),
+			};
 		case "assistant.event":
 			return {
 				...event.event,

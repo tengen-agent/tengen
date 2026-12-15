@@ -60,6 +60,8 @@ export interface RuntimeTurnRetryController {
 		executeInitial: () => Promise<T>,
 		executeRetry: () => Promise<T>,
 		readFailure: (result: T) => RuntimeFailure | undefined,
+		/** 失败之后是否已有其他 Turn 接管 Session；接管时不再安排或执行重试。 */
+		isSuperseded?: (result: T) => boolean,
 	): Promise<T>;
 }
 

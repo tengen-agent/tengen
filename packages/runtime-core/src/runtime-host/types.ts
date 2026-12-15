@@ -95,6 +95,8 @@ export interface InFlightBuffer {
 	events: SessionEvent[];
 	isActive: boolean;
 	terminalReason: RunningChangedReason | undefined;
+	/** 最近一次 agent_start 所属 Turn；用于识别旧 Turn 迟到的 agent_end。 */
+	lifecycleTurnId?: string;
 }
 
 /**

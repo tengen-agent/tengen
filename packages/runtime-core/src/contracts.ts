@@ -51,6 +51,11 @@ export type AssistantSessionEvent = Omit<SessionEventBase, "channel" | "source">
 export interface SessionLifecycleEvent extends SessionEventBase {
 	type: "session.lifecycle";
 	phase: "created" | "agent_start" | "turn_start" | "turn_end" | "agent_end" | "aborted";
+	/**
+	 * 产生该生命周期信号的 Turn。`created` 与旧后端/fixture 事件不带该字段。
+	 * 运行态所有者据此忽略旧 Turn 迟到的 agent_end，避免关闭正在运行的新 Turn。
+	 */
+	turnId?: string;
 }
 
 /**
