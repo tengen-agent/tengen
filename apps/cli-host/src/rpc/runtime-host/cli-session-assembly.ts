@@ -53,9 +53,9 @@ import {
 import {
 	createLoopbackSessionAffinityStream,
 	createNodeKnowledgeRuntime,
-	createNodeResultArtifactStorage,
 	NodeTextFileStorage,
 } from "@tengen/runtime-node/host";
+import { createCliResultArtifactStorage } from "../cli-session-artifacts.js";
 import {
 	createCliCodingAgentSessionExecutionEnvironmentFactory,
 	createCliCodingAgentToolEnvironmentFactory,
@@ -112,10 +112,7 @@ export async function createCliSessionAssembly(options: CliSessionAssemblyOption
 		agentDir: bootstrap.agentDir,
 		settings: bootstrap.settingsManager,
 	});
-	const resultArtifacts = createNodeResultArtifactStorage({
-		codingRoot: join(bootstrap.agentDir, "tool-results"),
-		mcpRoot: join(bootstrap.agentDir, "mcp-results"),
-	});
+	const resultArtifacts = createCliResultArtifactStorage(bootstrap.agentDir);
 	const codingToolResultPolicy = createCodingAgentCodingToolResultPolicy({ artifactStore: resultArtifacts.coding });
 	const mcpToolResultPolicy = createMcpToolResultPolicy({ artifactStore: resultArtifacts.mcp });
 	const managedMcpSource = await createCodingAgentMcpRuntimeToolSource({

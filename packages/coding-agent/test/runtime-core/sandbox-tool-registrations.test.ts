@@ -399,6 +399,7 @@ interface CreateRegistrationsOptions {
 	readonly sessionId?: string;
 	readonly prompts?: RecordedAuthorizationRequest[];
 	readonly commandOperations?: ForegroundCommandOperations;
+	readonly sessionReadOnlyRoots?: readonly string[];
 }
 
 function createRegistrations(options: CreateRegistrationsOptions): readonly CodingToolRegistration[] {
@@ -427,6 +428,7 @@ function createRegistrations(options: CreateRegistrationsOptions): readonly Codi
 					commandOperations: options.commandOperations ?? defaultOperations,
 					editPathPolicy: { getRejectionReason: () => undefined },
 					writePathPolicy: { getRejectionReason: () => undefined },
+					sessionReadOnlyRoots: options.sessionReadOnlyRoots,
 				}),
 		},
 	});
@@ -517,10 +519,99 @@ describe("sandbox guard for read-only tools (tengen-agent/tengen#112)", () => {
 	});
 });
 
+describe("session artifact directories (tool results, background task logs)", () => {
+	let home: string;
+	let cwd: string;
+	let sessionLogs: string;
+	let otherSessionLogs: string;
+
+	beforeEach(async () => {
+		home = await realpath(await mkdtemp(join(tmpdir(), "tengen-sandbox-artifacts-")));
+		cwd = join(home, "project");
+		const agentDir = join(home, ".tengen", "agent");
+		sessionLogs = join(agentDir, "background-tasks", "session-a");
+		otherSessionLogs = join(agentDir, "background-tasks", "session-b");
+		await mkdir(cwd, { recursive: true });
+		await mkdir(sessionLogs, { recursive: true });
+		await mkdir(otherSessionLogs, { recursive: true });
+		await writeFile(join(sessionLogs, "b1.log"), "dev server ready", "utf8");
+		await writeFile(join(otherSessionLogs, "b1.log"), "other session", "utf8");
+		await writeFile(join(agentDir, "auth.json"), "secret", "utf8");
+		vi.stubEnv("HOME", home);
+		vi.stubEnv("USERPROFILE", home);
+	});
+
+	afterEach(async () => {
+		vi.unstubAllEnvs();
+		await rm(home, { recursive: true, force: true });
+	});
+
+	function registrationsFor(prompts: RecordedAuthorizationRequest[]) {
+		return createRegistrations({
+			cwd,
+			platform: "win32",
+			decision: "allow_once",
+			sessionId: "sandbox-read-session",
+			prompts,
+			sessionReadOnlyRoots: [sessionLogs],
+		});
+	}
+
+	it("reads the current session's task log inside the denied Tengen directory without asking", async () => {
+		const prompts: RecordedAuthorizationRequest[] = [];
+		const result = await requireTool(registrationsFor(prompts), "read").execute(
+			createRequest("sandbox-read-session", { path: join(sessionLogs, "b1.log") }),
+		);
+
+		expect(result.content[0]).toMatchObject({ type: "text", text: expect.stringContaining("dev server ready") });
+		expect(prompts).toEqual([]);
+	});
+
+	it("lets search tools look inside the current session's artifact directory", async () => {
+		const fake = guardFakeTool("grep", cwd, "deny", [sessionLogs]);
+		await fake.tool.execute(createRequest("sandbox-read-session", { path: sessionLogs, pattern: "ready" }));
+		expect(fake.executions).toBe(1);
+		expect(fake.prompts).toEqual([]);
+	});
+
+	it.each([
+		{ name: "another session's log", path: () => join(otherSessionLogs, "b1.log") },
+		{ name: "credentials next to it", path: () => join(home, ".tengen", "agent", "auth.json") },
+	])("still denies $name", async ({ path }) => {
+		const prompts: RecordedAuthorizationRequest[] = [];
+		await expect(
+			requireTool(registrationsFor(prompts), "read").execute(
+				createRequest("sandbox-read-session", { path: path() }),
+			),
+		).rejects.toThrow("Access denied by sandbox");
+		expect(prompts).toEqual([]);
+	});
+
+	it("does not allow writing into the current session's artifact directory", async () => {
+		const prompts: RecordedAuthorizationRequest[] = [];
+		await expect(
+			requireTool(registrationsFor(prompts), "write").execute(
+				createRequest("sandbox-read-session", { path: join(sessionLogs, "b1.log"), content: "tampered" }),
+			),
+		).rejects.toThrow("Access denied by sandbox");
+	});
+
+	it("does not follow a symlink in the artifact directory to credentials", async () => {
+		await symlink(join(home, ".tengen", "agent", "auth.json"), join(sessionLogs, "escape.log"));
+		const prompts: RecordedAuthorizationRequest[] = [];
+		await expect(
+			requireTool(registrationsFor(prompts), "read").execute(
+				createRequest("sandbox-read-session", { path: join(sessionLogs, "escape.log") }),
+			),
+		).rejects.toThrow("Access denied by sandbox");
+	});
+});
+
 function guardFakeTool(
 	toolName: string,
 	cwd: string,
 	decision: SandboxPermissionDecision,
+	sessionReadOnlyRoots?: readonly string[],
 ): {
 	readonly tool: RuntimeToolDefinition;
 	readonly executions: number;
@@ -546,6 +637,7 @@ function guardFakeTool(
 					commandOperations: { exec: async () => ({ exitCode: 0 }) },
 					editPathPolicy: { getRejectionReason: () => undefined },
 					writePathPolicy: { getRejectionReason: () => undefined },
+					sessionReadOnlyRoots,
 				}),
 		},
 	});

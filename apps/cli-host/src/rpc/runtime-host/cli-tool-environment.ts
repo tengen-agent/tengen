@@ -20,6 +20,7 @@ import {
 	resolveNodeShell,
 	resolveNodeShellCommandPrefix,
 } from "@tengen/runtime-node/coding";
+import { createCliBackgroundTaskStorage, resolveCliSessionReadOnlyRoots } from "../cli-session-artifacts.js";
 
 export interface CliCodingAgentToolEnvironmentOptions {
 	readonly agentDir: string;
@@ -58,7 +59,9 @@ export function createCliCodingAgentSessionExecutionEnvironmentFactory(
 			environment: host.environment,
 			sessionEnvironment: createCodingAgentSessionCommandEnvironment(context.sessionId, context.env),
 			protectedDirectories: host.protectedCommandDirectories,
+			taskStore: createCliBackgroundTaskStorage(host.agentDir).forSession(context.sessionId),
 		});
+		const sessionReadOnlyRoots = resolveCliSessionReadOnlyRoots(host.agentDir, context.sessionId);
 		return {
 			registrations: [
 				...createNodeFileToolRegistrations({
@@ -83,6 +86,7 @@ export function createCliCodingAgentSessionExecutionEnvironmentFactory(
 						writePathPolicy: host.writePathPolicy,
 						configurationSource: context.configurationSource,
 						readOptions: CODING_AGENT_READ_TOOL_OPTIONS,
+						sessionReadOnlyRoots,
 					}),
 			},
 			dispose: () => command.dispose(),
@@ -130,6 +134,7 @@ function createCliNodeToolHost(
 	};
 
 	return {
+		agentDir,
 		toolsDirectory,
 		resolveShell,
 		environment: () => createNodeShellEnvironment(toolsDirectory),

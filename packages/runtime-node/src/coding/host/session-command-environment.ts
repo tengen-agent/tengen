@@ -1,5 +1,5 @@
 import { createNodeCommandToolEnvironment, type NodeCommandToolEnvironment } from "../node-tool-environment.js";
-import type { DetachedProcessRegistry } from "../shared/background-command-host.js";
+import type { BackgroundCommandTaskStore, DetachedProcessRegistry } from "../shared/background-command-host.js";
 import type { ForegroundCommandOperations } from "../shared/foreground-command-executor.js";
 import {
 	createNodeBackgroundCommandHost,
@@ -17,6 +17,8 @@ export interface NodeHostSessionCommandEnvironmentOptions {
 	readonly normalizeOutput?: (value: string) => string;
 	/** Lets processes a command left running reappear in this session after a host restart. */
 	readonly detachedProcessRegistry?: DetachedProcessRegistry;
+	/** Keeps this Session's background task output and snapshots readable after a host restart. */
+	readonly taskStore?: BackgroundCommandTaskStore;
 }
 
 export interface NodeHostSessionCommandEnvironment extends NodeCommandToolEnvironment {
@@ -46,6 +48,7 @@ export function createNodeHostSessionCommandEnvironment(
 			resolveShell: options.resolveShell,
 			normalizeOutput: options.normalizeOutput,
 			detachedProcessRegistry: options.detachedProcessRegistry,
+			taskStore: options.taskStore,
 		}),
 	});
 	if (!environment.backgroundService) {

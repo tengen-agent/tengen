@@ -1,3 +1,5 @@
+import type { BackgroundCommandSnapshot } from "./background-command-service.js";
+
 export interface BackgroundCommandProcess {
 	stop(): void;
 }
@@ -49,6 +51,7 @@ export interface BackgroundCommandOutput {
 	readonly path: string;
 	append(text: string): void;
 	read(offset: number): string;
+	/** Flushes and releases the file synchronously; later reads still work, appends are ignored. */
 	close(): void;
 }
 
@@ -56,6 +59,30 @@ export interface BackgroundCommandOutputStore {
 	create(taskId: string): BackgroundCommandOutput;
 	/** Reopens the output of a task from an earlier host process for reading. */
 	open?(path: string): BackgroundCommandOutput;
+}
+
+/**
+ * Durable record of one session's background tasks: their output logs and last known snapshots.
+ *
+ * Without it tasks live only in memory and their output in temporary files, so a host restart
+ * forgets every task id the conversation still refers to. Foreground commands never reach it
+ * unless they are promoted to background tasks.
+ */
+export interface BackgroundCommandTaskStore {
+	/** Creates the durable output log of a task that starts in the background. */
+	createOutput(taskId: string): BackgroundCommandOutput;
+	/**
+	 * Moves the temporary output of a foreground command that was just promoted into the store.
+	 * The temporary output must not be written to afterwards; the returned output replaces it.
+	 */
+	adoptOutput(taskId: string, temporary: BackgroundCommandOutput): BackgroundCommandOutput;
+	/** Reopens an existing log for appending (a process group reattached after a restart). */
+	openOutput(path: string): BackgroundCommandOutput;
+	/** Reads a recorded task's log from `offset` bytes. */
+	readOutput(path: string, offset: number): string;
+	/** Snapshots recorded by earlier host processes of the same session. */
+	list(): readonly BackgroundCommandSnapshot[];
+	save(snapshot: BackgroundCommandSnapshot): void;
 }
 
 /** What survives a host restart about one adopted process group. */
@@ -66,6 +93,8 @@ export interface DetachedProcessRecord {
 	readonly cwd: string;
 	readonly outputFile: string;
 	readonly toolCallId?: string;
+	/** Task id the group had; reused after a restart when the task store still knows it. */
+	readonly taskId?: string;
 }
 
 /** Durable list of the adopted process groups that belong to one session. */
@@ -77,6 +106,8 @@ export interface DetachedProcessRegistry {
 
 export interface BackgroundCommandHost {
 	readonly processOperations: BackgroundCommandProcessOperations;
+	/** Temporary outputs: every foreground command, and background tasks when there is no task store. */
 	readonly outputStore: BackgroundCommandOutputStore;
+	readonly taskStore?: BackgroundCommandTaskStore;
 	readonly detachedProcessRegistry?: DetachedProcessRegistry;
 }

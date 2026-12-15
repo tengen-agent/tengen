@@ -7,6 +7,7 @@ import type { SandboxShellGrant } from "@tengen/runtime-core/sandbox";
 import type { ForegroundCommandOperations } from "@tengen/runtime-tools";
 import { findUnixExecutableOnPath, resolveLinuxBubblewrapPath } from "../executables.js";
 import { getSandboxShellGrant } from "../sandbox-permissions.js";
+import { existingSessionReadOnlyRoots } from "../session-read-only-roots.js";
 import type { NodeSandboxEnvironment, NodeSandboxShell } from "./contracts.js";
 import { resolveGitGlobalConfig } from "./git-config.js";
 import {
@@ -39,6 +40,8 @@ const STANDARD_READ_ONLY_ROOTS = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/e
 export interface LinuxBubblewrapCommandOptions {
 	readonly bubblewrapPath?: string;
 	readonly resolveShell: () => NodeSandboxShell;
+	/** 只读挂载进沙箱的目录（当前会话的产物目录）；home 默认不挂载，它们本来不可见。 */
+	readonly readOnlyRoots?: readonly string[];
 }
 
 export interface BuildLinuxSandboxArgsOptions {
@@ -47,6 +50,7 @@ export interface BuildLinuxSandboxArgsOptions {
 	readonly gitGlobalConfig?: string;
 	readonly fileExists?: (path: string) => boolean;
 	readonly realpath?: (path: string) => string;
+	readonly readOnlyRoots?: readonly string[];
 }
 
 function killProcessGroup(pid: number): void {
@@ -268,6 +272,13 @@ export function buildLinuxSandboxArgs(
 		args.push("--ro-bind", root, root);
 		mountedRoots.add(root);
 	}
+	for (const root of options?.readOnlyRoots ?? []) {
+		const normalizedRoot = posix.resolve(root);
+		if (!fileExists(normalizedRoot) || mountedRoots.has(normalizedRoot)) continue;
+		appendParentDirs(args, normalizedRoot, createdDirs);
+		args.push("--ro-bind", normalizedRoot, normalizedRoot);
+		mountedRoots.add(normalizedRoot);
+	}
 	if (tengenCliShimPath)
 		args.push("--dir", SANDBOX_BIN_DIR, "--ro-bind", tengenCliShimPath, `${SANDBOX_BIN_DIR}/tengen`);
 	for (const root of grant?.allowWriteRoots ?? []) {
@@ -368,6 +379,7 @@ export function createLinuxBubblewrapCommandOperations(
 					env,
 					getSandboxShellGrant(cwd),
 					tengenCliShim?.hostPath,
+					{ readOnlyRoots: existingSessionReadOnlyRoots(options.readOnlyRoots) },
 				);
 				const child = spawn(bubblewrapPath, args, { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
 				let timedOut = false;

@@ -1,5 +1,14 @@
 export type { CodingToolExecutable, CodingToolExecutableResolver } from "@tengen/runtime-tools/coding";
 export {
+	createNodeTemporaryBackgroundCommandOutputStore,
+	openNodeFileBackgroundCommandOutput,
+} from "./background-command-output.js";
+export {
+	createNodeBackgroundTaskStorage,
+	type NodeBackgroundTaskStorage,
+	type NodeBackgroundTaskStorageOptions,
+} from "./background-task-storage.js";
+export {
 	createNodeHostBashExecutor,
 	type NodeHostBashExecutionOptions,
 	type NodeHostBashExecutor,

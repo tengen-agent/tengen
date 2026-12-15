@@ -1,5 +1,6 @@
 import { isAbsolute as isLocalAbsolutePath } from "node:path";
 import {
+	type BackgroundCommandTaskStore,
 	collectToolProcess,
 	createBackgroundCommandService,
 	createBackgroundCommandToolExecutor,
@@ -55,6 +56,8 @@ export interface SshCodingToolEnvironmentOptions {
 	readonly localReadRoots?: readonly string[];
 	/** Committed file-mutation observer; errors are isolated from tool results. */
 	readonly onFileMutated?: CodingToolFileMutationListener;
+	/** 本机的持久后台任务存储；不给时后台任务输出只写本机临时文件。 */
+	readonly backgroundTaskStore?: BackgroundCommandTaskStore;
 }
 
 export interface SshCodingToolEnvironment {
@@ -98,7 +101,9 @@ export function createSshCodingToolEnvironment(options: SshCodingToolEnvironment
 	};
 	// 本机环境变量不进远端。远端自己的 PATH 由登录 shell 提供。
 	const environment = () => ({});
-	const backgroundService = createBackgroundCommandService(createSshBackgroundCommandHost(connection));
+	const backgroundService = createBackgroundCommandService(
+		createSshBackgroundCommandHost(connection, options.backgroundTaskStore),
+	);
 	const foregroundExecutor = createForegroundCommandToolExecutor({
 		operations: createSshForegroundCommandOperations(connection),
 		environment,

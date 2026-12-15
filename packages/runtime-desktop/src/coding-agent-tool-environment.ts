@@ -31,6 +31,7 @@ import { NodeScopedTextStorage } from "@tengen/runtime-node/host";
 import { createSshCodingToolEnvironment, createSshPathPolicies } from "@tengen/runtime-ssh";
 import { parseProjectLocation } from "@tengen/ssh-transport";
 import { resolveProjectSettingsPath } from "./project-settings-path.js";
+import { createDesktopBackgroundTaskStorage, resolveDesktopSessionReadOnlyRoots } from "./result-artifact-runtime.js";
 import { resolveDesktopSshConnection } from "./ssh-connection-resolver.js";
 
 const DETACHED_PROCESSES_FILE = "detached-processes.v1.json";
@@ -89,6 +90,9 @@ export const createDesktopCodingAgentSessionExecutionEnvironment: CodingAgentSes
 			readOptions: CODING_AGENT_READ_TOOL_OPTIONS,
 			localReadRoots: resolveLocalReadRoots(context.agentDir),
 			onFileMutated: context.onFileMutated,
+			backgroundTaskStore: createDesktopBackgroundTaskStorage(context.agentDir ?? getAgentDir()).forSession(
+				context.sessionId,
+			),
 		});
 		return {
 			registrations: environment.registrations,
@@ -100,6 +104,7 @@ export const createDesktopCodingAgentSessionExecutionEnvironment: CodingAgentSes
 		};
 	}
 	const host = createDesktopNodeToolHost(context.cwd, context.agentDir);
+	const sessionReadOnlyRoots = resolveDesktopSessionReadOnlyRoots(host.agentDir, context.sessionId);
 	const command = createNodeHostSessionCommandEnvironment({
 		cwd: context.cwd,
 		resolveShell: host.resolveShell,
@@ -111,6 +116,8 @@ export const createDesktopCodingAgentSessionExecutionEnvironment: CodingAgentSes
 			filePath: join(getTengenHomePath(), DETACHED_PROCESSES_FILE),
 			sessionId: context.sessionId,
 		}),
+		// 后台任务的输出与快照记在 agentDir 里，重开 Tengen 后继续对话，模型仍能按原任务 id 读取。
+		taskStore: createDesktopBackgroundTaskStorage(host.agentDir).forSession(context.sessionId),
 	});
 	return {
 		registrations: [
@@ -138,6 +145,7 @@ export const createDesktopCodingAgentSessionExecutionEnvironment: CodingAgentSes
 					configurationSource: context.configurationSource,
 					readOptions: CODING_AGENT_READ_TOOL_OPTIONS,
 					onFileMutated: context.onFileMutated,
+					sessionReadOnlyRoots,
 				}),
 		},
 		dispose: () => command.dispose(),
@@ -186,6 +194,7 @@ function createDesktopNodeToolHost(cwd: string, configuredAgentDir?: string) {
 	};
 
 	return {
+		agentDir,
 		toolsDirectory,
 		resolveShell,
 		environment: () => createNodeShellEnvironment(toolsDirectory),
@@ -200,7 +209,8 @@ function createDesktopNodeToolHost(cwd: string, configuredAgentDir?: string) {
  *
  * - Tengen 主目录：粘贴图片的缓存、用户技能、场景、会话产物。
  * - agent 目录：通常在主目录之下，自定义位置时单独列出。
- * - 系统临时目录：被截断的命令输出的完整日志、远端后台任务的本地日志。
+ * - 系统临时目录：被截断的前台命令输出的完整日志。远端后台任务的本地日志在 agentDir 的
+ *   `background-tasks` 里。
  * - 应用资源目录：随应用分发的预设插件技能。
  */
 function resolveLocalReadRoots(configuredAgentDir: string | undefined): readonly string[] {

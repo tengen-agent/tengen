@@ -9,12 +9,16 @@ import {
 } from "../../src/coding/host/detached-process-group.js";
 import {
 	createNodeBackgroundCommandHost,
+	createNodeBackgroundTaskStorage,
 	createNodeDetachedProcessRegistry,
 	createNodeForegroundCommandHost,
 } from "../../src/coding/host/index.js";
 import { createBackgroundCommandToolExecutor, createBashToolRegistration } from "../../src/coding/index.js";
 import { appendDetachedProcessNote } from "../../src/coding/shared/background-command-executor.js";
-import type { DetachedProcessRegistry } from "../../src/coding/shared/background-command-host.js";
+import type {
+	BackgroundCommandTaskStore,
+	DetachedProcessRegistry,
+} from "../../src/coding/shared/background-command-host.js";
 import { createBackgroundCommandService } from "../../src/coding/shared/background-command-lifecycle.js";
 import type {
 	BackgroundCommandService,
@@ -41,9 +45,12 @@ afterEach(async () => {
 	for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 
-function createService(registry?: DetachedProcessRegistry): BackgroundCommandService {
+function createService(
+	registry?: DetachedProcessRegistry,
+	taskStore?: BackgroundCommandTaskStore,
+): BackgroundCommandService {
 	const service = createBackgroundCommandService(
-		createNodeBackgroundCommandHost({ resolveShell: shell, detachedProcessRegistry: registry, ...FAST }),
+		createNodeBackgroundCommandHost({ resolveShell: shell, detachedProcessRegistry: registry, taskStore, ...FAST }),
 	);
 	services.push(service);
 	return service;
@@ -172,6 +179,21 @@ describe.runIf(posix)("processes a command leaves running", () => {
 		await until(() => second.get(resumed?.id ?? "")?.status === "killed");
 		expect(isProcessGroupAlive(processGroupId)).toBe(false);
 		expect(registry.list()).toEqual([]);
+	});
+
+	it("gives a reattached group the task id the conversation already knows", async () => {
+		const { registry } = createRegistry();
+		const storageRoot = mkdtempSync(join(tmpdir(), "tengen-detached-tasks-"));
+		directories.push(storageRoot);
+		const storage = createNodeBackgroundTaskStorage({ root: storageRoot });
+		const first = createService(registry, storage.forSession("session-a"));
+		const daemon = adopted(first, await runForeground(first, "sleep 30 > /dev/null 2>&1 &"));
+		await first.shutdown();
+
+		const second = createService(registry, storage.forSession("session-a"));
+		await until(() => second.list().length === 1);
+		expect(second.list()[0]).toMatchObject({ id: daemon.id, kind: "detached-process", status: "running" });
+		expect(second.spawn({ command: "true", cwd: process.cwd(), env: { ...process.env } }).id).not.toBe(daemon.id);
 	});
 
 	it("forgets recorded groups that ended while the host was away", async () => {

@@ -7,6 +7,7 @@ import { ACTION_RPC_ENDPOINT_FILE_ENV, getActionRpcEndpointFilePath, getTengenCo
 import type { SandboxShellGrant } from "@tengen/runtime-core/sandbox";
 import type { ForegroundCommandOperations } from "@tengen/runtime-tools";
 import { getSandboxShellGrant } from "../sandbox-permissions.js";
+import { existingSessionReadOnlyRoots } from "../session-read-only-roots.js";
 import type { NodeSandboxEnvironment, NodeSandboxShell } from "./contracts.js";
 import { resolveGitGlobalConfig } from "./git-config.js";
 import {
@@ -31,6 +32,8 @@ const MACOS_ENV_WHITELIST = [
 export interface MacosSeatbeltCommandOptions {
 	readonly sandboxExecPath?: string;
 	readonly resolveShell: () => NodeSandboxShell;
+	/** 在敏感目录拒绝规则之后只读放行的目录（当前会话的产物目录）。 */
+	readonly readOnlyRoots?: readonly string[];
 }
 
 export interface BuildMacosSandboxEnvOptions {
@@ -123,6 +126,7 @@ export function buildMacosSandboxProfile(
 	tempRoot: string,
 	grant: SandboxShellGrant | undefined,
 	actionServer?: MacosSandboxActionServer,
+	readOnlyRoots?: readonly string[],
 ): string {
 	const homeDir = normalizeExistingPath(homedir());
 	const realCwd = normalizeExistingPath(cwd);
@@ -147,6 +151,7 @@ export function buildMacosSandboxProfile(
 	);
 	const writableDeviceLiterals = ["/dev/null", "/dev/zero", "/dev/tty", "/dev/stdout", "/dev/stderr"];
 	const writableDeviceSubpaths = ["/dev/fd"];
+	const allowedReadRoots = existingSessionReadOnlyRoots(readOnlyRoots);
 	return [
 		"(version 1)",
 		"(deny default)",
@@ -156,6 +161,8 @@ export function buildMacosSandboxProfile(
 		`(deny file-read* ${buildPathFilters("subpath", sensitiveDenyPaths)})`,
 		`(allow file-write* ${buildPathFilters("subpath", writablePaths)} ${buildPathFilters("subpath", writableDeviceSubpaths)} ${buildPathFilters("literal", writableDeviceLiterals)})`,
 		`(deny file-write* ${buildPathFilters("subpath", sensitiveDenyPaths)})`,
+		// seatbelt 以后写的规则为准：只重新放行读，写仍被上面的拒绝规则挡住。
+		...(allowedReadRoots.length > 0 ? [`(allow file-read* ${buildPathFilters("subpath", allowedReadRoots)})`] : []),
 		...(actionServer
 			? [
 					`(allow file-read* ${buildPathFilters("literal", [actionServer.endpointFile])})`,
@@ -273,7 +280,13 @@ export function createMacosSeatbeltCommandOperations(
 					const actionServer = tengenShimDir ? resolveMacosSandboxActionServer(env) : undefined;
 					await writeFile(
 						profilePath,
-						buildMacosSandboxProfile(cwd, tempRoot, getSandboxShellGrant(cwd), actionServer),
+						buildMacosSandboxProfile(
+							cwd,
+							tempRoot,
+							getSandboxShellGrant(cwd),
+							actionServer,
+							options.readOnlyRoots,
+						),
 						"utf8",
 					);
 					const child = spawn(sandboxExecPath, ["-f", profilePath, shell.executable, ...shell.args, command], {

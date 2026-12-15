@@ -108,6 +108,7 @@ export function wrapWorkspaceGuard<TInput extends object>(
 			const requestedPath = resolveGuardedPath(tool.name, request.input);
 			if (requestedPath) {
 				const access = await options.toolSet.hostServices.resolveWorkspacePathAccess(requestedPath, options.cwd);
+				if (isSessionReadOnlyTarget(tool.name, access, options.toolSet.hostServices)) return tool.execute(request);
 				options.toolSet.hostServices.assertPathNotDenied(access.targetBoundary, tool.name);
 				options.toolSet.hostServices.assertPathNotDenied(access.targetPath, tool.name);
 				if (RECURSIVE_TOOL_NAMES.has(tool.name)) {
@@ -176,6 +177,21 @@ export function wrapWorkspaceGuard<TInput extends object>(
 			return tool.execute(request);
 		},
 	};
+}
+
+/**
+ * 只读工具读本会话自己的产物（工具完整结果、后台任务日志）。请求路径与其真实路径边界都要落在里面，
+ * 软链接不能把读取引到产物目录之外。
+ */
+function isSessionReadOnlyTarget(
+	toolName: string,
+	access: { readonly targetPath: string; readonly targetBoundary: string },
+	hostServices: CodingAgentSandboxToolSet["hostServices"],
+): boolean {
+	if (!READ_ONLY_TOOL_NAMES.has(toolName) || !hostServices.isSessionReadOnlyPath) return false;
+	return (
+		hostServices.isSessionReadOnlyPath(access.targetPath) && hostServices.isSessionReadOnlyPath(access.targetBoundary)
+	);
 }
 
 /** 只读工具享受会话级额外可读根目录；write/edit 仍逐次确认。 */

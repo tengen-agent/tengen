@@ -2,6 +2,7 @@ import type {
 	BackgroundCommandHost,
 	BackgroundCommandOutput,
 	BackgroundCommandProcess,
+	BackgroundCommandTaskStore,
 	DetachedProcessGroup,
 	DetachedProcessRecord,
 } from "./background-command-host.js";
@@ -34,17 +35,127 @@ interface BackgroundCommandTask {
 	detachedGroup?: DetachedProcessGroup;
 }
 
+/**
+ * A task that is no longer in the live list: cleared by the user, or recorded by an earlier host
+ * process of the same session. It has no process; only its snapshot and output stay readable.
+ */
+interface ArchivedBackgroundCommandTask {
+	snapshot: BackgroundCommandSnapshot;
+	readonly read: (offset: number) => string;
+	readOffset: number;
+}
+
 const TAIL_MAX_CHARS = 2048;
+const TASK_ID_PATTERN = /^b(\d+)$/;
 const OUTPUT_EVENT_THROTTLE_MS = 200;
 
 export function createBackgroundCommandService(host: BackgroundCommandHost): BackgroundCommandService {
 	const tasks = new Map<string, BackgroundCommandTask>();
+	// 只供按 id 读取（get / readOutput），不进 list()：侧边栏清除和宿主重启都不能让模型手里的任务 id 失效。
+	const archived = new Map<string, ArchivedBackgroundCommandTask>();
+	const taskStore = host.taskStore;
 	const listeners: Array<(event: BackgroundCommandEvent) => void> = [];
 	const notificationListeners: Array<(task: BackgroundCommandSnapshot) => void> = [];
 	const registry = host.detachedProcessRegistry;
 	let counter = 0;
 	let disposed = false;
 	const nextTaskId = (): string => `b${++counter}`;
+
+	const persistSnapshot = (snapshot: BackgroundCommandSnapshot): void => {
+		if (!taskStore) return;
+		try {
+			taskStore.save(snapshot);
+		} catch (error) {
+			console.warn(`Failed to record background task ${snapshot.id}.`, error);
+		}
+	};
+
+	/** Output of a task that is visible as a background task from the start. */
+	const createTaskOutput = (taskId: string): BackgroundCommandOutput => {
+		if (taskStore) {
+			try {
+				return taskStore.createOutput(taskId);
+			} catch (error) {
+				console.warn(
+					`Failed to create durable output for background task ${taskId}; using a temporary file.`,
+					error,
+				);
+			}
+		}
+		return host.outputStore.create(taskId);
+	};
+
+	/** Reopens the log of a process group adopted by an earlier host process. */
+	const reopenRecordedOutput = (path: string, taskId: string): BackgroundCommandOutput => {
+		try {
+			const reopened = taskStore ? taskStore.openOutput(path) : host.outputStore.open?.(path);
+			if (reopened) return reopened;
+		} catch (error) {
+			console.warn(`Failed to reopen background task output ${path}.`, error);
+		}
+		return createTaskOutput(taskId);
+	};
+
+	/** A promoted foreground command becomes a background task: its temporary log moves into the store. */
+	const moveOutputIntoTaskStore = (task: BackgroundCommandTask): void => {
+		if (!taskStore) return;
+		const temporary = task.output;
+		try {
+			task.output = taskStore.adoptOutput(task.snapshot.id, temporary);
+		} catch (error) {
+			console.warn(`Failed to keep the output of background task ${task.snapshot.id}.`, error);
+			try {
+				task.output = host.outputStore.open?.(temporary.path) ?? temporary;
+			} catch (reopenError) {
+				console.warn(`Failed to reopen background task output ${temporary.path}.`, reopenError);
+			}
+		}
+		task.snapshot = { ...task.snapshot, outputFile: task.output.path };
+	};
+
+	const archiveRecorded = (store: BackgroundCommandTaskStore, snapshot: BackgroundCommandSnapshot): void => {
+		archived.set(snapshot.id, {
+			snapshot,
+			read: (offset) => store.readOutput(snapshot.outputFile, offset),
+			readOffset: 0,
+		});
+	};
+
+	/** Ids of recorded process groups this host can try to reattach; others cannot still be running. */
+	const reattachableTaskIds = (): ReadonlySet<string> => {
+		if (!registry || !host.processOperations.reattach) return new Set();
+		try {
+			return new Set(registry.list().flatMap((record) => (record.taskId ? [record.taskId] : [])));
+		} catch (error) {
+			console.warn("Failed to read detached process groups.", error);
+			return new Set();
+		}
+	};
+
+	/**
+	 * Loads the tasks an earlier host process recorded for this session into the archive and continues
+	 * their id sequence, so ids the conversation already mentions keep pointing at the same task.
+	 */
+	const restoreRecordedTasks = (): void => {
+		if (!taskStore) return;
+		let recorded: readonly BackgroundCommandSnapshot[];
+		try {
+			recorded = taskStore.list();
+		} catch (error) {
+			console.warn("Failed to read recorded background tasks.", error);
+			return;
+		}
+		const reattachable = reattachableTaskIds();
+		for (const snapshot of recorded) {
+			counter = Math.max(counter, taskNumber(snapshot.id));
+			const restored =
+				snapshot.status === "running" && !reattachable.has(snapshot.id)
+					? endInterruptedSnapshot(snapshot)
+					: snapshot;
+			if (restored !== snapshot) persistSnapshot(restored);
+			archiveRecorded(taskStore, restored);
+		}
+	};
 
 	const notifyObservers = <T>(observers: Array<(value: T) => void>, value: T): void => {
 		for (const observer of observers) {
@@ -96,6 +207,7 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 			endedAt: Date.now(),
 			...(task.stopReason ? { endedBy: task.stopReason } : {}),
 		};
+		if (!task.foreground) persistSnapshot(task.snapshot);
 
 		const waiters = task.waiters.splice(0, task.waiters.length);
 		for (const waiter of waiters) {
@@ -171,6 +283,7 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 			detachedGroup: group,
 		};
 		tasks.set(id, task);
+		persistSnapshot(task.snapshot);
 		emit({ type: "task_started", task: { ...task.snapshot } });
 		group.attach({
 			onOutput: (text) => appendOutput(task, text),
@@ -185,9 +298,10 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 			return;
 		}
 		const id = nextTaskId();
-		const output = host.outputStore.create(id);
+		const output = createTaskOutput(id);
 		const adopted = trackDetachedGroup(id, group, origin.snapshot, { output, notify: true });
 		origin.snapshot = { ...origin.snapshot, detachedTaskId: adopted.snapshot.id };
+		if (!origin.foreground) persistSnapshot(origin.snapshot);
 		try {
 			registry?.record({
 				processGroupId: group.processGroupId,
@@ -196,6 +310,7 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 				cwd: origin.snapshot.cwd,
 				outputFile: output.path,
 				...(origin.snapshot.toolCallId ? { toolCallId: origin.snapshot.toolCallId } : {}),
+				taskId: id,
 			});
 		} catch (error) {
 			console.warn("Failed to record detached process group.", error);
@@ -220,16 +335,30 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 				} catch (error) {
 					console.warn("Failed to reattach detached process group.", error);
 				}
+				// The group keeps the id the conversation already knows when the task store recorded it.
+				const recorded = record.taskId ? archived.get(record.taskId) : undefined;
 				if (!group) {
 					forgetDetachedGroup(record.processGroupId);
+					if (recorded?.snapshot.status === "running") {
+						recorded.snapshot = endInterruptedSnapshot(recorded.snapshot);
+						persistSnapshot(recorded.snapshot);
+					}
 					return;
 				}
 				if (disposed) {
 					group.release();
 					return;
 				}
-				const id = nextTaskId();
-				const output = host.outputStore.open?.(record.outputFile) ?? host.outputStore.create(id);
+				const id = recorded ? recorded.snapshot.id : nextTaskId();
+				if (recorded) archived.delete(id);
+				else if (registry && record.taskId !== id) {
+					try {
+						registry.record({ ...record, taskId: id });
+					} catch (error) {
+						console.warn("Failed to record detached process group.", error);
+					}
+				}
+				const output = reopenRecordedOutput(record.outputFile, id);
 				trackDetachedGroup(id, group, record, { output, notify: false });
 			}),
 		);
@@ -243,12 +372,15 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 		return true;
 	};
 
+	restoreRecordedTasks();
 	void resumeDetachedGroups();
 
 	return {
 		spawn(options: SpawnBackgroundCommandOptions): BackgroundCommandSnapshot {
 			const id = nextTaskId();
-			const output = host.outputStore.create(id);
+			const foreground = options.notifyOnlyIfPromoted ?? false;
+			// Foreground output stays temporary: the tool result already carries what the model sees.
+			const output = foreground ? host.outputStore.create(id) : createTaskOutput(id);
 			const initialSnapshot: BackgroundCommandSnapshot = {
 				id,
 				command: options.command,
@@ -290,13 +422,16 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 				writtenBytes: 0,
 				ended: false,
 				notified: false,
-				foreground: options.notifyOnlyIfPromoted ?? false,
+				foreground,
 				onForegroundUpdate: options.onForegroundUpdate,
 				notifyOnExit: true,
 				waiters: [],
 			};
 			tasks.set(id, task);
-			if (!task.foreground) emit({ type: "task_started", task: { ...initialSnapshot } });
+			if (!task.foreground) {
+				persistSnapshot(task.snapshot);
+				emit({ type: "task_started", task: { ...initialSnapshot } });
+			}
 			return { ...initialSnapshot };
 		},
 		subscribe(listener) {
@@ -371,14 +506,16 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 			if (task.foreground) {
 				task.foreground = false;
 				task.onForegroundUpdate = undefined;
+				moveOutputIntoTaskStore(task);
+				persistSnapshot(task.snapshot);
 				// 即使后续没有输出，也要在交接时立即发布已有的输出和原始启动时间。
 				emit({ type: "task_started", task: { ...task.snapshot } });
 			}
 			return { stillRunning, snapshot: { ...task.snapshot } };
 		},
 		get(taskId) {
-			const task = tasks.get(taskId);
-			return task ? { ...task.snapshot } : undefined;
+			const snapshot = tasks.get(taskId)?.snapshot ?? archived.get(taskId)?.snapshot;
+			return snapshot ? { ...snapshot } : undefined;
 		},
 		list() {
 			return [...tasks.values()].filter((task) => !task.foreground).map((task) => ({ ...task.snapshot }));
@@ -388,6 +525,12 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 			for (const [taskId, task] of tasks) {
 				if (!task.ended || task.foreground) continue;
 				tasks.delete(taskId);
+				// Clearing only tidies the list; the model can still read the task by id.
+				archived.set(taskId, {
+					snapshot: task.snapshot,
+					read: (offset) => task.output.read(offset),
+					readOffset: task.readOffset,
+				});
 				cleared += 1;
 			}
 			if (cleared > 0) emit({ type: "tasks_cleared" });
@@ -395,7 +538,7 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 		},
 		readOutput(taskId: string, options: ReadBackgroundCommandOutputOptions): string {
 			const task = tasks.get(taskId);
-			if (!task) return "";
+			if (!task) return readArchivedOutput(archived.get(taskId), options);
 			const start = options.fromStart ? 0 : task.readOffset;
 			if (options.advanceCursor) task.readOffset = task.writtenBytes;
 			try {
@@ -432,4 +575,35 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 			await Promise.all(completions);
 		},
 	};
+}
+
+function readArchivedOutput(
+	task: ArchivedBackgroundCommandTask | undefined,
+	options: ReadBackgroundCommandOutputOptions,
+): string {
+	if (!task) return "";
+	const start = options.fromStart ? 0 : task.readOffset;
+	let chunk: string;
+	try {
+		chunk = task.read(start);
+	} catch {
+		// Same as a live task whose log is gone: there is nothing left to read.
+		return "";
+	}
+	if (options.advanceCursor) task.readOffset = start + Buffer.byteLength(chunk, "utf-8");
+	return chunk;
+}
+
+function taskNumber(taskId: string): number {
+	const match = TASK_ID_PATTERN.exec(taskId);
+	return match ? Number(match[1]) : 0;
+}
+
+/**
+ * A recorded task that was still running when its host process went away and cannot be
+ * reattached. A command dies with its host; a detached group that is gone has ended on its own.
+ */
+function endInterruptedSnapshot(snapshot: BackgroundCommandSnapshot): BackgroundCommandSnapshot {
+	if (snapshot.kind === "detached-process") return { ...snapshot, status: "completed" };
+	return { ...snapshot, status: "killed", endedBy: "dispose" };
 }
