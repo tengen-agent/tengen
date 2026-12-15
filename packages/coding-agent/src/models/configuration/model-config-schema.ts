@@ -86,6 +86,8 @@ const transportPreference = Type.Optional(Type.Union([Type.Literal("sse"), Type.
 export const ProviderModelConfigSchema = Type.Object({
 	transportPreference,
 	fineGrainedToolStreaming: Type.Optional(Type.Boolean()),
+	/** OpenAI 系与 Gemini 原生端点缺版本段时自动补 `/v1` 或 `/v1beta`；缺省开启。 */
+	autoVersionPath: Type.Optional(Type.Boolean()),
 	baseUrl: Type.Optional(Type.String({ minLength: 1 })),
 	apiKey: Type.Optional(Type.String({ minLength: 1 })),
 	api: Type.Optional(Type.String({ minLength: 1 })),

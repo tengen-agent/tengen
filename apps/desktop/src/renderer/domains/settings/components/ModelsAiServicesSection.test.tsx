@@ -19,6 +19,8 @@ vi.mock("react-i18next", () => {
 			if (key === "modelsCount" && opts?.count !== undefined) return `${opts.count} models`;
 			if (key === "toggleProvider" && opts?.provider) return `toggle:${opts.provider}`;
 			if (key === "apiKeyDirect" && opts?.provider) return `apiKeyDirect:${opts.provider}`;
+			if (key === "modelSettings.autoVersionPath") return `autoVersionPath:${opts?.segment}`;
+			if (key === "modelSettings.requestUrlPreview") return `requestUrl:${opts?.url}`;
 			return key;
 		},
 		i18n: { language: "zh-CN" },
@@ -241,6 +243,47 @@ describe("ModelsAiServicesSection", () => {
 			models: [],
 		});
 		expect(screen.getByText("my-local")).toBeTruthy();
+	});
+
+	it("新建自定义端点默认自适应版本段，实时预览请求地址，关闭后保存为原样使用", async () => {
+		const { savedConfigs } = renderWithStore({ providers: {} });
+
+		await waitFor(() => expect(screen.getByText("noAiServicesConfigured")).toBeTruthy());
+		fireEvent.click(screen.getAllByRole("button", { name: "addAiService" })[0] as HTMLElement);
+		fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /customEndpoint/ }));
+		const formDialog = await screen.findByRole("dialog");
+
+		const toggle = within(formDialog).getByRole("switch", { name: "autoVersionPath:v1" });
+		expect(toggle.getAttribute("aria-checked")).toBe("true");
+		fireEvent.change(within(formDialog).getByPlaceholderText("modelSettings.endpointNamePlaceholder"), {
+			target: { value: "root-gw" },
+		});
+		fireEvent.change(within(formDialog).getByPlaceholderText("modelSettings.endpointUrlPlaceholder"), {
+			target: { value: "https://gw.example.com" },
+		});
+		expect(within(formDialog).getByText("requestUrl:https://gw.example.com/v1/responses")).toBeTruthy();
+
+		// 切到 Gemini 原生协议时按 /v1beta 自适应。
+		fireEvent.click(within(formDialog).getByRole("button", { name: "apiType" }));
+		fireEvent.click(await screen.findByRole("button", { name: "modelApi.google-generative-ai" }));
+		expect(within(formDialog).getByRole("switch", { name: "autoVersionPath:v1beta" })).toBeTruthy();
+		expect(
+			within(formDialog).getByText("requestUrl:https://gw.example.com/v1beta/models/{model}:generateContent"),
+		).toBeTruthy();
+
+		// 服务在根路径提供接口时关闭自适应，预览立即回到原始地址。
+		fireEvent.click(within(formDialog).getByRole("button", { name: "apiType" }));
+		fireEvent.click(await screen.findByRole("button", { name: "modelApi.openai-completions" }));
+		fireEvent.click(within(formDialog).getByRole("switch", { name: "autoVersionPath:v1" }));
+		expect(within(formDialog).getByText("requestUrl:https://gw.example.com/chat/completions")).toBeTruthy();
+		fireEvent.click(within(formDialog).getByRole("button", { name: "add" }));
+
+		await waitFor(() => expect(savedConfigs).toHaveLength(1));
+		expect(savedConfigs[0]?.providers["root-gw"]).toMatchObject({
+			api: "openai-completions",
+			baseUrl: "https://gw.example.com",
+			autoVersionPath: false,
+		});
 	});
 
 	it("自定义模型继承 Messages，保存手动协议后重开并恢复自动，保留推理档位", async () => {

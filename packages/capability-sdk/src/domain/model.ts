@@ -86,6 +86,8 @@ const modelProviderConfigFields = {
 	useProxy: Type.Optional(Type.Boolean()),
 	transportPreference: Type.Optional(transportPreferenceType),
 	fineGrainedToolStreaming: Type.Optional(Type.Boolean()),
+	/** OpenAI 系与 Gemini 原生端点缺版本段时是否自动补 `/v1` 或 `/v1beta`；缺省开启。 */
+	autoVersionPath: Type.Optional(Type.Boolean()),
 	headers: Type.Optional(modelStringMapType),
 	models: Type.Optional(Type.Array(modelDefinitionDetailType)),
 };
@@ -183,6 +185,7 @@ const modelProviderUpsertDataType = Type.Object(
 		/** 省略表示不修改，null 显式恢复协议默认值。 */
 		transportPreference: Type.Optional(Type.Union([transportPreferenceType, Type.Null()])),
 		fineGrainedToolStreaming: Type.Optional(Type.Union([Type.Boolean(), Type.Null()])),
+		autoVersionPath: Type.Optional(Type.Union([Type.Boolean(), Type.Null()])),
 		headers: Type.Optional(modelStringMapType),
 		models: Type.Optional(Type.Array(modelProviderUpsertModelType)),
 	},

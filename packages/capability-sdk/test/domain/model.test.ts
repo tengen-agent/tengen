@@ -12,6 +12,19 @@ describe("model domain capabilities", () => {
 		expect(() => upsert.parseInput({ provider: "local", data: { fineGrainedToolStreaming: "false" } })).toThrow();
 		expect(() => upsert.parseOutput({ fineGrainedToolStreaming: null })).toThrow();
 		expect(upsert.parseOutput({ fineGrainedToolStreaming: false })).toEqual({ fineGrainedToolStreaming: false });
+		for (const autoVersionPath of [true, false, null]) {
+			const input = { provider: "local", data: { autoVersionPath } };
+			expect(upsert.parseInput(input)).toEqual(input);
+		}
+		expect(() => upsert.parseInput({ provider: "local", data: { autoVersionPath: "false" } })).toThrow();
+		expect(() => upsert.parseOutput({ autoVersionPath: null })).toThrow();
+		expect(upsert.parseOutput({ autoVersionPath: false })).toEqual({ autoVersionPath: false });
+		expect(
+			DOMAIN_MODEL_CAPABILITIES.REPLACE_OWNED_PROVIDERS.parseInput({
+				owner: "cpa",
+				providers: { root: { autoVersionPath: false } },
+			}).providers.root,
+		).toEqual({ autoVersionPath: false });
 		for (const transportPreference of ["sse", "prefer-websocket", null]) {
 			const input = { provider: "local", data: { transportPreference } };
 			expect(upsert.parseInput(input)).toEqual(input);

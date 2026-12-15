@@ -2,6 +2,8 @@ import type { ModelsConfigData } from "@preload/api.js";
 import {
 	type AnthropicThinkingProtocol,
 	isAnthropicThinkingProtocol,
+	resolveEndpointBaseUrl,
+	supportsAutoVersionPath,
 	supportsFineGrainedToolStreaming,
 	supportsModelTransportPreference,
 } from "@tengen/ai/protocol";
@@ -12,18 +14,43 @@ export const REMOVED_CODEX_API = "openai-codex-responses";
 
 export type EndpointPreferences = Pick<
 	ModelsConfigData["providers"][string],
-	"transportPreference" | "fineGrainedToolStreaming"
+	"transportPreference" | "fineGrainedToolStreaming" | "autoVersionPath"
 >;
 
 /** 自定义端点和预设共用序列化规则，避免换协议后保存隐藏字段。 */
 export function endpointPreferences(endpoint: EndpointPreferences & { api: string }): EndpointPreferences {
-	if (supportsFineGrainedToolStreaming(endpoint.api) && endpoint.fineGrainedToolStreaming !== undefined) {
-		return { fineGrainedToolStreaming: endpoint.fineGrainedToolStreaming };
+	return {
+		...(supportsFineGrainedToolStreaming(endpoint.api) && endpoint.fineGrainedToolStreaming !== undefined
+			? { fineGrainedToolStreaming: endpoint.fineGrainedToolStreaming }
+			: {}),
+		...(supportsModelTransportPreference(endpoint.api) && endpoint.transportPreference
+			? { transportPreference: endpoint.transportPreference }
+			: {}),
+		...(supportsAutoVersionPath(endpoint.api) && endpoint.autoVersionPath !== undefined
+			? { autoVersionPath: endpoint.autoVersionPath }
+			: {}),
+	};
+}
+
+const RESPONSES_STYLE_APIS = new Set([RESPONSES_API, "nvidia-openai-responses"]);
+
+/** 端点表单里展示的对话请求地址，与运行时共用 `resolveEndpointBaseUrl`；不适用或地址为空时返回 undefined。 */
+export function endpointRequestPreview(api: string, baseUrl: string, autoVersionPath?: boolean): string | undefined {
+	const trimmed = baseUrl.trim();
+	if (!trimmed || !supportsAutoVersionPath(api)) return undefined;
+	let root: URL;
+	try {
+		root = new URL(resolveEndpointBaseUrl(api, trimmed, autoVersionPath));
+	} catch {
+		return undefined;
 	}
-	if (supportsModelTransportPreference(endpoint.api) && endpoint.transportPreference) {
-		return { transportPreference: endpoint.transportPreference };
-	}
-	return {};
+	const resource =
+		api === "google-generative-ai"
+			? "models/{model}:generateContent"
+			: RESPONSES_STYLE_APIS.has(api)
+				? "responses"
+				: "chat/completions";
+	return `${root.origin}${root.pathname.replace(/\/+$/, "")}/${resource}`;
 }
 
 export function thinkingProtocolSelect(

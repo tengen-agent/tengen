@@ -75,6 +75,42 @@ describe("ModelSettingsService", () => {
 		expect(await service.getProviderApiKey("openai")).toBe("secret");
 	});
 
+	it("端点版本段自适应偏好可写入、恢复默认，切换到不适用的协议时清除", async () => {
+		let config = createConfig();
+		const changed: string[] = [];
+		const service = new ModelSettingsService({
+			readConfig: async () => config,
+			writeConfig: async (next) => {
+				config = next;
+			},
+			credentials: createCredentialStore({ "openai-credential": "secret" }),
+			refreshRegistry: async () => {},
+			onProviderAccessChanged: (providers) => changed.push(...providers),
+		});
+		// 未声明端点协议时保留：模型级协议仍可能需要它。
+		await service.upsertProvider("openai", { autoVersionPath: false });
+		expect(config.providers.openai?.autoVersionPath).toBe(false);
+		await service.upsertProvider("openai", { api: "openai-completions" });
+		expect(changed).toContain("openai");
+		expect((await service.getRendererConfig()).providers.openai?.autoVersionPath).toBe(false);
+		expect((await service.getSanitizedProvider("openai")).autoVersionPath).toBe(false);
+
+		changed.length = 0;
+		await service.upsertProvider("openai", { autoVersionPath: true });
+		expect(changed).toEqual(["openai"]);
+		await service.upsertProvider("openai", { autoVersionPath: null });
+		expect(config.providers.openai).not.toHaveProperty("autoVersionPath");
+
+		await service.upsertProvider("openai", { api: "google-generative-ai", autoVersionPath: false });
+		expect(config.providers.openai?.autoVersionPath).toBe(false);
+		await service.upsertProvider("openai", { api: "anthropic-messages" });
+		expect(config.providers.openai).not.toHaveProperty("autoVersionPath");
+
+		const draft = await service.getRendererConfig();
+		(draft.providers.openai as Record<string, unknown>).autoVersionPath = "false";
+		await expect(service.replaceConfig(draft)).rejects.toThrow("Invalid endpoint version path preference");
+	});
+
 	it("keeps retired endpoints editable without forwarding OAuth credentials", async () => {
 		let config = createConfig();
 		config.providers.openai!.api = "openai-codex-responses";

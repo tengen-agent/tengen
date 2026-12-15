@@ -28,6 +28,8 @@ export interface ProviderFormState {
 	api: string;
 	transportPreference?: ProviderEntry["transportPreference"];
 	fineGrainedToolStreaming?: boolean;
+	/** 未配置时表单显示为开启，与运行时缺省语义一致。 */
+	autoVersionPath?: boolean;
 	headers: ProviderHeaderRow[];
 	authHeader: boolean;
 }
@@ -263,6 +265,7 @@ export function useModelsSettingsModel(): ModelsSettingsModel {
 			const updated: ProviderEntry = { ...existing, ...providerData };
 			if (!providerData.transportPreference) delete updated.transportPreference;
 			if (providerData.fineGrainedToolStreaming === undefined) delete updated.fineGrainedToolStreaming;
+			if (providerData.autoVersionPath === undefined) delete updated.autoVersionPath;
 			// 退役的专用接入使用 OAuth，不能把旧凭据复用到新的 API 端点。
 			if (existing.api === REMOVED_CODEX_API) delete updated.credentialRef;
 			else if (!providerData.apiKey && existing.apiKey) updated.apiKey = existing.apiKey;
@@ -364,6 +367,7 @@ export function useModelsSettingsModel(): ModelsSettingsModel {
 				api: provider.api || "openai-completions",
 				transportPreference: provider.transportPreference,
 				fineGrainedToolStreaming: provider.fineGrainedToolStreaming,
+				autoVersionPath: provider.autoVersionPath,
 				headers: headersRecordToRows(provider.api === REMOVED_CODEX_API ? undefined : provider.headers),
 				authHeader: provider.authHeader ?? false,
 			});

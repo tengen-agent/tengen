@@ -177,6 +177,41 @@ describe("CodingAgentModelRuntime", () => {
 		expect(runtime.getLoadIssues()).toMatchObject([{ provider: "invalid" }]);
 	});
 
+	test("OpenAI 系与 Gemini 端点按模型生效协议自适应版本段，缺省开启、显式关闭则原样使用", () => {
+		const models = [{ id: "chat" }, { id: "claude", api: "anthropic-messages" }];
+		writeRawModelsJson({
+			auto: { api: "openai-completions", baseUrl: "https://gw.test", models },
+			auto_on: { api: "openai-responses", baseUrl: "https://gw.test/", autoVersionPath: true, models },
+			raw: { api: "openai-completions", baseUrl: "https://gw.test", autoVersionPath: false, models },
+			versioned: { api: "openai-completions", baseUrl: "https://gw.test/api/paas/v4", models },
+			gemini: { api: "google-generative-ai", baseUrl: "https://gemini.test", models },
+			gemini_raw: {
+				api: "google-generative-ai",
+				baseUrl: "https://gemini.test/root",
+				autoVersionPath: false,
+				models,
+			},
+			openrouter: { baseUrl: "https://proxy.test/openrouter" },
+			google: { baseUrl: "https://proxy.test/google", autoVersionPath: false },
+			invalid: { api: "openai-completions", baseUrl: "https://gw.test", autoVersionPath: "false", models },
+		});
+		const runtime = createCodingAgentModelRuntime(authStorage, { modelsJsonPath });
+		expect(runtime.find("auto", "chat")?.baseUrl).toBe("https://gw.test/v1");
+		expect(runtime.find("auto_on", "chat")?.baseUrl).toBe("https://gw.test/v1");
+		expect(runtime.find("raw", "chat")?.baseUrl).toBe("https://gw.test");
+		expect(runtime.find("versioned", "chat")?.baseUrl).toBe("https://gw.test/api/paas/v4");
+		expect(runtime.find("gemini", "chat")?.baseUrl).toBe("https://gemini.test/v1beta");
+		expect(runtime.find("gemini_raw", "chat")?.baseUrl).toBe("https://gemini.test/root");
+		// 模型覆盖为 Messages 后由 Anthropic 客户端自行规范化，不套用端点协议的版本段。
+		expect(runtime.find("auto", "claude")?.baseUrl).toBe("https://gw.test");
+		// 只覆盖内置服务商 baseUrl 时同样按内置模型协议生效。
+		for (const item of getModelsForProvider(runtime, "openrouter")) {
+			expect(item.baseUrl).toBe("https://proxy.test/openrouter/v1");
+		}
+		expect(runtime.find("google", "gemini-2.5-pro")?.baseUrl).toBe("https://proxy.test/google");
+		expect(runtime.getLoadIssues()).toMatchObject([{ provider: "invalid" }]);
+	});
+
 	test("loads transport preferences per Responses endpoint and refreshes without mutating the active model", () => {
 		const endpoint = {
 			api: "openai-responses",

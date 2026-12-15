@@ -39,6 +39,8 @@ export interface ModelsConfigData {
 			useProxy?: boolean;
 			transportPreference?: ModelTransportPreference;
 			fineGrainedToolStreaming?: boolean;
+			/** OpenAI 系与 Gemini 原生端点缺版本段时是否自动补 `/v1` 或 `/v1beta`；缺省开启。 */
+			autoVersionPath?: boolean;
 			/** 用户手动停用：保留配置与密钥，但不参与模型列表与请求。缺省视为启用。 */
 			disabled?: boolean;
 			models?: Array<{

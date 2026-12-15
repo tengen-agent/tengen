@@ -6,6 +6,7 @@ import {
 	isAnthropicMessagesApi,
 	isAnthropicThinkingProtocol,
 	type ModelTransportPreference,
+	supportsAutoVersionPath,
 	supportsFineGrainedToolStreaming,
 	supportsModelTransportPreference,
 } from "@tengen/ai/protocol";
@@ -53,6 +54,8 @@ export interface ProviderConfig {
 	useProxy?: boolean;
 	transportPreference?: ModelTransportPreference;
 	fineGrainedToolStreaming?: boolean;
+	/** OpenAI 系与 Gemini 原生端点缺版本段时是否自动补 `/v1` 或 `/v1beta`;缺省开启。 */
+	autoVersionPath?: boolean;
 	/** 用户手动停用:保留配置与密钥,但不参与模型列表与请求。缺省视为启用。 */
 	disabled?: boolean;
 	models?: ModelDefinition[];
@@ -136,6 +139,7 @@ function canEditProvider(value: unknown): value is ProviderConfig {
 	if (value.transportPreference !== undefined && !isTransportPreference(value.transportPreference)) return false;
 	if (value.fineGrainedToolStreaming !== undefined && typeof value.fineGrainedToolStreaming !== "boolean")
 		return false;
+	if (value.autoVersionPath !== undefined && typeof value.autoVersionPath !== "boolean") return false;
 	if (value.modelOverrides !== undefined && !record(value.modelOverrides)) return false;
 	if (value.models === undefined) return true;
 	return (
@@ -239,6 +243,7 @@ function redactProvider(provider: ProviderConfig): ModelProviderConfigSnapshot {
 		...(supportsFineGrainedToolStreaming(provider.api) && provider.fineGrainedToolStreaming !== undefined
 			? { fineGrainedToolStreaming: provider.fineGrainedToolStreaming }
 			: {}),
+		...(provider.autoVersionPath === undefined ? {} : { autoVersionPath: provider.autoVersionPath }),
 		...(headers === undefined ? {} : { headers }),
 		...(provider.models === undefined ? {} : { models: provider.models.map(copyModel) }),
 	};
@@ -460,6 +465,8 @@ export class ModelSettingsService {
 			if (data.fineGrainedToolStreaming === null) delete next.fineGrainedToolStreaming;
 			else if (data.fineGrainedToolStreaming !== undefined)
 				next.fineGrainedToolStreaming = data.fineGrainedToolStreaming;
+			if (data.autoVersionPath === null) delete next.autoVersionPath;
+			else if (data.autoVersionPath !== undefined) next.autoVersionPath = data.autoVersionPath;
 			if (data.headers !== undefined) next.headers = { ...data.headers };
 			if (data.models !== undefined) next.models = data.models.map((model) => ({ ...model }));
 			const persisted = await this.persist(
@@ -506,6 +513,7 @@ export class ModelSettingsService {
 					...(data.fineGrainedToolStreaming != null
 						? { fineGrainedToolStreaming: data.fineGrainedToolStreaming }
 						: {}),
+					...(data.autoVersionPath != null ? { autoVersionPath: data.autoVersionPath } : {}),
 					...(data.headers === undefined ? {} : { headers: { ...data.headers } }),
 					...(data.models === undefined ? {} : { models: data.models.map((model) => ({ ...model })) }),
 				};
@@ -555,6 +563,13 @@ export class ModelSettingsService {
 			}
 			if (!supportsFineGrainedToolStreaming(provider.api) && !isManagedByMagpie(provider)) {
 				delete provider.fineGrainedToolStreaming;
+			}
+			if (provider.autoVersionPath !== undefined && typeof provider.autoVersionPath !== "boolean") {
+				throw new Error("Invalid endpoint version path preference");
+			}
+			// 未声明端点协议时保留：模型级协议仍可能是 OpenAI 系或 Gemini。
+			if (provider.api !== undefined && !supportsAutoVersionPath(provider.api) && !isManagedByMagpie(provider)) {
+				delete provider.autoVersionPath;
 			}
 			if (!isManagedByMagpie(provider)) {
 				for (const model of provider.models ?? []) {
@@ -787,6 +802,7 @@ function sameProviderAccess(left: ProviderConfig | undefined, right: ProviderCon
 		left.api === right.api &&
 		left.transportPreference === right.transportPreference &&
 		left.fineGrainedToolStreaming === right.fineGrainedToolStreaming &&
+		left.autoVersionPath === right.autoVersionPath &&
 		left.useProxy === right.useProxy &&
 		left.disabled === right.disabled &&
 		left.authHeader === right.authHeader &&
