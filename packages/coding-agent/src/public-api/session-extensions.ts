@@ -72,6 +72,7 @@ export {
 	CODING_AGENT_TODO_READ,
 	readCodingAgentTodoObservation,
 } from "../features/todo/todo-session-extension-contract.js";
+export { readConversationTodoItems } from "../features/todo/todo-snapshot.js";
 export {
 	CODING_AGENT_SESSION_AGENT_MODE_SET,
 	CODING_AGENT_SESSION_PROFILE_STATE_EXTENSION_ID,

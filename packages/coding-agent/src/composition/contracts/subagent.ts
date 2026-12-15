@@ -24,6 +24,8 @@ export interface CodingAgentSubagentProfile {
 	/** Workspace defaults to the parent's cwd; hosts may provide isolated leases for selected definitions. */
 	readonly workspacePolicy?: CodingAgentSubagentWorkspacePolicy;
 	readonly systemPromptAddon: string;
+	/** 仅属于本次分配的上下文，不写入共享职责或提示词缓存前缀。 */
+	readonly systemPromptVolatileAddon?: string;
 	readonly selectedModel?: NonNullable<SessionConfig["model"]>;
 	readonly selectedThinkingLevel?: NonNullable<SessionConfig["thinkingLevel"]>;
 	readonly createRuntimeTools?: (cwd: string) => readonly CodingAgentRuntimeToolRegistration[];

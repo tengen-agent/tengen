@@ -96,7 +96,10 @@
 			"errorPermission": "Permission blocked",
 			"errorContext": "Context limit reached",
 			"errorConnection": "Connection interrupted",
-			"errorExecution": "Run failed"
+			"errorExecution": "Run failed",
+			"errorContinuation": "Follow-up failed",
+			"errorBusy": "The previous turn was still running, so this one could not start.",
+			"errorUnknown": "No failure details are available."
 		},
 		"batchProgress": {
 			"notFound": "Batch project not found"
@@ -1234,6 +1237,16 @@
 		"progress": "To-dos {{progress}}",
 		"rounds_one": "{{count}} result",
 		"rounds_other": "{{count}} results",
+		"retained_one": "{{count}} previous result retained",
+		"retained_other": "{{count}} previous results retained",
+		"result": {
+			"queued": "The subagent is queued. You’ll be notified when it finishes.",
+			"pending": "The subagent is starting. You’ll be notified when it finishes.",
+			"running": "The subagent is still running. You’ll be notified when it finishes.",
+			"completed": "The subagent finished without returning any text.",
+			"interrupted": "The subagent was interrupted. No result is available.",
+			"failed": "The subagent failed without a result. Reason: {{reason}}"
+		},
 		"queued": "{{count}} queued",
 		"actions": {
 			"dispatch": "Dispatch subagents",

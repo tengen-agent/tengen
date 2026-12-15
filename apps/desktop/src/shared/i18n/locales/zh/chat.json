@@ -96,7 +96,10 @@
 			"errorPermission": "权限受限",
 			"errorContext": "上下文超限",
 			"errorConnection": "连接中断",
-			"errorExecution": "执行失败"
+			"errorExecution": "执行失败",
+			"errorContinuation": "续做失败",
+			"errorBusy": "上一轮会话尚未结束，无法启动本轮任务。",
+			"errorUnknown": "未能获取具体失败原因。"
 		},
 		"batchProgress": {
 			"notFound": "未找到批量任务项目"
@@ -1231,6 +1234,15 @@
 		"queueTime": "排队 {{duration}}",
 		"progress": "待办 {{progress}}",
 		"rounds": "{{count}} 轮结果",
+		"retained": "已保留 {{count}} 轮结果",
+		"result": {
+			"queued": "子代理正在排队，完成后将自动通知。",
+			"pending": "子代理正在启动，完成后将自动通知。",
+			"running": "子代理仍在执行，完成后将自动通知。",
+			"completed": "子代理已完成，但没有返回正文。",
+			"interrupted": "子代理已中断，没有可用结果。",
+			"failed": "子代理执行失败，未产生可用结果。原因：{{reason}}"
+		},
 		"queued": "待执行 {{count}} 项",
 		"actions": {
 			"dispatch": "派发子代理",

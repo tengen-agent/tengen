@@ -4,13 +4,16 @@ import { subagentName } from "@shared/lib/subagent-presentation";
 import { isSubagentActive } from "@shared/store/atoms";
 import { useNavigate } from "@tanstack/react-router";
 import { WorkflowTabPanelView } from "@tengen-agent/theme-ui/activity/WorkflowTabPanelView";
+import { TodoTimeline } from "@tengen-agent/theme-ui/chat";
 import { useTranslation } from "react-i18next";
+import { useTodoLabels } from "../hooks/useTodoTabPanelModel";
 import { useWorkflowTabPanelModel } from "../hooks/useWorkflowTabPanelModel";
 import { useActivityWorkspace } from "../registry/context";
 
 export function WorkflowTabPanel(): JSX.Element {
 	const { t } = useTranslation("chat");
 	const navigate = useNavigate();
+	const todoLabels = useTodoLabels();
 	const { selected, transcript, ...model } = useWorkflowTabPanelModel();
 	const workspace = useActivityWorkspace();
 	const file = selected?.sessionFile;
@@ -38,6 +41,18 @@ export function WorkflowTabPanel(): JSX.Element {
 			onSelect={model.onSelect}
 			onStop={model.onStop}
 		>
+			{transcript.todoItems?.length ? (
+				<details key={file} open className="min-w-0 basis-full border-b border-border/50 pb-1">
+					<summary className="cursor-pointer py-1 text-[12px] font-medium text-muted-foreground hover:text-foreground">
+						{t("activityPanel.tabs.todo")}
+					</summary>
+					<TodoTimeline
+						items={transcript.todoItems}
+						labels={todoLabels}
+						className="max-h-[min(18vh,9rem)] overflow-y-auto [overflow-wrap:anywhere]"
+					/>
+				</details>
+			) : null}
 			{model.stopFailed && (
 				<span role="alert" className="text-[12px] text-destructive">
 					{t("subagentCard.stopFailed")}

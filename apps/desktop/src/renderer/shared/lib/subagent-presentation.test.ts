@@ -21,12 +21,22 @@ describe("subagent presentation", () => {
 	});
 
 	it("classifies and clips unsafe raw errors before rendering", () => {
-		expect(subagentErrorPresentation("Permission denied while opening file", t)).toMatchObject({
+		const failed = { status: "failed" as const, generation: 1 };
+		expect(
+			subagentErrorPresentation({ ...failed, errorMessage: "Permission denied while opening file" }, t),
+		).toMatchObject({
 			label: "activityPanel.subagents.errorPermission",
 		});
-		expect(subagentErrorPresentation("network timeout", t)).toMatchObject({
+		expect(subagentErrorPresentation({ ...failed, errorMessage: "network timeout" }, t)).toMatchObject({
 			label: "activityPanel.subagents.errorConnection",
 		});
-		expect(subagentErrorPresentation("x".repeat(500), t)?.detail).toHaveLength(360);
+		expect(subagentErrorPresentation({ ...failed, errorMessage: "x".repeat(500) }, t)?.detail).toHaveLength(360);
+		expect(
+			subagentErrorPresentation({ ...failed, errorCode: "AI_TIMEOUT", errorMessage: "token limit" }, t)?.label,
+		).toBe("activityPanel.subagents.errorConnection");
+		expect(
+			subagentErrorPresentation({ ...failed, errorCode: "INTERNAL_SECRET", errorMessage: "api_key=private" }, t)
+				?.detail,
+		).toBe("activityPanel.subagents.errorUnknown");
 	});
 });

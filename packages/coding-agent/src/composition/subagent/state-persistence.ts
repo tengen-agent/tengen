@@ -8,6 +8,7 @@ import type { SubagentDeliveryMarker } from "@tengen/runtime-subagents";
 import { z } from "zod";
 import type { CodingAgentSubagentSnapshot } from "../../runtime-contracts/index.js";
 import { createLocalSubagentId } from "./local-id.js";
+import { writeScopeSchema } from "./managed-task-context.js";
 
 export const CODING_AGENT_SUBAGENT_STATE_CUSTOM_TYPE = "subagent_state_v1";
 
@@ -22,7 +23,11 @@ const SubagentUsageSchema = z
 		costTotal: z.number().finite(),
 	})
 	.strict();
-const grantSchema = z.strictObject({ policy: z.string(), follow: z.boolean() });
+const grantSchema = z.strictObject({
+	policy: z.string(),
+	follow: z.boolean(),
+	writeScope: writeScopeSchema.optional(),
+});
 export type SubagentGrant = z.infer<typeof grantSchema>;
 const SubagentSnapshotSchema = z
 	.object({
@@ -39,6 +44,7 @@ const SubagentSnapshotSchema = z
 		endedAt: z.number().finite().optional(),
 		finalText: z.string().optional(),
 		errorMessage: z.string().optional(),
+		errorCode: z.string().optional(),
 		usage: SubagentUsageSchema,
 		generation: z.number().int().nonnegative(),
 		todoProgress: z

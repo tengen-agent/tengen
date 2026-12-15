@@ -1,8 +1,10 @@
+import type { TodoItem } from "@shared/store/todo-atoms";
 import type { ActivityWorkspace } from "@shared/workspace/activity-workspace";
 import { createContext, useContext } from "react";
 
 export interface ActivityPanelContextValue {
 	workspace: ActivityWorkspace;
+	viewerTodos?: readonly TodoItem[];
 	/** 知识库会话：面板仅展示 knowledge-history。 */
 	knowledgeHistory: boolean;
 }

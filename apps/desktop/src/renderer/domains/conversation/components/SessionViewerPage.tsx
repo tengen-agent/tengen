@@ -18,19 +18,22 @@ import { TranscriptConversation } from "./TranscriptConversation";
 export function SessionViewerPage(): JSX.Element {
 	const { t } = useTranslation("chat");
 	const navigate = useNavigate();
-	const isSubagent = useSearch({ strict: false }).origin === "subagent";
+	const origin = useSearch({ strict: false }).origin;
 	const activeRuntimeIds = useActiveSessionRuntimeIds();
 	const surface = useThemeSurface("chat.sessionViewerPage");
 	const model = useSessionViewerPageModel();
+	const isSubagent = origin === "subagent" || /(?:^|[\\/])\.subagents[\\/]/u.test(model.path);
 	const setHeaderRight = useSetAtom(pageHeaderRightSlotAtom);
 	const workspace = useMemo(() => {
+		// 子会话是文件查看器，不属于仍在后台活跃的父 Runtime。
+		if (isSubagent) return createActivityWorkspace(model.path || "viewer:unbound", null);
 		const cwd = model.kbCwd || model.imCwd || null;
 		return createActivityWorkspace(
 			cwd ?? model.path ?? (model.isKnowledge ? "knowledge:unbound" : "viewer:unbound"),
 			cwd,
 			activeRuntimeIds,
 		);
-	}, [activeRuntimeIds, model.imCwd, model.isKnowledge, model.kbCwd, model.path]);
+	}, [activeRuntimeIds, isSubagent, model.imCwd, model.isKnowledge, model.kbCwd, model.path]);
 	const header = useMemo(
 		() => (
 			<div className="flex items-center gap-2 text-[12px] text-muted-foreground">
@@ -113,15 +116,12 @@ export function SessionViewerPage(): JSX.Element {
 				<TranscriptConversation feedKey={model.path || null} messages={model.messages} workspace={workspace} />
 			}
 			activityPanel={
-				model.isKnowledge ? (
-					<ActivityPanel
-						workspace={workspace}
-						enablePluginTabs={false}
-						knowledgeHistory
-					/>
-				) : (
-					<ActivityPanel workspace={workspace} enablePluginTabs={false} />
-				)
+				<ActivityPanel
+					workspace={workspace}
+					enablePluginTabs={false}
+					knowledgeHistory={!isSubagent && model.isKnowledge}
+					viewerTodos={isSubagent ? model.todoItems : undefined}
+				/>
 			}
 		/>
 	);

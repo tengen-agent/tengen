@@ -248,6 +248,23 @@ function extractDiffStats(details: Record<string, unknown>): ToolCallUiDetails["
 	return { additions, deletions };
 }
 
+function extractSubagentResult(details: Record<string, unknown>): ToolCallUiDetails["subagentResult"] {
+	if (details.result_count !== 0) return undefined;
+	const { status, result_status: availability } = details;
+	if (availability === "not_ready" && (status === "queued" || status === "pending" || status === "running"))
+		return { status };
+	if (availability === "empty" && status === "completed") return { status };
+	if (availability !== "unavailable") return undefined;
+	if (status === "interrupted") return { status };
+	if (status !== "failed") return undefined;
+	const error = asRecord(details.error);
+	return {
+		status,
+		errorMessage: typeof error?.message === "string" ? error.message : undefined,
+		errorCode: typeof error?.code === "string" ? error.code : undefined,
+	};
+}
+
 export function extractToolUiDetails(result: unknown, details: unknown): ToolCallUiDetails | undefined {
 	const resultRecord = asRecord(result);
 	const detailsRecord = asRecord(details) ?? asRecord(resultRecord?.details);
@@ -260,6 +277,7 @@ export function extractToolUiDetails(result: unknown, details: unknown): ToolCal
 	const knowledge = extractKnowledge(detailsRecord);
 	const planReview = extractPlanReview(detailsRecord);
 	const toolSearch = parseToolSearchDetails(detailsRecord);
+	const subagentResult = extractSubagentResult(detailsRecord);
 	const ansiOutput =
 		typeof detailsRecord.ansiOutput === "string" && detailsRecord.ansiOutput.length > 0
 			? detailsRecord.ansiOutput
@@ -273,6 +291,7 @@ export function extractToolUiDetails(result: unknown, details: unknown): ToolCal
 		knowledge === undefined &&
 		planReview === undefined &&
 		toolSearch === undefined &&
+		subagentResult === undefined &&
 		ansiOutput === undefined &&
 		codemode === undefined
 	)
@@ -286,6 +305,7 @@ export function extractToolUiDetails(result: unknown, details: unknown): ToolCal
 		...(planReview !== undefined ? { planReview } : {}),
 		...(knowledge !== undefined ? { knowledge } : {}),
 		...(toolSearch !== undefined ? { toolSearch } : {}),
+		...(subagentResult !== undefined ? { subagentResult } : {}),
 		...(ansiOutput !== undefined ? { ansiOutput } : {}),
 		...(codemode !== undefined ? { codemode } : {}),
 	};

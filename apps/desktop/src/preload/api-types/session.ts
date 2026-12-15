@@ -28,7 +28,7 @@ import type {
 	SessionStateSnapshot,
 	SettingsPatch,
 } from "@tengen/runtime-core";
-import type { HistoryWindowPage, HistoryWindowWire } from "../../shared/history-window.js";
+import type { HistoryWindowPage, HistoryWindowWire, SessionViewerSnapshot } from "../../shared/history-window.js";
 import type { DesktopMcpAppResourceRead, DesktopMcpAppSurface, DesktopMcpAppToolCall } from "../../shared/mcp-app.js";
 import type {
 	DesktopMcpElicitationRequest,
@@ -344,7 +344,7 @@ export interface DesktopSessionApi {
 	 * session-file lock, so IM-owned sessions (sidecar may be actively
 	 * writing) can be viewed live without conflict.
 	 */
-	openViewer(path: string, mode?: "preview"): Promise<{ history: HistoryEntry[]; previewId?: string }>;
+	openViewer(path: string, mode?: "preview"): Promise<SessionViewerSnapshot & { previewId?: string }>;
 	openHistoryWindow(path: string, runtimeId?: string): Promise<HistoryWindowWire | undefined>;
 	readHistoryPage(handleId: string, page: number): Promise<HistoryWindowPage>;
 	readHistoryToolText(handleId: string, toolCallId: string): Promise<string>;
@@ -354,5 +354,5 @@ export interface DesktopSessionApi {
 	 * whenever the underlying .jsonl is written. Returns an unsubscribe
 	 * function — caller MUST call it on unmount to release the fs.watch.
 	 */
-	subscribeViewer(path: string, handler: (snapshot: { history: HistoryEntry[] }) => void): Promise<() => void>;
+	subscribeViewer(path: string, handler: (snapshot: SessionViewerSnapshot) => void): Promise<() => void>;
 }

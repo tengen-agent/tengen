@@ -169,6 +169,25 @@ it("普通会话连续派发后直接打开尚未落盘的子代理，恢复已�
 	expect(screen.getByLabelText("2 次子代理派发").textContent).toBe("2");
 });
 
+it("失败原因直接可见，追加失败保留此前的结果，重新运行不显示旧失败", () => {
+	const task = child("a", "检查实现");
+	const store = setup([call("a")], [task]);
+	const failed = { ...task, status: "failed" as const, generation: 1, errorMessage: "读取配置失败 Bearer secret" };
+	act(() => store.set(subagentsBySessionAtom, new Map([["parent", [failed]]])));
+	const reason = screen.getByText(/读取配置失败/);
+	expect(reason.textContent).not.toContain("secret");
+	expect(reason.title).not.toContain("secret");
+	expect(screen.getByRole("button", { name: /检查实现.*读取配置失败/ }).getAttribute("aria-label")).not.toContain("secret");
+	const retry = { ...failed, generation: 3, resultCount: 1, errorCode: "SESSION_BUSY", errorMessage: "[object Object]" };
+	act(() => store.set(subagentsBySessionAtom, new Map([["parent", [retry]]])));
+	expect(screen.getByText("续做失败")).toBeTruthy();
+	expect(screen.getByText(/上一轮会话尚未结束/)).toBeTruthy();
+	expect(screen.getByText("已保留 1 轮结果")).toBeTruthy();
+	act(() => store.set(subagentsBySessionAtom, new Map([["parent", [{ ...retry, status: "running" as const }]]])));
+	expect(screen.queryByText(/上一轮会话尚未结束/)).toBeNull();
+	expect(screen.getByText("1 轮结果")).toBeTruthy();
+});
+
 it("父会话收起过程后仍显示批量派发的失败和运行中成员", () => {
 	setup(
 		[call("batch", "dispatch_workflows")],

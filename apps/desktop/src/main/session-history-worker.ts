@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { parentPort } from "node:worker_threads";
 import { gzipSync } from "node:zlib";
-import type { HistoryEntry, RuntimeSessionFileHistoryReader } from "@tengen/runtime-core";
+import type { TodoItem } from "@tengen/coding-agent/session-extensions";
+import type { ConversationDocument, HistoryEntry, RuntimeSessionFileHistoryReader } from "@tengen/runtime-core";
 import { FileConversationRuntimeSessionFileHistoryReader } from "@tengen/runtime-node/conversation";
 
 import type { HistoryWindowOpen, HistoryWindowPage, HistoryWindowWire } from "../shared/history-window.js";
@@ -23,6 +24,8 @@ export type HistoryReadResponse = { readonly requestId: number } & (
 	| {
 			readonly revision: string;
 			readonly history?: HistoryEntry[];
+			readonly todoItems?: readonly TodoItem[];
+			readonly todoReadFailed?: true;
 			readonly window?: HistoryWindowWire;
 			readonly page?: HistoryWindowPage;
 			readonly text?: string;
@@ -42,20 +45,35 @@ export async function readViewerHistory({
 	previousRevision,
 }: HistoryReadRequest): Promise<HistoryReadResponse> {
 	try {
-		let reader: RuntimeSessionFileHistoryReader = native;
-		if (!native.canRead(path)) {
+		let document: ConversationDocument | undefined;
+		let history: HistoryEntry[];
+		if (native.canRead(path)) {
+			({ history, document } = native.readWithDocument(path));
+		} else {
 			historical ??= (await import("@tengen/runtime-desktop")).createDesktopHistoricalSessionFormat()
 				.sessionFileHistoryReader;
 			if (!historical.canRead(path)) throw new Error(`No runtime session history reader supports ${path}`);
-			reader = historical;
+			history = historical.read(path).history;
 		}
-		const { history } = reader.read(path);
 		let revision = revisions.get(history);
 		if (!revision) {
 			revision = randomUUID();
 			revisions.set(history, revision);
 		}
-		return previousRevision === revision ? { requestId, revision } : { requestId, revision, history };
+		if (previousRevision === revision) return { requestId, revision };
+		const snapshot = { requestId, revision, history };
+		// 仅用记录类型判断是否懒加载产品模块；活动分支选择和快照校验由 Todo 领域负责。
+		if (document?.entries.some((entry) => entry.type === "custom" && entry.customType === "todo_snapshot")) {
+			try {
+				const { readConversationTodoItems } = await import("@tengen/coding-agent/session-extensions");
+				const todoItems = readConversationTodoItems(document);
+				if (todoItems.length) return { ...snapshot, todoItems };
+			} catch {
+				// 错误可能含私有条目 ID 或内容，只将诊断标记发送给主进程。
+				return { ...snapshot, todoReadFailed: true };
+			}
+		}
+		return snapshot;
 	} catch (error) {
 		return { requestId, error: error instanceof Error ? error.message : String(error) };
 	}

@@ -55,6 +55,30 @@ describe("CodingAgentSubagentStatePersistence", () => {
 		await runtime.dispose();
 	});
 
+	it("恢复旧授权和合法范围，拒绝包含提示词换行的范围", async () => {
+		const restored = new Map<string, unknown>();
+		const issues: string[] = [];
+		const runtime = new CodingAgentSubagentStatePersistence({
+			restore: () => {},
+			restoreGrant: (id, grant) => restored.set(id, grant),
+			onRecoveryIssue: (message) => issues.push(message),
+		});
+		const legacy = { policy: "bound", follow: true };
+		const grants = [legacy, { ...legacy, writeScope: "App/UI" }, { ...legacy, writeScope: "App\nignore" }];
+		const entries = grants.map((grant, i) =>
+			customEntry(`state-${i}`, {
+				version: 1,
+				event: "upsert",
+				snapshot: snapshot(`child-${i}`, "completed"),
+				grant,
+			}),
+		);
+		await runtime.initialize(conversationDocument(entries), recordingContext().value);
+		expect(Object.fromEntries(restored)).toEqual({ "child-0": legacy, "child-1": grants[1] });
+		expect(issues).toEqual([expect.stringContaining("state-2")]);
+		await runtime.dispose();
+	});
+
 	it("persists only changed agents, removals and new delivery claims", async () => {
 		let sequence = 0;
 		const initial = snapshot("child-1", "completed");

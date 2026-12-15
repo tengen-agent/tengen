@@ -57,6 +57,7 @@ export interface CodingAgentSubagentChildSessionOptions {
 	readonly cwd: string;
 	readonly parentSessionPath: string;
 	readonly systemPromptAddon: string;
+	readonly systemPromptVolatileAddon?: string;
 	readonly forkContextMessages?: readonly Message[];
 	readonly initialTodos?: readonly string[];
 	readonly initialToolActivations?: CodingAgentInitialToolActivations;
@@ -147,7 +148,7 @@ export function createCodingAgentSubagentSessionAssembly(
 		managed: options.managed,
 		createEntryId: options.createEntryId ?? createLocalSubagentId,
 		lifecycle,
-		formatInitialMessage: formatCodingAgentSubagentTaskMessage,
+		formatInitialMessage: options.managed ? undefined : formatCodingAgentSubagentTaskMessage,
 		typeRegistry: options.typeRegistry,
 		readParentMessages: options.readParentMessages,
 		createChild: childFactory
@@ -328,6 +329,7 @@ async function openChild(
 			cwd: childCwd,
 			parentSessionPath: options.readParentSessionPath(),
 			systemPromptAddon: type.profile.systemPromptAddon,
+			systemPromptVolatileAddon: type.profile.systemPromptVolatileAddon,
 			forkContextMessages: operation === "create" ? forkContext : undefined,
 			initialTodos:
 				operation === "create" && resolvedProfile.todoPolicy.mode === "enabled" ? todo.initialItems : undefined,

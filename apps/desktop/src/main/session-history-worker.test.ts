@@ -81,6 +81,63 @@ it("keeps the native revision through duplicate notifications and partial writes
 	}
 });
 
+it("原生查看器随待办快照更新和清空，损坏的待办不影响消息读取", async () => {
+	const rootDir = await mkdtemp(join(import.meta.dirname, ".viewer-"));
+	const repository = new FileConversationRepository({ rootDir });
+	try {
+		const sessionId = "child";
+		await repository.create({ sessionId, createdAt: 1 });
+		await repository.append(sessionId, 0, [
+			{
+				type: "message.appended",
+				sessionId,
+				turnId: "turn-1",
+				timestamp: 2,
+				message: { role: "user", content: "检查任务", timestamp: 2 },
+			},
+		]);
+		const path = repository.resolveConversationPath(sessionId);
+		async function appendTodos(revision: number, items: unknown) {
+			await repository.execute(sessionId, revision, {
+				type: "custom.append",
+				entryId: `todo-${revision}`,
+				customType: "todo_snapshot",
+				data: { items, lockedBy: null },
+				timestamp: "2026-07-28T00:00:00.000Z",
+			});
+		}
+		const todo = { id: 1, content: "读取配置", status: "in_progress" };
+		await appendTodos(1, [todo]);
+		const first = await readViewerHistory({ requestId: 1, path });
+		if ("error" in first) throw new Error(first.error);
+		expect(first).toMatchObject({ history: [{ message: { content: "检查任务" } }], todoItems: [todo] });
+		expect(first).not.toHaveProperty("document");
+		expect(await readViewerHistory({ requestId: 2, path, previousRevision: first.revision })).toEqual({
+			requestId: 2,
+			revision: first.revision,
+		});
+		const done = { ...todo, status: "done" };
+		await appendTodos(2, [done]);
+		const updated = await readViewerHistory({ requestId: 3, path, previousRevision: first.revision });
+		if ("error" in updated) throw new Error(updated.error);
+		expect(updated).toMatchObject({ history: first.history, todoItems: [done] });
+		await appendTodos(3, []);
+		const cleared = await readViewerHistory({ requestId: 4, path, previousRevision: updated.revision });
+		expect(cleared).toEqual({ requestId: 4, revision: expect.any(String), history: first.history });
+		await appendTodos(4, [{ ...todo, status: "private-data" }]);
+		const damaged = await readViewerHistory({ requestId: 5, path });
+		expect(damaged).toEqual({
+			requestId: 5,
+			revision: expect.any(String),
+			history: first.history,
+			todoReadFailed: true,
+		});
+	} finally {
+		await repository.close();
+		await rm(rootDir, { recursive: true, force: true });
+	}
+});
+
 it("opens native and legacy snapshots off-thread without changing files and recovers from a bad path", async () => {
 	const packageDir = fileURLToPath(new URL("../../", import.meta.url));
 	const rootDir = await mkdtemp(join(packageDir, ".viewer-worker-"));
@@ -189,6 +246,22 @@ it("opens native and legacy snapshots off-thread without changing files and reco
 		viewer.closeWindow(opened.handleId);
 		await expect(viewer.readPage(opened.handleId, 0)).rejects.toThrow(/Invalid history page/);
 		expect(await readFile(legacy, "utf8")).toBe(text);
+
+		// 跨线程加载产品投影，验证打包后的公开入口也能解析只有待办的子会话。
+		const childId = "child-worker";
+		const todo = { id: 1, content: "核对变更", status: "pending" };
+		await repository.create({ sessionId: childId, createdAt: 1 });
+		await repository.execute(childId, 0, {
+			type: "custom.append",
+			entryId: "todo-1",
+			customType: "todo_snapshot",
+			data: { items: [todo], lockedBy: null },
+			timestamp,
+		});
+		expect(await viewer.open(repository.resolveConversationPath(childId))).toEqual({
+			history: [],
+			todoItems: [todo],
+		});
 	} finally {
 		viewer.reset();
 		await repository.close();

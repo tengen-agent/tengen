@@ -1,6 +1,7 @@
 import type { TabBarDragEvent, TabBarItem } from "@shared/components/ui/tab-bar";
 import type { ActivityTabKey } from "@shared/lib/project-profile";
 import type { FloatingActivityTabPlacement } from "@shared/store/atoms";
+import type { TodoItem } from "@shared/store/todo-atoms";
 import type { ActivityWorkspace } from "@shared/workspace/activity-workspace";
 import type { ConversationScenario } from "@tengen-agent/plugin-sdk";
 import type { RefObject } from "react";
@@ -10,6 +11,8 @@ import type { HiddenTabEntry } from "../PluginTabPicker";
 
 export interface ActivityPanelProps {
 	workspace: ActivityWorkspace;
+	/** 只读查看器没有可订阅的 Runtime，按文件快照展示待办。 */
+	viewerTodos?: readonly TodoItem[];
 	enablePluginTabs?: boolean;
 	knowledgeHistory?: boolean;
 	/** Host-selected static abilities. Omitted means every built-in contribution. */

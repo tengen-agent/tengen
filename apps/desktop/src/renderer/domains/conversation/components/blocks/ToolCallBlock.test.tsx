@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { atom, createStore, Provider } from "jotai";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { ConversationFeedContext, createConversationFeed } from "../../conversation-view/feed";
+import { extractToolUiDetails } from "../../services/chat-service";
 import { registerHistoryToolText } from "../../services/history-window-view";
 import { MessageExpansionScope } from "../message-list/expansionStore";
 import { WorkSegmentRenderer } from "../message-list/WorkSegmentRenderer";
@@ -53,6 +54,44 @@ function delayedRead(load: () => Promise<string>): ToolCallBlock {
 	registerHistoryToolText(block, load);
 	return block;
 }
+
+describe("读取子代理结果", () => {
+	const block: ToolCallBlock = {
+		type: "tool_call",
+		toolCallId: "check",
+		toolName: "subagent_master",
+		args: { action: "result", id: "task" },
+		status: "success",
+		result: "Model status message",
+	};
+	it.each([
+		["running", "not_ready", "子代理仍在执行，完成后将自动通知。"],
+		["queued", "not_ready", "子代理正在排队，完成后将自动通知。"],
+		["pending", "not_ready", "子代理正在启动，完成后将自动通知。"],
+		["completed", "empty", "子代理已完成，但没有返回正文。"],
+		["interrupted", "unavailable", "子代理已中断，没有可用结果。"],
+	])("展开 %s 的查询只显示本地化状态，历史回放与实时一致", async (status, result_status, label) => {
+		const details = { status, result_status, result_count: 0 };
+		const uiDetails = extractToolUiDetails({ details }, undefined);
+		expect(extractToolUiDetails(undefined, details)).toEqual(uiDetails);
+		const { container } = renderInWorkspace({ ...block, uiDetails });
+		await userEvent.setup().click(screen.getByRole("button"));
+		expect(screen.getByText(label)).toBeTruthy();
+		expect(container.textContent).not.toContain(block.result);
+	});
+	it("嵌入展示失败任务的原因，不吞掉查询错误、正文或不匹配的状态", () => {
+		const details = { status: "failed", result_status: "unavailable", result_count: 0, error: { message: "模型不可用" } };
+		const uiDetails = extractToolUiDetails(undefined, details);
+		const view = render(<EmbeddedToolCallBlockView block={{ ...block, uiDetails }} />);
+		expect(screen.getByText(/子代理执行失败.*模型不可用/)).toBeTruthy();
+		view.rerender(<EmbeddedToolCallBlockView block={{ ...block, uiDetails, status: "error", isError: true, result: "NOT_FOUND" }} />);
+		expect(screen.getByText("NOT_FOUND")).toBeTruthy();
+		expect(screen.getByText(i18n.t("chat:toolCall.error"))).toBeTruthy();
+		view.rerender(<EmbeddedToolCallBlockView block={{ ...block, result: "成功正文" }} />);
+		expect(screen.getByText("成功正文")).toBeTruthy();
+		expect(extractToolUiDetails(undefined, { ...details, result_status: "not_ready" })).toBeUndefined();
+	});
+});
 
 describe("大型历史工具结果", () => {
 	it("展开才读取，保留复制所需的原始空白，收起即移除正文，重开重新读取", async () => {

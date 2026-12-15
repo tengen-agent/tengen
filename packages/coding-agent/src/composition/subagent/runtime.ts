@@ -116,7 +116,7 @@ export class CodingAgentSubagentRuntime
 			typeRegistry: registry,
 			maxConcurrent: options.maxConcurrent,
 			lifecycle: options.lifecycle,
-			formatInitialMessage: options.formatInitialMessage,
+			formatInitialMessage: options.formatInitialMessage ?? (managed ? (_snapshot, message) => message : undefined),
 			onError: options.onError,
 			onNotify: (agents) => {
 				const snapshots = this.project(agents);
@@ -314,9 +314,9 @@ function guardChild(handle: SubagentChildHandle, managed: ManagedDispatch, type:
 	const prompt = handle.prompt.bind(handle);
 	return {
 		...handle,
-		prompt: async (text) => {
+		prompt: (text) => {
 			managed.require(handle.sessionId, type);
-			await prompt(text);
+			return prompt(text);
 		},
 	};
 }
@@ -360,6 +360,7 @@ function recoveryFailure(snapshot: CodingAgentSubagentSnapshot, errorMessage: st
 	return {
 		...snapshot,
 		status: "failed",
+		errorCode: undefined,
 		endedAt: Date.now(),
 		errorMessage,
 		generation: snapshot.generation + 1,

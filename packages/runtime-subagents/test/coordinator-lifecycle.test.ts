@@ -101,6 +101,27 @@ describe("SubagentCoordinator lifecycle", () => {
 		);
 	});
 
+	it("只公开嵌套错误的安全消息和错误码，未知对象不直接字符串化", async () => {
+		const { coordinator } = createFixture({
+			factory: {
+				async create({ taskName }) {
+					if (taskName === "unknown") throw { details: "private" };
+					throw {
+						error: { code: "UNAUTHORIZED", message: "Denied: Bearer secret token=secret", details: "private" },
+					};
+				},
+			},
+		});
+		coordinator.spawnMany([request("nested"), request("unknown")]);
+		await waitUntil(() => coordinator.list().every(({ status }) => status === "failed"));
+		expect(coordinator.get("nested")).toMatchObject({
+			errorCode: "UNAUTHORIZED",
+			errorMessage: "Denied: Bearer [REDACTED] token=[REDACTED]",
+		});
+		expect(coordinator.get("unknown")?.errorMessage).toBe("Subagent failed without an error message");
+		await coordinator.dispose();
+	});
+
 	it("fails and disposes the child when start lifecycle blocks", async () => {
 		const fixture = createFixture({
 			lifecycle: {

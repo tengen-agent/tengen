@@ -66,6 +66,9 @@ export interface ToolCallUiDetails {
 	planReview?: PlanReviewResolution;
 	knowledge?: KnowledgeToolUiDetails;
 	toolSearch?: ToolSearchUiDetails;
+	subagentResult?:
+		| { status: "queued" | "pending" | "running" | "completed" | "interrupted" }
+		| { status: "failed"; errorCode?: string; errorMessage?: string };
 	/** 命令输出带 ANSI SGR 样式的展示文本，仅供桌面卡片渲染终端高亮。 */
 	ansiOutput?: string;
 	codemode?: CodemodeUiDetails;

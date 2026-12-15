@@ -47,8 +47,8 @@ function task(title: string, file?: string): SubagentTask {
 		sessionFile: file,
 	};
 }
-function snapshot(text: string) {
-	return { history: [{ type: "message", entryId: "entry", message: { role: "user", content: text, timestamp: 1 } }] };
+function snapshot(text: string, todoItems?: { id: number; content: string; status: "pending" | "in_progress" | "done" }[]) {
+	return { history: [{ type: "message", entryId: "entry", message: { role: "user", content: text, timestamp: 1 } }], ...(todoItems ? { todoItems } : {}) };
 }
 function setup() {
 	const store = createStore();
@@ -122,6 +122,21 @@ it("恢复快照使用当时的职责、别名和完整模型键，轮数不取�
 	});
 });
 
+it.each([undefined, "[object Object]", "Subagent failed without an error message", "No failure details available."])(
+	"旧记录缺少失败原因时给出说明，后续失败展示保留结果和错误码：%s", (errorMessage) => {
+	const { wrapper, store } = setup();
+	const failed = { ...task("历史检查"), status: "failed" as const, generation: 1, errorMessage };
+	store.set(subagentsBySessionAtom, new Map([["one", [failed]]]));
+	const { container } = render(<WorkflowTabPanel />, { wrapper });
+	expect(screen.getByText("未能获取具体失败原因。")).toBeTruthy();
+	expect(container.textContent).not.toContain("[object Object]");
+	const next = { ...failed, generation: 2, resultCount: 1, errorCode: "SESSION_BUSY" };
+	act(() => store.set(subagentsBySessionAtom, new Map([["one", [next]]])));
+	expect(screen.getByText("续做失败")).toBeTruthy();
+	expect(screen.getByText("已保留 1 轮结果")).toBeTruthy();
+	expect(screen.getByText(/上一轮会话尚未结束.*SESSION_BUSY/)).toBeTruthy();
+});
+
 it("失败提醒直达子代理标签而非后台任务；同名子代理只停止所选运行时的任务", async () => {
 	const { wrapper, store, workspace, watchers } = setup();
 	store.set(
@@ -158,6 +173,29 @@ it("失败提醒直达子代理标签而非后台任务；同名子代理只停�
 	expect(screen.getByRole("button", { name: /测试.*已中断/ })).toBeTruthy();
 	expect(screen.getByRole("button", { name: /检查.*失败/ })).toBeTruthy();
 	expect(watchers.size).toBe(0);
+});
+
+it("详情展示所选子会话自己的待办，状态更新和切换不残留旧项", async () => {
+	const { store, session, wrapper, watchers } = setup();
+	store.set(subagentsBySessionAtom, new Map([["one", [task("检查", "first")]], ["two", [task("测试", "second")]]]));
+	session.openViewer.mockResolvedValueOnce({ history: [], todoItems: [{ id: 1, content: "整理检查结果", status: "in_progress" }] });
+	render(<WorkflowTabPanel />, { wrapper });
+	expect(await screen.findByText("整理检查结果")).toBeTruthy();
+	expect(screen.getByRole("listitem").textContent).toContain(chat.activityPanel.todo.statusInProgress);
+	const summary = screen.getByText(chat.activityPanel.tabs.todo);
+	const disclosure = summary.closest("details");
+	expect(disclosure?.open).toBe(true);
+	fireEvent.click(summary);
+	expect(disclosure?.open).toBe(false);
+	fireEvent.click(summary);
+	expect(disclosure?.open).toBe(true);
+	const first = watchers.get("first")!;
+	act(() => first({ history: [], todoItems: [{ id: 1, content: "整理检查结果", status: "done" }] }));
+	expect(screen.getByRole("listitem").textContent).toContain(chat.activityPanel.todo.statusDone);
+	fireEvent.click(screen.getByRole("button", { name: /测试/ }));
+	expect(screen.queryByText("整理检查结果")).toBeNull();
+	act(() => first(snapshot("旧记录", [{ id: 2, content: "过期任务", status: "pending" }])));
+	expect(screen.queryByText("过期任务")).toBeNull();
 });
 
 it("先显示选择态再读取；推送优先于初始快照，切换后旧消息不能覆盖新记录", async () => {

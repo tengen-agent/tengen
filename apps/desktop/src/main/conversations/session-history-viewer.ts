@@ -2,13 +2,16 @@ import { watch } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
-import type { HistoryEntry } from "@tengen/runtime-core";
-import type { HistoryWindowOpen, HistoryWindowPage, HistoryWindowWire } from "../../shared/history-window.js";
+import type {
+	HistoryWindowOpen,
+	HistoryWindowPage,
+	HistoryWindowWire,
+	SessionViewerSnapshot,
+} from "../../shared/history-window.js";
 import { getApplicationCacheService } from "../cache/application-cache-service.js";
 import type { HistoryReadRequest, HistoryReadResponse, HistoryWindowQuery } from "../session-history-worker.js";
 
 const HOST_DIR = dirname(fileURLToPath(import.meta.url));
-type Snapshot = { history: HistoryEntry[] };
 type ReadResult = Exclude<HistoryReadResponse, { error: string }>;
 
 /** 每个宿主共享一条只读线程；不让同步 JSONL 解析和历史投影阻塞主进程。 */
@@ -89,13 +92,24 @@ export class SessionHistoryViewer {
 		}
 	}
 
-	async open(path: string): Promise<Snapshot> {
-		const { history } = await this.read(path);
-		if (!history) throw new Error("Missing initial history snapshot");
-		return { history };
+	async open(path: string): Promise<SessionViewerSnapshot> {
+		const snapshot = this.snapshot(await this.read(path));
+		if (!snapshot) throw new Error("Missing initial history snapshot");
+		return snapshot;
 	}
 
-	subscribe(path: string, send: (id: string, snapshot: Snapshot) => void): string {
+	private snapshot(result: ReadResult): SessionViewerSnapshot | undefined {
+		const { history, todoItems } = result;
+		if (!history) return undefined;
+		if (result.todoReadFailed) {
+			const error = new Error("Failed to read viewer todo snapshot");
+			error.name = "ViewerTodoReadError";
+			this.onWatchError(error);
+		}
+		return todoItems?.length ? { history, todoItems } : { history };
+	}
+
+	subscribe(path: string, send: (id: string, snapshot: SessionViewerSnapshot) => void): string {
 		const id = `viewer-${++this.sequence}`;
 		let revision: string | undefined;
 		let timer: NodeJS.Timeout | undefined;
@@ -106,10 +120,12 @@ export class SessionHistoryViewer {
 			reading = true;
 			dirty = false;
 			try {
-				const snapshot = await this.read(path, revision);
-				if (this.subscriptions.has(id) && snapshot.history) {
-					send(id, { history: snapshot.history });
-					revision = snapshot.revision;
+				const result = await this.read(path, revision);
+				if (!this.subscriptions.has(id)) return;
+				const snapshot = this.snapshot(result);
+				if (snapshot) {
+					send(id, snapshot);
+					revision = result.revision;
 				}
 			} catch (error) {
 				// 文件可能正被替换；保留已有视图，下次通知仍可重试。

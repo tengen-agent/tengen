@@ -15,6 +15,7 @@ export interface SubagentTask {
 	endedAt?: number;
 	finalText?: string;
 	errorMessage?: string;
+	errorCode?: string;
 	generation: number;
 	/** Workflow children mirror their todo progress (display only). */
 	todoProgress?: { done: number; total: number };

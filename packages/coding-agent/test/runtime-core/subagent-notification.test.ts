@@ -3,6 +3,41 @@ import { describe, expect, it } from "vitest";
 import { buildSubagentNotification } from "../../src/composition/subagent/notification.js";
 
 describe("subagent notification projection", () => {
+	it("受管通知区分空正文和续做失败，不引导读取不存在的结果", () => {
+		const agent = {
+			id: "child-1",
+			taskName: "inspect",
+			path: "/root/inspect",
+			agentType: "explorer",
+			task: "inspect",
+			parentSessionId: "parent",
+			startedAt: 1,
+			generation: 1,
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costTotal: 0 },
+			status: "completed" as const,
+			resultCount: 0,
+		};
+		const empty = buildSubagentNotification([agent], true).text;
+		expect(empty).not.toContain("action=result");
+		expect(empty).toContain("no reply text");
+		const failed = buildSubagentNotification(
+			[
+				{
+					...agent,
+					status: "failed",
+					generation: 2,
+					resultCount: 1,
+					errorMessage: "Session busy",
+					errorCode: "SESSION_BUSY",
+				},
+			],
+			true,
+		).text;
+		expect(failed).toContain("result_count: 1");
+		expect(failed).toContain("SESSION_BUSY");
+		expect(failed).toContain("action=result");
+	});
+
 	it("preserves the model-visible protocol outside the scheduling runtime", () => {
 		const agent: SubagentSnapshot = {
 			id: "child-1",

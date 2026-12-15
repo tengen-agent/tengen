@@ -235,24 +235,34 @@ export class FileConversationRuntimeSessionFileHistoryReader implements RuntimeS
 	}
 
 	read(sessionPath: string): { history: HistoryEntry[] } {
+		return { history: this.readEntry(sessionPath).history };
+	}
+
+	/** 供宿主在同一版文档上投影额外状态；返回的文档和历史均与只读缓存共享。 */
+	readWithDocument(sessionPath: string): { history: HistoryEntry[]; document: ConversationDocument } {
+		const { history, document } = this.readEntry(sessionPath);
+		return { history, document };
+	}
+
+	private readEntry(sessionPath: string): FileHistoryCacheEntry {
 		const key = resolve(sessionPath);
 		const cached = this.cache.get(key);
 		if (cached) {
 			const stats = statSync(key);
 			if (stats.ino === cached.ino && stats.size === cached.size && stats.mtimeMs === cached.mtimeMs) {
 				this.remember(key, cached);
-				return { history: cached.history };
+				return cached;
 			}
 			if (stats.ino === cached.ino && stats.size > cached.size) {
 				const extended = extendFileHistory(key, cached, stats);
 				if (extended) {
 					this.remember(key, extended);
-					return { history: extended.history };
+					return extended;
 				}
 			}
 			this.cache.delete(key);
 		}
-		return { history: this.readWhole(key).history };
+		return this.readWhole(key);
 	}
 
 	private readWhole(sessionPath: string): FileHistoryCacheEntry {

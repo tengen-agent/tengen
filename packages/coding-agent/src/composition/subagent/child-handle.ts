@@ -1,7 +1,7 @@
 import type { AssistantMessage, Message } from "@tengen/ai";
 import type { RuntimeActiveSession } from "@tengen/runtime-core";
 import type { SessionContextRecord } from "@tengen/runtime-core/kernel";
-import type { SubagentChildHandle, SubagentUsageSnapshot } from "@tengen/runtime-subagents";
+import type { SubagentChildHandle, SubagentPromptOutcome, SubagentUsageSnapshot } from "@tengen/runtime-subagents";
 import {
 	CODING_AGENT_TODO_READ,
 	readCodingAgentTodoObservation,
@@ -38,9 +38,16 @@ export function createCodingAgentSubagentChildHandle(
 		sessionId: options.session.sessionId,
 		sessionFile: options.sessionFile,
 		tryInject: options.tryInject,
-		prompt: async (text) => {
+		prompt: async (text): Promise<SubagentPromptOutcome> => {
 			start = options.session.readMessages().length;
-			await options.session.prompt({ text });
+			const outcome = await options.session.prompt({ text });
+			if (outcome && typeof outcome === "object" && "status" in outcome) {
+				if (outcome.status === "failed") {
+					return { status: "failed", error: "error" in outcome ? outcome.error : undefined };
+				}
+				if (outcome.status === "cancelled" || outcome.status === "queued") return { status: outcome.status };
+			}
+			return { status: "completed" };
 		},
 		sendMessage: async (text) => {
 			options.appendContext([contextRecord("subagent-message", text)]);

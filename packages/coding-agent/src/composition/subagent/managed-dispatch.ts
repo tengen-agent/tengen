@@ -4,6 +4,7 @@ import type { CodingAgentSubagentSnapshot, CodingAgentWorkflowDispatchRequest } 
 import { resolveSubagentDefinitions, type SubagentDefinition } from "../../runtime-contracts/subagent-catalog.js";
 import type { CodingAgentSubagentProfile } from "../contracts/index.js";
 import { choicesFor, compileRole, type ManagedSubagentSource, modelKey, selectModel } from "./managed-policy.js";
+import { managedTaskContext, writeScopeSchema } from "./managed-task-context.js";
 import type { DispatchItem } from "./master-tool.js";
 
 import type { SubagentGrant } from "./state-persistence.js";
@@ -16,24 +17,18 @@ type Metadata = Pick<
 interface Allocation {
 	role: Role;
 	metadata: Metadata;
-	policy: string;
+	grant: SubagentGrant;
 	history?: readonly Message[];
 	generation: number;
-	follow: boolean;
 }
 function canonical(name: string) {
 	return name.normalize("NFKC").trim().toLowerCase();
 }
-function writeScope(scope: string | undefined) {
-	const path = scope && canonical(scope).replaceAll("\\", "/").replace(/\/+$/, "");
-	if (
-		!path ||
-		path.startsWith("/") ||
-		path.includes(":") ||
-		path.split("/").some((n) => !n || n === "." || n === ".." || /[?*]/.test(n))
-	)
-		throw new Error("Each writable task needs a relative scope path");
-	return `${path}/`;
+function parseWriteScope(scope: string | undefined) {
+	if (scope === undefined) return undefined;
+	const parsed = writeScopeSchema.safeParse(scope);
+	if (!parsed.success) throw new Error("Expected a relative scope path");
+	return parsed.data;
 }
 function writes(role: Role) {
 	const p = role.profile;
@@ -43,10 +38,15 @@ function policy(role: Role, source: ManagedSubagentSource) {
 	const { systemPromptAddon: _, ...profile } = role.profile;
 	return JSON.stringify([profile, source.readMode()]);
 }
-function bindModel(role: Role, selected: ReturnType<typeof selectModel>): Role {
+function bindTask(role: Role, selected: ReturnType<typeof selectModel>, id: string, grant: SubagentGrant): Role {
 	return {
 		...role,
-		profile: { ...role.profile, selectedModel: selected.model, selectedThinkingLevel: selected.thinkingLevel },
+		profile: {
+			...role.profile,
+			selectedModel: selected.model,
+			selectedThinkingLevel: selected.thinkingLevel,
+			systemPromptVolatileAddon: managedTaskContext(id, role.id, grant.writeScope),
+		},
 	};
 }
 
@@ -57,8 +57,7 @@ export class ManagedDispatch {
 	private readonly recovered = new Map<string, Metadata>();
 	readonly grants = new Map<string, SubagentGrant>();
 	grant(id: string) {
-		const allocation = this.allocations.get(id);
-		return allocation ? { policy: allocation.policy, follow: allocation.follow } : this.grants.get(id);
+		return this.allocations.get(id)?.grant ?? this.grants.get(id);
 	}
 	constructor(
 		readonly source: ManagedSubagentSource,
@@ -147,26 +146,33 @@ export class ManagedDispatch {
 				const compiled = compileRole(role, this.source);
 				if (item.todos && compiled.profile.todoPolicy?.mode !== "enabled") throw new Error("POLICY_DENIED: todo");
 				const selected = selectModel(role, this.source, item.model, item.thinking_level);
-				return { item, role, compiled, selected, id: this.createId(), fingerprint: policy(compiled, this.source) };
+				const grant: SubagentGrant = {
+					policy: policy(compiled, this.source),
+					follow: (item.model ?? role.models.default) === "parent",
+					writeScope: parseWriteScope(item.scope),
+				};
+				return { item, role, compiled, selected, id: this.createId(), grant };
 			} catch (error) {
 				throw new Error(`tasks[${index}]: ${error instanceof Error ? error.message : "invalid task"}`);
 			}
 		});
 		const writable = plans.filter((plan) => writes(plan.compiled));
 		if (writable.length > 1) {
-			const scopes = writable.map((plan) => writeScope(plan.item.scope));
+			const scopes = writable.map(({ grant }) => {
+				if (!grant.writeScope) throw new Error("Each writable task needs a relative scope path");
+				return `${canonical(grant.writeScope)}/`;
+			});
 			if (scopes.some((a, i) => scopes.some((b, j) => i !== j && a.startsWith(b))))
 				throw new Error("Overlapping write scopes");
 		}
 		const history = plans.some((p) => p.role.context === "full") ? [...(await this.readHistory())] : undefined;
 		const batchId = items.length > 1 ? this.createId() : undefined;
 		const requests = plans.map(
-			({ item, role, compiled, selected, id, fingerprint }): CodingAgentWorkflowDispatchRequest => {
+			({ item, role, compiled, selected, id, grant }): CodingAgentWorkflowDispatchRequest => {
 				this.registry.upsert(compiled);
 				this.allocations.set(id, {
-					role: bindModel(compiled, selected),
-					follow: (item.model ?? role.models.default) === "parent",
-					policy: fingerprint,
+					role: bindTask(compiled, selected, id, grant),
+					grant,
 					generation: -1,
 					metadata: {
 						alias: item.name?.trim(),
@@ -181,7 +187,7 @@ export class ManagedDispatch {
 					taskName: `task_${id.toLowerCase().replace(/[^a-z0-9_]/g, "_")}`,
 					agentType: item.type,
 					title: item.summary,
-					message: item.scope ? `Write scope: ${item.scope}\n\n${item.prompt}` : item.prompt,
+					message: item.prompt,
 					todos: item.todos ?? [],
 					originToolCallId: origin,
 					batchId,
@@ -206,13 +212,13 @@ export class ManagedDispatch {
 		const grant = this.grants.get(id);
 		if (!allocation && recovered?.modelKey && grant) {
 			const selected = selectModel(role, this.source, recovered.modelKey, recovered.thinkingLevel);
-			allocation = { role: bindModel(current, selected), metadata: recovered, generation: -1, ...grant };
+			allocation = { role: bindTask(current, selected, id, grant), metadata: recovered, generation: -1, grant };
 			if (grant.policy !== policy(current, this.source)) throw new Error("POLICY_DENIED: recovered policy changed");
 			this.allocations.set(id, allocation);
 			this.registry.upsert(current);
 		}
 		if (!allocation) throw new Error("NOT_RESUMABLE: original permissions unavailable");
-		if (allocation.policy !== policy(current, this.source))
+		if (allocation.grant.policy !== policy(current, this.source))
 			throw new Error("POLICY_DENIED: capabilities changed; dispatch again");
 		const selected = allocation.role.profile.selectedModel;
 		if (
@@ -226,7 +232,7 @@ export class ManagedDispatch {
 			// 跟随项绑定受理时的模型；父级后来切换模型不应改写已排队的选择。
 			if (
 				!selected ||
-				!allocation.follow ||
+				!allocation.grant.follow ||
 				!role.models.allowParent ||
 				!this.source.readModels().some((m) => modelKey(m) === modelKey(selected))
 			)

@@ -32,6 +32,7 @@ const CodingAgentSubagentSnapshotSchema = Type.Object(
 		endedAt: Type.Optional(Type.Number()),
 		finalText: Type.Optional(Type.String()),
 		errorMessage: Type.Optional(Type.String()),
+		errorCode: Type.Optional(Type.String()),
 		usage: Type.Object(
 			{
 				input: Type.Number(),
