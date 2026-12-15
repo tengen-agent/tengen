@@ -157,31 +157,9 @@ function textRevision(text: string | undefined): string {
 	return `${text.length}:${lineBreaks}:${hash >>> 0}`;
 }
 
-function blockRevision(block: ContentBlock): string {
-	switch (block.type) {
-		case "text":
-		case "thinking":
-			return `${block.type}:${block.id}:${textRevision(block.text)}`;
-		case "tool_call":
-			return [
-				block.type,
-				block.toolCallId,
-				block.status,
-				textRevision(block.result),
-				textRevision(block.uiDetails?.diff),
-				block.cards?.length ?? 0,
-				block.imagePreviews?.length ?? (block.imagePreview ? 1 : 0),
-				block.mcpApp ? 1 : 0,
-				block.uiDetails?.planReview?.decision ?? "",
-			].join(":");
-		case "tool_result":
-			return `${block.type}:${block.toolCallId}:${textRevision(block.content)}`;
-		case "error":
-			return `${block.type}:${block.id}:${textRevision(block.text)}`;
-		case "compaction":
-			return `${block.type}:${block.id}:${block.status}`;
-	}
-}
+// 过程块的实际高度还取决于展开状态。同一行滚出再滚入可复用测量；
+// 重建后不能继承上次展开的高度，也不应为缓存键读取隐藏的工具输出或思考全文。
+let nextProcessRevision = 0;
 
 function itemRevision(item: ChatConversationItem): string {
 	const cached = itemRevisionCache.get(item);
@@ -199,13 +177,17 @@ function itemRevision(item: ChatConversationItem): string {
 			item.settingsAssistTabId ?? "",
 		].join(":");
 	} else if (item.kind === "agent") {
-		revision = [
-			item.phase,
-			item.blocks.map(blockRevision).join("|"),
-			textRevision(item.text),
-			item.toolCallPresentations?.map((presentation) => presentation.toolCallId).join(",") ?? "",
-			item.turnFileChanges ? `${item.turnFileChanges.turnId}:${item.turnFileChanges.files.length}` : "",
-		].join(":");
+		if (!item.blocks.every((block) => block.type === "text")) {
+			revision = `process:${++nextProcessRevision}`;
+		} else {
+			revision = [
+				item.phase,
+				item.blocks.map((block) => `${block.id}:${textRevision(block.text)}`).join("|"),
+				item.blocks.length ? "" : textRevision(item.text),
+				item.toolCallPresentations?.map((presentation) => presentation.toolCallId).join(",") ?? "",
+				item.turnFileChanges ? `${item.turnFileChanges.turnId}:${item.turnFileChanges.files.length}` : "",
+			].join(":");
+		}
 	} else {
 		const summary =
 			"summary" in item.event && typeof item.event.summary === "string" ? item.event.summary : undefined;

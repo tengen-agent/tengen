@@ -231,6 +231,56 @@ describe("AgentMessage parts", () => {
 		expect(screen.queryByText("完成")).toBeNull();
 	});
 
+	it("已完成的长回复滚回视口不重读折叠阶段，展开和同 ID 的新内容仍正确", async () => {
+		const store = createStore();
+		let reads = 0;
+		const message = (count: number) => createConversationAgentMessage({
+			id: "long-reply",
+			blocks: [
+				...Array.from({ length: count }, (_, index) => [
+					{
+						type: "tool_call" as const, toolName: "progress", toolCallId: `p${index}`, status: "success" as const,
+						args: { get label() { reads++; return `检查第 ${index + 1} 项`; } },
+					},
+					{
+						type: "tool_call" as const, toolName: "read", toolCallId: `r${index}`, status: "success" as const,
+						args: { path: `item${index}.ts` },
+					},
+				]).flat(),
+				{ type: "text", id: "conclusion", text: `已核对 ${count} 项` },
+			],
+		});
+		const view = (item: typeof reply) => (
+			<Provider store={store}>
+				<Row message={item}>
+					<AgentMessage.Root><AgentMessage.Fold /><AgentMessage.Content /></AgentMessage.Root>
+				</Row>
+			</Provider>
+		);
+		const original = message(24);
+		const { rerender } = render(view(original));
+		expect(screen.getByLabelText("24 个工具").textContent).toBe("24");
+		// 标题用于阶段展示与计数，但两者不应各读一遍完整过程。
+		const firstReads = reads;
+		expect(firstReads).toBeLessThanOrEqual(24);
+		rerender(<></>);
+		expect(screen.queryByText("已核对 24 项")).toBeNull();
+		rerender(view(original));
+		expect(screen.getByText("已核对 24 项")).toBeTruthy();
+		expect(reads).toBe(firstReads);
+		await userEvent.click(screen.getByRole("button", { name: /运行完成/ }));
+		expect(screen.getByText("检查第 24 项")).toBeTruthy();
+		rerender(view(message(2)));
+		expect(screen.queryByText("检查第 24 项")).toBeNull();
+		expect(screen.getByText("已核对 2 项")).toBeTruthy();
+		rerender(<></>);
+		store.set(chatDisplayPreferencesAtom, { processDisplayMode: "flat" });
+		rerender(view(original));
+		expect(screen.getByRole("button", { name: /运行完成/ }).getAttribute("aria-expanded")).toBe("true");
+		expect(screen.queryByText("检查第 24 项")).toBeNull();
+		expect(screen.getByText("已核对 24 项")).toBeTruthy();
+	});
+
 	it("过程显示设为平铺或关键工具优先时，完成后过程区默认保持展开", () => {
 		const store = createStore();
 		store.set(chatDisplayPreferencesAtom, { processDisplayMode: "flat" });

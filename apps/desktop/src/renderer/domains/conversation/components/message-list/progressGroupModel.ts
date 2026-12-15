@@ -165,7 +165,8 @@ export function groupBlocksForWork(
 
 	const segments: WorkSegment[] = [];
 	/** 当前阶段（progress 已开组）；null = 尚未开组，走启发式兜底。 */
-	let stage: { id: string; label?: string } | null = null;
+	let stage: { id: string; label: string } | null = null;
+	const stageSegments = new Map<string, ProgressGroupSegment[]>();
 	let current: ProgressGroupSegment | null = null;
 	let fallback: GroupBlock[] = [];
 	let sequence = 0;
@@ -180,13 +181,15 @@ export function groupBlocksForWork(
 		fallback = [];
 	};
 
-	const hasSegmentForStage = (stageId: string): boolean =>
-		segments.some((segment) => segment.type === "progress_group" && segment.stageId === stageId);
-
 	const flushCurrent = (): void => {
 		if (!current) return;
 		// 空组只在该阶段还没有任何 segment 时保留（agent 只报了一句就直接作答）。
-		if (current.blocks.length > 0 || !hasSegmentForStage(current.stageId)) segments.push(current);
+		const parts = stageSegments.get(current.stageId);
+		if (current.blocks.length > 0 || !parts) {
+			segments.push(current);
+			if (parts) parts.push(current);
+			else stageSegments.set(current.stageId, [current]);
+		}
 		current = null;
 	};
 
@@ -207,14 +210,13 @@ export function groupBlocksForWork(
 	/** 关闭当前阶段：改写同 stageId 的所有 segment 的标题并标记完成。 */
 	const closeStage = (summary?: string): void => {
 		flushCurrent();
-		const stageId = stage?.id;
-		stage = null;
-		if (!stageId) return;
-		for (const segment of segments) {
-			if (segment.type !== "progress_group" || segment.stageId !== stageId) continue;
+		if (!stage) return;
+		// 同一阶段可能被独立卡片分成多段；按阶段定位，不重扫已关闭的前缀。
+		for (const segment of stageSegments.get(stage.id) ?? []) {
 			segment.closed = true;
 			if (summary) segment.summary = summary;
 		}
+		stage = null;
 	};
 
 	for (const block of groupDispatches(blocks)) {

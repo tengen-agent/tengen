@@ -177,26 +177,63 @@ export function createSeededConversationDocument(
 	};
 }
 
+interface ValidationNode {
+	readonly entry: ConversationDocumentEntry;
+	readonly children: ValidationNode[];
+	start: number;
+	end: number;
+}
+
+/** 用非递归深度优先序为每棵子树标出闭区间，长链和多次压缩都只需线性工作量。 */
+function indexValidationForest(entries: readonly ConversationDocumentEntry[]): Map<string, ValidationNode> {
+	const byId = new Map<string, ValidationNode>();
+	for (const entry of entries) {
+		if (byId.has(entry.id)) throw new Error(`Conversation document entry already exists: ${entry.id}`);
+		byId.set(entry.id, { entry, children: [], start: 0, end: 0 });
+	}
+	const stack: ValidationNode[] = [];
+	for (const node of byId.values()) {
+		const parentId = node.entry.parentId;
+		const parent = parentId ? byId.get(parentId) : undefined;
+		// 暂将缺父节点视作根，等按输入顺序检查到它时再报错。
+		if (parent) parent.children.push(node);
+		else stack.push(node);
+	}
+	let position = 0;
+	while (stack.length > 0) {
+		const node = stack[stack.length - 1];
+		if (node.start === 0) {
+			node.start = ++position;
+			for (const child of node.children) stack.push(child);
+		} else {
+			node.end = position;
+			stack.pop();
+		}
+	}
+	return byId;
+}
+
 /** 校验独立于持久化格式的 Conversation Document 图约束。 */
 export function assertConversationDocumentGraph(
 	entries: readonly ConversationDocumentEntry[],
 	activeLeafId: string | null,
 ): void {
-	const byId = new Map<string, ConversationDocumentEntry>();
-	for (const entry of entries) {
-		if (byId.has(entry.id)) throw new Error(`Conversation document entry already exists: ${entry.id}`);
-		byId.set(entry.id, entry);
-	}
-	for (const entry of entries) {
+	const byId = indexValidationForest(entries);
+	for (const node of byId.values()) {
+		const { entry } = node;
 		if (entry.parentId && !byId.has(entry.parentId)) {
 			throw new Error(`Conversation document parent does not exist: ${entry.parentId}`);
 		}
-		const ancestors = new Set<string>([entry.id]);
-		let parentId = entry.parentId;
-		while (parentId) {
-			if (ancestors.has(parentId)) throw new Error(`Conversation document contains a cycle at ${parentId}`);
-			ancestors.add(parentId);
-			parentId = byId.get(parentId)?.parentId ?? null;
+		// 每个节点至多有一个父节点，从所有根不可达就说明父链存在环。
+		// 只在非法输入上追溯一次，保留从当前记录出发遇到的第一个重复 ID。
+		if (node.start === 0) {
+			const ancestors = new Set<string>([entry.id]);
+			let parentId = entry.parentId;
+			while (parentId) {
+				if (ancestors.has(parentId)) throw new Error(`Conversation document contains a cycle at ${parentId}`);
+				ancestors.add(parentId);
+				parentId = byId.get(parentId)?.entry.parentId ?? null;
+			}
 		}
 		if (entry.type === "branch_summary" && entry.fromId !== "root" && !byId.has(entry.fromId)) {
 			throw new Error(`Conversation document branch summary source does not exist: ${entry.fromId}`);
@@ -205,13 +242,12 @@ export function assertConversationDocumentGraph(
 			throw new Error(`Conversation document label target does not exist: ${entry.targetId}`);
 		}
 		if (entry.type === "compaction") {
-			if (!byId.has(entry.firstKeptEntryId)) {
+			const kept = byId.get(entry.firstKeptEntryId);
+			if (!kept) {
 				throw new Error(`Conversation document first kept entry does not exist: ${entry.firstKeptEntryId}`);
 			}
-			if (
-				!isAncestorOrSelf(byId, entry.firstKeptEntryId, entry.id) &&
-				!isAncestorOrSelf(byId, entry.id, entry.firstKeptEntryId)
-			) {
+			// 同一分支的子树区间必然嵌套，不同分支则互斥。空 ID 与旧父链遍历一致，不能作为边界。
+			if (!entry.id || !entry.firstKeptEntryId || node.end < kept.start || kept.end < node.start) {
 				throw new Error(
 					`Conversation document first kept entry is not on the same branch: ${entry.firstKeptEntryId}`,
 				);
@@ -388,17 +424,4 @@ function selectBranchIds(document: ConversationDocument): readonly string[] {
 		current = current.parentId ? byId.get(current.parentId) : undefined;
 	}
 	return ids;
-}
-
-function isAncestorOrSelf(
-	byId: ReadonlyMap<string, ConversationDocumentEntry>,
-	ancestorId: string,
-	descendantId: string,
-): boolean {
-	let currentId: string | null = descendantId;
-	while (currentId) {
-		if (currentId === ancestorId) return true;
-		currentId = byId.get(currentId)?.parentId ?? null;
-	}
-	return false;
 }

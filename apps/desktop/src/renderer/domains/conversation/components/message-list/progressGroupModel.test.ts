@@ -53,6 +53,28 @@ describe("groupBlocksForWork", () => {
 		expect(result[1].blocks).toHaveLength(1);
 	});
 
+	it("关闭阶段只更新它自己的所有分段，不覆盖先前阶段的摘要", () => {
+		const result = stages(
+			[
+				progress({ label: "读取" }),
+				tool("read"),
+				progress({ summary: "已读取配置", label: "修改" }),
+				tool("edit"),
+				{ type: "compaction", id: "boundary", status: "success" },
+				tool("write"),
+				progress({ summary: "修改了两处", label: "验证" }),
+				tool("bash"),
+			],
+			true,
+		);
+		expect(result.map(({ summary, closed }) => [summary, closed])).toEqual([
+			["已读取配置", true],
+			["修改了两处", true],
+			["修改了两处", true],
+			[undefined, false],
+		]);
+	});
+
 	it("正文文本隐式关闭最后一个阶段，标题退回 label", () => {
 		const [stage] = stages([progress({ label: "整理数据" }), tool("read"), text("整理完成")]);
 		expect(stage.closed).toBe(true);

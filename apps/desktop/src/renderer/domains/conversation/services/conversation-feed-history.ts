@@ -25,7 +25,7 @@ export function mergeHistorySnapshot(
 	const incomingIds = new Set(incoming.map((item) => item.id));
 	const merged = incoming.map((durable) => {
 		const current = currentById.get(durable.id);
-		if (!current) return durable;
+		if (!current || current === durable) return durable;
 		// A reply waiting for an automatic retry stays in progress; history only holds the failed attempt.
 		if (current.id === state.awaitingRetry?.id) return current;
 		return mergeDurableItem(current, durable, state.activeTurnId);

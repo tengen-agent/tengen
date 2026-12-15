@@ -61,6 +61,65 @@ describe("message height estimates", () => {
 		expect(estimate).toBeLessThan(300);
 	});
 
+	it("opens and remeasures tool-heavy history without reading collapsed payloads", () => {
+		let reads = 0;
+		const payload = () => {
+			reads++;
+			return "x".repeat(8192);
+		};
+		const history = () =>
+			Array.from({ length: 100 }, (_, i) =>
+				createConversationAgentMessage({
+					id: `history-${i}`,
+					text: "",
+					blocks: [
+						{
+							type: "thinking",
+							id: `t-${i}`,
+							get text() {
+								return payload();
+							},
+						},
+						{
+							type: "tool_call",
+							toolName: "edit",
+							toolCallId: `e-${i}`,
+							status: "success",
+							args: {},
+							get result() {
+								return payload();
+							},
+							uiDetails: {
+								get diff() {
+									return payload();
+								},
+							},
+						},
+						{
+							type: "tool_result",
+							toolName: "edit",
+							toolCallId: `e-${i}`,
+							isError: false,
+							get content() {
+								return payload();
+							},
+						},
+					],
+				}),
+			);
+		const messages = history();
+		const scope = "large-folded-history";
+		const estimates = buildMessageHeightEstimates(messages, scope);
+		expect(reads).toBe(0);
+		const row = document.createElement("div");
+		row.dataset.index = "99";
+		Object.defineProperty(row, "offsetHeight", { value: 1800 });
+		createMessageItemSizeRecorder(messages, scope)(row, "offsetHeight");
+		expect(buildMessageHeightEstimates(messages, scope).at(-1)).toBe(1800);
+		expect(buildMessageHeightEstimates(history(), scope)).toEqual(estimates);
+		expect(reads).toBe(0);
+	});
+
 	it("keeps an approved plan entry separate from surrounding collapsed tool activity", () => {
 		const message = createConversationAgentMessage({
 			id: "approved-plan-agent",

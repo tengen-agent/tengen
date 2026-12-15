@@ -28,21 +28,35 @@ const PROMPT_ATTACHMENT_REFERENCE_TYPE = "prompt_attachment_reference";
 const PROMPT_REJECTED_TYPE = "prompt_rejected";
 const TURN_FAILED_TYPE = "turn_failed";
 
-export function selectConversationDocumentBranch(document: ConversationDocument): ConversationDocumentEntry[] {
-	const byId = new Map(document.entries.map((entry) => [entry.id, entry]));
+function indexEntries(document: ConversationDocument): Map<string, ConversationDocumentEntry> {
+	const byId = new Map<string, ConversationDocumentEntry>();
+	for (const entry of document.entries) byId.set(entry.id, entry);
+	return byId;
+}
+
+function collectBranch(
+	leafId: string | null,
+	byId: ReadonlyMap<string, ConversationDocumentEntry>,
+): ConversationDocumentEntry[] {
 	const branch: ConversationDocumentEntry[] = [];
-	let current = document.activeLeafId ? byId.get(document.activeLeafId) : undefined;
+	let current = leafId ? byId.get(leafId) : undefined;
 	while (current) {
-		branch.unshift(current);
+		branch.push(current);
 		current = current.parentId ? byId.get(current.parentId) : undefined;
 	}
-	return branch;
+	return branch.reverse();
+}
+
+export function selectConversationDocumentBranch(document: ConversationDocument): ConversationDocumentEntry[] {
+	return collectBranch(document.activeLeafId, indexEntries(document));
 }
 
 export function projectConversationDocumentHistory(document: ConversationDocument): HistoryEntry[] {
-	const branch = selectConversationDocumentBranch(document);
-	const byId = new Map(document.entries.map((entry) => [entry.id, entry]));
-	const allUserEntries = document.entries.filter(isVisibleUserMessageEntry);
+	const byId = indexEntries(document);
+	const branch = collectBranch(document.activeLeafId, byId);
+	// 单链上不存在其他版本，无需再为每条用户消息分配候选组。
+	const versions =
+		branch.length === 0 || branch.length === document.entries.length ? undefined : indexUserVersions(document, byId);
 	const history: HistoryEntry[] = [];
 
 	for (const entry of branch) {
@@ -58,8 +72,7 @@ export function projectConversationDocumentHistory(document: ConversationDocumen
 				message: entry.message,
 			};
 			if (entry.message.role === "user") {
-				const branchInfo = buildUserBranch(entry, byId, allUserEntries);
-				if (branchInfo) historyEntry.branch = branchInfo;
+				historyEntry.branch = buildUserBranch(entry, versions?.get(entry.id));
 			}
 			history.push(historyEntry);
 			continue;
@@ -149,50 +162,63 @@ function isTransparentTreeEntry(entry: ConversationDocumentEntry): boolean {
 function structuralParentId(
 	entry: ConversationDocumentEntry,
 	byId: ReadonlyMap<string, ConversationDocumentEntry>,
+	transparentParents: Map<string, string | null>,
 ): string | null {
 	let currentId = entry.parentId;
+	const path: string[] = [];
 	while (currentId) {
+		const cached = transparentParents.get(currentId);
+		if (cached !== undefined) {
+			currentId = cached;
+			break;
+		}
 		const parent = byId.get(currentId);
-		if (!parent) return currentId;
-		if (!isTransparentTreeEntry(parent)) return currentId;
+		if (!parent || !isTransparentTreeEntry(parent)) break;
+		path.push(currentId);
 		currentId = parent.parentId;
 	}
-	return null;
+	// 多个编辑版本可能共享一条很长的元数据路径，每条透明边只向上遍历一次。
+	const parentId = currentId || null;
+	for (const id of path) transparentParents.set(id, parentId);
+	return parentId;
 }
 
-function isAncestorOf(
-	ancestorId: string,
-	nodeId: string,
+function indexUserVersions(
+	document: ConversationDocument,
 	byId: ReadonlyMap<string, ConversationDocumentEntry>,
-): boolean {
-	let current = byId.get(nodeId);
-	while (current?.parentId) {
-		if (current.parentId === ancestorId) return true;
-		current = byId.get(current.parentId);
+): Map<string, ConversationDocumentEntry[]> {
+	const transparentParents = new Map<string, string | null>();
+	const groups = new Map<string | null, ConversationDocumentEntry[]>();
+	const versions = new Map<string, ConversationDocumentEntry[]>();
+	for (const entry of document.entries) {
+		if (!isVisibleUserMessageEntry(entry)) continue;
+		const parentId = structuralParentId(entry, byId, transparentParents);
+		const candidates = groups.get(parentId);
+		if (candidates) candidates.push(entry);
+		else groups.set(parentId, [entry]);
 	}
-	return false;
+	for (const candidates of groups.values()) {
+		if (candidates.length > 1) {
+			for (const candidate of candidates) versions.set(candidate.id, candidates);
+		}
+	}
+	return versions;
 }
 
 function buildUserBranch(
 	entry: ConversationDocumentEntry,
-	byId: ReadonlyMap<string, ConversationDocumentEntry>,
-	allUserEntries: readonly ConversationDocumentEntry[],
-): HistoryMessageBranch | undefined {
-	const parentId = structuralParentId(entry, byId);
-	const candidates = allUserEntries.filter((candidate) => structuralParentId(candidate, byId) === parentId);
-	if (candidates.length === 0) return undefined;
+	candidates: readonly ConversationDocumentEntry[] | undefined,
+): HistoryMessageBranch {
+	if (!candidates) return { siblings: [entry.id], index: 0 };
+	// 用户消息自身是非透明节点。同一结构父级下的用户消息不可能互为祖先，
+	// 在活动路径上至多命中其中一个；仅对这组候选做直接兄弟优先和时间排序。
 	const directSiblings = candidates.filter((candidate) => candidate.parentId === entry.parentId);
-	const versions =
-		directSiblings.length > 1
-			? directSiblings
-			: candidates.filter(
-					(candidate) =>
-						!candidates.some((other) => other.id !== candidate.id && isAncestorOf(other.id, candidate.id, byId)),
-				);
-	versions.sort((left, right) => new Date(left.timestamp).getTime() - new Date(right.timestamp).getTime());
-	const siblings = versions.map((candidate) => candidate.id);
-	const index = siblings.indexOf(entry.id);
-	return index < 0 ? undefined : { siblings, index };
+	const versions = directSiblings.length > 1 ? directSiblings : candidates;
+	const siblings = versions
+		.map(({ id, timestamp }) => ({ id, time: Date.parse(timestamp) }))
+		.sort((left, right) => left.time - right.time)
+		.map(({ id }) => id);
+	return { siblings, index: siblings.indexOf(entry.id) };
 }
 
 function parseAssistantTurnTiming(entry: ConversationDocumentCustomEntry): AssistantTurnTiming | undefined {

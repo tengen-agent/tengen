@@ -68,6 +68,42 @@ describe("chat message usage projection", () => {
 		expect(messages[1]).toMatchObject({ kind: "agent", usages: [first, second] });
 	});
 
+	it("restores long multi-call turns without replacing recorded user times or the first model", () => {
+		const entries: HistoryEntry[] = [];
+		for (let i = 0; i < 2_000; i++) {
+			const turnId = `turn-${i}`;
+			entries.push({
+				type: "message",
+				entryId: `u-${i}`,
+				turnId,
+				message: { role: "user", content: "question", timestamp: i },
+			});
+			for (let j = 0; j < 5; j++) {
+				entries.push({
+					type: "message",
+					turnId,
+					message: { ...assistant("part", usage({ input: j })), model: `model-${i}-${j}` },
+				});
+			}
+			entries.push({
+				type: "assistant_turn_timing",
+				timing: { startedAt: i + 10, endedAt: i + 15, durationMs: 5 },
+				timestamp: new Date(i + 15).toISOString(),
+			});
+		}
+		const items = fullHistoryToChat(entries);
+		expect(items).toHaveLength(4_000);
+		for (const i of [0, 1000, 1999]) {
+			expect(items[2 * i]).toMatchObject({ kind: "user", timestamp: i, model: { id: `model-${i}-0` } });
+			expect(items[2 * i + 1]).toMatchObject({
+				kind: "agent",
+				startedAt: i + 10,
+				endedAt: i + 15,
+				usages: Array.from({ length: 5 }, (_, input) => ({ input })),
+			});
+		}
+	});
+
 	it("projects persisted full history and live final messages with the same usage shape", () => {
 		const first = usage({ input: 20, cacheRead: 70, cacheWrite: 10, cacheUsageReporting: "read-write" });
 		const second = usage({ input: 50, cacheRead: 50, cacheUsageReporting: "read-only" });

@@ -38,6 +38,7 @@ export function useMessageListScrollModel({
 		resetKey: sessionId,
 		layoutResizing: activityPanelResizing || contentLayout?.resizing,
 		rememberVisibleItem: contentLayout !== null,
+		measurementWidth: contentLayout?.measurementWidth,
 		initialTargetKey,
 		getItemKey: getMessageKey,
 		onInitialTargetHandled,

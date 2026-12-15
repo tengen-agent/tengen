@@ -334,11 +334,18 @@ export function useSessionOpener(): SessionOpenerController {
 			// rows from the items it starts with, and history inserted above shown rows later
 			// cannot be placed without visible corrections while scrolling up (ADR-0147).
 			let previewPresentation: Promise<void> | undefined;
+			let preview:
+				| {
+						id: string;
+						history: DesktopSessionAttachmentSnapshot["history"];
+						items: ReturnType<typeof fullHistoryToChat>;
+				  }
+				| undefined;
 			if (stageExistingSessionOpen) {
 				markSessionSwitch("session-preview-history-start");
 				const previewRevision = nextConversationHistoryRevision();
 				previewPresentation = window.tengen.session
-					.openViewer(sessionPath)
+					.openViewer(sessionPath, "preview")
 					.then(async (snapshot) => {
 						markSessionSwitch("session-preview-history-loaded");
 						if (myOpenToken !== getOpenSessionToken()) {
@@ -356,6 +363,8 @@ export function useSessionOpener(): SessionOpenerController {
 							items: previewMessages,
 							revision: previewRevision,
 						});
+						if (snapshot.previewId)
+							preview = { id: snapshot.previewId, history: snapshot.history, items: previewMessages };
 						markSessionSwitch("session-preview-history-committed");
 						const paintBarrierResult = await waitForCommittedPaint();
 						if (myOpenToken === getOpenSessionToken()) {
@@ -536,11 +545,33 @@ export function useSessionOpener(): SessionOpenerController {
 			// History and the running Turn's replay arrive as one snapshot (ADR-0146). The
 			// Turn is rebuilt from its events alone, so the snapshot has no gap or overlap.
 			const applyAttachSnapshot = (snapshot: DesktopSessionAttachmentSnapshot): void => {
+				const base = preview;
+				preview = undefined;
+				const prefix = snapshot.reusePrefix;
+				if (
+					prefix &&
+					(!base ||
+						prefix.previewId !== base.id ||
+						!Number.isSafeInteger(prefix.count) ||
+						prefix.count <= 0 ||
+						prefix.count > base.history.length)
+				) {
+					throw new Error("Session history preview does not match the attachment snapshot");
+				}
+				const confirmed = base && prefix?.count === base.history.length && snapshot.history.length === 0;
 				const revision = nextConversationHistoryRevision();
 				const attach = (): void => {
 					const store = getDefaultStore();
 					const shown = store.get(conversationFeedAtom).items;
-					const items = fullHistoryToChat(snapshot.history);
+					// 工具结果、重试、压缩可以跨越前缀边界，变化时必须按原顺序一起映射。
+					const items = confirmed
+						? base.items
+						: fullHistoryToChat(
+								base && prefix
+									? base.history.slice(0, prefix.count).concat(snapshot.history)
+									: snapshot.history,
+							);
+					if (confirmed) markSessionSwitch("session-history-preview-reused");
 					markSessionSwitch("session-history-mapped");
 					startTransition(() => {
 						dispatchConversationFeed(
@@ -564,7 +595,7 @@ export function useSessionOpener(): SessionOpenerController {
 				};
 				// A new session has nothing to map, and a running Turn streams onto this
 				// snapshot, so neither waits.
-				if (sessionPath === undefined || snapshot.runningTurnId) {
+				if (sessionPath === undefined || snapshot.runningTurnId || confirmed) {
 					attach();
 					return;
 				}
@@ -583,10 +614,14 @@ export function useSessionOpener(): SessionOpenerController {
 				markSessionSwitch("session-subscribe-start");
 				let unsubscribeFn: () => void;
 				try {
-					unsubscribeFn = await window.tengen.session.attach(sessionId, {
-						onSnapshot: applyAttachSnapshot,
-						onEvent: createSessionEventHandler(sessionId),
-					});
+					unsubscribeFn = await window.tengen.session.attach(
+						sessionId,
+						{
+							onSnapshot: applyAttachSnapshot,
+							onEvent: createSessionEventHandler(sessionId),
+						},
+						preview?.id,
+					);
 				} catch (error) {
 					failSessionHydration("subscribe", error);
 					return false;

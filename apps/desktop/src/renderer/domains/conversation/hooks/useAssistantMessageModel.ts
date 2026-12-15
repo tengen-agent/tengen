@@ -1,7 +1,7 @@
 import type { TextBlock } from "@shared/conversation";
 import type { ChatAgentMessageViewModel } from "@shared/store/atoms";
 import { chatDisplayPreferencesAtom, pluginToolCallSlotsAtom } from "@shared/store/atoms";
-import { useAtomValue } from "jotai";
+import { atom, useAtomValue } from "jotai";
 import { useMemo } from "react";
 import {
 	findLastProcessBlockIndex,
@@ -13,9 +13,43 @@ import {
 	standaloneToolCallIdsOf,
 } from "../components/message-list/messageBlockModel";
 import { summarizeProcessBlocks } from "../components/message-list/processSummaryModel";
-import { groupBlocksForWork } from "../components/message-list/progressGroupModel";
+import {
+	type GroupBlocksForWorkOptions,
+	groupBlocksForWork,
+	type WorkSegment,
+} from "../components/message-list/progressGroupModel";
 import type { AssistantMessageModel } from "../components/message-list/types";
 import { pinApprovedPlanBlocks } from "../services/plan-review";
+
+const customToolNamesAtom = atom((get) => new Set(get(pluginToolCallSlotsAtom).map((slot) => slot.toolName)));
+
+interface ProcessModel {
+	readonly processSegments: WorkSegment[];
+	readonly processSummary: AssistantMessageModel["processSummary"];
+	readonly workFoldCount: number;
+}
+
+interface CompletedProcess {
+	readonly toolNames: ReadonlySet<string>;
+	readonly presentations: ChatAgentMessageViewModel["toolCallPresentations"];
+	readonly options: GroupBlocksForWorkOptions;
+	readonly model: ProcessModel;
+}
+
+// 虚拟列表会卸载整行。只弱引用已完成的块快照，按块数轮换，避免历史越长分组副本越多。
+const MAX_CACHED_BLOCKS = 8_192;
+let completedProcesses = new WeakMap<ChatAgentMessageViewModel["blocks"], CompletedProcess>();
+let cachedBlocks = 0;
+
+function rememberProcess(blocks: ChatAgentMessageViewModel["blocks"], process: CompletedProcess): void {
+	if (blocks.length > MAX_CACHED_BLOCKS) return;
+	if (cachedBlocks + blocks.length > MAX_CACHED_BLOCKS) {
+		completedProcesses = new WeakMap();
+		cachedBlocks = 0;
+	}
+	completedProcesses.set(blocks, process);
+	cachedBlocks += blocks.length;
+}
 
 interface AssistantMessageModelInput {
 	expanded: boolean;
@@ -44,7 +78,7 @@ export function useAssistantMessageModel({
 	revealing = false,
 	revealingThinkingId = null,
 }: AssistantMessageModelInput): AssistantMessageModel {
-	const toolCallSlots = useAtomValue(pluginToolCallSlotsAtom);
+	const customToolNames = useAtomValue(customToolNamesAtom);
 	const displayPreferences = useAtomValue(chatDisplayPreferencesAtom);
 	const groupOptions = useMemo(
 		() => ({
@@ -53,7 +87,6 @@ export function useAssistantMessageModel({
 		}),
 		[displayPreferences.processDisplayMode, displayPreferences.showThinking],
 	);
-	const customToolNames = useMemo(() => new Set(toolCallSlots.map((slot) => slot.toolName)), [toolCallSlots]);
 	const presentationToolCallIds = useMemo(
 		() => new Set(message.toolCallPresentations?.map((presentation) => presentation.toolCallId) ?? []),
 		[message.toolCallPresentations],
@@ -82,22 +115,61 @@ export function useAssistantMessageModel({
 		[visibleBlocks, customToolNames, isCurrentlyStreaming, standaloneToolCallIds, groupOptions],
 	);
 	// 折叠条按「阶段数」计数，而不是原始 block 数——用户看到的单位就是阶段。
-	const processSegments = useMemo(() => {
-		if (exportMode || isCurrentlyStreaming || !foldData) return [];
-		return groupBlocksForWork(foldData.processBlocks, customToolNames, false, standaloneToolCallIds, groupOptions);
-	}, [exportMode, isCurrentlyStreaming, foldData, customToolNames, standaloneToolCallIds, groupOptions]);
+	const { processSegments, processSummary, workFoldCount } = useMemo(() => {
+		const blocks = message.blocks;
+		const presentations = message.toolCallPresentations;
+		const completed = !exportMode && !isCurrentlyStreaming && foldData !== null;
+		const cached = completed ? completedProcesses.get(blocks) : undefined;
+		if (
+			cached?.toolNames === customToolNames &&
+			cached.presentations === presentations &&
+			cached.options.mode === groupOptions.mode &&
+			cached.options.showThinking === groupOptions.showThinking
+		) {
+			return cached.model;
+		}
+
+		const processBlocks =
+			foldData?.processBlocks ?? (isCurrentlyStreaming ? getLiveProcessBlocks(blocks, customToolNames) : null);
+		const processSummary = processBlocks
+			? summarizeProcessBlocks(processBlocks, { showThinking: groupOptions.showThinking, liveDiff: liveToolDiff })
+			: null;
+		if (!foldData) return { processSegments: [], processSummary, workFoldCount: 0 };
+
+		const group = (ids: ReadonlySet<string>) =>
+			groupBlocksForWork(foldData.processBlocks, customToolNames, false, ids, groupOptions);
+		const processSegments = completed ? group(standaloneToolCallIds) : [];
+		// 批准计划会提升为独立卡片，但计数要沿用提升前的阶段划分。普通回复只分组一次。
+		const counted =
+			completed && standaloneToolCallIds.size === presentationToolCallIds.size
+				? processSegments
+				: group(presentationToolCallIds);
+		const workFoldCount = counted.filter(
+			(segment) => segment.type === "progress_group" || segment.type === "tool_group",
+		).length;
+		const model = { processSegments, processSummary, workFoldCount };
+		if (completed)
+			rememberProcess(blocks, { toolNames: customToolNames, presentations, options: groupOptions, model });
+		return model;
+	}, [
+		exportMode,
+		isCurrentlyStreaming,
+		liveToolDiff,
+		foldData,
+		message.blocks,
+		message.toolCallPresentations,
+		customToolNames,
+		standaloneToolCallIds,
+		presentationToolCallIds,
+		groupOptions,
+	]);
 
 	const answerSegments = useMemo(() => {
 		if (exportMode || isCurrentlyStreaming || !foldData) return segments;
-		const answer = groupBlocksForWork(
-			expanded ? foldData.answerBlocks : pinApprovedPlanBlocks(foldData.processBlocks, foldData.answerBlocks),
-			customToolNames,
-			false,
-			standaloneToolCallIds,
-			groupOptions,
-		);
-		// 父回复先结束时，子代理可能仍在跑。收起过程不能移除查看入口。
-		return expanded ? answer : [...processSegments.filter((segment) => segment.type === "dispatch"), ...answer];
+		if (expanded)
+			return groupBlocksForWork(foldData.answerBlocks, customToolNames, false, standaloneToolCallIds, groupOptions);
+		// 收起时 segments 已含钉住的计划；仍须保留可能正在运行的子代理入口。
+		return [...processSegments.filter((segment) => segment.type === "dispatch"), ...segments];
 	}, [
 		processSegments,
 		exportMode,
@@ -110,29 +182,6 @@ export function useAssistantMessageModel({
 		groupOptions,
 	]);
 
-	const processSummary = useMemo(() => {
-		const processBlocks =
-			foldData?.processBlocks ??
-			(isCurrentlyStreaming ? getLiveProcessBlocks(message.blocks, customToolNames) : null);
-		return processBlocks
-			? summarizeProcessBlocks(processBlocks, {
-					showThinking: displayPreferences.showThinking,
-					liveDiff: liveToolDiff,
-				})
-			: null;
-	}, [foldData, isCurrentlyStreaming, message.blocks, customToolNames, displayPreferences.showThinking, liveToolDiff]);
-
-	const workFoldCount = useMemo(() => {
-		if (!foldData) return 0;
-		const grouped = groupBlocksForWork(
-			foldData.processBlocks,
-			customToolNames,
-			false,
-			presentationToolCallIds,
-			groupOptions,
-		);
-		return grouped.filter((segment) => segment.type === "progress_group" || segment.type === "tool_group").length;
-	}, [foldData, customToolNames, presentationToolCallIds, groupOptions]);
 	const exportProcessSegments = useMemo(
 		() =>
 			exportMode && foldData ? groupBlocks(foldData.processBlocks, customToolNames, presentationToolCallIds) : [],

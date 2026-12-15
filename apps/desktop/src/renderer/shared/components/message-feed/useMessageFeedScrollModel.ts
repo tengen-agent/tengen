@@ -16,7 +16,14 @@ const SCROLL_SETTLE_DELAY_MS = 180;
 const SCROLL_TO_BOTTOM_VISIBILITY_THRESHOLD_PX = 500;
 const INITIAL_TAIL_LOCATION: IndexLocationWithAlign = { index: "LAST", align: "end" };
 
-type FeedPosition = { readonly snapshot: StateSnapshot } | { readonly itemIndex: number };
+type FeedPosition =
+	| { readonly snapshot: StateSnapshot }
+	| {
+			readonly itemIndex: number;
+			readonly itemKey?: string | null;
+			readonly offset?: number;
+			readonly width?: number | null;
+	  };
 
 interface CachedFeedState {
 	readonly itemIdentity: string | null;
@@ -32,16 +39,30 @@ interface InitialViewportSelection {
 
 const feedStateCache = new Map<string, CachedFeedState>();
 
-function readCachedFeedState(
+function readCachedFeedState<T>(
 	key: string | null | undefined,
-	itemCount: number,
+	items: readonly T[],
 	itemIdentity: string | null,
 	rememberVisibleItem: boolean,
+	getItemKey: MessageFeedScrollModelInput<T>["getItemKey"],
+	width?: number | null,
 ): FeedPosition | undefined {
-	if (!key || itemCount === 0) return undefined;
+	if (!key || !items.length) return undefined;
 	const cached = feedStateCache.get(key);
-	if (cached?.itemCount !== itemCount || cached.itemIdentity !== itemIdentity) return undefined;
-	return "itemIndex" in cached.position === rememberVisibleItem ? cached.position : undefined;
+	if (!cached) return undefined;
+	const { position } = cached;
+	if (rememberVisibleItem && "itemIndex" in position && position.itemKey && getItemKey) {
+		// 仅在重新进入时查找，优先命中原位置。追加、前插和分支替换不能用数组长度判断。
+		const index =
+			position.itemIndex < items.length && getItemKey(items[position.itemIndex]) === position.itemKey
+				? position.itemIndex
+				: items.findIndex((item) => getItemKey(item) === position.itemKey);
+		if (index < 0) return undefined;
+		return { itemIndex: index, offset: width != null && width === position.width ? position.offset : undefined };
+	}
+	if (cached.itemCount !== items.length || cached.itemIdentity !== itemIdentity) return undefined;
+	if ("itemIndex" in position) return rememberVisibleItem ? { itemIndex: position.itemIndex } : undefined;
+	return rememberVisibleItem ? undefined : position;
 }
 
 function cacheFeedState(
@@ -64,7 +85,7 @@ function cacheFeedState(
 	}
 }
 
-function findVisibleFeedIndex(scroller: HTMLElement | null): number | undefined {
+function findVisibleFeedAnchor(scroller: HTMLElement | null): { index: number; offset: number } | undefined {
 	if (!scroller) return undefined;
 	const viewport = scroller.getBoundingClientRect();
 	for (const item of scroller.querySelectorAll<HTMLElement>("[data-virtuoso-scroller] [data-item-index]")) {
@@ -72,7 +93,7 @@ function findVisibleFeedIndex(scroller: HTMLElement | null): number | undefined 
 		const bounds = item.getBoundingClientRect();
 		if (bounds.bottom > viewport.top && bounds.top < viewport.bottom) {
 			const index = Number(item.dataset.index);
-			if (Number.isInteger(index)) return index;
+			if (Number.isInteger(index) && index >= 0) return { index, offset: Math.max(0, viewport.top - bounds.top) };
 		}
 	}
 }
@@ -111,6 +132,8 @@ export interface MessageFeedScrollModelInput<T> {
 	readonly layoutResizing?: boolean;
 	/** For freely resizable content, remember a visible item instead of width-dependent pixel ranges. */
 	readonly rememberVisibleItem?: boolean;
+	/** 行内像素位置只在排版宽度相同且稳定时复用。 */
+	readonly measurementWidth?: number | null;
 	readonly initialTargetKey?: string | null;
 	readonly getItemKey?: (item: T) => string | null;
 	readonly onInitialTargetHandled?: () => void;
@@ -124,6 +147,7 @@ export function useMessageFeedScrollModel<T>({
 	resetKey,
 	layoutResizing = false,
 	rememberVisibleItem = false,
+	measurementWidth,
 	initialTargetKey,
 	getItemKey,
 	onInitialTargetHandled,
@@ -135,13 +159,15 @@ export function useMessageFeedScrollModel<T>({
 	if (initialViewportSelectionRef.current === null || initialViewportSelectionRef.current.resetKey !== resetKey) {
 		// Virtuoso 的 restoreStateFrom 是初始化输入。会话先以空列表挂载、随后再补齐历史时，
 		// 不应在中途注入旧快照或改写初始索引，否则会覆盖正在进行的底部定位。
-		const position = readCachedFeedState(resetKey, items.length, itemIdentity, rememberVisibleItem);
+		const position = initialTargetKey
+			? undefined
+			: readCachedFeedState(resetKey, items, itemIdentity, rememberVisibleItem, getItemKey, measurementWidth);
 		initialViewportSelectionRef.current = {
 			resetKey,
 			snapshot: position && "snapshot" in position ? position.snapshot : undefined,
 			initialTopMostItemIndex:
 				position && "itemIndex" in position
-					? { index: position.itemIndex, align: "start" }
+					? { index: position.itemIndex, align: "start", ...(position.offset ? { offset: position.offset } : {}) }
 					: position
 						? undefined
 						: INITIAL_TAIL_LOCATION,
@@ -191,6 +217,8 @@ export function useMessageFeedScrollModel<T>({
 	const stateKeyRef = useRef(resetKey);
 	const stateItemCountRef = useRef(items.length);
 	const stateItemIdentityRef = useRef(itemIdentity);
+	const anchorSource = useRef({ items, getItemKey, measurementWidth });
+	anchorSource.current = { items, getItemKey, measurementWidth };
 	const rememberVisibleItemRef = useRef(rememberVisibleItem);
 	rememberVisibleItemRef.current = rememberVisibleItem;
 	stateKeyRef.current = resetKey;
@@ -219,8 +247,16 @@ export function useMessageFeedScrollModel<T>({
 		}
 		if (rememberVisibleItemRef.current) {
 			if (layoutResizingRef.current) return;
-			const itemIndex = findVisibleFeedIndex(scrollerElementRef.current);
-			if (itemIndex !== undefined) cacheFeedState(key, itemCount, identity, { itemIndex });
+			const anchor = findVisibleFeedAnchor(scrollerElementRef.current);
+			const source = anchorSource.current;
+			if (anchor && anchor.index < itemCount) {
+				cacheFeedState(key, itemCount, identity, {
+					itemIndex: anchor.index,
+					itemKey: source.getItemKey?.(source.items[anchor.index]),
+					offset: anchor.offset,
+					width: source.measurementWidth,
+				});
+			}
 			return;
 		}
 		const handle = virtuosoRef.current;
@@ -475,6 +511,11 @@ export function useMessageFeedScrollModel<T>({
 	// 流式期间内容按行增长：直接跳到底会让整屏文字一格一格往上蹦，改为滑过去（超过一屏仍直接贴底，见 tickLerp）。
 	const onTotalListHeightChange = useCallback(
 		(_height: number) => {
+			if (!shouldFollowBottomRef.current) {
+				// 历史滚动会连续触发虚拟行测量，与 scroll 共用同一帧读取，避免强制同步布局。
+				scheduleScrollToBottomVisibilityUpdate();
+				return;
+			}
 			updateScrollToBottomVisibility();
 			// 此刻 scrollHeight 可能还没更新：距离留到下一帧的滑动里再量。
 			if (activeRef.current && shouldFollowBottomRef.current && !layoutResizingRef.current) {
@@ -483,7 +524,12 @@ export function useMessageFeedScrollModel<T>({
 			}
 			scheduleSnapToBottom();
 		},
-		[scheduleSnapToBottom, startFollowingBottom, updateScrollToBottomVisibility],
+		[
+			scheduleSnapToBottom,
+			scheduleScrollToBottomVisibilityUpdate,
+			startFollowingBottom,
+			updateScrollToBottomVisibility,
+		],
 	);
 
 	useEffect(() => {

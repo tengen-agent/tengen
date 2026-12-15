@@ -129,14 +129,14 @@ export function createSessionApi(ipc: IpcRenderer): Pick<DesktopApi, "session"> 
 					[sessionId],
 					decodeSessionEvent,
 				),
-			attach: (sessionId, handlers) =>
+			attach: (sessionId, handlers, previewId) =>
 				attachById(
 					ipc,
 					CHANNELS.ATTACH,
 					CHANNELS.EVENT,
 					CHANNELS.UNSUBSCRIBE,
 					handlers,
-					[sessionId],
+					previewId ? [sessionId, previewId] : [sessionId],
 					decodeSessionEvent,
 				),
 			onQuestionRequest: (handler) => onIpcEvent(ipc, CHANNELS.QUESTION_REQUEST, handler),
@@ -213,7 +213,8 @@ export function createSessionApi(ipc: IpcRenderer): Pick<DesktopApi, "session"> 
 			onRunningChanged: (handler) => onIpcEvent(ipc, CHANNELS.RUNNING_CHANGED, handler),
 			clearDefaultConversation: (scope) => ipc.invoke(CHANNELS.CLEAR_DEFAULT_CONVERSATION, scope),
 			clearDefaultArtifacts: (scope) => ipc.invoke(CHANNELS.CLEAR_DEFAULT_ARTIFACTS, scope),
-			openViewer: (path) => ipc.invoke(CHANNELS.VIEWER_OPEN, path),
+			openViewer: (path, mode) =>
+				mode ? ipc.invoke(CHANNELS.VIEWER_OPEN, path, mode) : ipc.invoke(CHANNELS.VIEWER_OPEN, path),
 			subscribeViewer: (path, handler) =>
 				subscribeById(ipc, CHANNELS.VIEWER_SUBSCRIBE, CHANNELS.VIEWER_EVENT, CHANNELS.VIEWER_UNSUBSCRIBE, handler, [
 					path,

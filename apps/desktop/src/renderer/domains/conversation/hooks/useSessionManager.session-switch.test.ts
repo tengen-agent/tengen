@@ -446,139 +446,163 @@ it("新会话先导航并完成一帧绘制，再创建 runtime，同时保留�
 	expect(store.get(chatMessagesAtom)).toEqual([stagedUser]);
 });
 
-it("已有会话先提交加载态，快速切换时只有最后一次打开可以提交", { timeout: 10_000 }, async () => {
-	const { activeSessionAtom, chatMessagesAtom, pendingSessionOpenAtom } = await import("@shared/store/atoms");
-	const { useSessionManager } = await import("./useSessionManager");
-	const store = getDefaultStore();
-	const frames: FrameRequestCallback[] = [];
-	vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-		frames.push(callback);
-		return frames.length;
-	});
-	const firstCreate = deferred<{ cwd: string; sessionId: string; sessionPath: string }>();
-	const secondCreate = deferred<{ cwd: string; sessionId: string; sessionPath: string }>();
-	const firstViewer = deferred<{ history: ReturnType<typeof userHistory> }>();
-	const secondViewer = deferred<{ history: ReturnType<typeof userHistory> }>();
-	const sessionApi = {
-		autoTitle: vi.fn(),
-		create: vi.fn((config: { sessionPath?: string }) =>
-			config.sessionPath === firstSessionPath ? firstCreate.promise : secondCreate.promise,
-		),
-		getFullHistory: vi.fn(async (sessionId: string) =>
-			sessionId === "runtime-second" ? userHistory("second preview", "second-preview") : [],
-		),
-		getQueueState: vi.fn(async () => ({ paused: false, entries: [] })),
-		getSessionPath: vi.fn(async (sessionId: string) =>
-			sessionId === "runtime-first" ? firstCanonicalPath : secondSessionPath,
-		),
-		openViewer: vi.fn((path: string) => (path === firstSessionPath ? firstViewer.promise : secondViewer.promise)),
-		getState: vi.fn(async () => ({
-			activeToolNames: [],
-			contextPercent: null,
-			contextWindow: 128_000,
-			executionMode: "full-access" as const,
-			isStreaming: false,
-			messageCount: 0,
-			model: null,
-			scenario: "project" as const,
-		})),
-		prompt: vi.fn(),
-		subscribe: vi.fn(async () => vi.fn()),
-		updateSettings: vi.fn(async () => undefined),
-	};
-	Object.defineProperty(window, "tengen", {
-		configurable: true,
-		value: {
-			batchTasks: { resumeTaskWithText: vi.fn() },
-			config: { get: vi.fn() },
-			dialog: { persistImages: vi.fn() },
-			session: withSessionAttach(sessionApi),
-		},
-	});
-	store.set(activeSessionAtom, { cwd, runtimeId: "runtime-current", sessionPath: "C:\\sessions\\current.jsonl" });
-	store.set(chatMessagesAtom, [createConversationUserMessage({ id: "old", text: "old session" })]);
+it.each(["full", "confirmed", "appended"] as const)(
+	"快速切换时只有最后一次打开可以提交：%s",
+	{ timeout: 10_000 },
+	async (mode) => {
+		const { activeSessionAtom, chatMessagesAtom, pendingSessionOpenAtom } = await import("@shared/store/atoms");
+		const { useSessionManager } = await import("./useSessionManager");
+		const store = getDefaultStore();
+		const frames: FrameRequestCallback[] = [];
+		vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+			frames.push(callback);
+			return frames.length;
+		});
+		const firstCreate = deferred<{ cwd: string; sessionId: string; sessionPath: string }>();
+		const secondCreate = deferred<{ cwd: string; sessionId: string; sessionPath: string }>();
+		const firstViewer = deferred<{ history: ReturnType<typeof userHistory> }>();
+		const idle: Array<() => void> = [];
+		vi.stubGlobal("requestIdleCallback", (callback: () => void) => idle.push(callback));
+		const secondViewer = deferred<{ history: ReturnType<typeof userHistory>; previewId?: string }>();
+		const sessionApi = {
+			autoTitle: vi.fn(),
+			create: vi.fn((config: { sessionPath?: string }) =>
+				config.sessionPath === firstSessionPath ? firstCreate.promise : secondCreate.promise,
+			),
+			getQueueState: vi.fn(async () => ({ paused: false, entries: [] })),
+			getSessionPath: vi.fn(async (sessionId: string) =>
+				sessionId === "runtime-first" ? firstCanonicalPath : secondSessionPath,
+			),
+			openViewer: vi.fn((path: string) => (path === firstSessionPath ? firstViewer.promise : secondViewer.promise)),
+			attach: vi.fn(
+				async (_id: string, handlers: Parameters<typeof window.tengen.session.attach>[1], previewId?: string) => {
+					if (mode === "full") handlers.onSnapshot({ history: userHistory("second preview", "second-preview") });
+					else
+						handlers.onSnapshot({
+							history: mode === "appended" ? userHistory("new turn", "next") : [],
+							reusePrefix: { previewId: previewId ?? "missing", count: 1 },
+						});
+					return vi.fn();
+				},
+			),
+			getState: vi.fn(async () => ({
+				activeToolNames: [],
+				contextPercent: null,
+				contextWindow: 128_000,
+				executionMode: "full-access" as const,
+				isStreaming: false,
+				messageCount: 0,
+				model: null,
+				scenario: "project" as const,
+			})),
+			prompt: vi.fn(),
+			subscribe: vi.fn(async () => vi.fn()),
+			updateSettings: vi.fn(async () => undefined),
+		};
+		Object.defineProperty(window, "tengen", {
+			configurable: true,
+			value: {
+				batchTasks: { resumeTaskWithText: vi.fn() },
+				config: { get: vi.fn() },
+				dialog: { persistImages: vi.fn() },
+				session: sessionApi,
+			},
+		});
+		store.set(activeSessionAtom, { cwd, runtimeId: "runtime-current", sessionPath: "C:\\sessions\\current.jsonl" });
+		store.set(chatMessagesAtom, [createConversationUserMessage({ id: "old", text: "old session" })]);
 
-	function Probe() {
-		manager = useSessionManager();
-		return null;
-	}
+		function Probe() {
+			manager = useSessionManager();
+			return null;
+		}
 
-	await act(async () => {
-		root = createRoot(container as HTMLDivElement);
-		root.render(createElement(Probe));
-	});
+		await act(async () => {
+			root = createRoot(container as HTMLDivElement);
+			root.render(createElement(Probe));
+		});
 
-	let firstOpening: Promise<void> | undefined;
-	await act(async () => {
-		firstOpening = manager?.openSession(cwd, firstSessionPath, undefined, { interactionId: "open-first" });
-		await Promise.resolve();
-		await Promise.resolve();
-	});
+		let firstOpening: Promise<void> | undefined;
+		await act(async () => {
+			firstOpening = manager?.openSession(cwd, firstSessionPath, undefined, { interactionId: "open-first" });
+			await Promise.resolve();
+			await Promise.resolve();
+		});
 
-	expect(store.get(pendingSessionOpenAtom)).toEqual({
-		cwd,
-		interactionId: "open-first",
-		sessionPath: firstSessionPath,
-	});
-	expect(store.get(activeSessionAtom)).toBeNull();
-	expect(store.get(chatMessagesAtom)).toEqual([]);
-	expect(sessionApi.create).not.toHaveBeenCalled();
-	expect(sessionApi.openViewer).toHaveBeenCalledWith(firstSessionPath);
+		expect(store.get(pendingSessionOpenAtom)).toEqual({
+			cwd,
+			interactionId: "open-first",
+			sessionPath: firstSessionPath,
+		});
+		expect(store.get(activeSessionAtom)).toBeNull();
+		expect(store.get(chatMessagesAtom)).toEqual([]);
+		expect(sessionApi.create).not.toHaveBeenCalled();
+		expect(sessionApi.openViewer).toHaveBeenCalledWith(firstSessionPath, "preview");
 
-	let secondOpening: Promise<void> | undefined;
-	await act(async () => {
-		secondOpening = manager?.openSession(cwd, secondSessionPath, undefined, { interactionId: "open-second" });
-		await Promise.resolve();
-		await Promise.resolve();
-	});
-	expect(store.get(pendingSessionOpenAtom)?.interactionId).toBe("open-second");
+		let secondOpening: Promise<void> | undefined;
+		await act(async () => {
+			secondOpening = manager?.openSession(cwd, secondSessionPath, undefined, { interactionId: "open-second" });
+			await Promise.resolve();
+			await Promise.resolve();
+		});
+		expect(store.get(pendingSessionOpenAtom)?.interactionId).toBe("open-second");
 
-	await act(async () => {
-		secondViewer.resolve({ history: userHistory("second preview", "second-preview") });
-		await Promise.resolve();
-	});
-	expect(store.get(activeSessionAtom)).toBeNull();
-	expect(visibleTexts(store.get(chatMessagesAtom))).toEqual(["second preview"]);
-	expect(mocks.perfSessionSwitchMark).toHaveBeenCalledWith("session-preview-history-committed", "open-second");
-	expect(mocks.perfSessionSwitchMark).not.toHaveBeenCalledWith("session-create-end", "open-second");
-	expect(sessionApi.create).not.toHaveBeenCalled();
-	const previewMessages = store.get(chatMessagesAtom);
+		await act(async () => {
+			secondViewer.resolve({ history: userHistory("second preview", "second-preview"), previewId: "second-id" });
+			await Promise.resolve();
+		});
+		expect(store.get(activeSessionAtom)).toBeNull();
+		expect(visibleTexts(store.get(chatMessagesAtom))).toEqual(["second preview"]);
+		expect(mocks.perfSessionSwitchMark).toHaveBeenCalledWith("session-preview-history-committed", "open-second");
+		expect(mocks.perfSessionSwitchMark).not.toHaveBeenCalledWith("session-create-end", "open-second");
+		expect(sessionApi.create).not.toHaveBeenCalled();
+		const previewMessages = store.get(chatMessagesAtom);
 
-	await act(async () => {
-		frames.shift()?.(0);
-		frames.shift()?.(16);
-		await Promise.resolve();
-	});
-	expect(sessionApi.create).toHaveBeenCalledOnce();
-	expect(sessionApi.create).toHaveBeenCalledWith(
-		expect.objectContaining({ sessionPath: secondSessionPath }),
-		"conversation",
-		{ interactionId: "open-second" },
-	);
+		await act(async () => {
+			frames.shift()?.(0);
+			frames.shift()?.(16);
+			await Promise.resolve();
+		});
+		expect(sessionApi.create).toHaveBeenCalledOnce();
+		expect(sessionApi.create).toHaveBeenCalledWith(
+			expect.objectContaining({ sessionPath: secondSessionPath }),
+			"conversation",
+			{ interactionId: "open-second" },
+		);
 
-	await act(async () => {
-		secondCreate.resolve({ cwd, sessionId: "runtime-second", sessionPath: secondSessionPath });
-		await secondOpening;
-	});
-	expect(store.get(activeSessionAtom)?.runtimeId).toBe("runtime-second");
-	expect(store.get(pendingSessionOpenAtom)).toBeNull();
-	expect(store.get(chatMessagesAtom)).toBe(previewMessages);
-	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 0));
-	});
-	expect(mocks.perfSessionSwitchMark).toHaveBeenCalledWith("session-history-commit-skipped-equivalent", "open-second");
+		await act(async () => {
+			secondCreate.resolve({ cwd, sessionId: "runtime-second", sessionPath: secondSessionPath });
+			await secondOpening;
+		});
+		expect(store.get(activeSessionAtom)?.runtimeId).toBe("runtime-second");
+		expect(store.get(pendingSessionOpenAtom)).toBeNull();
+		expect(store.get(chatMessagesAtom)).toBe(previewMessages);
+		await act(async () => {
+			for (const callback of idle.splice(0)) callback();
+		});
+		const reconciled = store.get(chatMessagesAtom);
+		if (mode === "confirmed") expect(reconciled).toBe(previewMessages);
+		expect(visibleTexts(reconciled)).toEqual(
+			mode === "appended" ? ["second preview", "new turn"] : ["second preview"],
+		);
+		expect(reconciled[0]).toBe(previewMessages[0]);
+		if (mode !== "appended")
+			expect(mocks.perfSessionSwitchMark).toHaveBeenCalledWith(
+				"session-history-commit-skipped-equivalent",
+				"open-second",
+			);
 
-	await act(async () => {
-		firstViewer.resolve({ history: userHistory("stale first preview", "first-preview") });
-		firstCreate.resolve({ cwd, sessionId: "runtime-first", sessionPath: firstCanonicalPath });
-		await firstOpening;
-	});
+		await act(async () => {
+			firstViewer.resolve({ history: userHistory("stale first preview", "first-preview") });
+			firstCreate.resolve({ cwd, sessionId: "runtime-first", sessionPath: firstCanonicalPath });
+			await firstOpening;
+		});
 
-	expect(store.get(activeSessionAtom)?.runtimeId).toBe("runtime-second");
-	expect(store.get(chatMessagesAtom)).toBe(previewMessages);
-	expect(mocks.perfSessionSwitchComplete).toHaveBeenCalledWith("cancelled", "open-first");
-	expect(mocks.perfSessionSwitchComplete).toHaveBeenCalledWith("completed", "open-second");
-});
+		expect(store.get(activeSessionAtom)?.runtimeId).toBe("runtime-second");
+		expect(store.get(chatMessagesAtom)).toBe(reconciled);
+		expect(mocks.perfSessionSwitchComplete).toHaveBeenCalledWith("cancelled", "open-first");
+		expect(mocks.perfSessionSwitchComplete).toHaveBeenCalledWith("completed", "open-second");
+	},
+);
 
 it("会话恢复期间立即接受发送并在订阅就绪后派发到目标 Runtime", { timeout: 10_000 }, async () => {
 	const { activeSessionAtom, chatMessagesAtom, inputValueAtom, pendingSessionOpenAtom } = await import(
