@@ -56,6 +56,19 @@ describe("createSessionApi trace propagation", () => {
 		expect(invoke).toHaveBeenCalledWith("tengen:session:queue-context-compaction", "session-1");
 	});
 
+	it("安全停止与强制中断携带目标回合，并兼容无条件中断", async () => {
+		const invoke = vi.fn(async () => "requested");
+		const session = createSessionApi({ invoke } as unknown as IpcRenderer).session;
+		await expect(session.requestStopAtCheckpoint("s1", "t1")).resolves.toBe("requested");
+		await session.abort("s1", "t1");
+		await session.abort("s1");
+		expect(invoke.mock.calls).toEqual([
+			["tengen:session:request-stop-at-checkpoint", "s1", "t1"],
+			["tengen:session:abort", "s1", "t1"],
+			["tengen:session:abort", "s1"],
+		]);
+	});
+
 	it("exposes queue send-now, recall, and remove channels", async () => {
 		const invoke = vi.fn(async () => null);
 		const ipc = { invoke } as unknown as IpcRenderer;

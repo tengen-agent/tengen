@@ -185,7 +185,13 @@ export interface DesktopSessionApi {
 	 * without replaying the failed reply. Resolves when that Turn settles.
 	 */
 	resumeAfterFailure(sessionId: string): Promise<void>;
-	abort(sessionId: string): Promise<void>;
+	/** 仅等待请求登记，不等待当前模型与工具完成。 */
+	requestStopAtCheckpoint(
+		sessionId: string,
+		turnId: string,
+	): Promise<"requested" | "already_requested" | "idle" | "stale">;
+	/** 携带 turnId 时只取消匹配的回合，省略时沿用原有无条件停止。 */
+	abort(sessionId: string, turnId?: string): Promise<void>;
 	/** kernel 输入队列快照（ADR-0060）。 */
 	getQueueState(sessionId: string): Promise<RuntimeSessionQueueStateView>;
 	/** 在当前回复自然结束后压缩上下文；空闲时立即从队列执行。 */
@@ -194,7 +200,7 @@ export interface DesktopSessionApi {
 	/** 原子撤回一条排队消息并返回可回填内容；已被消费或不可编辑（如压缩屏障）时返回 null。 */
 	recallQueuedMessage(sessionId: string, itemId: string): Promise<RuntimeRecalledQueuedMessage | null>;
 	reorderQueuedMessages(sessionId: string, itemIds: string[]): Promise<void>;
-	/** streaming 中打断当前回合并立刻以该条目开新回合；空闲时直接开新回合。不等待回合结束。 */
+	/** streaming 中在下一安全点优先注入指定消息；空闲时直接开新回合。不等待回合结束。 */
 	sendQueuedMessageNow(sessionId: string, itemId: string): Promise<"promoted" | "started" | "missing">;
 	/** 解除 abort/error 后的队列暂停并继续逐条发送。 */
 	resumeQueue(sessionId: string): Promise<void>;

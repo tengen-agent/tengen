@@ -11,6 +11,8 @@ export interface SendButtonLabels {
 export interface SendButtonProps {
 	canSend: boolean;
 	isStreaming: boolean;
+	/** 由宿主管理两阶段停止；未传入的独立入口保留单次中断与请求防重。 */
+	stopState?: "running" | "waiting" | "forcing";
 	labels: SendButtonLabels;
 	/**
 	 * 发送前还有一步必须先跑完（例如新会话页要先把待创建的项目落盘）。
@@ -26,13 +28,15 @@ type IconState = "send" | "to-stop" | "stop" | "to-send";
 export const SendButton = memo(function SendButton({
 	canSend,
 	isStreaming,
+	stopState,
 	labels,
 	pending: externalPending,
 	onSend,
 	onAbort,
 }: SendButtonProps): JSX.Element {
 	const surface = useThemeSurface("chat.sendButton");
-	const [abortPending, setAbortPending] = useState(false);
+	const [localAbortPending, setAbortPending] = useState(false);
+	const abortPending = isStreaming && (stopState ? stopState === "forcing" : localAbortPending);
 	const abortRequestRef = useRef(0);
 	const isActive = isStreaming || canSend || Boolean(externalPending);
 	const wasStreamingRef = useRef(isStreaming);
@@ -54,15 +58,18 @@ export const SendButton = memo(function SendButton({
 		wasStreamingRef.current = isStreaming;
 	}, [isStreaming]);
 
-	function handleAbort(): void {
+	async function handleAbort(): Promise<void> {
 		const request = ++abortRequestRef.current;
-		setAbortPending(true);
-		void Promise.resolve()
-			.then(onAbort)
-			.catch(() => undefined)
-			.finally(() => {
-				if (abortRequestRef.current === request) setAbortPending(false);
-			});
+		if (!stopState) setAbortPending(true);
+		try {
+			// 同步进入宿主操作，避免快速二次点击赶在首次意图登记之前。
+			await onAbort();
+		} catch {
+			// 宿主负责反馈失败；解除本地防重以允许重试。
+			return;
+		} finally {
+			if (abortRequestRef.current === request) setAbortPending(false);
+		}
 	}
 
 	function handleStemAnimationEnd(): void {
@@ -85,10 +92,11 @@ export const SendButton = memo(function SendButton({
 			data-streaming={isStreaming}
 			data-pending={Boolean(externalPending)}
 			data-aborting={abortPending}
+			data-stop-state={isStreaming && !externalPending ? stopState : undefined}
 			data-theme-surface-root="chat.sendButton"
 		>
 			<ThemeSurface slot="chat.sendButton" />
-			{isStreaming && !externalPending ? (
+			{isStreaming && !externalPending && stopState !== "waiting" && stopState !== "forcing" ? (
 				<>
 					<span aria-hidden className="send-button-ripple send-button-ripple-1" />
 					<span aria-hidden className="send-button-ripple send-button-ripple-2" />
@@ -112,6 +120,15 @@ export const SendButton = memo(function SendButton({
 						</span>
 					</span>
 				) : null}
+				{isStreaming && !externalPending && stopState === "waiting" ? (
+					<span
+						aria-hidden
+						className="todo-marker-spin absolute size-6 rounded-full border border-current border-t-transparent text-amber-400"
+					/>
+				) : null}
+				{isStreaming && !externalPending && stopState === "forcing" ? (
+					<span aria-hidden className="icon-[solar--refresh-linear] size-4 todo-marker-spin" />
+				) : null}
 				{showOutgoingArrow && !externalPending ? (
 					<span
 						aria-hidden
@@ -124,7 +141,11 @@ export const SendButton = memo(function SendButton({
 					</span>
 				) : null}
 
-				<span aria-hidden className="send-button-icon" data-hidden={Boolean(externalPending)}>
+				<span
+					aria-hidden
+					className="send-button-icon"
+					data-hidden={Boolean(externalPending) || (isStreaming && stopState === "forcing")}
+				>
 					<span className="send-button-stem" onAnimationEnd={handleStemAnimationEnd} />
 					<span className="send-button-side send-button-side-left" />
 					<span className="send-button-side send-button-side-right" />

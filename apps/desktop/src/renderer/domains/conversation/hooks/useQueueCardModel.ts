@@ -16,6 +16,7 @@ import {
 	setQueueForSessionAtom,
 	setStashedRecalledForSessionAtom,
 	stashedRecalledBySessionAtom,
+	turnStopsAtom,
 } from "@shared/store/message-queue-atoms";
 import type { QueueCardItem, QueueCardPausedBanner, QueueCardViewLabels } from "@tengen-agent/theme-ui/chat";
 import { useAtomValue, useSetAtom, useStore } from "jotai";
@@ -81,6 +82,7 @@ export function useQueueCardModel(runtimeId: string): QueueCardModel {
 	const fullItems = getQueueForSession(queueMap, runtimeId);
 	const stashedItems = getStashedRecalledForSession(stashedMap, runtimeId);
 	const isCompacting = useAtomValue(isCompactingAtom);
+	const stopping = useAtomValue(turnStopsAtom).has(runtimeId);
 	// 单飞锁：同一会话一次只允许一条撤回在途，避免连续点两条不同消息互相覆盖。
 	const recallingRef = useRef(false);
 
@@ -91,7 +93,13 @@ export function useQueueCardModel(runtimeId: string): QueueCardModel {
 			id: item.id,
 			kind: item.kind,
 			displayText: item.kind === "context_compaction" ? t("inputBar.drawer.contextCompaction") : item.displayText,
-			canSendNow: item.kind === "message" && !isCompacting && (compactionIndex < 0 || index < compactionIndex),
+			canSendNow:
+				item.kind === "message" &&
+				!item.pendingAtCheckpoint &&
+				!stopping &&
+				!isCompacting &&
+				(compactionIndex < 0 || index < compactionIndex),
+			...(item.pendingAtCheckpoint ? { waitingLabel: t("inputBar.drawer.queueWaiting") } : {}),
 		}));
 		const stashedRows: QueueCardItem[] = stashedItems
 			.filter((item) => !kernelIds.has(item.id))
@@ -102,7 +110,7 @@ export function useQueueCardModel(runtimeId: string): QueueCardModel {
 				canSendNow: false,
 			}));
 		return stashedRows.length === 0 ? kernelRows : [...kernelRows, ...stashedRows];
-	}, [fullItems, isCompacting, stashedItems, t]);
+	}, [fullItems, isCompacting, stashedItems, stopping, t]);
 
 	const onReorder = useCallback(
 		(orderedIds: readonly string[]) => {

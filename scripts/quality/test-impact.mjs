@@ -434,6 +434,13 @@ const EXPLICIT_SOURCE_TESTS = new Map([
 	],
 	["packages/ui/src/dropdown-menu.tsx", desktopTests(MODEL_SELECTOR_VIEW_TEST)],
 	["packages/theme-ui/src/chat/ModelSelectorView.tsx", desktopTests(MODEL_SELECTOR_VIEW_TEST)],
+	...["packages/theme-ui/src/chat/SendButton.tsx", "packages/theme-ui/src/chat/send-button.css"].map((source) => [
+		source,
+		desktopTests(
+			"src/renderer/domains/conversation/components/SendButton.test.tsx",
+			"src/renderer/domains/conversation/services/stop-conversation-turn.test.tsx",
+		),
+	]),
 	["packages/theme-ui/src/chat/index.ts", desktopTests(MODEL_SELECTOR_VIEW_TEST)],
 	// 顶栏旧后台任务 badge 已迁至输入栏右上方展开列表（含终止与点击定位侧边栏），原文件已删除。
 	...[

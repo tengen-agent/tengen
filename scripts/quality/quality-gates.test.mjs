@@ -718,6 +718,20 @@ describe("affected package selection", () => {
 		]);
 	});
 
+	it.each(["SendButton.tsx", "send-button.css"])("共享发送按钮 %s 覆盖单次中断和两阶段停止", (file) => {
+		const plan = createImpactTestPlan([`packages/theme-ui/src/chat/${file}`]);
+		expect(plan.selectionErrors).toEqual([]);
+		expect(plan.targets).toMatchObject([
+			{
+				key: "desktop",
+				directTests: [
+					"src/renderer/domains/conversation/components/SendButton.test.tsx",
+					"src/renderer/domains/conversation/services/stop-conversation-turn.test.tsx",
+				],
+			},
+		]);
+	});
+
 	it("uses explicit host component tests for shared model selector UI", () => {
 		const plan = createImpactTestPlan([
 			"apps/desktop/src/renderer/domains/conversation/connectors/team/TeamModelSelector.tsx",

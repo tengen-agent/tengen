@@ -20,8 +20,8 @@
 - Todo、Plugin 或 Stop Hook 产生的同 Turn continuation；
 - steering 被当前 Turn 接纳后的后续模型调用。
 
-`retry()`、显式 `continue()`、用户在空闲 Session 中发送下一条消息，以及“立即发送”先取消旧 Turn 后启动
-的新执行，均创建新的 Turn，应绑定最新已发布 generation。
+`retry()`、显式 `continue()`、用户在空闲 Session 中发送下一条消息（包括从队列选择“立即发送”），均创建新的 Turn，应绑定最新已发布 generation。
+运行中在[安全检查点](../../adr/turn-execution-checkpoints.md)插入指定消息不会取消旧 Turn，也不会重新获取 generation。
 
 ### Model Call
 
@@ -145,7 +145,8 @@ Secret 不进入 `PublishedAgentState`、generation descriptor、事件或持久
 | --- | --- | --- |
 | streaming 中 `followUp` 被当前 Turn 自然消费 | 否 | 沿用当前 Turn |
 | streaming 中 `steer` 被当前 Turn 消费 | 否 | 沿用当前 Turn |
-| 队列“立即发送”取消当前 Turn 后启动 | 是 | 获取最新 current |
+| 队列“立即发送”在当前 Turn 整批工具完成后注入 | 否 | 沿用当前 Turn |
+| 队列“立即发送”在空闲或上一 Turn 已收尾后启动 | 是 | 获取最新 current |
 | failed/cancelled 后手动 resume queue | 是 | 获取最新 current |
 | `retry()` | 是 | 获取最新 current |
 | 显式 `continue()` | 是 | 获取最新 current |

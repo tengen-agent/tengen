@@ -42,6 +42,8 @@ export interface RuntimeTurnPrompt {
 	readonly metadata?: PromptRequest["metadata"];
 }
 
+export type CheckpointStopResult = "requested" | "already_requested" | "idle" | "stale";
+
 /** 只负责启动、继续和中止 Turn。 */
 export interface RuntimeSessionTurnControl {
 	prompt(request: RuntimeTurnPrompt): Promise<RuntimeTurnPromptOutcome | undefined>;
@@ -49,6 +51,9 @@ export interface RuntimeSessionTurnControl {
 	queuePromptIfRunning?(request: RuntimeTurnPrompt): Promise<RuntimeQueuePromptIfRunningOutcome>;
 	continue(): Promise<void>;
 	retry(): Promise<void>;
+	/** 仅提供给有明确 Turn 身份和安全点语义的 Backend，不允许降级为无条件中断。 */
+	readActiveTurnId?(): string | undefined;
+	requestStopAtCheckpoint?(turnId: string): CheckpointStopResult;
 	abort(): Promise<void>;
 }
 
@@ -174,11 +179,13 @@ export interface RuntimeSessionQueueView {
 export interface RuntimeSessionQueueEntryView {
 	readonly id: string;
 	readonly behavior: "steer" | "followUp";
+	readonly pendingAtCheckpoint?: boolean;
 	readonly kind?: "message" | "context_compaction";
 	readonly displayText: string;
 }
 
 export interface RuntimeSessionQueueStateView {
+	readonly stopRequestedTurnId?: string;
 	readonly paused: boolean;
 	readonly entries: readonly RuntimeSessionQueueEntryView[];
 }
@@ -214,7 +221,7 @@ export interface RuntimeSessionQueueController extends RuntimeSessionQueueView {
 		readonly id?: string;
 		readonly pendingCount: number;
 	};
-	/** running 时打断当前 turn 并立刻以该条目开新 turn，空闲时直接开 turn；不阻塞等待 turn 结束。 */
+	/** running 时标记指定条目于安全点注入，空闲时直接开 turn；不阻塞等待 turn 结束。 */
 	sendQueuedNow(id: string): Promise<"promoted" | "started" | "missing">;
 	/** 解除 pause-on-terminal 并继续消费；不阻塞等待 turn 结束。 */
 	resumeQueue(): Promise<void>;

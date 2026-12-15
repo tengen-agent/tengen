@@ -16,6 +16,7 @@ import {
 } from "@shared/store/atoms";
 import { filePreviewAtom } from "@shared/store/file-preview-atoms";
 import {
+	activeTurnStopStateAtom,
 	getCombinedQueueForSession,
 	isQueuePausedForSession,
 	messageQueueBySessionAtom,
@@ -36,6 +37,7 @@ const inputActiveSessionAtom = selectAtom(
 export function useInputBarSessionSource(cwdOverride?: string) {
 	const activeSession = useAtomValue(inputActiveSessionAtom);
 	const isStreaming = useAtomValue(isConversationBusyAtom);
+	const stopState = useAtomValue(activeTurnStopStateAtom);
 	const isBlank = useAtomValue(inputBlankAtom);
 	const placeholderVisible = useAtomValue(inputPlaceholderVisibleAtom);
 	const focusInputRequest = useAtomValue(focusInputRequestAtom);
@@ -49,6 +51,7 @@ export function useInputBarSessionSource(cwdOverride?: string) {
 		hasSession,
 		isBlank,
 		isStreaming,
+		stopState,
 		placeholderVisible,
 	};
 }

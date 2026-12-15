@@ -1,6 +1,7 @@
 import { activeSessionStreamingAtom, retryProgressAtom } from "@shared/store/atoms";
+import { setTurnStopAtom, turnStopsAtom } from "@shared/store/message-queue-atoms";
 import type { SessionEvent } from "@tengen/runtime-core";
-import { useSetAtom } from "jotai";
+import { getDefaultStore, useSetAtom } from "jotai";
 import { type MutableRefObject, useCallback, useEffect, useRef } from "react";
 import { getChatStreamOwner } from "../services/chat-service";
 import type { ConversationFeedAction } from "../services/conversation-feed";
@@ -26,6 +27,11 @@ export interface SessionEventController {
 
 interface SessionEventControllerOptions {
 	activeSessionRef: MutableRefObject<ActiveSessionHandle | null>;
+}
+
+function clearTurnStop(runtimeId: string, turnId: string): void {
+	const store = getDefaultStore();
+	if (store.get(turnStopsAtom).get(runtimeId)?.turnId === turnId) store.set(setTurnStopAtom, runtimeId);
 }
 
 /** High-frequency stream fragments are batched; everything else is applied in order immediately. */
@@ -168,6 +174,7 @@ export function useSessionEventController({ activeSessionRef }: SessionEventCont
 				case "conversation.turn.completed":
 				case "conversation.turn.cancelled":
 				case "conversation.turn.failed":
+					clearTurnStop(runtimeId, event.turnId);
 					setRetryProgress(null);
 					// Only the running Turn's terminal fact ends streaming; a late one for an older Turn does not.
 					if (activeTurnIdRef.current === null || activeTurnIdRef.current === event.turnId) {
@@ -180,6 +187,7 @@ export function useSessionEventController({ activeSessionRef }: SessionEventCont
 				case "error":
 					setRetryProgress(null);
 					if (event.turnId && activeTurnIdRef.current === event.turnId) {
+						clearTurnStop(runtimeId, event.turnId);
 						activeTurnIdRef.current = null;
 						setActiveSessionStreaming(false);
 					}

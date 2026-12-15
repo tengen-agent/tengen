@@ -1545,6 +1545,44 @@ describe("KernelRuntimeSessionBackend", () => {
 		await session.dispose();
 	});
 
+	it("宿主可在请求中标记指定队列项，绑定目标回合安全停止并再强停，之后保留暂停队列", async () => {
+		const engine = new BlockingTurnEngine();
+		const { backend } = createBackend(engine, undefined, undefined, undefined, {
+			executionController: { isBusy: () => false, reconfigure: () => {} },
+			configurationController: { setSteeringMode: () => {}, setFollowUpMode: () => {} },
+		});
+		const session = await backend.create({ id: "checkpoint-session" });
+		const result = assessRuntimeHostSessionAssembly(session.createRuntimeHostAssemblyCandidate());
+		if (!result.ready) throw new Error("Missing test assembly ports");
+		const host = new RuntimeHost({ sessionBackend: { createAssembly: async () => result.assembly } });
+		try {
+			const { sessionId } = await host.createSession();
+			const first = host.prompt(sessionId, { text: "首轮" });
+			await engine.started;
+			expect(host.getActiveTurnId(sessionId)).toBe("turn-1");
+			const { queueItemId } = await host.prompt(sessionId, { text: "指定消息", streamingBehavior: "followUp" });
+			if (!queueItemId) throw new Error("Expected queue receipt");
+			await expect(host.sendQueuedMessageNow(sessionId, queueItemId)).resolves.toBe("promoted");
+			expect(host.requestStopAtCheckpoint(sessionId, "old")).toBe("stale");
+			expect(host.requestStopAtCheckpoint(sessionId, "turn-1")).toBe("requested");
+			expect(host.requestStopAtCheckpoint(sessionId, "turn-1")).toBe("already_requested");
+			expect(host.getQueueState(sessionId)).toMatchObject({
+				stopRequestedTurnId: "turn-1",
+				entries: [{ id: queueItemId, displayText: "指定消息", pendingAtCheckpoint: true }],
+			});
+			await host.abort(sessionId);
+			await expect(first).resolves.toMatchObject({ status: "cancelled", turnId: "turn-1" });
+			expect(host.getActiveTurnId(sessionId)).toBeUndefined();
+			expect(host.requestStopAtCheckpoint(sessionId, "turn-1")).toBe("idle");
+			expect(host.getQueueState(sessionId)).toEqual({
+				paused: true,
+				entries: [{ id: queueItemId, kind: "message", behavior: "followUp", displayText: "指定消息" }],
+			});
+		} finally {
+			await host.close();
+		}
+	});
+
 	it("recallQueued 原子撤回排队消息并完整还原正文、附件、截图上下文与图片，拒绝压缩屏障", async () => {
 		const engine = new BlockingTurnEngine();
 		const { backend } = createBackend(engine);

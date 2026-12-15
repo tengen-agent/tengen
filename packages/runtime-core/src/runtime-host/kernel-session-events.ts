@@ -1,9 +1,9 @@
 import type { Message, TextContent } from "@tengen/ai";
-import type { SessionEvent } from "../contracts.js";
+import type { QueueChangedEvent, SessionEvent } from "../contracts.js";
 import { runtimeError } from "../errors.js";
 import type { RuntimeFailure } from "../failure-contract.js";
 import { runtimeFailureFromAIErrorDetails } from "../failure-projection.js";
-import type { KernelEvent } from "../kernel/contracts.js";
+import type { KernelEvent, QueueChangedKernelEvent, QueuedSessionInput } from "../kernel/contracts.js";
 import type { RuntimeSessionObservationEvent } from "../session-observation.js";
 import { baseSessionEvent, mapRuntimeSessionObservationEvent } from "./session-events.js";
 
@@ -87,21 +87,10 @@ export function mapKernelEventToSessionEvents(event: KernelEvent): SessionEvent[
 			{
 				...baseSessionEvent(event.sessionId, "runtime-core", event.timestamp),
 				type: "queue.changed",
-				paused: event.snapshot.paused,
-				// 内部控制信号（续跑策略消息等）借队列排序，但不属于用户输入：
-				// 面向 UI 的 entries 必须剔除，否则宿主镜像会把它当成"用户排过的队"，
-				// 在条目被 turn 消费时补出一个真人气泡。snapshot 仍保留完整队列状态。
-				entries: event.snapshot.entries
-					.filter((entry) => !entry.internal)
-					.map((entry) => ({
-						id: entry.id,
-						behavior: entry.behavior,
-						kind: entry.input.operation?.type === "context.compact" ? "context_compaction" : "message",
-						displayText: entry.input.message
-							? messageText(entry.input.message)
-							: (entry.input.request?.displayText ?? ""),
-					})),
-				snapshot: event.snapshot,
+				...queueStateView(event.snapshot, (input) =>
+					input.message ? messageText(input.message) : (input.request?.displayText ?? ""),
+				),
+				snapshot: queueSidecarSnapshot(event.snapshot),
 			},
 		];
 	}
@@ -213,6 +202,36 @@ export function mapKernelEventToSessionEvents(event: KernelEvent): SessionEvent[
 	}
 
 	return [];
+}
+
+/** 附加会话与实时事件共用同一投影，内部续跑信号不能变成用户消息。 */
+export function queueStateView(
+	snapshot: QueueChangedKernelEvent["snapshot"],
+	displayText: (input: QueuedSessionInput) => string,
+): Pick<QueueChangedEvent, "paused" | "stopRequestedTurnId" | "entries"> {
+	return {
+		paused: snapshot.paused,
+		...(snapshot.stopRequestedTurnId ? { stopRequestedTurnId: snapshot.stopRequestedTurnId } : {}),
+		entries: snapshot.entries
+			.filter((entry) => !entry.internal)
+			.map((entry) => ({
+				id: entry.id,
+				behavior: entry.behavior,
+				...(entry.pendingAtCheckpoint ? { pendingAtCheckpoint: true } : {}),
+				kind: entry.input.operation?.type === "context.compact" ? "context_compaction" : "message",
+				displayText: displayText(entry.input),
+			})),
+	};
+}
+
+/** 永久保留排队输入，但重启会话不能重新触发上个回合的停止或插队意图。 */
+export function queueSidecarSnapshot(
+	snapshot: QueueChangedKernelEvent["snapshot"],
+): QueueChangedKernelEvent["snapshot"] {
+	return {
+		paused: snapshot.paused,
+		entries: snapshot.entries.map(({ pendingAtCheckpoint: _pending, ...entry }) => entry),
+	};
 }
 
 function messageText(message: Message): string {

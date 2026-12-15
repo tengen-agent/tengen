@@ -1,7 +1,14 @@
+import type { RuntimeSessionQueueStateView } from "@tengen/runtime-core";
 import { atom } from "jotai";
 import type { BrowserCapture } from "../../../shared/browser-capture";
 import type { InputSegment } from "../lib/input-tokens";
-import type { AppshotAttachment, AttachedImage, MentionedFile } from "./chat-atoms";
+import {
+	type AppshotAttachment,
+	type AttachedImage,
+	activeSessionRuntimeIdAtom,
+	conversationFeedAtom,
+	type MentionedFile,
+} from "./chat-atoms";
 
 /**
  * kernel 输入队列的渲染端镜像条目（ADR-0060）。队列唯一属主是主进程 kernel 的
@@ -13,6 +20,7 @@ export interface QueuedMessage {
 	displayText: string;
 	behavior: "steer" | "followUp";
 	kind: "message" | "context_compaction";
+	pendingAtCheckpoint?: boolean;
 }
 
 export interface RecalledComposerDraft {
@@ -41,6 +49,31 @@ export const stashedRecalledBySessionAtom = atom<Map<string, StashedRecalledMess
 
 /** abort/error 后 kernel 队列进入 paused（pause-on-terminal），UI 据此提示「继续发送」。 */
 export const messageQueuePausedBySessionAtom = atom<Map<string, boolean>>(new Map());
+
+export interface TurnStop {
+	readonly turnId: string;
+	readonly phase: "requesting" | "waiting" | "forcing";
+}
+
+export const turnStopsAtom = atom<ReadonlyMap<string, TurnStop>>(new Map());
+export const setTurnStopAtom = atom(null, (get, set, runtimeId: string, stop?: TurnStop) => {
+	const current = get(turnStopsAtom);
+	if (current.get(runtimeId) === stop) return;
+	const next = new Map(current);
+	if (stop) next.set(runtimeId, stop);
+	else next.delete(runtimeId);
+	set(turnStopsAtom, next);
+});
+
+/** 只投影当前回合；切换会话或新回合覆盖旧回合时绝不能把首次点击当作强制中断。 */
+export const activeTurnStopStateAtom = atom<"running" | "waiting" | "forcing" | undefined>((get) => {
+	const runtimeId = get(activeSessionRuntimeIdAtom);
+	const feed = get(conversationFeedAtom);
+	if (!runtimeId || feed.runtimeId !== runtimeId || !feed.activeTurnId) return undefined;
+	const stop = get(turnStopsAtom).get(runtimeId);
+	if (stop?.turnId !== feed.activeTurnId) return "running";
+	return stop.phase === "forcing" ? "forcing" : "waiting";
+});
 
 export function getQueueForSession(
 	map: Map<string, QueuedMessage[]>,
@@ -106,6 +139,34 @@ export const setQueuePausedAtom = atom(
 	},
 );
 
+export const applyQueueSnapshotAtom = atom(
+	null,
+	(get, set, runtimeId: string, snapshot: RuntimeSessionQueueStateView, preserveStop = false) => {
+		const turnId = snapshot.stopRequestedTurnId;
+		const feed = get(conversationFeedAtom);
+		if (turnId && feed.runtimeId === runtimeId && feed.activeTurnId !== turnId) return;
+		const items: QueuedMessage[] = snapshot.entries.map(
+			({ id, displayText, behavior, kind, pendingAtCheckpoint }) => ({
+				id,
+				displayText,
+				behavior,
+				kind: kind ?? "message",
+				...(pendingAtCheckpoint ? { pendingAtCheckpoint } : {}),
+			}),
+		);
+		set(setQueueForSessionAtom, { runtimeId, items });
+		set(setQueuePausedAtom, { runtimeId, paused: snapshot.paused });
+		if (preserveStop) return;
+		const stop = get(turnStopsAtom).get(runtimeId);
+		// 队列变化也会在 IPC 飞行期间发生；不能把尚未确认的本地升级降回普通停止。
+		if (turnId && (stop?.turnId !== turnId || stop.phase === "requesting")) {
+			set(setTurnStopAtom, runtimeId, { turnId, phase: "waiting" });
+		} else if (!turnId && stop && (stop.phase === "waiting" || stop.turnId !== feed.activeTurnId)) {
+			set(setTurnStopAtom, runtimeId);
+		}
+	},
+);
+
 export const setStashedRecalledForSessionAtom = atom(
 	null,
 	(get, set, { runtimeId, items }: { runtimeId: string; items: StashedRecalledMessage[] }) => {
@@ -118,6 +179,7 @@ export const setStashedRecalledForSessionAtom = atom(
 );
 
 export const clearQueueAtom = atom(null, (get, set, runtimeId: string) => {
+	set(setTurnStopAtom, runtimeId);
 	const prev = get(messageQueueBySessionAtom);
 	if (prev.has(runtimeId)) {
 		const next = new Map(prev);

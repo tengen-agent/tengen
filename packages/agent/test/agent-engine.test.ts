@@ -235,6 +235,54 @@ describe("runAgentTurn", () => {
 		expect(executions).toEqual([7]);
 	});
 
+	it("最终准入时到达的输入重新参与上下文准备，不产生虚假调用、重试或预算消耗", async () => {
+		const priority: Message = { role: "user", content: "amend", timestamp: 2 };
+		let pending = false;
+		const sent: Message[][] = [];
+		const run = runAgentTurn({
+			...request([]),
+			limits: { ...DEFAULT_LIMITS, maxModelCalls: 1 },
+			executionBoundary: {
+				stopRequested: () => false,
+				hasInput: () => pending,
+				takeInputs: async () => {
+					pending = false;
+					return [priority];
+				},
+			},
+			resolveModelCall: async ({ messages, checkAdmission }) => {
+				if (messages.length === 1) pending = true;
+				checkAdmission?.();
+				sent.push([...messages]);
+				return resolveResponse(successResponse(assistant([])), 1);
+			},
+		});
+		const events = await collect(run.events);
+		await expect(run.result).resolves.toMatchObject({ status: "completed", modelCalls: 1, recoveryAttempts: 0 });
+		expect(sent).toEqual([[expect.objectContaining({ content: "start" }), priority]]);
+		expect(events.filter((event) => event.type === "model_call_finish")).toEqual([
+			{ type: "model_call_finish", modelCallIndex: 0, callId: "call-1", status: "completed" },
+		]);
+	});
+
+	it("用户已请求安全停止时，失败请求不触发恢复，不取消原 signal", async () => {
+		let stopping = false;
+		const base = request([]);
+		const run = runAgentTurn({
+			...base,
+			executionBoundary: { stopRequested: () => stopping, hasInput: () => false, takeInputs: async () => [] },
+			resolveModelCall: async () => {
+				stopping = true;
+				return resolveResponse(failedResponse(new AIError("AI_TRANSPORT_FAILED", "network")), 1);
+			},
+			checkpoint: async ({ reason }) => (reason === "assistant_error" ? { retry: true } : undefined),
+		});
+		const events = await collect(run.events);
+		await expect(run.result).resolves.toMatchObject({ status: "stopped", modelCalls: 1, recoveryAttempts: 0 });
+		expect(base.signal.aborted).toBe(false);
+		expect(events.filter((event) => event.type === "run_finish")).toHaveLength(1);
+	});
+
 	it("retries a failed model call only through the checkpoint callback", async () => {
 		const checkpointReasons: string[] = [];
 		const run = runAgentTurn({

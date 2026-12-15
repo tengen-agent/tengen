@@ -8,6 +8,8 @@ export interface QueueCardItem {
 	kind?: "message" | "context_compaction";
 	/** 压缩屏障之前的普通消息才允许跳过等待立即发送。 */
 	canSendNow?: boolean;
+	/** 已接受优先发送请求；在消息真正进入时间线之前保留撤回、删除入口。 */
+	waitingLabel?: string;
 }
 
 export interface QueueCardViewLabels {
@@ -112,7 +114,7 @@ function QueueItemRow({
 }): JSX.Element {
 	const dragControls = useDragControls();
 	const isCompaction = item.kind === "context_compaction";
-	const canSendNow = !isCompaction && item.canSendNow !== false;
+	const canSendNow = !isCompaction && !item.waitingLabel && item.canSendNow !== false;
 	const canEdit = !isCompaction && Boolean(onEdit && editTitle);
 
 	return (
@@ -142,6 +144,11 @@ function QueueItemRow({
 				) : null}
 				<span className="truncate">{item.displayText}</span>
 			</div>
+			{item.waitingLabel ? (
+				<span role="status" className="shrink-0 text-[11px] text-muted-foreground">
+					{item.waitingLabel}
+				</span>
+			) : null}
 			<ButtonGroup blur={false} shape="square" variant="flat" className="shrink-0">
 				{canSendNow ? (
 					<ButtonGroupItem

@@ -22,6 +22,28 @@ describe("mapKernelEventToSessionEvents identity contract", () => {
 		});
 	});
 
+	it("广播安全点状态，但 sidecar 只保留原消息，内部消息不进入用户队列", () => {
+		const input = { request: { payload: { text: "第二条" }, displayText: "第二条" } };
+		const entry = { id: "q1", behavior: "followUp" as const, input };
+		const internal = { ...entry, id: "q2", internal: true };
+		const [event] = mapKernelEventToSessionEvents({
+			type: "queue.changed",
+			sessionId: "session-1",
+			timestamp: 1,
+			snapshot: {
+				stopRequestedTurnId: "t1",
+				paused: false,
+				entries: [{ ...entry, pendingAtCheckpoint: true }, internal],
+			},
+		});
+		if (event.type !== "queue.changed") throw new Error("expected queue event");
+		expect(event.stopRequestedTurnId).toBe("t1");
+		expect(event.entries).toEqual([
+			{ id: "q1", kind: "message", behavior: "followUp", displayText: "第二条", pendingAtCheckpoint: true },
+		]);
+		expect(event.snapshot).toEqual({ paused: false, entries: [entry, internal] });
+	});
+
 	it.each([
 		[
 			"turn.started",

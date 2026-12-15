@@ -80,18 +80,33 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 		});
 		const eventDelivery = new AgentEventDeliveryBarrier();
 		try {
-			const execution = this.createRequest(request, model, messages, identities, telemetry, eventDelivery);
+			const checkpointInputs = new WeakMap<Message, string>();
+			const execution = this.createRequest(
+				request,
+				model,
+				messages,
+				identities,
+				telemetry,
+				eventDelivery,
+				checkpointInputs,
+			);
 			const run = runAgentTurn(execution);
 			const projector = new AgentEventProjector(request.initialMessages ?? [], identities);
 
 			for await (const event of run.events) {
 				telemetry.observe(event);
 				for (const projected of projector.project(event)) yield projected;
+				// 消费方已完成该消息的持久化；若中途取消或写入失败，原消息仍在队列。
+				if (event.type === "input_message") {
+					const id = checkpointInputs.get(event.message);
+					if (id) request.inputQueue?.boundary?.confirm(id);
+				}
 				eventDelivery.recordConsumption();
 			}
 
 			const result = await run.result;
 			telemetry.finish(result);
+			if (result.status === "stopped") throw new DOMException("Stopped at checkpoint", "AbortError");
 			if (result.status !== "completed") throw runFailure(result);
 			const assistant = result.lastAssistantMessage;
 			if (!assistant) throw turnProtocolError("agent-core completed without an assistant message");
@@ -120,10 +135,13 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 		identities: WeakMap<object, RuntimeMessageEnvelope>,
 		telemetry: AgentEngineTelemetry,
 		eventDelivery: AgentEventDeliveryBarrier,
+		checkpointInputs: WeakMap<Message, string>,
 	): AgentTurnRequest {
 		let initialFrame = request.initialModelCallFrame;
 		let currentFrame = initialFrame;
 		const inputQueue = request.inputQueue;
+		const boundary = inputQueue?.boundary;
+		let lastPriorityCall = -1;
 		const frames = new Map<number, ModelCallFrame>();
 		const toolsByCall = new Map<number, readonly AgentRuntimeToolDefinition[]>();
 		const lifecycle = request.snapshot.contextCompositionPublisher
@@ -243,21 +261,23 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 				toolsByCall.set(modelCallIndex, tools);
 				return tools;
 			},
-			resolveModelCall: async ({ modelCallIndex, messages: callMessages, tools, signal }) => {
+			resolveModelCall: async ({ modelCallIndex, messages: callMessages, tools, signal, checkAdmission }) => {
 				const frame = frames.get(modelCallIndex);
 				if (!frame) throw turnProtocolError(`Missing model-call frame at index ${modelCallIndex}`);
 				currentFrame = frame;
 				const context = await composeContext(frame, callMessages, tools, signal);
 				const effectiveStreamOptions = { ...frameStreamOptions(frame), signal };
-				const generation = telemetry.startGeneration(context, effectiveStreamOptions);
+				let generation: ReturnType<AgentEngineTelemetry["startGeneration"]> | undefined;
 				const apiKey = await resolveApiKey();
 				const providerStream: StreamFn = async (...args) => {
 					// Context reports and credentials are preparation; only this boundary
 					// means the provider is being invoked. Preserve lifecycle event order.
 					await eventDelivery.waitForCurrentDelivery(signal);
 					signal.throwIfAborted();
+					checkAdmission?.();
 					await request.reportObservation?.({ type: "model.request.started", modelCallIndex, source: "agent" });
-					signal.throwIfAborted();
+					checkAdmission?.();
+					generation = telemetry.startGeneration(context, effectiveStreamOptions);
 					return (this.options.streamFn ?? streamSimple)(...args);
 				};
 				const streamFn = lifecycle ? wrapStreamFnWithModelCallLifecycle(lifecycle, providerStream) : providerStream;
@@ -273,7 +293,7 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 							streamSimple: () => source,
 						}).stream({ model, context });
 					} catch (error) {
-						generation.failed(error);
+						generation?.failed(error);
 						throw error;
 					}
 				})();
@@ -289,11 +309,11 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 								if (request.snapshot.salvageTextToolCalls?.length) {
 									salvageTextToolCalls(assistant, context.tools, request.snapshot.salvageTextToolCalls);
 								}
-								generation.completed(assistant);
+								generation?.completed(assistant);
 								return assistant;
 							},
 							(error: unknown) => {
-								generation.failed(error);
+								generation?.failed(error);
 								throw error;
 							},
 						),
@@ -360,6 +380,28 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 							};
 						}
 					: undefined,
+			executionBoundary: boundary && {
+				stopRequested: () => boundary.stopRequested,
+				hasInput: (index) => index !== lastPriorityCall && boundary.hasPriorityInput,
+				takeInputs: async ({ modelCallIndex, signal }) => {
+					await eventDelivery.waitForCurrentDelivery(signal);
+					signal.throwIfAborted();
+					if (boundary.stopRequested) return [];
+					const selected: Message[] = [];
+					for (const { id, input } of boundary.reserve()) {
+						const prepared = await this.consumeQueuedInputs([input], request, identities, eventDelivery, () => {
+							signal.throwIfAborted();
+							return boundary.claim(id);
+						});
+						const last = prepared.at(-1);
+						if (last) checkpointInputs.set(last, id);
+						else boundary.confirm(id);
+						selected.push(...prepared);
+					}
+					if (selected.length) lastPriorityCall = modelCallIndex;
+					return selected;
+				},
+			},
 			takeSteeringMessages: inputQueue
 				? async () =>
 						inputQueue.takeSteeringInputs
@@ -434,6 +476,7 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 		request: TurnEngineRequest,
 		identities: WeakMap<object, RuntimeMessageEnvelope>,
 		eventDelivery: AgentEventDeliveryBarrier,
+		claim?: () => boolean,
 	): Promise<Message[]> {
 		const preparedInputs = await Promise.all(
 			inputs.map(async (input): Promise<QueuedSessionInput | undefined> => {
@@ -453,6 +496,7 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 					: prepared.input;
 			}),
 		);
+		if (claim && !claim()) return [];
 		const admittedInputs = preparedInputs.filter((input): input is QueuedSessionInput => input !== undefined);
 		for (const input of admittedInputs) {
 			if (input.message && input.messageId) {
@@ -703,7 +747,10 @@ class AgentEventProjector {
 						messages: [...this.initialMessages, ...this.runMessages],
 					},
 				},
-				{ type: "observation", observation: lifecycle("agent_end") },
+				// 安全停止没有触发 AbortSignal，需显式让 turn.cancelled 独占 aborted → agent_end。
+				...(event.result.status === "stopped"
+					? []
+					: [{ type: "observation", observation: lifecycle("agent_end") } as const]),
 			];
 		}
 		return [];

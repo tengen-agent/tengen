@@ -680,6 +680,7 @@
 			"queuePausedDesc": "已暂停 · {{count}} 条待发",
 			"queueResume": "继续发送",
 			"queueSendNow": "立即发送",
+			"queueWaiting": "等待当前步骤完成",
 			"queueEditOverwriteBody": "输入框中已有内容。撤回这条排队消息进行修改将覆盖当前草稿。"
 		},
 		"permission": {
@@ -1215,7 +1216,11 @@
 	},
 	"sendButton": {
 		"sendMessage": "发送消息",
-		"stopGenerating": "停止生成"
+		"stopGenerating": "停止生成",
+		"stopAtCheckpoint": "当前步骤完成后停止",
+		"forceStop": "正在等待当前步骤完成，再次点击立即中断",
+		"forcing": "正在立即中断",
+		"stopFailed": "未能停止当前任务，请重试。"
 	},
 	"sessionOpenFailed": {
 		"title": "对话没能打开",

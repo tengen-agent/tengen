@@ -42,7 +42,7 @@ import type { DesktopMcpElicitationResponse, DesktopMcpElicitationValue } from "
 import { PLUGIN_CONTRIBUTION_CHANNELS } from "../../shared/plugin-ipc.js";
 import { SESSION_SEARCH_CHANNELS } from "../../shared/session-search.js";
 import { DEFAULT_AGENT_MODE, isAgentMode, MODE_PROMPTS } from "../agent-modes/index.js";
-import { stopSessionBackgroundWork } from "../agent-runtime/stop-session-work.js";
+import { SessionStopController } from "../agent-runtime/stop-session-work.js";
 import { agentTeamSessionService } from "../agent-teams/team-session-service.js";
 import { stopMonitoringRuntimeSession } from "../app-monitor/app-monitor-service.js";
 import { createToolCallDeltaCoalescer } from "../conversations/coalesce-tool-call-deltas.js";
@@ -166,6 +166,7 @@ const CHANNELS = {
 	PROMPT: "tengen:session:prompt",
 	CONTINUE: "tengen:session:continue",
 	RESUME_AFTER_FAILURE: "tengen:session:resume-after-failure",
+	REQUEST_STOP_AT_CHECKPOINT: "tengen:session:request-stop-at-checkpoint",
 	ABORT: "tengen:session:abort",
 	QUEUE_STATE: "tengen:session:queue-state",
 	QUEUE_CONTEXT_COMPACTION: "tengen:session:queue-context-compaction",
@@ -412,6 +413,7 @@ export function registerSessionIpc(webContents: WebContents): () => void {
 
 	const runtime = getSharedRuntime();
 	const goalController = new DesktopGoalController(runtime);
+	const stopController = new SessionStopController(runtime);
 	const handleSessionsDeleted = (isDeleted: (sessionPath: string) => boolean): void => {
 		notifyAutomationSessionsDeleted(isDeleted);
 		forgetDeletedSessionAttention(isDeleted);
@@ -497,6 +499,7 @@ export function registerSessionIpc(webContents: WebContents): () => void {
 		debugSeqMap.delete(sessionId);
 		turnStartMap.delete(sessionId);
 		detachNotificationSub(sessionId);
+		stopController.forget(sessionId);
 		petPresentationController.forgetSession(sessionId);
 		stopMonitoringRuntimeSession(sessionId);
 	};
@@ -1047,12 +1050,16 @@ export function registerSessionIpc(webContents: WebContents): () => void {
 		await runtime.retry(sessionId);
 	});
 
-	ipcMain.handle(CHANNELS.ABORT, async (_event, sessionId: unknown) => {
+	ipcMain.handle(CHANNELS.REQUEST_STOP_AT_CHECKPOINT, (_event, sessionId: unknown, turnId: unknown) => {
 		assertNonEmptyString(sessionId, "sessionId");
-		// Stopping is unconditional: the turn comes down together with the work it
-		// spawned. Subagents and background commands outlive the turn by design, so
-		// cancelling the turn alone would leave workflows running behind the button.
-		await Promise.allSettled([runtime.abort(sessionId), stopSessionBackgroundWork(runtime, sessionId)]);
+		assertNonEmptyString(turnId, "turnId");
+		return stopController.requestStopAtCheckpoint(sessionId, turnId);
+	});
+
+	ipcMain.handle(CHANNELS.ABORT, (_event, sessionId: unknown, turnId?: unknown) => {
+		assertNonEmptyString(sessionId, "sessionId");
+		if (turnId !== undefined) assertNonEmptyString(turnId, "turnId");
+		return stopController.abort(sessionId, turnId);
 	});
 
 	// 输入队列管理（ADR-0060）：薄桥接，能力全部在 RuntimeHost。
@@ -1905,6 +1912,7 @@ export function registerSessionIpc(webContents: WebContents): () => void {
 			unsubscribe();
 		}
 		notificationSubs.clear();
+		stopController.dispose();
 		petPresentationController.dispose();
 		for (const unsubscribe of subscriptionMap.values()) {
 			unsubscribe();

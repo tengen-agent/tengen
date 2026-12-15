@@ -680,6 +680,7 @@
 			"queuePausedDesc": "Paused · {{count}} queued",
 			"queueResume": "Resume sending",
 			"queueSendNow": "Send now",
+			"queueWaiting": "Waiting for the current step",
 			"queueEditOverwriteBody": "The input already has content. Recalling this queued message will replace your draft."
 		},
 		"permission": {
@@ -1216,7 +1217,11 @@
 	},
 	"sendButton": {
 		"sendMessage": "Send message",
-		"stopGenerating": "Stop generating"
+		"stopGenerating": "Stop generating",
+		"stopAtCheckpoint": "Stop after the current step",
+		"forceStop": "Waiting for the current step to finish. Click again to stop now.",
+		"forcing": "Stopping now",
+		"stopFailed": "Could not stop the current task. Please try again."
 	},
 	"sessionOpenFailed": {
 		"title": "Couldn't open the conversation",

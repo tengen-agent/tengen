@@ -45,7 +45,7 @@ import {
 	selectedModelAtom,
 	sessionsMapAtom,
 } from "@shared/store/atoms";
-import { setQueueForSessionAtom, setQueuePausedAtom } from "@shared/store/message-queue-atoms";
+import { applyQueueSnapshotAtom, messageQueueBySessionAtom, turnStopsAtom } from "@shared/store/message-queue-atoms";
 import { assignSpace, spacesAtom } from "@shared/store/spaces";
 import { showToast } from "@shared/store/toast-atoms";
 import { useNavigate } from "@tanstack/react-router";
@@ -776,22 +776,17 @@ export function useSessionOpener(): SessionOpenerController {
 			if (isExistingSessionOpen) perfSessionSwitchComplete("completed", interactionId);
 
 			// kernel 队列镜像初始化（ADR-0060）：整体替换、不做消费差分——后台期间被
-			// 消费的条目由历史重放呈现，这里只要拿到当前真实队列与 paused 状态。
+			// 消费的条目由历史重放呈现。查询期间如已收到更新的完整事件，不能再用旧快照覆盖。
+			const queueStore = getDefaultStore();
+			const queueAtRead = queueStore.get(messageQueueBySessionAtom);
+			const stopAtRead = queueStore.get(turnStopsAtom).get(sessionId);
 			void window.tengen.session
 				.getQueueState(sessionId)
 				.then((state) => {
-					if (activeSessionRef.current?.runtimeId !== sessionId) return;
-					const queueStore = getDefaultStore();
-					queueStore.set(setQueueForSessionAtom, {
-						runtimeId: sessionId,
-						items: state.entries.map((entry) => ({
-							id: entry.id,
-							displayText: entry.displayText,
-							behavior: entry.behavior,
-							kind: entry.kind ?? "message",
-						})),
-					});
-					queueStore.set(setQueuePausedAtom, { runtimeId: sessionId, paused: state.paused });
+					if (myOpenToken !== getOpenSessionToken() || activeSessionRef.current?.runtimeId !== sessionId) return;
+					if (queueStore.get(messageQueueBySessionAtom) !== queueAtRead) return;
+					const stopChanged = queueStore.get(turnStopsAtom).get(sessionId) !== stopAtRead;
+					queueStore.set(applyQueueSnapshotAtom, sessionId, state, stopChanged);
 				})
 				.catch((err) => {
 					console.warn("[useSessionManager] getQueueState failed", err);

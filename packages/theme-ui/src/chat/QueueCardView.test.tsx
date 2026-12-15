@@ -58,6 +58,35 @@ describe("QueueCardView", () => {
 		}
 	});
 
+	it("待插入的消息显示状态而不是重复发送按钮，其他消息仍能独立优先发送", () => {
+		const container = document.createElement("div");
+		const root = createRoot(container);
+		const selected: string[] = [];
+		try {
+			act(() => {
+				root.render(
+					<QueueCardView
+						items={[
+							{ id: "waiting", displayText: "检查参数", waitingLabel: "等待当前步骤完成" },
+							{ id: "other", displayText: "补充测试" },
+						]}
+						labels={{ empty: "空", sendNow: "立即发送", delete: "删除" }}
+						onReorder={() => undefined}
+						onSendNow={(id) => selected.push(id)}
+						onRemove={() => undefined}
+					/>,
+				);
+			});
+			expect(container.querySelector('[role="status"]')?.textContent).toBe("等待当前步骤完成");
+			const buttons = container.querySelectorAll<HTMLButtonElement>('button[aria-label="立即发送"]');
+			expect(buttons).toHaveLength(1);
+			act(() => buttons[0]?.click());
+			expect(selected).toEqual(["other"]);
+		} finally {
+			act(() => root.unmount());
+		}
+	});
+
 	it("压缩项不提供发送与编辑按钮，压缩屏障后的消息保留编辑与删除但不提供立即发送", () => {
 		const edited: string[] = [];
 		const container = document.createElement("div");

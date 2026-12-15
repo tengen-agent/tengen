@@ -97,6 +97,15 @@ export interface QueuedSessionInputResult {
 export type QueueSessionInputIfRunningResult = QueuedSessionInputResult | { readonly status: "idle" };
 
 export interface TurnInputQueue {
+	/** 控制意图只对本次 Turn 生效，不进入模型历史或队列持久化。 */
+	readonly boundary?: {
+		begin(turnId: string): void;
+		claim(id: string): boolean;
+		readonly stopRequested: boolean;
+		readonly hasPriorityInput: boolean;
+		reserve(): readonly { readonly id: string; readonly input: QueuedSessionInput }[];
+		confirm(id: string): void;
+	};
 	takeSteering(): readonly UserMessage[];
 	takeFollowUps(): readonly UserMessage[];
 	takeSteeringInputs?(): readonly QueuedSessionInput[];
@@ -944,11 +953,13 @@ export interface QueueChangedKernelEvent {
 	readonly sessionId: string;
 	readonly timestamp: number;
 	readonly snapshot: {
+		readonly stopRequestedTurnId?: string;
 		readonly paused: boolean;
 		readonly entries: readonly {
 			readonly id: string;
 			readonly behavior: SessionStreamingBehavior;
 			readonly input: QueuedSessionInput;
+			readonly pendingAtCheckpoint?: boolean;
 			/** 内部控制信号：借队列排序，但不属于用户输入，面向用户的投影须剔除。 */
 			readonly internal?: boolean;
 		}[];

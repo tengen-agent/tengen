@@ -47,6 +47,7 @@ import { RuntimeHostSessionLifecycle } from "./runtime-host-session-lifecycle.js
 import { RuntimeHostSessionOperations } from "./runtime-host-session-operations.js";
 import { RuntimeHostSessionRequestFactory } from "./runtime-host-session-request-factory.js";
 import type {
+	CheckpointStopResult,
 	RuntimeContextCompactionRequest,
 	RuntimeContextCompactionResult,
 	RuntimeContextCompactionState,
@@ -320,6 +321,14 @@ export class RuntimeHost implements SessionFacade {
 
 	async retry(sessionId: string): Promise<void> {
 		await this.sessionOperations.retry(sessionId);
+	}
+
+	getActiveTurnId(sessionId: string): string | undefined {
+		return this.sessionOperations.getActiveTurnId(sessionId);
+	}
+
+	requestStopAtCheckpoint(sessionId: string, turnId: string): CheckpointStopResult {
+		return this.sessionOperations.requestStopAtCheckpoint(sessionId, turnId);
 	}
 
 	async abort(sessionId: string): Promise<void> {

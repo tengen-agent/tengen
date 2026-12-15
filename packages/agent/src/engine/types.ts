@@ -28,6 +28,7 @@ export type AgentRunStatus =
 	| "max_model_calls"
 	| "max_tool_calls"
 	| "recovery_exhausted"
+	| "stopped"
 	| "aborted"
 	| "failed";
 
@@ -55,6 +56,8 @@ export interface AgentRun {
 }
 
 export interface AgentModelCallContext {
+	/** 在最后一次异步准备之后、真正调用 Provider 之前同步复核；过期的请求必须重新组装。 */
+	readonly checkAdmission?: () => void;
 	readonly modelCallIndex: number;
 	readonly messages: readonly Message[];
 	readonly tools: readonly RuntimeToolDefinition[];
@@ -162,6 +165,12 @@ export interface AgentTurnRequest {
 	readonly resolveTools: (context: ToolResolutionContext) => Promise<readonly RuntimeToolDefinition[]>;
 	readonly toolPolicy: AgentToolPolicy;
 	readonly checkpoint?: AgentCheckpointHandler;
+	/** 整批工具结束后才响应，独立于可能跳过剩余工具的 steering。 */
+	readonly executionBoundary?: {
+		stopRequested(): boolean;
+		hasInput(modelCallIndex: number): boolean;
+		takeInputs: AgentInputCollector;
+	};
 	readonly takeSteeringMessages?: AgentInputCollector;
 	/** Non-interrupting context drained after a tool batch completes or before the turn finishes. */
 	readonly takeContextMessages?: AgentInputCollector;

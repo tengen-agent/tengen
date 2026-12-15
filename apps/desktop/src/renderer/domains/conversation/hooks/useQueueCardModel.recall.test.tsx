@@ -18,7 +18,7 @@ import {
 	pendingMessageEditAtom,
 	sessionInputDraftMapAtom,
 } from "@shared/store/atoms";
-import { messageQueueBySessionAtom } from "@shared/store/message-queue-atoms";
+import { applyQueueSnapshotAtom, messageQueueBySessionAtom } from "@shared/store/message-queue-atoms";
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import type { RuntimeRecalledQueuedMessage } from "@tengen/runtime-core";
 import { createStore, Provider } from "jotai";
@@ -109,6 +109,28 @@ describe("useQueueCardModel compaction barrier", () => {
 });
 
 describe("QueueCard 立即发送与撤回修改用户流程", () => {
+	it("等待停止期间不可立即发送，回合结束后可显式发送已暂停的条目", () => {
+		const store = createStore();
+		const entries = [{ id: "q-1", behavior: "followUp" as const, displayText: "待发送消息" }];
+		store.set(applyQueueSnapshotAtom, "session-1", { entries, paused: false, stopRequestedTurnId: "turn-1" });
+		render(
+			<Provider store={store}>
+				<QueueCard
+					runtimeId="session-1"
+					onSendNow={(id) => store.set(applyQueueSnapshotAtom, "session-1", {
+						entries: entries.filter((entry) => entry.id !== id),
+						paused: false,
+					})}
+				/>
+			</Provider>,
+		);
+		expect(screen.getByText("待发送消息")).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "立即发送" })).toBeNull();
+		act(() => store.set(applyQueueSnapshotAtom, "session-1", { entries, paused: true }));
+		fireEvent.click(screen.getByRole("button", { name: "立即发送" }));
+		expect(screen.queryByText("待发送消息")).toBeNull();
+	});
+
 	it("空输入框下点击撤回修改：原子移出队列、还原同会话富快照到输入框并触发聚焦", async () => {
 		const store = createStore();
 		store.set(
@@ -163,6 +185,15 @@ describe("QueueCard 立即发送与撤回修改用户流程", () => {
 
 		fireEvent.click(screen.getByRole("button", { name: "立即发送" }));
 		expect(sentNowIds).toEqual(["q-1"]);
+		act(() => {
+			store.set(applyQueueSnapshotAtom, "session-1", {
+				paused: false,
+				entries: [{ id: "q-1", behavior: "followUp", displayText: "帮我看下这个文件", pendingAtCheckpoint: true }],
+			});
+		});
+		expect(screen.getByRole("status").textContent).toBe("等待当前步骤完成");
+		expect(screen.queryByRole("button", { name: "立即发送" })).toBeNull();
+		expect(screen.getByRole("button", { name: "删除" })).toBeTruthy();
 
 		fireEvent.click(screen.getByRole("button", { name: "撤回修改" }));
 

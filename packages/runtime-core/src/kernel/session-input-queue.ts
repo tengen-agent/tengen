@@ -24,6 +24,7 @@ export interface ClearedSessionInputs {
 
 /** 带身份的队列条目：id 贯穿 kernel → 宿主 → UI，使排队消息可被指认与管理。 */
 export interface SessionInputQueueEntry {
+	readonly pendingAtCheckpoint?: boolean;
 	readonly id: string;
 	readonly behavior: SessionStreamingBehavior;
 	readonly input: QueuedSessionInput;
@@ -36,6 +37,7 @@ export interface SessionInputQueueEntry {
 
 /** 可序列化快照：条目 + 暂停位。持久化与镜像共用（ADR-0060）。 */
 export interface SessionInputQueueSnapshot {
+	readonly stopRequestedTurnId?: string;
 	readonly paused: boolean;
 	readonly entries: readonly SessionInputQueueEntry[];
 }
@@ -52,6 +54,11 @@ export class SessionInputQueue implements TurnInputQueue {
 	private currentSteeringMode: SessionInputQueueMode;
 	private currentFollowUpMode: SessionInputQueueMode;
 	private isPaused = false;
+	private turnId?: string;
+	private stopping = false;
+	// Set 保留用户点击的顺序；队列中的原始条目仍是消息及附件的唯一来源。
+	private readonly priority = new Set<string>();
+	private readonly committing = new Set<string>();
 	private readonly onChange: ((snapshot: SessionInputQueueSnapshot) => void) | undefined;
 
 	constructor(options: SessionInputQueueOptions = {}) {
@@ -144,16 +151,85 @@ export class SessionInputQueue implements TurnInputQueue {
 	}
 
 	list(): SessionInputQueueSnapshot {
+		const entry = (behavior: SessionStreamingBehavior, slot: QueueSlot): SessionInputQueueEntry => ({
+			...toEntry(behavior, slot),
+			...(this.priority.has(slot.id) ? { pendingAtCheckpoint: true } : {}),
+		});
 		return {
+			...(this.stopping ? { stopRequestedTurnId: this.turnId } : {}),
 			paused: this.isPaused,
 			entries: [
-				...this.steeringQueue.map((slot) => toEntry("steer", slot)),
-				...this.followUpQueue.map((slot) => toEntry("followUp", slot)),
+				...this.steeringQueue.map((slot) => entry("steer", slot)),
+				...this.followUpQueue.map((slot) => entry("followUp", slot)),
 			],
 		};
 	}
 
+	begin(turnId: string): void {
+		this.turnId = turnId;
+	}
+
+	get activeTurnId(): string | undefined {
+		return this.turnId;
+	}
+
+	get stopRequested(): boolean {
+		return this.stopping;
+	}
+
+	requestStop(): void {
+		this.stopping = true;
+		this.notifyChange();
+	}
+
+	endTurn(): void {
+		this.turnId = undefined;
+		if (!this.stopping && !this.priority.size) return;
+		this.stopping = false;
+		this.priority.clear();
+		this.committing.clear();
+		this.notifyChange();
+	}
+
+	markPriority(id: string): boolean {
+		if (!this.executableSlot(id)) return false;
+		if (!this.priority.has(id)) {
+			this.priority.add(id);
+			this.notifyChange();
+		}
+		return true;
+	}
+
+	get hasPriorityInput(): boolean {
+		return this.priority.size > this.committing.size;
+	}
+
+	reserve(): readonly QueueSlot[] {
+		const selected: QueueSlot[] = [];
+		for (const id of this.priority) {
+			if (this.committing.has(id)) continue;
+			const slot = this.executableSlot(id);
+			if (!slot) continue;
+			selected.push(slot);
+			if (this.currentSteeringMode === "one-at-a-time") break;
+		}
+		return selected;
+	}
+
+	/** 异步准备期间仍可撤回；进入落盘阶段后不能再撤回或重复消费。 */
+	claim(id: string): boolean {
+		if (this.stopping || !this.priority.has(id) || this.committing.has(id)) return false;
+		this.committing.add(id);
+		return true;
+	}
+
+	confirm(id: string): void {
+		if (this.committing.delete(id)) this.remove(id);
+	}
+
 	remove(id: string): boolean {
+		if (this.committing.has(id)) return false;
+		this.priority.delete(id);
 		const removed = removeById(this.steeringQueue, id) || removeById(this.followUpQueue, id);
 		if (removed) this.notifyChange();
 		return removed;
@@ -164,6 +240,8 @@ export class SessionInputQueue implements TurnInputQueue {
 	 * 内部控制信号与非消息操作（如压缩屏障）不可撤回修改；不受 paused 或压缩屏障阻塞。
 	 */
 	recall(id: string): SessionInputQueueEntry | undefined {
+		if (this.committing.has(id)) return undefined;
+		this.priority.delete(id);
 		const entry =
 			takeRecallableById(this.steeringQueue, "steer", id) ?? takeRecallableById(this.followUpQueue, "followUp", id);
 		if (entry) this.notifyChange();
@@ -187,6 +265,9 @@ export class SessionInputQueue implements TurnInputQueue {
 			if (byId.has(slot.id)) next.push(slot);
 		}
 		this.followUpQueue.splice(0, this.followUpQueue.length, ...next);
+		for (const id of this.priority) {
+			if (!this.committing.has(id) && !this.executableSlot(id)) this.priority.delete(id);
+		}
 		this.notifyChange();
 	}
 
@@ -215,6 +296,8 @@ export class SessionInputQueue implements TurnInputQueue {
 
 	/** 从持久化快照恢复（会话 resume 时）。整体替换现有内容。 */
 	restore(snapshot: SessionInputQueueSnapshot): void {
+		this.priority.clear();
+		this.committing.clear();
 		this.steeringQueue.length = 0;
 		this.followUpQueue.length = 0;
 		for (const entry of snapshot.entries) {
@@ -248,19 +331,16 @@ export class SessionInputQueue implements TurnInputQueue {
 
 	/** 按 id 显式取出一条完整输入（「立即发送」在空闲态直接开 turn 用）；无视 paused。 */
 	takeById(id: string): QueuedSessionInput | undefined {
+		const slot = this.executableSlot(id);
+		return slot && this.remove(id) ? slot.input : undefined;
+	}
+
+	private executableSlot(id: string): QueueSlot | undefined {
 		for (const queue of [this.steeringQueue, this.followUpQueue]) {
-			const operationIndex = queue.findIndex((slot) => slot.input.operation !== undefined);
-			const index = queue.findIndex(
-				(slot, candidateIndex) =>
-					slot.id === id &&
-					(operationIndex < 0 || candidateIndex < operationIndex) &&
-					!slot.input.operation &&
-					isExecutableInput(slot.input),
-			);
-			if (index < 0) continue;
-			const [slot] = queue.splice(index, 1);
-			this.notifyChange();
-			return slot.input;
+			for (const slot of queue) {
+				if (slot.input.operation) break;
+				if (slot.id === id && !slot.internal && isExecutableInput(slot.input)) return slot;
+			}
 		}
 		return undefined;
 	}
@@ -303,6 +383,8 @@ export class SessionInputQueue implements TurnInputQueue {
 	}
 
 	clear(): ClearedSessionInputs {
+		this.priority.clear();
+		this.committing.clear();
 		const steering = this.steeringQueue.splice(0);
 		const followUps = this.followUpQueue.splice(0);
 		if (steering.length > 0 || followUps.length > 0 || this.isPaused) {
@@ -328,7 +410,7 @@ export class SessionInputQueue implements TurnInputQueue {
 		mode: SessionInputQueueMode,
 		stopAtOperation = false,
 	): readonly QueuedSessionInput[] {
-		if (this.isPaused || queue.length === 0) return [];
+		if (this.isPaused || this.stopping || this.priority.size || queue.length === 0) return [];
 		const operationIndex = stopAtOperation ? queue.findIndex((slot) => slot.input.operation !== undefined) : -1;
 		const availableCount = operationIndex < 0 ? queue.length : operationIndex;
 		if (availableCount === 0) return [];
