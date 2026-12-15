@@ -1,4 +1,9 @@
 import type { InstalledPlugin, SkillInfo } from "@preload/api";
+import {
+	resolveSessionStatus,
+	type SessionActivity,
+	type SessionActivityStatus,
+} from "@shared/lib/session-activity-status";
 import { pathBasename } from "@shared/lib/utils";
 import type { Project, RegisteredWorkspaceView } from "@shared/store/atoms";
 import { sessionDisplayLabel } from "@shared/store/atoms";
@@ -31,7 +36,7 @@ const REDIRECTED_SETTINGS_TAB = "mcp";
 
 export interface CommandMenuSourceLabels {
 	readonly sessionTypes: Readonly<Record<DesktopSessionSearchResult["sourceKind"], string>>;
-	readonly sessionStatus: Readonly<Record<CommandMenuSessionStatus, string>>;
+	readonly sessionStatus: Readonly<Record<SessionActivityStatus, string>>;
 	readonly sessionUnavailable: string;
 	readonly settingsGroupHint: string;
 	readonly abilitySkill: string;
@@ -39,35 +44,15 @@ export interface CommandMenuSourceLabels {
 	readonly searchMarketplace: string;
 }
 
-export type CommandMenuSessionStatus = "running" | "waiting" | "unread";
-
 /**
  * 等用户回答比在跑更需要人：排在前面，两者同时成立时也按「等回答」显示。
  * 跑完还没看的排在最后：它不急，但不能一停止就从面板里消失，逼用户再去搜。
  */
-const SESSION_STATUS_PRIORITY: Readonly<Record<CommandMenuSessionStatus, number>> = {
+const SESSION_STATUS_PRIORITY: Readonly<Record<SessionActivityStatus, number>> = {
 	waiting: 0,
 	running: 1,
 	unread: 2,
 };
-
-export interface CommandMenuSessionActivity {
-	readonly runningPaths: ReadonlySet<string>;
-	/** sessionPath → 剩余待处理请求数。 */
-	readonly waitingPaths: ReadonlyMap<string, number>;
-	/** 需要用户回来看的会话（主进程与 Dock 角标同一份）；不在跑也不在等的即「跑完未看」。 */
-	readonly attentionPaths: ReadonlySet<string>;
-}
-
-export function resolveSessionStatus(
-	path: string,
-	activity: CommandMenuSessionActivity,
-): CommandMenuSessionStatus | undefined {
-	if ((activity.waitingPaths.get(path) ?? 0) > 0) return "waiting";
-	if (activity.runningPaths.has(path)) return "running";
-	if (activity.attentionPaths.has(path)) return "unread";
-	return undefined;
-}
 
 /** 不展示绝对路径：项目行只有名字，所在工作空间由调用方作为 badge 补上。 */
 export function buildProjectEntries(projects: readonly Project[]): CommandMenuEntry[] {
@@ -86,7 +71,7 @@ export function buildProjectEntries(projects: readonly Project[]): CommandMenuEn
 const NEVER_OPENED_PRIORITY = Number.MAX_SAFE_INTEGER;
 
 export interface BuildSessionEntriesOptions {
-	readonly activity: CommandMenuSessionActivity;
+	readonly activity: SessionActivity;
 	/** 会话路径 → 最近打开的名次（0 = 最近一次打开）。 */
 	readonly recentRank: ReadonlyMap<string, number>;
 	/**

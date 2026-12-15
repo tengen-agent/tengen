@@ -181,6 +181,7 @@
 		"session": {
 			"draftTooltip": "Draft",
 			"forkedTooltip": "Forked from another session",
+			"unreadTooltip": "New result not viewed yet",
 			"untitledTeam": "New team conversation"
 		},
 		"dialogs": {

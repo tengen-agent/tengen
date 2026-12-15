@@ -33,6 +33,7 @@ const DefaultSessionRow = memo(function DefaultSessionRow({
 	onRenameDone,
 	onSelect,
 	onToggleGroup,
+	unreadLabel,
 }: {
 	draftLabel: string;
 	dragHandlers?: VerticalDragHandlers;
@@ -46,6 +47,7 @@ const DefaultSessionRow = memo(function DefaultSessionRow({
 	onRenameDone: () => void;
 	onSelect: (session: SidebarConversationInfo) => void;
 	onToggleGroup: (taskId: string) => void;
+	unreadLabel: string;
 }): JSX.Element {
 	const { session, groupTaskId } = item;
 	const handleContextMenu = useCallback(
@@ -88,6 +90,8 @@ const DefaultSessionRow = memo(function DefaultSessionRow({
 			renaming={item.renaming}
 			running={item.running}
 			waiting={item.waiting}
+			unread={item.unread}
+			unreadLabel={unreadLabel}
 			scheduled={item.scheduled}
 			tagColors={item.tagColors}
 			trailingAvatarUrls={item.trailingAvatarUrls}
@@ -157,6 +161,7 @@ export const DefaultSessionList = memo(function DefaultSessionList(
 					onRenameDone={model.actions.renameDone}
 					onSelect={model.actions.select}
 					onToggleGroup={model.actions.toggleGroup}
+					unreadLabel={model.labels.unread}
 				/>
 			)}
 		/>

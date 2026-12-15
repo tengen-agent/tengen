@@ -181,6 +181,7 @@
 		"session": {
 			"draftTooltip": "草稿",
 			"forkedTooltip": "由其他会话分叉而来",
+			"unreadTooltip": "有新结果未查看",
 			"untitledTeam": "新团队会话"
 		},
 		"dialogs": {

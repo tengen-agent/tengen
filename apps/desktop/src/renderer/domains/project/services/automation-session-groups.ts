@@ -81,13 +81,14 @@ interface GroupableRowView {
 	readonly titleExtra?: string;
 	readonly active: boolean;
 	readonly running: boolean;
+	readonly unread?: boolean;
 	readonly hasDraft?: boolean;
 }
 
 /**
  * 把排序后的占位行投影成最终行：占位换成组头，展开的组把全部运行紧跟其后。
  * 组头不对应任何一个会话（key/path 都带 automation-group 前缀），收起时若组里有
- * 正在看的会话则组头高亮，任一运行在跑则组头显示运行中。
+ * 正在看的会话则组头高亮，任一运行在跑则组头显示运行中；收起时任一运行跑完未看则组头显示未读。
  */
 export function expandAutomationGroupRows<View extends GroupableRowView>(
 	placeholders: readonly View[],
@@ -113,6 +114,8 @@ export function expandAutomationGroupRows<View extends GroupableRowView>(
 			titleExtra: view.label,
 			active: !expanded && memberViews.some((member) => member.active),
 			running: memberViews.some((member) => member.running),
+			// 展开后未读点由组员行自己显示，组头不再重复标记。
+			unread: !expanded && memberViews.some((member) => member.unread === true),
 			hasDraft: !expanded && memberViews.some((member) => member.hasDraft),
 			groupCount: group.members.length,
 			groupExpanded: expanded,

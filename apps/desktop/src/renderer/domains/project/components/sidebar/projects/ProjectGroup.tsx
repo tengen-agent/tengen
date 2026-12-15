@@ -26,6 +26,7 @@ const ProjectSessionRow = memo(function ProjectSessionRow({
 	onRenameDone,
 	onSelect,
 	onToggleGroup,
+	unreadLabel,
 }: {
 	draftLabel: string;
 	dragHandlers?: VerticalDragHandlers;
@@ -37,6 +38,7 @@ const ProjectSessionRow = memo(function ProjectSessionRow({
 	onRenameDone: () => void;
 	onSelect: (session: SidebarConversationInfo) => void;
 	onToggleGroup: (taskId: string) => void;
+	unreadLabel: string;
 }): JSX.Element {
 	const { session, groupTaskId } = item;
 	const handleContextMenu = useCallback(
@@ -77,6 +79,8 @@ const ProjectSessionRow = memo(function ProjectSessionRow({
 			renaming={item.renaming}
 			running={item.running}
 			waiting={item.waiting}
+			unread={item.unread}
+			unreadLabel={unreadLabel}
 			scheduled={item.scheduled}
 			trailingAvatarUrls={item.trailingAvatarUrls}
 			titleExtra={item.titleExtra}
@@ -139,6 +143,7 @@ export const ProjectGroup = memo(function ProjectGroup(props: ProjectGroupProps)
 				expanded: model.expanded,
 				hasRunning: model.hasRunning,
 				hasWaiting: model.hasWaiting,
+				hasUnread: model.hasUnread,
 				isActive: model.isActive,
 				newSessionTitle: model.newSessionTitle,
 				onCollapse: model.actions.collapse,
@@ -178,6 +183,7 @@ export const ProjectGroup = memo(function ProjectGroup(props: ProjectGroupProps)
 						onRenameDone={model.actions.renameDone}
 						onSelect={model.actions.selectSession}
 						onToggleGroup={model.actions.toggleGroup}
+						unreadLabel={model.unreadLabel}
 					/>
 				),
 			}}

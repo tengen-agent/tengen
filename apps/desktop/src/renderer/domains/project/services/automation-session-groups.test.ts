@@ -100,4 +100,17 @@ describe("automation session groups", () => {
 		expect(expandedRows.find((row) => row.key === "conversation:run-3")?.hasDraft).toBe(true);
 		expect(expandedRows.find((row) => row.key === "conversation:run-2")?.hasDraft).toBe(false);
 	});
+
+	it("marks a collapsed group header unread when any run finished unseen and leaves it to the runs when expanded", () => {
+		const { sessions: collapsedSessions, groupsByHeadPath } = collapseAutomationSessions(sessions, links, new Map());
+		const toUnreadView = (item: SidebarConversationInfo) => ({ ...toView(item), unread: item.path === "run-1" });
+		const placeholders = collapsedSessions.map(toUnreadView);
+
+		const collapsedRows = expandAutomationGroupRows(placeholders, groupsByHeadPath, new Set(), toUnreadView);
+		expect(collapsedRows.find((row) => row.key === "automation-group:daily")?.unread).toBe(true);
+
+		const expandedRows = expandAutomationGroupRows(placeholders, groupsByHeadPath, new Set(["daily"]), toUnreadView);
+		expect(expandedRows.find((row) => row.key === "automation-group:daily")?.unread).toBe(false);
+		expect(expandedRows.find((row) => row.key === "conversation:run-1")?.unread).toBe(true);
+	});
 });

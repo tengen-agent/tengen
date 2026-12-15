@@ -3,6 +3,7 @@ import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DefaultSessionRowView, type DefaultSessionRowViewProps } from "./DefaultSessionRowView";
+import { ProjectRowView, type ProjectRowViewProps } from "./ProjectRowView";
 import { SessionDraftIndicator } from "./index";
 import { SessionRowView, type SessionRowViewProps } from "./SessionRowView";
 
@@ -128,5 +129,91 @@ describe("DefaultSessionRowView draft indicator", () => {
 		);
 
 		expect(el.querySelector('[data-session-draft="true"]')).toBeNull();
+	});
+});
+
+function leadingIcons(el: HTMLElement): HTMLElement[] {
+	return [...el.querySelectorAll<HTMLElement>('[data-session-leading-icon="true"]')];
+}
+
+describe("SessionRowView unread indicator", () => {
+	it("replaces the scheduled and fork icons with a labelled unread dot and names it in the tooltip", () => {
+		const el = mount(
+			<SessionRowView {...projectRowProps({ unread: true, unreadLabel: "New result", scheduled: true, forked: true })} />,
+		);
+
+		const icons = leadingIcons(el);
+		expect(icons).toHaveLength(1);
+		expect(icons[0]?.getAttribute("data-session-unread")).toBe("true");
+		expect(el.querySelector('[role="img"][aria-label="New result"]')).toBe(icons[0]);
+		expect(el.querySelector('[data-session-title="true"]')?.getAttribute("title")).toBe(
+			"Tengen Release via Gh\nNew result",
+		);
+	});
+
+	it("yields to the running spinner and the waiting question mark", () => {
+		const running = mount(<SessionRowView {...projectRowProps({ unread: true, unreadLabel: "New result", running: true })} />);
+		expect(running.querySelector('[data-session-unread="true"]')).toBeNull();
+		expect(leadingIcons(running)[0]?.className).toContain("icon-[solar--refresh-linear]");
+		expect(running.querySelector('[data-session-title="true"]')?.getAttribute("title")).toBe("Tengen Release via Gh");
+
+		const waiting = mount(<SessionRowView {...projectRowProps({ unread: true, unreadLabel: "New result", waiting: true })} />);
+		expect(waiting.querySelector('[data-session-unread="true"]')).toBeNull();
+		expect(leadingIcons(waiting)[0]?.getAttribute("data-session-waiting")).toBe("true");
+	});
+});
+
+describe("DefaultSessionRowView unread indicator", () => {
+	it("shows the unread dot instead of tag dots and the pinned icon", () => {
+		const el = mount(
+			<DefaultSessionRowView
+				{...defaultRowProps({ unread: true, unreadLabel: "New result", pinned: true, tagColors: ["amber"] })}
+			/>,
+		);
+
+		const icons = leadingIcons(el);
+		expect(icons).toHaveLength(1);
+		expect(icons[0]?.getAttribute("data-session-unread")).toBe("true");
+		expect(icons[0]?.getAttribute("aria-label")).toBe("New result");
+		expect(el.querySelector('[data-session-title="true"]')?.getAttribute("title")).toBe("Daily Planning\nNew result");
+	});
+
+	it("keeps the spinner while the session is still running", () => {
+		const el = mount(<DefaultSessionRowView {...defaultRowProps({ unread: true, running: true })} />);
+
+		expect(el.querySelector('[data-session-unread="true"]')).toBeNull();
+		expect(leadingIcons(el)[0]?.className).toContain("icon-[solar--refresh-linear]");
+	});
+});
+
+function projectHeaderProps(overrides: Partial<ProjectRowViewProps> = {}): ProjectRowViewProps {
+	return {
+		displayName: "tengen",
+		expanded: false,
+		hasRunning: false,
+		isActive: false,
+		newSessionTitle: "New session",
+		onCollapse: vi.fn(),
+		onExpand: vi.fn(),
+		onNavigateProject: vi.fn(),
+		onNewSession: vi.fn(),
+		onOpenContextMenu: vi.fn(),
+		projectCwd: "/work/tengen",
+		projectType: "normal",
+		...overrides,
+	};
+}
+
+describe("ProjectRowView unread dot", () => {
+	it("marks a project whose sessions finished unseen, below the running and waiting signals", () => {
+		const unread = mount(<ProjectRowView {...projectHeaderProps({ hasUnread: true })} />);
+		expect(unread.querySelector('[data-unread-dot="true"]')).not.toBeNull();
+
+		const running = mount(<ProjectRowView {...projectHeaderProps({ hasUnread: true, hasRunning: true })} />);
+		expect(running.querySelector('[data-unread-dot="true"]')).toBeNull();
+		expect(running.querySelector(".project-running-ping")).not.toBeNull();
+
+		const idle = mount(<ProjectRowView {...projectHeaderProps()} />);
+		expect(idle.querySelector('[data-unread-dot="true"]')).toBeNull();
 	});
 });

@@ -11,6 +11,7 @@ import {
 	SessionRowMoreButton,
 } from "./SessionRowMoreButton";
 import { SessionTitleMarquee } from "./SessionTitleMarquee";
+import { SessionUnreadIndicator } from "./SessionUnreadIndicator";
 import { prepareSidebarSelection } from "./useActiveSessionAutoScroll";
 import type { VerticalDragItemProps } from "./useVerticalDragSort";
 
@@ -50,6 +51,10 @@ export interface DefaultSessionRowViewProps {
 	scheduled: boolean;
 	/** 会话正等着用户处理；优先于 running/scheduled，左侧换成停转的琥珀色问号。 */
 	waiting?: boolean;
+	/** 一轮已结束但用户还没打开看；让位于 waiting/running，压过标签色点、scheduled 与其它行首图标。 */
+	unread?: boolean;
+	/** Localized tooltip / accessible label for the unread indicator. */
+	unreadLabel?: string;
 	/** 自动化会话组组头：本组运行次数。存在时整行点击即展开/收起，不提供更多菜单。 */
 	groupCount?: number;
 	groupExpanded?: boolean;
@@ -81,17 +86,23 @@ export const DefaultSessionRowView = memo(function DefaultSessionRowView({
 	running,
 	scheduled,
 	waiting = false,
+	unread = false,
+	unreadLabel,
 	groupCount,
 	groupExpanded,
 	nested = false,
 	tagColors,
 }: DefaultSessionRowViewProps): JSX.Element {
 	const showDraft = hasDraft && !active;
-	const tooltipExtra = [titleExtra, showDraft ? draftLabel : undefined].filter(Boolean).join("\n");
+	const showUnread = unread && !waiting && !running;
+	const tooltipExtra = [titleExtra, showUnread ? unreadLabel : undefined, showDraft ? draftLabel : undefined]
+		.filter(Boolean)
+		.join("\n");
 	const title = renaming ? undefined : tooltipExtra ? `${label}\n${tooltipExtra}` : label;
-	// 标签色点让位于「等你处理 / 正在运行 / 已排期」这类瞬时状态——它们是需要立刻读到的信号，
+	// 标签色点让位于「等你处理 / 正在运行 / 跑完未看 / 已排期」这类瞬时状态——它们是需要立刻读到的信号，
 	// 标签则是长期归属，挤掉钉住/分叉图标即可。
-	const showTagDots = !waiting && !running && !scheduled && tagColors !== undefined && tagColors.length > 0;
+	const showTagDots =
+		!waiting && !running && !showUnread && !scheduled && tagColors !== undefined && tagColors.length > 0;
 	const leadingIconClassName = running
 		? "project-running-icon icon-[solar--refresh-linear] animate-spin"
 		: scheduled
@@ -155,6 +166,8 @@ export const DefaultSessionRowView = memo(function DefaultSessionRowView({
 					>
 						{waiting ? (
 							<SessionStatusIcon active={active} running={running} scheduled={scheduled} waiting />
+						) : showUnread ? (
+							<SessionUnreadIndicator label={unreadLabel} />
 						) : showTagDots ? (
 							<ConversationTagDotsView colors={tagColors} />
 						) : leadingIconClassName ? (
@@ -171,7 +184,7 @@ export const DefaultSessionRowView = memo(function DefaultSessionRowView({
 						<SessionTitleMarquee
 							className={cn(
 								"text-[13px]",
-								active ? "font-semibold text-foreground" : "text-foreground",
+								active ? "font-semibold text-foreground" : showUnread ? "font-medium text-foreground" : "text-foreground",
 							)}
 							label={label}
 							title={title}

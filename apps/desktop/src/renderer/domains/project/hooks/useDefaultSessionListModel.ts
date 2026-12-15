@@ -1,4 +1,5 @@
 import { notifyTeamSessionsChanged } from "@shared/agent-teams/team-session-events";
+import { resolveSessionStatus, type SessionActivity } from "@shared/lib/session-activity-status";
 import type { DefaultConversationFilter } from "@shared/store/atoms";
 import {
 	automationSessionLinksAtom,
@@ -12,6 +13,7 @@ import {
 	sessionContextMenuAtom,
 	sessionDisplayLabel,
 } from "@shared/store/atoms";
+import { attentionSessionPathsAtom } from "@shared/store/attention-sessions-atoms";
 import { pendingInteractionPathsAtom } from "@shared/store/pending-interactions-atoms";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -62,6 +64,8 @@ export interface DefaultSessionListItemView extends AutomationGroupRowFields {
 	running: boolean;
 	/** 会话正等着用户处理；行内优先显示问号而不是旋转图标。 */
 	waiting: boolean;
+	/** 一轮已结束但用户还没打开看（不在跑也不在等）。 */
+	unread: boolean;
 	scheduled: boolean;
 	pinned: boolean;
 	hasDraft: boolean;
@@ -108,6 +112,15 @@ export function useDefaultSessionListModel({
 	const [renamingSessionPath, setRenamingSessionPath] = useAtom(renamingSessionPathAtom);
 	const runningSessionPaths = useAtomValue(runningSessionPathsAtom);
 	const pendingInteractionPaths = useAtomValue(pendingInteractionPathsAtom);
+	const attentionSessionPaths = useAtomValue(attentionSessionPathsAtom);
+	const activity = useMemo<SessionActivity>(
+		() => ({
+			runningPaths: runningSessionPaths,
+			waitingPaths: pendingInteractionPaths,
+			attentionPaths: attentionSessionPaths,
+		}),
+		[attentionSessionPaths, pendingInteractionPaths, runningSessionPaths],
+	);
 	const pinnedSessionPaths = useAtomValue(pinnedSessionPathsAtom);
 	const scheduledSessionPaths = useAtomValue(scheduledSessionPathsAtom);
 	const draftSessionKeys = useAtomValue(draftSessionKeysAtom);
@@ -240,6 +253,7 @@ export function useDefaultSessionListModel({
 				renaming: isRenaming,
 				running: isRunning,
 				waiting: isWaiting,
+				unread: resolveSessionStatus(session.path, activity) === "unread",
 				scheduled: isSchedule,
 				iconClassName: identity.iconClassName,
 				trailingAvatarUrls: identity.trailingAvatarUrls,
@@ -277,6 +291,7 @@ export function useDefaultSessionListModel({
 	}, [
 		activeSessionPath,
 		activeTeamSessionId,
+		activity,
 		collapsed.groupsByHeadPath,
 		draftSessionKeys,
 		expandedTaskIds,
@@ -369,6 +384,7 @@ export function useDefaultSessionListModel({
 		labels: {
 			collapse: t("sidebar.projects.collapseSessions"),
 			draft: t("sidebar.session.draftTooltip"),
+			unread: t("sidebar.session.unreadTooltip"),
 			more: t("actions.more"),
 			expand: t("sidebar.projects.expandMore", { count: ordering.hiddenCount }),
 			...emptyLabels,

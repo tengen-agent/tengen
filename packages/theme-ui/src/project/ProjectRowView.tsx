@@ -1,6 +1,7 @@
 import { cn } from "@tengen-agent/ui/utils";
 import { type DragEvent, useId, type JSX, type Ref } from "react";
 import { RunningPulseDot } from "../sidebar/RunningPulseDot";
+import { UnreadDot } from "../sidebar/UnreadDot";
 import { WaitingPulseBadge } from "../sidebar/WaitingPulseBadge";
 import { PROJECT_TYPE_ICONS, type ProjectTypeIconKey, REMOTE_PROJECT_ICON } from "./types";
 
@@ -12,6 +13,8 @@ export interface ProjectRowViewProps {
 	hasRunning: boolean;
 	/** 组内有会话正等着用户处理；优先于运行灯。 */
 	hasWaiting?: boolean;
+	/** 组内有会话跑完还没看；让位于等待与运行灯。 */
+	hasUnread?: boolean;
 	isActive: boolean;
 	loading?: boolean;
 	newSessionTitle: string;
@@ -37,6 +40,7 @@ export function ProjectRowView({
 	expanded,
 	hasRunning,
 	hasWaiting = false,
+	hasUnread = false,
 	isActive,
 	loading = false,
 	newSessionTitle,
@@ -92,7 +96,7 @@ export function ProjectRowView({
 						"h-4 w-4 text-foreground",
 					)}
 				/>
-				{hasWaiting ? <WaitingPulseBadge /> : hasRunning ? <RunningPulseDot /> : null}
+				{hasWaiting ? <WaitingPulseBadge /> : hasRunning ? <RunningPulseDot /> : hasUnread ? <UnreadDot /> : null}
 			</button>
 			<button
 				id={labelId}

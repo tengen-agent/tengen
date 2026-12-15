@@ -89,6 +89,8 @@ export type { SessionRowMoreButtonProps } from "./SessionRowMoreButton";
 export { SessionRowMoreButton } from "./SessionRowMoreButton";
 export type { SessionRowViewProps } from "./SessionRowView";
 export { SessionRowView } from "./SessionRowView";
+export type { SessionUnreadIndicatorProps } from "./SessionUnreadIndicator";
+export { SessionUnreadIndicator } from "./SessionUnreadIndicator";
 export type { SidebarProjectsSectionViewProps } from "./SidebarProjectsSectionView";
 export { SidebarProjectsSectionView } from "./SidebarProjectsSectionView";
 export type { ProjectSessionRowItem, ProjectTypeIconKey } from "./types";
