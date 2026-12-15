@@ -28,6 +28,10 @@ import type {
 	CodingAgentWorkflowDispatchRequest,
 } from "../../runtime-contracts/index.js";
 import type { CodingAgentSubagentProfile } from "../contracts/index.js";
+import { createLocalSubagentId } from "./local-id.js";
+import { ManagedDispatch } from "./managed-dispatch.js";
+import type { ManagedSubagentSource } from "./managed-policy.js";
+import { createSubagentMaster } from "./master-tool.js";
 import { CODING_AGENT_SUBAGENT_TYPE_WORKFLOW, createDefaultCodingAgentSubagentTypeRegistry } from "./profiles.js";
 import { CodingAgentSubagentStatePersistence } from "./state-persistence.js";
 import { CodingAgentSubagentTodoProjection, toSubagentSnapshot } from "./todo-progress-projection.js";
@@ -43,6 +47,7 @@ export {
 
 export interface CodingAgentSubagentRuntimeOptions {
 	readonly parentSessionId: string;
+	readonly managed?: ManagedSubagentSource;
 	readonly maxConcurrent?: number;
 	readonly createEntryId?: () => string;
 	readonly lifecycle?: SubagentLifecycle;
@@ -90,10 +95,22 @@ export class CodingAgentSubagentRuntime
 	private readonly todoProjection = new CodingAgentSubagentTodoProjection();
 	private readonly tools: readonly RuntimeToolDefinition[];
 	private disposed = false;
+	private readonly managed?: ManagedDispatch;
+	private readonly hidden = new Set<string>();
+	private readonly update?: CodingAgentSubagentRuntimeOptions["onUpdate"];
 
 	constructor(options: CodingAgentSubagentRuntimeOptions) {
 		const reopenChild = options.reopenChild;
-		const registry = options.typeRegistry ?? createDefaultCodingAgentSubagentTypeRegistry();
+		this.update = options.onUpdate;
+		const managed = options.managed
+			? new ManagedDispatch(
+					options.managed,
+					options.createEntryId ?? createLocalSubagentId,
+					options.readParentMessages,
+				)
+			: undefined;
+		this.managed = managed;
+		const registry = options.typeRegistry ?? managed?.registry ?? createDefaultCodingAgentSubagentTypeRegistry();
 		this.coordinator = new SubagentCoordinator({
 			parentSessionId: options.parentSessionId,
 			typeRegistry: registry,
@@ -101,36 +118,61 @@ export class CodingAgentSubagentRuntime
 			lifecycle: options.lifecycle,
 			formatInitialMessage: options.formatInitialMessage,
 			onError: options.onError,
-			onNotify: (agents) => options.onNotify?.(this.todoProjection.projectAll(agents)),
+			onNotify: (agents) => {
+				const snapshots = this.project(agents);
+				if (!managed) return options.onNotify?.(snapshots);
+				void this.persistence
+					.flush()
+					.then(() => options.onNotify?.(snapshots))
+					.catch((error: unknown) => options.onError?.(error, "notify after persisting subagent"));
+			},
 			onUpdate: (agents) => {
 				this.publishSnapshots(agents, options.onUpdate);
 			},
 			onDeliveryClaimed: (marker) => this.persistence.recordDelivery(marker),
 			factory: {
-				create: async (request, type, signal) =>
-					options.createChild(
+				create: async (request, type, signal) => {
+					const plan = request.reservedId ? managed?.take(request.reservedId, request.agentType) : undefined;
+					const history = plan
+						? plan.history
+						: shouldForkParentContext(type.profile)
+							? [...(await options.readParentMessages())]
+							: undefined;
+					const handle = await options.createChild(
 						request,
-						type,
-						shouldForkParentContext(type.profile) ? [...(await options.readParentMessages())] : undefined,
+						plan?.role ?? type,
+						history,
 						this.createTodoBinding(request.taskName, options.onUpdate, true),
 						signal,
-					),
+					);
+					return managed ? guardChild(handle, managed, request.agentType) : handle;
+				},
 				reopen: reopenChild
-					? async (snapshot, type, signal) =>
-							reopenChild(
+					? async (snapshot, type, signal) => {
+							const handle = await reopenChild(
 								snapshot,
-								type,
+								managed?.require(snapshot.id, snapshot.agentType).role ?? type,
 								undefined,
 								this.createTodoBinding(snapshot.taskName, options.onUpdate, false),
 								signal,
-							)
+							);
+							return managed ? guardChild(handle, managed, snapshot.agentType) : handle;
+						}
 					: undefined,
 			},
 		});
 		this.persistence = new CodingAgentSubagentStatePersistence({
+			parentSessionId: options.parentSessionId,
+			readGrant: (id) => managed?.grant(id),
+			restoreGrant: (id, grant) => {
+				managed?.grants.set(id, grant);
+			},
 			restore: async (state) => {
 				const agents = await prepareRecoveredAgents(state.agents, registry, options);
-				for (const snapshot of agents) this.todoProjection.restore(snapshot);
+				for (const snapshot of agents) {
+					this.todoProjection.restore(snapshot);
+					managed?.restore(snapshot);
+				}
 				try {
 					this.coordinator.restore({
 						agents: agents.map(toSubagentSnapshot),
@@ -144,11 +186,21 @@ export class CodingAgentSubagentRuntime
 			onRecoveryIssue: options.onRecoveryIssue,
 			createEntryId: options.createEntryId,
 		});
-		this.tools = createCodingAgentSubagentRuntimeToolRegistrations(
-			() => this.coordinator,
-			() => this,
-			CODING_AGENT_SUBAGENT_TYPE_WORKFLOW,
-		).map(({ tool }) => tool);
+		this.tools = managed
+			? [
+					createSubagentMaster({
+						managed,
+						coordinator: this.coordinator,
+						persistence: this.persistence,
+						list: () => this.project(this.coordinator.list()),
+						accept: (requests) => this.dispatchWorkflows(requests),
+					}),
+				]
+			: createCodingAgentSubagentRuntimeToolRegistrations(
+					() => this.coordinator,
+					() => this,
+					CODING_AGENT_SUBAGENT_TYPE_WORKFLOW,
+				).map(({ tool }) => tool);
 		this.feature = {
 			id: "coding-agent-subagents",
 			prepare: async (): Promise<AgentFeature> => ({
@@ -163,13 +215,22 @@ export class CodingAgentSubagentRuntime
 	}
 
 	clearFinished(): number {
+		if (this.managed) {
+			// 面板清理只影响展示；仍允许通过稳定 ID 读取历史及续做。
+			const finished = this.list().filter(
+				(s) => !s.queuedCount && (s.status === "completed" || s.status === "failed" || s.status === "interrupted"),
+			);
+			for (const snapshot of finished) this.hidden.add(snapshot.id);
+			if (finished.length) this.update?.(this.list());
+			return finished.length;
+		}
 		const cleared = this.coordinator.clearFinished();
 		this.todoProjection.prune(this.coordinator.list());
 		return cleared;
 	}
 
 	list(): readonly CodingAgentSubagentSnapshot[] {
-		return this.todoProjection.projectAll(this.coordinator.list());
+		return this.project(this.coordinator.list()).filter((s) => !this.hidden.has(s.id));
 	}
 
 	interrupt(target: string): CodingAgentSubagentSnapshot | undefined {
@@ -182,7 +243,7 @@ export class CodingAgentSubagentRuntime
 	}
 
 	dispatchWorkflows(requests: readonly CodingAgentWorkflowDispatchRequest[]): readonly CodingAgentSubagentSnapshot[] {
-		const seed = this.todoProjection.seed(requests);
+		const seed = this.todoProjection.seed(requests.filter((r) => r.todos.length));
 		try {
 			const snapshots = this.coordinator.spawnMany(requests.map(({ todos: _todos, ...request }) => request));
 			return this.todoProjection.projectAll(snapshots);
@@ -211,13 +272,25 @@ export class CodingAgentSubagentRuntime
 		await this.persistence.dispose();
 	}
 
+	private project(agents: readonly SubagentSnapshot[]) {
+		const snapshots = this.todoProjection.projectAll(agents);
+		const managed = this.managed;
+		if (!managed) return snapshots;
+		return snapshots.map((snapshot) => {
+			const projected = managed.project(snapshot);
+			return projected.modelKey ? this.persistence.projectResult(projected) : projected;
+		});
+	}
+
 	private publishSnapshots(
 		agents: readonly SubagentSnapshot[],
 		onUpdate: CodingAgentSubagentRuntimeOptions["onUpdate"],
 	): void {
-		const snapshots = this.todoProjection.projectAll(agents);
+		const snapshots = this.project(agents);
 		this.persistence.recordSnapshots(snapshots);
-		onUpdate?.(snapshots);
+		for (const s of snapshots)
+			if (s.status === "pending" || s.status === "running" || s.status === "queued") this.hidden.delete(s.id);
+		onUpdate?.(snapshots.filter((s) => !this.hidden.has(s.id)));
 	}
 
 	private createTodoBinding(
@@ -234,6 +307,18 @@ export class CodingAgentSubagentRuntime
 			},
 		};
 	}
+}
+
+// 复用活跃会话的排队任务不会再经过 factory.reopen，真正开始前再次检查撤权。
+function guardChild(handle: SubagentChildHandle, managed: ManagedDispatch, type: string): SubagentChildHandle {
+	const prompt = handle.prompt.bind(handle);
+	return {
+		...handle,
+		prompt: async (text) => {
+			managed.require(handle.sessionId, type);
+			await prompt(text);
+		},
+	};
 }
 
 function shouldForkParentContext(profile: CodingAgentSubagentProfile): boolean {
@@ -255,7 +340,7 @@ async function prepareRecoveredAgents(
 			options.onRecoveryIssue?.(`Ignoring recovered subagent "${snapshot.id}" with invalid ownership`);
 			continue;
 		}
-		if (!registry.get(snapshot.agentType)) {
+		if (!options.managed && !registry.get(snapshot.agentType)) {
 			recovered.push(recoveryFailure(snapshot, `Subagent type "${snapshot.agentType}" is no longer registered`));
 			continue;
 		}
@@ -264,7 +349,9 @@ async function prepareRecoveredAgents(
 			continue;
 		}
 		const validationIssue = snapshot.sessionFile ? await options.validateRecoveredChild?.(snapshot) : undefined;
-		recovered.push(validationIssue ? recoveryFailure(snapshot, validationIssue) : snapshot);
+		recovered.push(
+			validationIssue ? recoveryFailure({ ...snapshot, sessionFile: undefined }, validationIssue) : snapshot,
+		);
 	}
 	return recovered;
 }

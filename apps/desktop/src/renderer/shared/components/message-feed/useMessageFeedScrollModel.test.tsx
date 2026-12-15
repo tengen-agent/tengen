@@ -140,6 +140,58 @@ describe("useMessageFeedScrollModel", () => {
 		expect(reopened.result.current.followOutput).toBe(false);
 	});
 
+	it("anchors a tall message by key across inserts, but never restores a replaced branch by index", () => {
+		vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+		const setup = (items: string[], measurementWidth = 600) => renderHook(() => useMessageFeedScrollModel({
+			measurementWidth,
+			active: false, items, resetKey: "long-reader", rememberVisibleItem: true, getItemKey: item => item,
+		}));
+		const view = setup(["a", "reading", "b"]);
+		const scroller = document.createElement("div");
+		scroller.dataset.virtuosoScroller = "true";
+		scroller.getBoundingClientRect = () => new DOMRect(0, 100, 600, 400);
+		const row = document.createElement("div");
+		row.dataset.itemIndex = "1";
+		row.dataset.index = "1";
+		row.getBoundingClientRect = () => new DOMRect(0, -360, 600, 1800);
+		scroller.append(row);
+		act(() => view.result.current.scrollerRef(scroller));
+		act(() => {
+			scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
+			scroller.dispatchEvent(new Event("scrollend"));
+		});
+		view.unmount();
+		const expanded = setup(["earlier", "a", "reading", "b", "new reply"]);
+		expect(expanded.result.current.initialTopMostItemIndex).toEqual({ index: 2, align: "start", offset: 460 });
+		expect(expanded.result.current.followOutput).toBe(false);
+		expanded.unmount();
+		const resized = setup(["a", "reading", "b"], 800);
+		expect(resized.result.current.initialTopMostItemIndex).toEqual({ index: 1, align: "start" });
+		resized.unmount();
+		const replaced = setup(["a", "different", "b"]);
+		expect(replaced.result.current.initialTopMostItemIndex).toEqual({ index: "LAST", align: "end" });
+	});
+
+	it("coalesces repeated virtual height corrections while reading history into one layout read per frame", () => {
+		const frames: FrameRequestCallback[] = [];
+		vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+		vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+		const { result } = renderHook(() => useMessageFeedScrollModel({ active: false, items: [1, 2], resetKey: "layout-reads" }));
+		const scroller = document.createElement("div");
+		let reads = 0;
+		Object.defineProperty(scroller, "scrollHeight", { get: () => { reads++; return 2500; } });
+		act(() => result.current.scrollerRef(scroller));
+		act(() => scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 })));
+		drainFrames(frames);
+		reads = 0;
+		act(() => { for (let i = 0; i < 50; i++) result.current.onTotalListHeightChange(2450 + i); });
+		expect(reads).toBe(0);
+		drainFrames(frames);
+		expect(reads).toBe(1);
+		expect(result.current.showScrollToBottom).toBe(true);
+		expect(scroller.scrollTop).toBe(0);
+	});
+
 	it("navigates an arbitrary feed item model without a chat message dependency", () => {
 		const scrollToIndex = vi.fn();
 		const { result } = renderHook(() =>
@@ -609,8 +661,10 @@ describe("useMessageFeedScrollModel", () => {
 		act(() => element.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 })));
 		Object.defineProperty(element, "scrollHeight", { configurable: true, writable: true, value: 1600 });
 		act(() => result.current.onTotalListHeightChange(1600));
-
-		expect(frames).toHaveLength(0);
+		// 只刷新回到底部按钮的可见性，不能恢复追底。
+		expect(frames).toHaveLength(1);
+		drainFrames(frames);
+		expect(result.current.followOutput).toBe(false);
 		expect(element.scrollTop).toBe(800);
 	});
 

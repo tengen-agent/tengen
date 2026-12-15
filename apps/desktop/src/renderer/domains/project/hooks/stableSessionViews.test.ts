@@ -9,6 +9,7 @@ interface Row {
 	renaming: boolean;
 	running: boolean;
 	waiting: boolean;
+	unread: boolean;
 	scheduled: boolean;
 	pinned: boolean;
 	session: unknown;
@@ -25,6 +26,7 @@ function row(overrides: Partial<Row> = {}): Row {
 		renaming: false,
 		running: true,
 		waiting: false,
+		unread: false,
 		scheduled: false,
 		pinned: false,
 		session: SESSION,
@@ -59,5 +61,15 @@ describe("reuseUnchangedSessionViews", () => {
 
 		expect(answered[0]).not.toBe(asked[0]);
 		expect(answered[0].waiting).toBe(false);
+	});
+
+	// 主进程标已读（打开会话、启动器「全部已读」）时只有 unread 翻转；漏比会让未读点一直挂着。
+	it("returns a new view when only unread flips", () => {
+		const cache = new Map<string, Row>();
+		const unread = reuseUnchangedSessionViews(cache, [row({ running: false, unread: true })]);
+		const seen = reuseUnchangedSessionViews(cache, [row({ running: false, unread: false })]);
+
+		expect(seen[0]).not.toBe(unread[0]);
+		expect(seen[0].unread).toBe(false);
 	});
 });

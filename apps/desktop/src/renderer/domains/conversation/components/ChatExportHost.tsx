@@ -15,7 +15,9 @@ export function ChatExportHost({ messages, participants, title, onFinished }: Ch
 	const model = useChatExportHostModel({ messages, title, onFinished });
 	return (
 		<ChatExportHostView>
-			<ExportMessageList ref={model.rootRef} messages={messages} participants={participants} />
+			{model.messages && (
+				<ExportMessageList ref={model.rootRef} messages={model.messages} participants={participants} />
+			)}
 		</ChatExportHostView>
 	);
 }

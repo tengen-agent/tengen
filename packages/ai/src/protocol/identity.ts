@@ -18,6 +18,20 @@ export type Api = KnownApi | (string & {});
 /** 缺省时由协议适配器决定，不是强制 SSE。 */
 export type ModelTransportPreference = "prefer-websocket" | "sse";
 
+export type AnthropicThinkingProtocol = "auto" | "standard" | "adaptive";
+
+export function isAnthropicThinkingProtocol(value: unknown): value is AnthropicThinkingProtocol {
+	return value === "auto" || value === "standard" || value === "adaptive";
+}
+
+export function isAnthropicMessagesApi(api: string | undefined): boolean {
+	return api === "anthropic-messages" || api === "anthropic";
+}
+
+export function supportsFineGrainedToolStreaming(api: string | undefined): boolean {
+	return isAnthropicMessagesApi(api);
+}
+
 export function supportsModelTransportPreference(api: string | undefined): boolean {
 	return api === "openai-responses";
 }

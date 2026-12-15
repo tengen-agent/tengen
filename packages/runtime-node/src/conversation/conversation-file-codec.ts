@@ -237,11 +237,10 @@ export function serializeConversationLine(
 	return `${JSON.stringify(value)}\n`;
 }
 
-export function conversationFromFile(sessionId: string, file: ParsedConversationFile): StoredConversation {
+export function conversationFromFile(file: ParsedConversationFile, document: ConversationDocument): StoredConversation {
 	const events = file.eventRecords.map((record) => record.event);
-	const document = documentFromFile(sessionId, file);
 	return {
-		sessionId,
+		sessionId: file.header.sessionId,
 		createdAt: file.header.createdAt,
 		version: events.length,
 		messages: selectConversationDocumentModelMessages(document),

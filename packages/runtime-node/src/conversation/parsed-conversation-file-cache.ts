@@ -40,6 +40,9 @@ interface CacheEntry extends ParsedConversationState {
 }
 
 const DEFAULT_MAX_ENTRIES = 16;
+// 以磁盘字节衡量规模，不是展开后的 JS 堆内存。单个超限的活跃文件可独占缓存，
+// 否则每次追加一条事件都要重新读取整个大文件。
+const DEFAULT_MAX_BYTES = 128 * 1024 * 1024;
 
 /**
  * 会话文件的解析缓存。
@@ -52,7 +55,12 @@ const DEFAULT_MAX_ENTRIES = 16;
 export class ParsedConversationFileCache {
 	private readonly entries = new Map<string, CacheEntry>();
 
-	constructor(private readonly maxEntries = DEFAULT_MAX_ENTRIES) {}
+	private cachedBytes = 0;
+
+	constructor(
+		private readonly maxEntries = DEFAULT_MAX_ENTRIES,
+		private readonly maxBytes = DEFAULT_MAX_BYTES,
+	) {}
 
 	async read(path: string, sessionId: string): Promise<ParsedConversationState> {
 		const before = fileIdentity(await stat(path));
@@ -61,7 +69,7 @@ export class ParsedConversationFileCache {
 			this.touch(sessionId, cached);
 			return cached;
 		}
-		this.entries.delete(sessionId);
+		this.forget(sessionId);
 
 		const text = await readFile(path, "utf8");
 		const file = parseConversationFile(text, sessionId);
@@ -84,7 +92,7 @@ export class ParsedConversationFileCache {
 		const lines = records.map(serializeConversationLine);
 		const text = lines.join("");
 		const base = this.entries.get(sessionId);
-		this.entries.delete(sessionId);
+		this.forget(sessionId);
 		await appendFile(path, text, "utf8");
 		if (!base || base !== previous) return;
 
@@ -129,15 +137,26 @@ export class ParsedConversationFileCache {
 
 	/** 文件被本缓存之外的路径改写时调用。 */
 	forget(sessionId: string): void {
+		const entry = this.entries.get(sessionId);
+		if (!entry) return;
 		this.entries.delete(sessionId);
+		this.cachedBytes -= entry.identity.size;
+	}
+
+	clear(): void {
+		this.entries.clear();
+		this.cachedBytes = 0;
 	}
 
 	private touch(sessionId: string, entry: CacheEntry): void {
-		this.entries.delete(sessionId);
+		this.forget(sessionId);
+		if (this.maxEntries <= 0 || this.maxBytes <= 0) return;
 		this.entries.set(sessionId, entry);
-		while (this.entries.size > this.maxEntries) {
-			const oldest = this.entries.keys().next().value as string;
-			this.entries.delete(oldest);
+		this.cachedBytes += entry.identity.size;
+		while (this.entries.size > this.maxEntries || (this.entries.size > 1 && this.cachedBytes > this.maxBytes)) {
+			const oldest = this.entries.keys().next().value;
+			if (oldest === undefined) break;
+			this.forget(oldest);
 		}
 	}
 }

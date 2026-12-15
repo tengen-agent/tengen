@@ -5,6 +5,29 @@ import { attachById, subscribeById } from "./helper";
 type IpcListener = Parameters<IpcRenderer["on"]>[1];
 
 describe("attachById", () => {
+	it("releases a subscription if the preview cannot be reconciled", async () => {
+		const harness = createIpcHarness(["attachment"], [], ["buffered"]);
+		const events: unknown[] = [];
+		await expect(
+			attachById(
+				harness.ipc,
+				"subscribe",
+				"event",
+				"unsubscribe",
+				{
+					onSnapshot: () => {
+						throw new Error("invalid prefix");
+					},
+					onEvent: (event) => events.push(event),
+				},
+				[],
+			),
+		).rejects.toThrow("invalid prefix");
+		harness.emit("event", "attachment", "later");
+		expect(events).toEqual([]);
+		expect(harness.listenerCount("event")).toBe(0);
+		expect(harness.active.size).toBe(0);
+	});
 	it("hands over the snapshot before the events the main process sent ahead of the reply", async () => {
 		const listeners = new Set<IpcListener>();
 		const emit = (subscriptionId: string, payload: unknown) => {
@@ -92,6 +115,7 @@ function createIpcHarness(
 	readonly ipc: IpcRenderer;
 	readonly invoke: ReturnType<typeof vi.fn>;
 	readonly listenerCount: (channel: string) => number;
+	readonly active: Set<string>;
 } {
 	const listeners = new Map<string, Set<IpcListener>>();
 	let nextSubscription = 0;
@@ -100,9 +124,12 @@ function createIpcHarness(
 			listener({} as IpcRendererEvent, subscriptionId, payload);
 		}
 	};
-	const invoke = vi.fn(async (channel: string) => {
+	const active = new Set<string>();
+	const invoke = vi.fn(async (channel: string, id?: string) => {
+		if (channel === "unsubscribe" && id) active.delete(id);
 		if (channel !== "subscribe") return undefined;
 		const index = nextSubscription++;
+		active.add(subscriptionIds[index]);
 		if (duringSubscribe[index] !== undefined) {
 			emit("event", subscriptionIds[index], duringSubscribe[index]);
 		}
@@ -128,6 +155,7 @@ function createIpcHarness(
 		ipc,
 		invoke,
 		emit,
+		active,
 		listenerCount: (channel) => listeners.get(channel)?.size ?? 0,
 	};
 }

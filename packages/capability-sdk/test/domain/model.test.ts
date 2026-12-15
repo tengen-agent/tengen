@@ -5,6 +5,13 @@ import { DOMAIN_MODEL_CAPABILITIES, DOMAIN_MODEL_CAPABILITY_CATALOG } from "../.
 describe("model domain capabilities", () => {
 	it("accepts endpoint preferences and allows explicit reset only on writes", () => {
 		const upsert = DOMAIN_MODEL_CAPABILITIES.UPSERT_PROVIDER;
+		for (const fineGrainedToolStreaming of [true, false, null]) {
+			const input = { provider: "local", data: { fineGrainedToolStreaming } };
+			expect(upsert.parseInput(input)).toEqual(input);
+		}
+		expect(() => upsert.parseInput({ provider: "local", data: { fineGrainedToolStreaming: "false" } })).toThrow();
+		expect(() => upsert.parseOutput({ fineGrainedToolStreaming: null })).toThrow();
+		expect(upsert.parseOutput({ fineGrainedToolStreaming: false })).toEqual({ fineGrainedToolStreaming: false });
 		for (const transportPreference of ["sse", "prefer-websocket", null]) {
 			const input = { provider: "local", data: { transportPreference } };
 			expect(upsert.parseInput(input)).toEqual(input);
@@ -12,6 +19,13 @@ describe("model domain capabilities", () => {
 		expect(() => upsert.parseInput({ provider: "local", data: { transportPreference: "websocket" } })).toThrow();
 		expect(() => upsert.parseOutput({ transportPreference: null })).toThrow();
 		expect(upsert.parseOutput({ transportPreference: "sse" })).toEqual({ transportPreference: "sse" });
+	});
+
+	it.each(["auto", "standard", "adaptive"])("模型合同保留思考协议 %s", (thinkingProtocol) => {
+		const data = { api: "anthropic-messages", models: [{ id: "custom", thinkingProtocol }] };
+		const upsert = DOMAIN_MODEL_CAPABILITIES.UPSERT_PROVIDER;
+		expect(upsert.parseInput({ provider: "test", data }).data).toEqual(data);
+		expect(upsert.parseOutput(data)).toEqual(data);
 	});
 
 	it("preserves reasoning and chat input declarations through both provider write contracts", () => {
@@ -40,6 +54,7 @@ describe("model domain capabilities", () => {
 		{ reasoningLevels: "xhigh" },
 		{ reasoningLevels: [42] },
 		{ defaultReasoningLevel: 42 },
+		{ thinkingProtocol: "unknown" },
 	])("rejects malformed reasoning declarations: %j", (fields) => {
 		expect(() =>
 			DOMAIN_MODEL_CAPABILITIES.UPSERT_PROVIDER.parseInput({

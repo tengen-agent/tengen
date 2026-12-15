@@ -142,6 +142,7 @@ export interface CodingAgentTurnCapabilitySessionAssemblyOptions {
 	readonly todoToolRegistration?: CodingAgentRuntimeToolRegistration;
 	readonly memoryRuntime?: CodingAgentMemoryRolloverRuntime;
 	readonly subagentRuntime?: CodingAgentSubagentRuntime;
+	readonly childToolCeiling?: readonly string[];
 	readonly contextRuntime: CodingAgentContextRuntime;
 	readonly conversationContextProjector: NonNullable<RuntimeCapabilityDefinition["conversationContextProjector"]>;
 	readonly modelRuntime: RuntimeModel;
@@ -386,11 +387,14 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 			.readAvailableModels()
 			.map((model) => ({ key: `${model.provider}/${model.id}`, name: model.name })),
 	}));
-	const bindToolSelection = () =>
-		composePlanModeToolSelection(
+	const bindToolSelection = () => {
+		const admitted = createAgentToolSelection(options.agentConfiguration.readAdmitted(), options.mcpCatalog());
+		const ceiling = options.childToolCeiling;
+		return composePlanModeToolSelection(
 			options.planModeRuntime.bindForTurn().isPlanActive,
-			createAgentToolSelection(options.agentConfiguration.readAdmitted(), options.mcpCatalog()),
+			(name) => admitted(name) && (!ceiling || ceiling.includes(name)),
 		);
+	};
 	const modelCallFrameComposer = new CodingAgentModelCallFrameComposer({
 		promptCacheKey: options.session.promptCacheKey,
 		allowsTool: (name) => bindToolSelection()(name),
@@ -414,6 +418,9 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 		},
 		bindToolWrapper: (context) => {
 			const boundExtensionEvents = options.extensionEvents.bindAdapterForTurn(context);
+			// Session Extension 工具不走 coding-tool-catalog，在此固定本轮目录，避免轮中热更新。
+			const master = options.subagentRuntime?.readTools().find((t) => t.name === "subagent_master");
+			const boundMaster = context.reason === "turn" ? master?.bindForTurn?.(context) : undefined;
 			const catalog = new DynamicContributionCatalog<CodingAgentToolInterceptor>();
 			catalog.register({
 				sourceId: "plan-mode",
@@ -437,11 +444,18 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 				value: boundExtensionEvents.createToolInterceptor(),
 			});
 			return {
+				boundSessionTool: boundMaster?.tool,
 				wrapTools: (tools, frameContext) => {
 					const intercepted = wrapRuntimeToolsWithInterceptionPipeline(tools, catalog, frameContext);
 					return invokeSkillFeature?.wrapHookActivation(intercepted) ?? intercepted;
 				},
-				release: () => boundExtensionEvents.releaseTurnBinding(),
+				release: async () => {
+					try {
+						await boundMaster?.release();
+					} finally {
+						await boundExtensionEvents.releaseTurnBinding();
+					}
+				},
 			};
 		},
 		extensionEvents: options.extensionEvents,

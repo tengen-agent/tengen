@@ -32,11 +32,16 @@ const ModelImageGenerationSchema = Type.Object({
 	),
 });
 
+const thinkingProtocolSchema = Type.Optional(
+	Type.Union([Type.Literal("auto"), Type.Literal("standard"), Type.Literal("adaptive")]),
+);
+
 export const ModelDefinitionSchema = Type.Object({
 	id: Type.String({ minLength: 1 }),
 	name: Type.Optional(Type.String({ minLength: 1 })),
 	api: Type.Optional(Type.String({ minLength: 1 })),
 	reasoning: Type.Optional(Type.Boolean()),
+	thinkingProtocol: thinkingProtocolSchema,
 	reasoningLevels: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
 	defaultReasoningLevel: Type.Optional(Type.String({ minLength: 1 })),
 	input: Type.Optional(Type.Array(Type.Union([Type.Literal("text"), Type.Literal("image")]))),
@@ -58,6 +63,7 @@ export const ModelDefinitionSchema = Type.Object({
 export const ModelOverrideSchema = Type.Object({
 	name: Type.Optional(Type.String({ minLength: 1 })),
 	reasoning: Type.Optional(Type.Boolean()),
+	thinkingProtocol: thinkingProtocolSchema,
 	reasoningLevels: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
 	defaultReasoningLevel: Type.Optional(Type.String({ minLength: 1 })),
 	input: Type.Optional(Type.Array(Type.Union([Type.Literal("text"), Type.Literal("image")]))),
@@ -79,6 +85,7 @@ const transportPreference = Type.Optional(Type.Union([Type.Literal("sse"), Type.
 
 export const ProviderModelConfigSchema = Type.Object({
 	transportPreference,
+	fineGrainedToolStreaming: Type.Optional(Type.Boolean()),
 	baseUrl: Type.Optional(Type.String({ minLength: 1 })),
 	apiKey: Type.Optional(Type.String({ minLength: 1 })),
 	api: Type.Optional(Type.String({ minLength: 1 })),
@@ -105,6 +112,7 @@ const RemoteModelDefinitionSchema = Type.Object({
 	upstreamBaseUrl: Type.Optional(Type.String()),
 	api: Type.Optional(Type.String()),
 	reasoning: Type.Optional(Type.Boolean()),
+	thinkingProtocol: thinkingProtocolSchema,
 	reasoningLevels: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
 	defaultReasoningLevel: Type.Optional(Type.String({ minLength: 1 })),
 	input: Type.Optional(Type.Array(Type.String())),
@@ -122,6 +130,7 @@ const RemoteModelDefinitionSchema = Type.Object({
 
 const RemoteProviderConfigSchema = Type.Object({
 	transportPreference,
+	fineGrainedToolStreaming: Type.Optional(Type.Boolean()),
 	api: Type.Optional(Type.String()),
 	baseUrl: Type.Optional(Type.String()),
 	headers: Type.Optional(Type.Record(Type.String(), Type.String())),

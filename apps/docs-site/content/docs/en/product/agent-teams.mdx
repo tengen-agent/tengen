@@ -9,7 +9,7 @@ description: Run a task with a standing team of specialists under one owner, and
   <li>Members share results, never each other's execution history</li>
 </Takeaways>
 
-An ordinary session has one Agent: it plans, builds, and checks its own work. Once a task needs a design step, an implementation step, and someone to attack the result, that single Agent is both author and reviewer — and it rarely finds its own blind spots.
+An ordinary session has one primary agent. It can work alone or delegate to temporary helpers. Use a team when you want the same participants to keep their responsibilities and histories across multiple turns.
 
 An **agent team** splits the work across several members. Each member is an independent Agent with its own responsibility, its own capability switches, and its own private conversation. One of them is the **owner** (the leader): your single point of contact, responsible for breaking the goal down, delegating each step to the member that fits it, accepting or reworking what comes back, and standing behind the final delivery.
 
@@ -19,12 +19,20 @@ Tengen has two kinds of "multi-agent", and the boundary between them is explicit
 
 | | Team member | Subagent |
 | --- | --- | --- |
-| Lifetime | Standing. Persists across turns and sessions with its own history | Temporary. Created by one Agent for one job, then discarded |
+| Lifetime | Standing. Persists across turns and sessions with its own history | Belongs to one parent session. Can take follow-ups and return results by round |
 | Visibility | Listed in the team roster; you can open its own session | A private helper of its creator; never in the roster |
 | Ownership | Can own a team task and speak publicly as a member | Cannot own team work or publish as a member |
 | Tooling | Team collaboration tools: delegate, wait, publish | Scheduled entirely by its creator |
 
 So a team member cannot reach for subagent tooling to drive another member: those tools are removed from a team member's runtime, which keeps ownership of team work from being handed off behind the scenes.
+
+### When you only need a temporary helper
+
+Open **Manage abilities → Subagents** to customize the explorer, reviewer, implementer, tester, or UI designer, or create your own role. Choose its instructions, tools, skills, MCP servers, history access, models, and reasoning levels. By default, helpers follow the parent model. Plugin roles require explicit enablement and tool grants.
+
+By default, each session can run three helpers and queue eight tasks. Set the concurrency limit to 1–8 and the queue limit to 0–64. Queued follow-ups count toward the limit. Set it to zero to accept only tasks that can start immediately. If a batch does not fit, none of it starts. Lowering either limit does not cancel accepted work.
+
+The primary agent decides when to delegate. Open a dispatch card to inspect progress or stop a task. Closing the panel or disabling a role does not stop work in progress.
 
 ## When a team is worth it
 

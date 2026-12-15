@@ -1,6 +1,7 @@
 import { conversationItemRenderKey } from "@shared/conversation";
 import type { ContentBlock } from "@shared/store/atoms";
 import type { SizeFunction } from "react-virtuoso";
+import { historyPlaceholderHeight } from "../../services/history-window-view";
 import { groupBlocks, standaloneToolCallIdsOf } from "./messageBlockModel";
 import type { ChatConversationItem } from "./types";
 
@@ -157,31 +158,9 @@ function textRevision(text: string | undefined): string {
 	return `${text.length}:${lineBreaks}:${hash >>> 0}`;
 }
 
-function blockRevision(block: ContentBlock): string {
-	switch (block.type) {
-		case "text":
-		case "thinking":
-			return `${block.type}:${block.id}:${textRevision(block.text)}`;
-		case "tool_call":
-			return [
-				block.type,
-				block.toolCallId,
-				block.status,
-				textRevision(block.result),
-				textRevision(block.uiDetails?.diff),
-				block.cards?.length ?? 0,
-				block.imagePreviews?.length ?? (block.imagePreview ? 1 : 0),
-				block.mcpApp ? 1 : 0,
-				block.uiDetails?.planReview?.decision ?? "",
-			].join(":");
-		case "tool_result":
-			return `${block.type}:${block.toolCallId}:${textRevision(block.content)}`;
-		case "error":
-			return `${block.type}:${block.id}:${textRevision(block.text)}`;
-		case "compaction":
-			return `${block.type}:${block.id}:${block.status}`;
-	}
-}
+// 过程块的实际高度还取决于展开状态。同一行滚出再滚入可复用测量；
+// 重建后不能继承上次展开的高度，也不应为缓存键读取隐藏的工具输出或思考全文。
+let nextProcessRevision = 0;
 
 function itemRevision(item: ChatConversationItem): string {
 	const cached = itemRevisionCache.get(item);
@@ -199,13 +178,17 @@ function itemRevision(item: ChatConversationItem): string {
 			item.settingsAssistTabId ?? "",
 		].join(":");
 	} else if (item.kind === "agent") {
-		revision = [
-			item.phase,
-			item.blocks.map(blockRevision).join("|"),
-			textRevision(item.text),
-			item.toolCallPresentations?.map((presentation) => presentation.toolCallId).join(",") ?? "",
-			item.turnFileChanges ? `${item.turnFileChanges.turnId}:${item.turnFileChanges.files.length}` : "",
-		].join(":");
+		if (!item.blocks.every((block) => block.type === "text")) {
+			revision = `process:${++nextProcessRevision}`;
+		} else {
+			revision = [
+				item.phase,
+				item.blocks.map((block) => `${block.id}:${textRevision(block.text)}`).join("|"),
+				item.blocks.length ? "" : textRevision(item.text),
+				item.toolCallPresentations?.map((presentation) => presentation.toolCallId).join(",") ?? "",
+				item.turnFileChanges ? `${item.turnFileChanges.turnId}:${item.turnFileChanges.files.length}` : "",
+			].join(":");
+		}
 	} else {
 		const summary =
 			"summary" in item.event && typeof item.event.summary === "string" ? item.event.summary : undefined;
@@ -237,6 +220,8 @@ export function buildMessageHeightEstimates(
 	// The list's px-5 padding takes 40px from the measured outer band.
 	const proseWidth = bandWidth == null ? DEFAULT_MESSAGE_COLUMN_WIDTH : Math.max(1, bandWidth - 40);
 	return items.map((item) => {
+		const placeholder = historyPlaceholderHeight(item);
+		if (placeholder !== undefined) return placeholder;
 		const measured = bandWidth === null ? undefined : measuredHeightCache.get(measurementKey(scope, item, bandWidth));
 		return measured ?? inferMessageItemHeight(item, proseWidth);
 	});
@@ -253,7 +238,9 @@ export function createMessageItemSizeRecorder(
 		// `data-index` is the position in `items`; `data-item-index` is the list's anchored index.
 		const index = Number.parseInt(element.dataset.index ?? "", 10);
 		const item = Number.isInteger(index) ? items[index] : undefined;
-		if (item) cacheMeasuredHeight(measurementKey(scope, item, bandWidth), size);
+		if (item && historyPlaceholderHeight(item) === undefined) {
+			cacheMeasuredHeight(measurementKey(scope, item, bandWidth), size);
+		}
 		return size;
 	};
 }

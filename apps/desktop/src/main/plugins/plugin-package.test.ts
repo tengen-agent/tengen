@@ -1,6 +1,7 @@
 import AdmZip from "adm-zip";
 import { describe, expect, it } from "vitest";
 import type { InstalledPlugin, PluginManifest } from "../../preload/api-types/plugins.js";
+import { PLUGIN_API_VERSION } from "./plugin-api-version.js";
 import { createInstalledPluginFromManifest, readPluginManifestFromArchive } from "./plugin-package.js";
 
 const manifest: PluginManifest = {
@@ -99,6 +100,38 @@ describe("createInstalledPluginFromManifest", () => {
 });
 
 describe("readPluginManifestFromArchive", () => {
+	it("keeps subagents across installation without granting tools and withdraws them on update", () => {
+		const archive = new AdmZip();
+		const role = {
+			id: "audit",
+			label: "Audit",
+			description: "Inspect code",
+			instructions: "Inspect only",
+			tools: ["read"],
+		};
+		const raw = { ...manifest, pluginApiVersion: "^2.18.0", agent: { subagents: [role] } };
+		archive.addFile("plugin.json", Buffer.from(JSON.stringify(raw)));
+		const install = {
+			manifest: readPluginManifestFromArchive(archive.toBuffer()),
+			locales: {},
+			hostApiVersion: PLUGIN_API_VERSION,
+			rootPath: "C:/plugins/demo/versions/2.0.0",
+			reloadToken: "1",
+		};
+		expect(() => createInstalledPluginFromManifest({ ...install, hostApiVersion: "2.17.0" })).toThrow(
+			"Unsupported plugin API version: ^2.18.0",
+		);
+		const installed = createInstalledPluginFromManifest(install);
+		expect(installed.agent?.subagents).toEqual([role]);
+		expect(installed.grantedPermissions).toEqual([]);
+		const updated = createInstalledPluginFromManifest({
+			...install,
+			previous: installed,
+			manifest: { ...manifest, version: "2.0.1" },
+		});
+		expect(updated.agent?.subagents).toBeUndefined();
+	});
+
 	it.each(["plugin.json", "demo/plugin.json"])("recognizes a Tengen package whose manifest is at %s", (path) => {
 		const archive = new AdmZip();
 		archive.addFile(path, Buffer.from(JSON.stringify(manifest)));

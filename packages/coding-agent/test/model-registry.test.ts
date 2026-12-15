@@ -129,6 +129,54 @@ describe("CodingAgentModelRuntime", () => {
 		writeFileSync(modelsJsonPath, JSON.stringify({ providers }));
 	}
 
+	test("思考协议以模型的生效 API 为准，支持内置覆盖且隔离非法配置", () => {
+		const endpoint = { api: "anthropic-messages", baseUrl: "https://example.test" };
+		writeRawModelsJson({
+			custom: {
+				...endpoint,
+				models: [
+					{ id: "a", thinkingProtocol: "adaptive" },
+					{ id: "b", thinkingProtocol: "standard" },
+					{ id: "c", api: "openai-responses", thinkingProtocol: "standard" },
+				],
+			},
+			other: {
+				...endpoint,
+				api: "openai-responses",
+				models: [{ id: "a", api: "anthropic", thinkingProtocol: "standard" }],
+			},
+			anthropic: { modelOverrides: { "claude-opus-4": { thinkingProtocol: "adaptive" } } },
+			invalid: { ...endpoint, models: [{ id: "x", thinkingProtocol: "unknown" }] },
+		});
+		const runtime = createCodingAgentModelRuntime(authStorage, { modelsJsonPath });
+		expect(runtime.find("custom", "a")?.thinkingProtocol).toBe("adaptive");
+		expect(runtime.find("custom", "b")?.thinkingProtocol).toBe("standard");
+		expect(runtime.find("custom", "c")).not.toHaveProperty("thinkingProtocol");
+		expect(runtime.find("other", "a")).toMatchObject({ api: "anthropic-messages", thinkingProtocol: "standard" });
+		expect(runtime.find("anthropic", "claude-opus-4")?.thinkingProtocol).toBe("adaptive");
+		expect(runtime.getLoadIssues()).toMatchObject([{ provider: "invalid" }]);
+	});
+
+	test("Messages 端点默认按工具增量传输，显式关闭不影响同名模型或覆盖为其他协议的模型", () => {
+		const endpoint = {
+			api: "anthropic-messages",
+			baseUrl: "https://example.test",
+			models: [{ id: "shared" }, { id: "other", api: "openai-responses" }],
+		};
+		writeRawModelsJson({
+			first: endpoint,
+			second: { ...endpoint, fineGrainedToolStreaming: false },
+			legacy: { ...endpoint, api: "anthropic" },
+			invalid: { ...endpoint, fineGrainedToolStreaming: "false" },
+		});
+		const runtime = createCodingAgentModelRuntime(authStorage, { modelsJsonPath });
+		expect(runtime.find("first", "shared")?.fineGrainedToolStreaming).toBe(true);
+		expect(runtime.find("second", "shared")?.fineGrainedToolStreaming).toBe(false);
+		expect(runtime.find("legacy", "shared")?.fineGrainedToolStreaming).toBe(true);
+		expect(runtime.find("first", "other")).not.toHaveProperty("fineGrainedToolStreaming");
+		expect(runtime.getLoadIssues()).toMatchObject([{ provider: "invalid" }]);
+	});
+
 	test("loads transport preferences per Responses endpoint and refreshes without mutating the active model", () => {
 		const endpoint = {
 			api: "openai-responses",

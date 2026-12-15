@@ -54,6 +54,80 @@ describe("Conversation Document graph validation", () => {
 		});
 	});
 
+	it("restores a long seed with forward references and distant compaction boundaries in linear parent reads", () => {
+		let reads = 0;
+		const count = 512;
+		const entries: ConversationDocumentEntry[] = [];
+		for (let index = 0; index < count; index++) {
+			const parentId = index ? String(index - 1) : null;
+			if (index % 8 !== 4) {
+				entries.push(custom(String(index), parentId));
+				continue;
+			}
+			entries.push({
+				type: "compaction",
+				id: String(index),
+				timestamp: timestamp(1),
+				parentId,
+				firstKeptEntryId: index % 16 === 4 ? "0" : String(count - 1),
+				summary: "summary",
+				tokensBefore: 100,
+			});
+		}
+		// 只测输入边访问量，不把不同机器的绝对时间写入测试。
+		const measured = entries.reverse().map((entry) => ({
+			...entry,
+			get parentId() {
+				reads++;
+				return entry.parentId;
+			},
+		}));
+		const document = createSeededConversationDocument({ sessionId: "long", createdAt: 1 }, measured, "511");
+		expect(document.activeLeafId).toBe("511");
+		expect(document.entries.map(({ id }) => id)).toEqual(entries.map(({ id }) => id));
+		expect(reads).toBeLessThan(count * 12);
+	});
+
+	it("reports the first invalid entry in input order and the first repeated ID in a cycle", () => {
+		const cycle = [custom("tail", "b"), custom("a", "b"), custom("b", "a")];
+		const invalidLabel = {
+			type: "label" as const,
+			id: "label",
+			parentId: "later",
+			timestamp: timestamp(3),
+			targetId: "unknown",
+		};
+		const orphan = custom("later", "missing");
+		expect(() => assertConversationDocumentGraph([invalidLabel, orphan, ...cycle], null)).toThrow(
+			"Conversation document label target does not exist: unknown",
+		);
+		expect(() => assertConversationDocumentGraph([...cycle, invalidLabel, orphan], null)).toThrow(
+			"Conversation document contains a cycle at b",
+		);
+		expect(() => assertConversationDocumentGraph([...cycle, custom("tail", null)], null)).toThrow(
+			"Conversation document entry already exists: tail",
+		);
+	});
+
+	it("allows self-compaction but keeps empty IDs and separate roots outside the branch", () => {
+		const compaction = {
+			type: "compaction" as const,
+			id: "summary",
+			parentId: null,
+			timestamp: timestamp(1),
+			firstKeptEntryId: "summary",
+			summary: "summary",
+			tokensBefore: 100,
+		};
+		expect(() => assertConversationDocumentGraph([compaction], "summary")).not.toThrow();
+		expect(() => assertConversationDocumentGraph([{ ...compaction, id: "", firstKeptEntryId: "" }], null)).toThrow(
+			"first kept entry is not on the same branch",
+		);
+		expect(() =>
+			assertConversationDocumentGraph([custom("other", null), { ...compaction, firstKeptEntryId: "other" }], null),
+		).toThrow("first kept entry is not on the same branch: other");
+	});
+
 	it.each([
 		{
 			name: "duplicate IDs",

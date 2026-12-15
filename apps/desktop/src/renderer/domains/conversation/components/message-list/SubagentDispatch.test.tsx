@@ -69,6 +69,7 @@ function setup(blocks: ToolCallBlock[], children: SubagentTask[], finished = fal
 				>
 					<SubagentCardsScope sessionId="parent">
 						<AgentMessageProvider input={{ message, isTail: true, isStreaming: !finished, exportMode }}>
+							{!exportMode && <AgentMessage.Fold />}
 							<AgentMessage.Content />
 						</AgentMessageProvider>
 					</SubagentCardsScope>
@@ -78,6 +79,63 @@ function setup(blocks: ToolCallBlock[], children: SubagentTask[], finished = fal
 	);
 	return store;
 }
+
+it("主控批派只创建一组，追加和读取不重复绘制，显示实际模型和成功轮数", () => {
+	const master = (action: string): ToolCallBlock => ({
+		...call(action, "subagent_master"),
+		args: { action, description: action },
+	});
+	const review = {
+		...child("one", "复核并发池"),
+		originToolCallId: "dispatch",
+		agentType: "reviewer",
+		typeLabel: "审查",
+		alias: "队列复核",
+		modelKey: "provider/review-model",
+		thinkingLevel: "high",
+		generation: 5,
+		resultCount: 2,
+		queuedCount: 1,
+	};
+	const queued = {
+		...child("two", "运行验证"),
+		originToolCallId: "dispatch",
+		status: "queued" as const,
+		modelKey: "provider/next-model",
+	};
+	const store = setup([master("dispatch"), master("append"), master("result")], [review, queued]);
+	expect(screen.getAllByText("派发详情")).toHaveLength(1);
+	expect(screen.getByLabelText("1 次子代理派发").textContent).toBe("1");
+	expect(screen.getByText("主会话")).toBeTruthy();
+	expect(screen.getByText("审查 · 队列复核")).toBeTruthy();
+	expect(screen.getByText("review-model · high").title).toContain("provider/review-model");
+	expect(screen.getByText("计划：next-model")).toBeTruthy();
+	expect(screen.getByText("2 轮结果")).toBeTruthy();
+	expect(screen.getByText("待执行 1 项")).toBeTruthy();
+	act(() => store.set(subagentsBySessionAtom, new Map([["parent", [{ ...review, title: "追加核查" }, queued]]])));
+	expect(screen.queryByText("复核并发池")).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: /队列复核.*追加核查/ }));
+	expect(store.get(selectedSubagentByWorkspaceAtom).get("/project")).toBe(subagentKey("parent", "one"));
+});
+
+it("已完成的历史批次只计算墙钟耗时，展开后区分排队和执行", () => {
+	const done = {
+		...child("task", "检查历史"),
+		generation: 1,
+		status: "completed" as const,
+		startedAt: 1000,
+		executionStartedAt: 4000,
+		endedAt: 11000,
+	};
+	setup(
+		[call("task", "dispatch_workflows")],
+		[done, { ...done, id: "other", title: "另一项", startedAt: 2000, executionStartedAt: 2000, endedAt: 6000 }],
+	);
+	expect(screen.getByText("10 秒")).toBeTruthy();
+	fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+	expect(screen.getByText("7 秒")).toBeTruthy();
+	expect(screen.getByText("排队 3 秒")).toBeTruthy();
+});
 
 it("普通会话连续派发后直接打开尚未落盘的子代理，恢复已隐藏的标签", () => {
 	const tasks = [child("a", "检查实现"), { ...child("b", "补充测试"), status: "queued" as const }];
@@ -108,6 +166,7 @@ it("普通会话连续派发后直接打开尚未落盘的子代理，恢复已�
 	expect(screen.queryByText("补充测试")).toBeNull();
 	fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
 	expect(screen.getByText("补充测试完成")).toBeTruthy();
+	expect(screen.getByLabelText("2 次子代理派发").textContent).toBe("2");
 });
 
 it("父会话收起过程后仍显示批量派发的失败和运行中成员", () => {
@@ -119,6 +178,7 @@ it("父会话收起过程后仍显示批量派发的失败和运行中成员", (
 		],
 		true,
 	);
+	expect(screen.getByLabelText("1 次子代理派发").textContent).toBe("1");
 	expect(screen.getByText("检查失败项")).toBeTruthy();
 	expect(screen.getByText(/1\/3/)).toBeTruthy();
 });

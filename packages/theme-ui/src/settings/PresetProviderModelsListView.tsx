@@ -1,5 +1,6 @@
 import { Button, Input, cn } from "@tengen-agent/ui";
 import { type DragEvent, type JSX, useState } from "react";
+import { MotionSelect, type MotionSelectProps } from "./MotionSelect";
 
 const PRESET_MODEL_DRAG_MIME = "application/x-tengen-preset-model-reorder";
 
@@ -19,6 +20,10 @@ export interface PresetProviderModelRowView {
 	readonly name: string;
 	readonly price?: string | null;
 	readonly test?: PresetProviderModelTestView;
+	readonly thinkingProtocol?: {
+		readonly label: string;
+		readonly select: Pick<MotionSelectProps, "value" | "options" | "disabled" | "onValueChange" | "aria-label">;
+	};
 }
 
 export interface PresetProviderModelsListViewLabels {
@@ -233,6 +238,12 @@ export function PresetProviderModelsListView({
 							)}
 							{onTest && <ModelTestControl model={model} labels={labels} onTest={onTest} />}
 						</div>
+						{model.thinkingProtocol && (
+							<div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 pb-2 text-[11px] text-muted-foreground">
+								<span>{model.thinkingProtocol.label}</span>
+								<MotionSelect {...model.thinkingProtocol.select} triggerClassName="h-7 min-w-28" />
+							</div>
+						)}
 					</div>
 				))}
 				{canDrag && <DropLine visible={dropIndex === modelRows.length} />}

@@ -19,6 +19,7 @@ export function PresetProviderRow({
 	onDraftKeyChange,
 	onAdopt,
 	onTransportChange,
+	onThinkingProtocolChange,
 	onToggleEnabled,
 	onRemove,
 	onRefreshModels,
@@ -40,6 +41,7 @@ export function PresetProviderRow({
 	onDraftKeyChange: (rowId: string, key: string) => void;
 	onAdopt: (row: PresetProviderRowModel) => Promise<boolean> | Promise<void>;
 	onTransportChange?: PresetProvidersSectionModel["onTransportChange"];
+	onThinkingProtocolChange?: PresetProvidersSectionModel["onThinkingProtocolChange"];
 	onToggleEnabled: (row: PresetProviderRowModel, next: boolean) => Promise<void>;
 	onRemove: (row: PresetProviderRowModel) => Promise<void>;
 	onRefreshModels: (row: PresetProviderRowModel) => Promise<void>;
@@ -73,13 +75,16 @@ export function PresetProviderRow({
 					{row.adopted && !row.managedBy && onTransportChange && (
 						<div className="max-w-xs px-4 py-2">
 							<EndpointTransportField
-								value={row.transportPreference}
+								api={row.api}
+								value={row}
 								onChange={(value) => void onTransportChange(row.id, value)}
 								disabled={saving || row.refreshing}
 							/>
 						</div>
 					)}
 					<PresetProviderModelsList
+						saving={saving}
+						onThinkingProtocolChange={onThinkingProtocolChange}
 						row={row}
 						labels={labels}
 						onReorderModels={

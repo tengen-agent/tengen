@@ -1,4 +1,5 @@
 import type {
+	AnthropicThinkingProtocol,
 	Api,
 	Context,
 	ModelCapabilities,
@@ -202,6 +203,9 @@ export interface Model<TApi extends Api> {
 	/** If set, requests are sent to this URL instead of baseUrl. baseUrl is still used for compat detection. */
 	gatewayUrl?: string;
 	transportPreference?: ModelTransportPreference;
+	fineGrainedToolStreaming?: boolean;
+	/** Anthropic Messages 模型的思考请求格式；省略时按模型 ID 判断，不影响推理开关。 */
+	thinkingProtocol?: AnthropicThinkingProtocol;
 	reasoning: boolean;
 	/** Provider-native effort values; an empty list falls back to the API preset. */
 	reasoningLevels?: string[];

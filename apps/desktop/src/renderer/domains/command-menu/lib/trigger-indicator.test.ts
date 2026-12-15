@@ -1,8 +1,8 @@
+import type { SessionActivity } from "@shared/lib/session-activity-status";
 import { describe, expect, it } from "vitest";
-import type { CommandMenuSessionActivity } from "./sources";
 import { formatTriggerIndicatorCount, resolveCommandMenuTriggerIndicator } from "./trigger-indicator";
 
-function activity(partial: Partial<CommandMenuSessionActivity> = {}): CommandMenuSessionActivity {
+function activity(partial: Partial<SessionActivity> = {}): SessionActivity {
 	return {
 		runningPaths: new Set(),
 		waitingPaths: new Map(),

@@ -62,6 +62,7 @@ import {
 } from "./cli-tool-environment.js";
 import { CliCodingAgentProcessSessionHost } from "./coding-agent-process-session-host.js";
 import { createCliMcpSupervisor } from "./mcp-supervisor.js";
+import { readCliSubagentCatalog } from "./subagent-catalog.js";
 
 export const CLI_RUNTIME_HOST_STARTUP_FAILURE = "CLI Runtime startup and cleanup failed";
 
@@ -139,6 +140,13 @@ export async function createCliSessionAssembly(options: CliSessionAssemblyOption
 	let dismissActiveSessionRollback: (() => void) | undefined;
 	try {
 		const scenario = options.backend === "im" ? "im-claw" : (parsed.scenario ?? "cli");
+		// 子代理工具由会话扩展注册，不能绕过 CLI 的工具禁用或显式名单。
+		const explicitTools: readonly string[] | undefined = parsed.tools;
+		const enableSubagents =
+			options.backend === "rpc" &&
+			options.intent === "rpc" &&
+			!parsed.noTools &&
+			(!explicitTools || explicitTools.includes("subagent_master"));
 		runtime = await createCodingAgentRuntimeComposition({
 			conversationDir: options.conversationDir,
 			createConversationPersistence: ({ conversationDir }) => createFileConversationPersistence(conversationDir),
@@ -173,7 +181,8 @@ export async function createCliSessionAssembly(options: CliSessionAssemblyOption
 							scope: options.backend === "im" ? "im-claw" : (parsed.scenario ?? "cli"),
 						},
 			toolDisclosure: parsed.allTools ? "full" : undefined,
-			enableSubagents: options.backend !== "im" && options.intent === "rpc",
+			enableSubagents,
+			readSubagentCatalog: enableSubagents ? readCliSubagentCatalog : undefined,
 			createSubagentId: randomUUID,
 			subagentPathPort: { dirname, join },
 			systemPromptAdvertisedToolNames:

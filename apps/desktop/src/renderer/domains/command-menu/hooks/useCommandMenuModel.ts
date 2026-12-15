@@ -2,6 +2,7 @@ import { rememberSpaceLocation, revealSpaceItem, spaceDisplayName } from "@domai
 import type { InstalledPlugin, SkillInfo } from "@preload/api";
 import { PLUGIN_HOSTED_ROUTE_PATH } from "@shared/hosted-routes/hosted-route-descriptors";
 import { isMac, isWindows } from "@shared/lib/platform";
+import { resolveSessionStatus } from "@shared/lib/session-activity-status";
 import { getEffectiveShortcut, loadShortcutBindings } from "@shared/lib/shortcuts";
 import { useShortcutScope } from "@shared/shortcuts";
 import {
@@ -44,7 +45,6 @@ import {
 	buildSettingsEntries,
 	buildWorkspaceViewEntries,
 	type CommandMenuSourceLabels,
-	resolveSessionStatus,
 } from "../lib/sources";
 import type { CommandMenuAction, CommandMenuEntry } from "../types";
 

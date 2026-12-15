@@ -2,6 +2,8 @@ import type { ThinkingLevel } from "@tengen/agent-core";
 import type { Api, Message, Model } from "@tengen/ai";
 import type {
 	HistoryEntry,
+	HistoryWindowAttachment,
+	HistoryWindowVersion,
 	PromptRequest,
 	RuntimeQueuePromptIfRunningOutcome,
 	RuntimeTurnPromptOutcome,
@@ -36,6 +38,15 @@ import type {
 } from "./session-ports.js";
 import type { RuntimeHostPathServices } from "./session-services.js";
 import type { RuntimeHostSessionRecord } from "./types.js";
+
+function historyWindowVersion(document: ConversationDocument): HistoryWindowVersion {
+	return {
+		sessionId: document.identity.sessionId,
+		journalVersion: document.journalVersion,
+		documentRevision: document.revision,
+		activeLeafId: document.activeLeafId,
+	};
+}
 
 export interface RuntimeHostSessionOperationsOptions {
 	readonly directory: RuntimeHostSessionDirectory;
@@ -279,14 +290,43 @@ export class RuntimeHostSessionOperations {
 	}
 
 	attach(sessionId: string, handler: (event: SessionEvent) => void): SessionAttachment {
-		const sessionKey = this.options.directory.resolveSessionKey(sessionId);
 		const handle = this.requireSession(sessionId);
-		// Registration, whole-Turn replay and the history read happen without yielding,
-		// so no event can land between the snapshot and the subscription.
+		return this.attachSnapshot(sessionId, handle, handler, () => ({
+			history: [...handle.historyReader.readHistory()],
+		}));
+	}
+
+	getHistoryWindowVersion(sessionId: string): HistoryWindowVersion | undefined {
+		const view = this.requireSession(sessionId).conversationView;
+		return view ? historyWindowVersion(view.readDocument()) : undefined;
+	}
+
+	attachHistoryWindow(sessionId: string, handler: (event: SessionEvent) => void): HistoryWindowAttachment | undefined {
+		const handle = this.requireSession(sessionId);
+		const view = handle.conversationView;
+		if (!view) return undefined;
+		return this.attachSnapshot(sessionId, handle, handler, () => ({
+			version: historyWindowVersion(view.readDocument()),
+		}));
+	}
+
+	private attachSnapshot<T extends object>(
+		sessionId: string,
+		handle: RuntimeHostSessionRecord,
+		handler: (event: SessionEvent) => void,
+		readSnapshot: () => T,
+	) {
+		const sessionKey = this.options.directory.resolveSessionKey(sessionId);
+		// 订阅、整轮回放与快照读取之间不能让出执行权，否则快照与事件流之间会有空隙。
 		const unsubscribe = this.options.events.subscribe(sessionKey, handle, handler, { replay: "turn" });
-		const history = [...handle.historyReader.readHistory()];
-		const runningTurnId = this.options.events.readCurrentTurnId(sessionKey);
-		return { unsubscribe, history, ...(runningTurnId ? { runningTurnId } : {}) };
+		try {
+			const snapshot = readSnapshot();
+			const runningTurnId = this.options.events.readCurrentTurnId(sessionKey);
+			return { ...snapshot, unsubscribe, ...(runningTurnId ? { runningTurnId } : {}) };
+		} catch (error) {
+			unsubscribe();
+			throw error;
+		}
 	}
 
 	subscribeExecutionObservations(

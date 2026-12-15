@@ -94,6 +94,7 @@ export type {
 export { SidebarTopBar } from "./SidebarTopBar";
 export type { SidebarUpdateIconProps } from "./SidebarUpdateIcon";
 export { SidebarUpdateIcon } from "./SidebarUpdateIcon";
+export { UnreadDot } from "./UnreadDot";
 export type {
 	SidebarNavDragHandlers,
 	SidebarNavDragState,

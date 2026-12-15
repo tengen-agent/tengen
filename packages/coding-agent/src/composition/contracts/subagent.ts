@@ -24,6 +24,8 @@ export interface CodingAgentSubagentProfile {
 	/** Workspace defaults to the parent's cwd; hosts may provide isolated leases for selected definitions. */
 	readonly workspacePolicy?: CodingAgentSubagentWorkspacePolicy;
 	readonly systemPromptAddon: string;
+	readonly selectedModel?: NonNullable<SessionConfig["model"]>;
+	readonly selectedThinkingLevel?: NonNullable<SessionConfig["thinkingLevel"]>;
 	readonly createRuntimeTools?: (cwd: string) => readonly CodingAgentRuntimeToolRegistration[];
 	/** @deprecated Use toolPolicy. Kept while custom registries migrate. */
 	readonly activation?: CodingAgentToolActivation;
@@ -42,7 +44,11 @@ export type CodingAgentSubagentToolPolicy =
 	| { readonly mode: "activation"; readonly activation: CodingAgentToolActivation };
 
 export type CodingAgentSubagentMcpPolicy =
-	| { readonly mode: "inherit"; readonly denyNamePrefixes?: readonly string[] }
+	| {
+			readonly mode: "inherit";
+			readonly allowServers?: readonly string[];
+			readonly denyNamePrefixes?: readonly string[];
+	  }
 	| { readonly mode: "none" };
 
 export type CodingAgentSubagentSkillPolicy =

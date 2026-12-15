@@ -10,6 +10,7 @@ import {
 	SessionRowMoreButton,
 } from "./SessionRowMoreButton";
 import { SessionTitleMarquee } from "./SessionTitleMarquee";
+import { SessionUnreadIndicator } from "./SessionUnreadIndicator";
 import { prepareSidebarSelection } from "./useActiveSessionAutoScroll";
 import type { VerticalDragItemProps } from "./useVerticalDragSort";
 
@@ -43,6 +44,10 @@ export interface SessionRowViewProps {
 	scheduled: boolean;
 	/** 会话正等着用户处理；优先于 running/scheduled，左侧换成停转的琥珀色问号。 */
 	waiting?: boolean;
+	/** 一轮已结束但用户还没打开看；让位于 waiting/running，压过 scheduled 与来源图标。 */
+	unread?: boolean;
+	/** Localized tooltip / accessible label for the unread indicator. */
+	unreadLabel?: string;
 	/** 自动化会话组组头：本组运行次数。存在时整行点击即展开/收起，不提供更多菜单。 */
 	groupCount?: number;
 	groupExpanded?: boolean;
@@ -75,12 +80,17 @@ export const SessionRowView = memo(function SessionRowView({
 	running,
 	scheduled,
 	waiting = false,
+	unread = false,
+	unreadLabel,
 	groupCount,
 	groupExpanded,
 	nested = false,
 }: SessionRowViewProps): JSX.Element {
 	const showDraft = hasDraft && !active;
-	const tooltipExtra = [titleExtra, showDraft ? draftLabel : undefined].filter(Boolean).join("\n");
+	const showUnread = unread && !waiting && !running;
+	const tooltipExtra = [titleExtra, showUnread ? unreadLabel : undefined, showDraft ? draftLabel : undefined]
+		.filter(Boolean)
+		.join("\n");
 	const title = renaming ? undefined : tooltipExtra ? `${label}\n${tooltipExtra}` : label;
 	const effectiveDrag = renaming || nested ? undefined : drag;
 	return (
@@ -127,10 +137,15 @@ export const SessionRowView = memo(function SessionRowView({
 					/>
 				) : (
 					<>
-						<span aria-hidden="true" className="flex items-center justify-end gap-0.5 pr-1">
-							{pinned ? <span className="icon-[solar--pin-linear] h-3.5 w-3.5 shrink-0 text-primary/80" /> : null}
+						{/* 不在容器上 aria-hidden：未读点带可访问名称，其余图标都是无文本的空 span。 */}
+						<span className="flex items-center justify-end gap-0.5 pr-1">
+							{pinned ? (
+								<span aria-hidden="true" className="icon-[solar--pin-linear] h-3.5 w-3.5 shrink-0 text-primary/80" />
+							) : null}
 							{waiting ? (
 								<SessionStatusIcon active={active} running={running} scheduled={scheduled} waiting />
+							) : showUnread ? (
+								<SessionUnreadIndicator label={unreadLabel} />
 							) : forked && !running && !scheduled ? (
 								<span
 									data-session-leading-icon="true"
@@ -154,7 +169,10 @@ export const SessionRowView = memo(function SessionRowView({
 						</span>
 						<div className={cn("flex min-w-0 items-center gap-2", SESSION_ROW_CONTENT_FADE_CLASS)}>
 							<SessionTitleMarquee
-								className={cn("text-[13px]", active ? "font-semibold text-foreground" : "text-foreground")}
+								className={cn(
+									"text-[13px]",
+									active ? "font-semibold text-foreground" : showUnread ? "font-medium text-foreground" : "text-foreground",
+								)}
 								label={label}
 								title={title}
 							/>

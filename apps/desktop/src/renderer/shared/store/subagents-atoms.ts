@@ -20,6 +20,14 @@ export interface SubagentTask {
 	todoProgress?: { done: number; total: number };
 	/** Human-readable one-line summary for UI display. */
 	title?: string;
+	/** 旧会话没有这些字段，不能从当前父会话推断。 */
+	alias?: string;
+	typeLabel?: string;
+	modelKey?: string;
+	thinkingLevel?: string;
+	executionStartedAt?: number;
+	resultCount?: number;
+	queuedCount?: number;
 	/** Aggregate child token/cache/cost usage. Missing on legacy replay events. */
 	usage?: {
 		input: number;

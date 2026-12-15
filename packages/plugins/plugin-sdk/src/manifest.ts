@@ -14,6 +14,8 @@ import {
 	PluginSkillPresentationSchema,
 	PluginVersionSchema,
 	type PluginAgentManifest,
+	type PluginSubagentManifest,
+	PluginSubagentsSchema,
 	type PluginAgentProfileManifest,
 	type PluginAgentTeamManifest,
 	type PluginAgentTeamMemberManifest,
@@ -32,6 +34,8 @@ import { PLUGIN_PERMISSIONS, type PluginPermission } from "./permissions.js";
 
 export {
 	PluginAgentManifestSchema,
+	PluginSubagentManifestSchema,
+	PluginSubagentsSchema,
 	PluginAgentProfileManifestSchema,
 	PluginAgentTeamManifestSchema,
 	PluginAgentTeamMemberManifestSchema,
@@ -60,6 +64,7 @@ export {
 } from "./manifest-schema.js";
 export type {
 	PluginAgentManifest,
+	PluginSubagentManifest,
 	PluginAgentProfileManifest,
 	PluginAgentTeamManifest,
 	PluginAgentTeamMemberManifest,
@@ -202,6 +207,21 @@ function normalizeMcpServers(
 	return result;
 }
 
+function normalizeSubagents(subagents: readonly PluginSubagentManifest[]): PluginSubagentManifest[] {
+	const ids = new Set<string>();
+	return subagents.map(({ id, label, description, instructions, tools }) => {
+		if (ids.has(id)) throw new Error(`Duplicate agent.subagents id: ${id}`);
+		ids.add(id);
+		return { id, label: label.trim(), description: description.trim(), instructions: instructions.trim(), tools: [...tools] };
+	});
+}
+
+/** 安装后的插件注册表也可由用户编辑，不能绕过清单的子代理边界。 */
+export function parsePluginSubagents(value: unknown): PluginSubagentManifest[] {
+	assertSchema(PluginSubagentsSchema, value, "agent.subagents");
+	return normalizeSubagents(value);
+}
+
 function normalizeAgentManifest(agent: PluginAgentManifest | undefined): PluginAgentManifest | undefined {
 	if (!agent) return undefined;
 	return {
@@ -218,6 +238,7 @@ function normalizeAgentManifest(agent: PluginAgentManifest | undefined): PluginA
 		skillPresentation: normalizeSkillPresentation(agent.skillPresentation),
 		mcpServers: normalizeMcpServers(agent.mcpServers),
 		toolPolicy: normalizeToolPolicy(agent.toolPolicy),
+		...(agent.subagents ? { subagents: normalizeSubagents(agent.subagents) } : {}),
 		agents: agent.agents?.map((profile) => ({
 			...profile,
 			// 路径都要过越界校验：manifest 里写 `../` 不该能读到插件目录之外。

@@ -115,6 +115,10 @@ The MCP tool surface of a session merges three sources side by side rather than 
 
 The MCP editor in settings reads and writes the user file only; it neither lists nor edits plugin-owned servers.
 
+### Subagents
+
+`agent.subagents` offers temporary helpers for ordinary sessions. The plugin describes each role, its instructions, and the local tools it requests. The parent model decides whether to delegate. Plugin roles are off by default. Users can enable a role and authorize its tools in subagent management. The parent session can further restrict the available tools. Disabling or uninstalling the plugin prevents new assignments to its roles. Subagents do not join a team or create profiles in the agent library.
+
 ### Agents and teams
 
 Agents and teams contributed from the manifest are laid down as ordinary profiles alongside the ones a user creates. The plugin owns their persona, avatar, and prompt: disabling the plugin greys the profiles out in place, and re-enabling restores them.

@@ -1,0 +1,197 @@
+import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Worker } from "node:worker_threads";
+import type { MessageAppendedEvent } from "@tengen/runtime-core/kernel";
+import { FileConversationRepository } from "@tengen/runtime-node/conversation";
+import { build } from "vite";
+import { expect, it } from "vitest";
+import { unpackHistoryWindow } from "../shared/history-window.js";
+import { SessionHistoryViewer } from "./conversations/session-history-viewer.js";
+import { packHistoryWindow, readViewerHistory } from "./session-history-worker.js";
+
+it("preserves the row directory across a compressed 10,000 row IPC round trip", async () => {
+	const rows = Array.from({ length: 10_000 }, (_, i) => ({
+		kind: "user" as const,
+		id: `m-${i}`,
+		entryId: `e-${i}`,
+		turnId: `t-${i}`,
+		height: 80,
+		text: `多字节💬 ${i}`,
+	}));
+	const pages = Array.from({ length: 250 }, (_, i) => ({
+		startIndex: i * 40,
+		bytes: 1024,
+		rows: rows.slice(i * 40, i * 40 + 40),
+	}));
+	const source = {
+		handleId: "directory",
+		version: { sessionId: "session", journalVersion: 1, documentRevision: 1, activeLeafId: null },
+		pages,
+		tail: { page: 249, history: [] },
+	};
+	const wire = packHistoryWindow(source);
+	if (!("packedPages" in wire)) throw new Error("Expected packed directory");
+	expect(wire.packedPages.length).toBeLessThan(512 * 1024);
+	expect(await unpackHistoryWindow(structuredClone(wire))).toEqual(source);
+	await expect(unpackHistoryWindow({ ...wire, pageCount: 1 })).rejects.toThrow(/directory/);
+});
+
+it("keeps the native revision through duplicate notifications and partial writes", async () => {
+	const rootDir = await mkdtemp(join(import.meta.dirname, ".viewer-"));
+	const repository = new FileConversationRepository({ rootDir });
+	try {
+		const sessionId = "native";
+		await repository.create({ sessionId, createdAt: 1 });
+		const path = repository.resolveConversationPath(sessionId);
+		const initial = await readFile(path, "utf8");
+		await repository.append(sessionId, 0, [
+			{
+				type: "message.appended",
+				sessionId,
+				turnId: "turn-1",
+				timestamp: 2,
+				message: { role: "user", content: "question", timestamp: 2 },
+			},
+		]);
+		await repository.close();
+		const appended = (await readFile(path, "utf8")).slice(initial.length);
+		await writeFile(path, initial);
+		const first = await readViewerHistory({ requestId: 1, path });
+		if ("error" in first) throw new Error(first.error);
+		expect(first.history).toEqual([]);
+		const previousRevision = first.revision;
+		expect(await readViewerHistory({ requestId: 2, path, previousRevision })).toEqual({
+			requestId: 2,
+			revision: previousRevision,
+		});
+		await appendFile(path, appended.slice(0, 10));
+		expect(await readViewerHistory({ requestId: 3, path, previousRevision })).toEqual({
+			requestId: 3,
+			revision: previousRevision,
+		});
+		await appendFile(path, appended.slice(10));
+		expect(await readViewerHistory({ requestId: 4, path, previousRevision })).toMatchObject({
+			revision: expect.not.stringMatching(previousRevision),
+			history: [{ message: { content: "question" } }],
+		});
+	} finally {
+		await repository.close();
+		await rm(rootDir, { recursive: true, force: true });
+	}
+});
+
+it("opens native and legacy snapshots off-thread without changing files and recovers from a bad path", async () => {
+	const packageDir = fileURLToPath(new URL("../../", import.meta.url));
+	const rootDir = await mkdtemp(join(packageDir, ".viewer-worker-"));
+	const repository = new FileConversationRepository({ rootDir });
+	const viewer = new SessionHistoryViewer(
+		(error) => {
+			throw error;
+		},
+		() => new Worker(join(rootDir, "bundle", "session-history-worker.js")),
+	);
+	try {
+		const config = await readFile(join(packageDir, "vite.main.config.ts"), "utf8");
+		expect(config).toContain(
+			'"session-history-worker": resolve(process.cwd(), "src/main/session-history-worker.ts")',
+		);
+		await build({
+			configFile: false,
+			logLevel: "silent",
+			build: {
+				lib: {
+					entry: fileURLToPath(new URL("./session-history-worker.ts", import.meta.url)),
+					formats: ["es"],
+					fileName: () => "session-history-worker.js",
+				},
+				outDir: join(rootDir, "bundle"),
+				minify: false,
+				rolldownOptions: { platform: "node", external: [/^node:/, /^@tengen\//] },
+			},
+		});
+		const sessionId = "worker";
+		await repository.create({ sessionId, createdAt: 1 });
+		await repository.append(sessionId, 0, [
+			{
+				type: "message.appended",
+				sessionId,
+				turnId: "t1",
+				timestamp: 2,
+				message: { role: "user", content: "native question", timestamp: 2 },
+			},
+		]);
+		const native = repository.resolveConversationPath(sessionId);
+		const original = await readFile(native, "utf8");
+		const legacy = join(rootDir, "legacy.jsonl");
+		const timestamp = "2026-01-01T00:00:00.000Z";
+		const text = [
+			{ type: "session", version: 3, id: "legacy", cwd: rootDir, timestamp },
+			{
+				type: "message",
+				id: "user-1",
+				parentId: null,
+				timestamp,
+				message: { role: "user", content: "legacy question", timestamp: 2 },
+			},
+		]
+			.map((record) => JSON.stringify(record))
+			.join("\n");
+		await writeFile(legacy, text);
+		await expect(viewer.open(join(rootDir, "missing.jsonl"))).rejects.toThrow(/history reader/);
+		const [a, b] = await Promise.all([viewer.open(native), viewer.open(legacy)]);
+		expect(a.history).toMatchObject([{ message: { role: "user", content: "native question" } }]);
+		expect(b.history).toMatchObject([{ message: { role: "user", content: "legacy question" } }]);
+		expect(Object.keys(a)).toEqual(["history"]);
+		expect(await readFile(native, "utf8")).toBe(original);
+		const body = `正文 ${"x".repeat(2 * 1024 * 1024)}`;
+		const base = { sessionId, turnId: "t1", timestamp: 4, type: "message.appended" } as const;
+		const toolEvents: MessageAppendedEvent[] = [
+			{
+				...base,
+				message: {
+					role: "assistant",
+					model: "sample",
+					provider: "openai",
+					api: "openai-responses",
+					stopReason: "toolUse",
+					timestamp: 4,
+					usage: {
+						input: 1,
+						output: 1,
+						totalTokens: 2,
+						cacheRead: 0,
+						cacheWrite: 0,
+						cost: { input: 0, output: 0, total: 0, cacheRead: 0, cacheWrite: 0 },
+					},
+					content: [{ type: "toolCall", id: "call", name: "read", arguments: {} }],
+				},
+			},
+			{
+				...base,
+				message: {
+					role: "toolResult",
+					toolName: "read",
+					toolCallId: "call",
+					timestamp: 5,
+					isError: false,
+					content: [{ type: "text", text: body }],
+				},
+			},
+		];
+		await repository.append(sessionId, 1, toolEvents);
+		const opened = await viewer.openWindow(native, join(rootDir, "cache"));
+		if (!opened) throw new Error("No indexed snapshot from worker");
+		expect(opened.tail.deferredTools).toEqual(["call"]);
+		expect(JSON.stringify(opened).length).toBeLessThan(8192);
+		expect(await viewer.readPage(opened.handleId, 0)).toEqual(opened.tail);
+		expect(await viewer.readToolText(opened.handleId, "call")).toBe(body);
+		viewer.closeWindow(opened.handleId);
+		await expect(viewer.readPage(opened.handleId, 0)).rejects.toThrow(/Invalid history page/);
+		expect(await readFile(legacy, "utf8")).toBe(text);
+	} finally {
+		viewer.reset();
+		await repository.close();
+		await rm(rootDir, { recursive: true, force: true });
+	}
+}, 30_000);

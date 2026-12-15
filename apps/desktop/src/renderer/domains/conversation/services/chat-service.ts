@@ -617,6 +617,10 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 	const toolCallIndex = new Map<string, ToolCallBlock>();
 	const historyErrors = createDeferredHistoryErrors();
 	const turnSegments = new Map<string, number>();
+	// 同一轮可能有很多模型调用。只追踪还缺字段的用户行，避免每次从尾部扫描已填满的历史。
+	const missingModel: number[] = [];
+	const missingTime: number[] = [];
+	let lastAssistantIndex = -1;
 
 	/** Automatic compaction recorded before its Turn's reply exists (Turn start), keyed by Turn. */
 	const pendingCompactions = new Map<string, CompactionBlock[]>();
@@ -654,6 +658,7 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 			text: "",
 			blocks: pending ?? [],
 		});
+		lastAssistantIndex = messages.length;
 		messages.push(msg);
 		return msg;
 	}
@@ -744,27 +749,19 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 
 		if (entry.type === "assistant_turn_timing") {
 			const { startedAt, endedAt, durationMs } = entry.timing;
-			let patchedAssistant = false;
-			for (let i = messages.length - 1; i >= 0; i--) {
-				const message = messages[i];
-				if (!patchedAssistant && message.kind === "agent") {
-					// A retried reply spans every attempt, as it did live.
-					const firstStartedAt = retriedReplies.get(message.id)?.startedAt;
-					messages[i] = {
-						...message,
-						startedAt: firstStartedAt ?? startedAt,
-						endedAt,
-						durationSeconds: firstStartedAt === undefined ? durationMs / 1000 : (endedAt - firstStartedAt) / 1000,
-					};
-					patchedAssistant = true;
-					continue;
-				}
-				// 用户消息无独立持久化时间戳，用本轮开始时间近似其发送时刻。
-				if (message.kind === "user" && message.timestamp === undefined) {
-					messages[i] = { ...message, timestamp: startedAt };
-					break;
-				}
+			const userIndex = missingTime.pop();
+			const reply = messages[lastAssistantIndex];
+			// 与按时间倒查一致：若先遇到缺时间的用户行，不能越过它修改上一轮回复。
+			if (reply?.kind === "agent" && lastAssistantIndex > (userIndex ?? -1)) {
+				const firstStartedAt = retriedReplies.get(reply.id)?.startedAt;
+				messages[lastAssistantIndex] = {
+					...reply,
+					startedAt: firstStartedAt ?? startedAt,
+					endedAt,
+					durationSeconds: firstStartedAt === undefined ? durationMs / 1000 : (endedAt - firstStartedAt) / 1000,
+				};
 			}
+			if (userIndex !== undefined) messages[userIndex] = { ...messages[userIndex], timestamp: startedAt };
 			continue;
 		}
 
@@ -892,6 +889,8 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 			pendingPromptRef = undefined;
 			pendingAttachments = undefined;
 			pendingCaptures = null;
+			missingModel.push(messages.length);
+			if (userMsg.timestamp === undefined) missingTime.push(messages.length);
 			messages.push(userMsg);
 		} else if (m.role === "assistant") {
 			if (m.stopReason !== "error" && m.stopReason !== "aborted") historyErrors.recover();
@@ -906,7 +905,10 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 				continueRetriedReply(failedReply, turnId);
 			}
 			const target = currentAssistant(turnId);
-			if (m.usage) target.usages = [...(target.usages ?? []), m.usage];
+			if (m.usage) {
+				target.usages ??= [];
+				target.usages.push(m.usage);
+			}
 			if (target.timestamp === undefined && m.timestamp !== undefined) target.timestamp = m.timestamp;
 			// Prefer first assistant entry id for the merged bubble when not set yet.
 			if (entryId && !target.entryId) {
@@ -932,12 +934,10 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 			}
 			// 回填本轮 user 消息实际使用的模型：从末尾向前找到第一条尚未标注 model 的 user 消息。
 			if (m.provider && m.model) {
-				for (let i = messages.length - 1; i >= 0; i--) {
-					const message = messages[i];
-					if (message.kind === "user" && message.model === undefined) {
-						messages[i] = { ...message, model: { provider: m.provider, id: m.model } };
-						break;
-					}
+				const index = missingModel.pop();
+				if (index !== undefined) {
+					const user = messages[index];
+					if (user.kind === "user") messages[index] = { ...user, model: { provider: m.provider, id: m.model } };
 				}
 			}
 		} else if (m.role === "toolResult" && m.toolCallId) {

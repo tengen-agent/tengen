@@ -41,6 +41,7 @@ export type CodingAgentSessionInitializationProfile = Pick<
 	| "resolvePromptResource"
 	| "resolveSystemPromptOptions"
 	| "subagentMaxConcurrent"
+	| "readSubagentCatalog"
 	| "subagentTypeRegistry"
 	| "subagentPathPort"
 	| "subagentWorkspacePort"
@@ -98,6 +99,7 @@ export function createCodingAgentSessionInitializationProfile(
 		resolvePromptResource: options.resolvePromptResource,
 		resolveSystemPromptOptions: options.resolveSystemPromptOptions,
 		subagentMaxConcurrent: options.subagentMaxConcurrent,
+		readSubagentCatalog: options.readSubagentCatalog,
 		subagentTypeRegistry: options.subagentTypeRegistry,
 		subagentPathPort: options.subagentPathPort,
 		subagentWorkspacePort: options.subagentWorkspacePort,

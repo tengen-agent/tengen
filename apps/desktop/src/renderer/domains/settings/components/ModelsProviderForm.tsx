@@ -10,7 +10,6 @@ import {
 	rowsToHeadersRecord,
 	serializeHeadersJson,
 } from "./provider-headers";
-import { supportsModelTransportPreference } from "@tengen/ai/protocol";
 import { EndpointTransportField } from "./EndpointTransportField";
 import { buildModelApiOptions, REMOVED_CODEX_API } from "./model-api-options";
 import type { ProviderFormState } from "./useModelsSettingsModel";
@@ -150,13 +149,12 @@ export function ModelsProviderForm({
 				copyApiKey: t("copyApiKey"),
 			}}
 		>
-			{supportsModelTransportPreference(form.api) && (
-				<EndpointTransportField
-					value={form.transportPreference}
-					onChange={(transportPreference) => setForm((current) => ({ ...current, transportPreference }))}
-					disabled={saving}
-				/>
-			)}
+			<EndpointTransportField
+				api={form.api}
+				value={form}
+				onChange={(patch) => setForm((current) => ({ ...current, ...patch }))}
+				disabled={saving}
+			/>
 		</ModelsProviderFormView>
 	);
 }

@@ -92,6 +92,10 @@ const CHANNELS = {
 	RUNNING_CHANGED: "tengen:session:running-changed",
 	CLEAR_DEFAULT_CONVERSATION: "tengen:session:clear-default-conversation",
 	CLEAR_DEFAULT_ARTIFACTS: "tengen:session:clear-default-artifacts",
+	HISTORY_OPEN: "tengen:session:history-open",
+	HISTORY_PAGE: "tengen:session:history-page",
+	HISTORY_CLOSE: "tengen:session:history-close",
+	HISTORY_DETAIL: "tengen:session:history-detail",
 	VIEWER_OPEN: "tengen:session:viewer-open",
 	VIEWER_SUBSCRIBE: "tengen:session:viewer-subscribe",
 	VIEWER_UNSUBSCRIBE: "tengen:session:viewer-unsubscribe",
@@ -129,14 +133,14 @@ export function createSessionApi(ipc: IpcRenderer): Pick<DesktopApi, "session"> 
 					[sessionId],
 					decodeSessionEvent,
 				),
-			attach: (sessionId, handlers) =>
+			attach: (sessionId, handlers, previewId) =>
 				attachById(
 					ipc,
 					CHANNELS.ATTACH,
 					CHANNELS.EVENT,
 					CHANNELS.UNSUBSCRIBE,
 					handlers,
-					[sessionId],
+					previewId ? [sessionId, previewId] : [sessionId],
 					decodeSessionEvent,
 				),
 			onQuestionRequest: (handler) => onIpcEvent(ipc, CHANNELS.QUESTION_REQUEST, handler),
@@ -213,7 +217,12 @@ export function createSessionApi(ipc: IpcRenderer): Pick<DesktopApi, "session"> 
 			onRunningChanged: (handler) => onIpcEvent(ipc, CHANNELS.RUNNING_CHANGED, handler),
 			clearDefaultConversation: (scope) => ipc.invoke(CHANNELS.CLEAR_DEFAULT_CONVERSATION, scope),
 			clearDefaultArtifacts: (scope) => ipc.invoke(CHANNELS.CLEAR_DEFAULT_ARTIFACTS, scope),
-			openViewer: (path) => ipc.invoke(CHANNELS.VIEWER_OPEN, path),
+			openHistoryWindow: (path, runtimeId) => ipc.invoke(CHANNELS.HISTORY_OPEN, path, runtimeId),
+			readHistoryPage: (id, page) => ipc.invoke(CHANNELS.HISTORY_PAGE, id, page),
+			readHistoryToolText: (id, toolCallId) => ipc.invoke(CHANNELS.HISTORY_DETAIL, id, toolCallId),
+			closeHistoryWindow: (id) => ipc.invoke(CHANNELS.HISTORY_CLOSE, id),
+			openViewer: (path, mode) =>
+				mode ? ipc.invoke(CHANNELS.VIEWER_OPEN, path, mode) : ipc.invoke(CHANNELS.VIEWER_OPEN, path),
 			subscribeViewer: (path, handler) =>
 				subscribeById(ipc, CHANNELS.VIEWER_SUBSCRIBE, CHANNELS.VIEWER_EVENT, CHANNELS.VIEWER_UNSUBSCRIBE, handler, [
 					path,

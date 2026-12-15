@@ -11,6 +11,7 @@ import { createLocalSubagentId } from "./local-id.js";
 
 export const CODING_AGENT_SUBAGENT_STATE_CUSTOM_TYPE = "subagent_state_v1";
 
+const MANAGED_STATE = "subagent_state_v2";
 const SubagentStatusSchema = z.enum(["queued", "pending", "running", "completed", "failed", "interrupted"]);
 const SubagentUsageSchema = z
 	.object({
@@ -21,6 +22,8 @@ const SubagentUsageSchema = z
 		costTotal: z.number().finite(),
 	})
 	.strict();
+const grantSchema = z.strictObject({ policy: z.string(), follow: z.boolean() });
+export type SubagentGrant = z.infer<typeof grantSchema>;
 const SubagentSnapshotSchema = z
 	.object({
 		id: z.string().min(1),
@@ -46,6 +49,13 @@ const SubagentSnapshotSchema = z
 			.strict()
 			.optional(),
 		title: z.string().optional(),
+		alias: z.string().optional(),
+		typeLabel: z.string().optional(),
+		modelKey: z.string().optional(),
+		thinkingLevel: z.string().optional(),
+		resultCount: z.number().int().nonnegative().optional(),
+		queuedCount: z.number().int().nonnegative().optional(),
+		executionStartedAt: z.number().finite().optional(),
 		deliveryMode: z.enum(["terminal", "batch"]).optional(),
 		batchId: z.string().min(1).optional(),
 	})
@@ -56,6 +66,7 @@ const SubagentStateEventSchema = z.discriminatedUnion("event", [
 			version: z.literal(1),
 			event: z.literal("upsert"),
 			snapshot: SubagentSnapshotSchema,
+			grant: grantSchema.optional(),
 		})
 		.strict(),
 	z
@@ -84,6 +95,9 @@ export interface CodingAgentSubagentRecoveryState {
 
 export interface CodingAgentSubagentStatePersistenceOptions {
 	readonly restore: (state: CodingAgentSubagentRecoveryState) => void | Promise<void>;
+	readonly readGrant?: (id: string) => SubagentGrant | undefined;
+	readonly restoreGrant?: (id: string, grant: SubagentGrant) => void;
+	readonly parentSessionId?: string;
 	readonly onRecoveryIssue?: (message: string) => void;
 	readonly createEntryId?: () => string;
 	readonly now?: () => number;
@@ -98,7 +112,25 @@ export class CodingAgentSubagentStatePersistence implements RuntimeDocumentParti
 	private readonly createEntryId: () => string;
 	private readonly now: () => number;
 	private readonly knownAgents = new Map<string, CodingAgentSubagentSnapshot>();
+	// 每次成功的终态 upsert 已含正文；以此作单一持久化事实，避免跨文档二次提交。
+	private readonly results = new Map<string, Map<number, string>>();
 	private readonly delivered = new Map<string, SubagentDeliveryMarker>();
+	private persistenceError?: Error;
+
+	readResults(id: string): readonly string[] {
+		return [...(this.results.get(id)?.values() ?? [])];
+	}
+	private indexResult(snapshot: CodingAgentSubagentSnapshot): void {
+		if (snapshot.resultCount === undefined || snapshot.status !== "completed" || !snapshot.finalText?.trim()) return;
+		const history = this.results.get(snapshot.id) ?? new Map<number, string>();
+		history.set(snapshot.generation, snapshot.finalText);
+		this.results.set(snapshot.id, history);
+	}
+	projectResult(snapshot: CodingAgentSubagentSnapshot): CodingAgentSubagentSnapshot {
+		const history = this.results.get(snapshot.id);
+		const add = snapshot.status === "completed" && snapshot.finalText?.trim() && !history?.has(snapshot.generation);
+		return { ...snapshot, resultCount: (history?.size ?? 0) + (add ? 1 : 0) };
+	}
 	private context: RuntimeDocumentParticipantContext | undefined;
 	private persistenceTail: Promise<void> = Promise.resolve();
 	private latestPersistence: Promise<void> = Promise.resolve();
@@ -115,7 +147,7 @@ export class CodingAgentSubagentStatePersistence implements RuntimeDocumentParti
 		if (this.initialized) throw new Error("Coding Agent Subagent state persistence is already initialized");
 		this.initialized = true;
 		this.context = context;
-		const state = this.readRecoveryState(document);
+		const state = this.readRecoveryState(document, true);
 		for (const snapshot of state.agents) this.knownAgents.set(snapshot.id, cloneSnapshot(snapshot));
 		for (const marker of state.delivered) this.delivered.set(deliveryKey(marker), marker);
 		await this.options.restore(state);
@@ -163,6 +195,7 @@ export class CodingAgentSubagentStatePersistence implements RuntimeDocumentParti
 		for (const [id, snapshot] of next) {
 			const previous = this.knownAgents.get(id);
 			if (previous && snapshotsEqual(previous, snapshot)) continue;
+			this.indexResult(snapshot);
 			this.schedule({ version: 1, event: "upsert", snapshot });
 		}
 		for (const id of this.knownAgents.keys()) {
@@ -187,6 +220,7 @@ export class CodingAgentSubagentStatePersistence implements RuntimeDocumentParti
 
 	async flush(): Promise<void> {
 		await this.latestPersistence;
+		if (this.persistenceError) throw this.persistenceError;
 	}
 
 	async dispose(): Promise<void> {
@@ -196,11 +230,15 @@ export class CodingAgentSubagentStatePersistence implements RuntimeDocumentParti
 		this.context = undefined;
 	}
 
-	private readRecoveryState(document: ConversationDocument): CodingAgentSubagentRecoveryState {
+	private readRecoveryState(document: ConversationDocument, index = false): CodingAgentSubagentRecoveryState {
 		const agents = new Map<string, CodingAgentSubagentSnapshot>();
 		const delivered = new Map<string, SubagentDeliveryMarker>();
 		for (const entry of document.entries) {
-			if (entry.type !== "custom" || entry.customType !== CODING_AGENT_SUBAGENT_STATE_CUSTOM_TYPE) continue;
+			if (
+				entry.type !== "custom" ||
+				(entry.customType !== CODING_AGENT_SUBAGENT_STATE_CUSTOM_TYPE && entry.customType !== MANAGED_STATE)
+			)
+				continue;
 			const parsed = SubagentStateEventSchema.safeParse(entry.data);
 			if (!parsed.success) {
 				this.options.onRecoveryIssue?.(
@@ -209,7 +247,15 @@ export class CodingAgentSubagentStatePersistence implements RuntimeDocumentParti
 				continue;
 			}
 			const event = parsed.data;
-			if (event.event === "upsert") agents.set(event.snapshot.id, cloneSnapshot(event.snapshot));
+			if (event.event === "upsert") {
+				if (this.options.parentSessionId && event.snapshot.parentSessionId !== this.options.parentSessionId)
+					continue;
+				if (index) {
+					this.indexResult(event.snapshot);
+					if (event.grant) this.options.restoreGrant?.(event.snapshot.id, event.grant);
+				}
+				agents.set(event.snapshot.id, cloneSnapshot(event.snapshot));
+			}
 			if (event.event === "remove") agents.delete(event.id);
 			if (event.event === "delivery_claimed") {
 				const marker = { id: event.id, generation: event.generation };
@@ -230,8 +276,14 @@ export class CodingAgentSubagentStatePersistence implements RuntimeDocumentParti
 			try {
 				await context.appendCustomEntry({
 					entryId: this.createEntryId(),
-					customType: CODING_AGENT_SUBAGENT_STATE_CUSTOM_TYPE,
-					data: event,
+					customType:
+						event.event === "upsert" && event.snapshot.resultCount !== undefined
+							? MANAGED_STATE
+							: CODING_AGENT_SUBAGENT_STATE_CUSTOM_TYPE,
+					data:
+						event.event === "upsert" && event.snapshot.resultCount !== undefined
+							? { ...event, grant: this.options.readGrant?.(event.snapshot.id) }
+							: event,
 					timestamp: new Date(this.now()).toISOString(),
 				});
 			} finally {
@@ -239,7 +291,10 @@ export class CodingAgentSubagentStatePersistence implements RuntimeDocumentParti
 			}
 		});
 		this.latestPersistence = operation;
-		this.persistenceTail = operation.catch(() => undefined);
+		this.persistenceTail = operation.catch((error: unknown) => {
+			this.persistenceError = error instanceof Error ? error : new Error("Subagent state persistence failed");
+			this.options.onRecoveryIssue?.("Subagent state persistence failed");
+		});
 	}
 }
 

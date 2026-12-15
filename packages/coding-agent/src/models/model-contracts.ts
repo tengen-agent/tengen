@@ -33,6 +33,7 @@ export interface ModelCredentialStore {
 
 export interface CodingAgentProviderConfig {
 	readonly transportPreference?: ModelTransportPreference;
+	readonly fineGrainedToolStreaming?: boolean;
 	readonly baseUrl?: string;
 	readonly apiKey?: string;
 	readonly api?: Api;
@@ -53,6 +54,7 @@ export interface CodingAgentProviderModel {
 	readonly name: string;
 	readonly api?: Api;
 	readonly reasoning: boolean;
+	readonly thinkingProtocol?: Model<Api>["thinkingProtocol"];
 	readonly reasoningLevels?: string[];
 	readonly defaultReasoningLevel?: string;
 	readonly input: readonly ("text" | "image")[];

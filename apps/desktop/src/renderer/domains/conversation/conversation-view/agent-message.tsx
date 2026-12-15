@@ -29,7 +29,7 @@ import { SegmentRenderer } from "../components/message-list/MessageBlockSegments
 import { MessageTokenUsage } from "../components/message-list/MessageTokenUsage";
 import { useExpansion } from "../components/message-list/expansionStore";
 import { type BlockSegment, isAssistantMessageStreaming, segmentKey } from "../components/message-list/messageBlockModel";
-import { buildProcessSummaryView } from "../components/message-list/processSummaryModel";
+import { buildProcessSummaryView, getProcessSummaryLabels } from "../components/message-list/processSummaryModel";
 import { workSegmentKey } from "../components/message-list/progressGroupModel";
 import { formatTurnDuration } from "../components/message-list/turnDuration";
 import type { AssistantMessageModel } from "../components/message-list/types";
@@ -121,16 +121,7 @@ function useAgentMessageLabels() {
 					? t("messageList.assistantFoldTip.work.collapseZero")
 					: t("messageList.assistantFoldTip.work.collapse", { count }),
 			doneFold: t("messageList.assistantFoldTip.done", { defaultValue: "完成" }),
-			summaryLabels: {
-				toolCount: (count: number) => t("messageList.processSummary.toolCount", { count }),
-				shellCount: (count: number) => t("messageList.processSummary.shellCount", { count }),
-				codemodeCount: (count: number) => t("messageList.processSummary.codemodeCount", { count }),
-				hasThinking: t("messageList.processSummary.hasThinking"),
-				errorCount: (count: number) => t("messageList.processSummary.errorCount", { count }),
-				skillChip: (name: string) => t("messageList.processSummary.skillChip", { name }),
-				mcpChip: (server: string) => t("messageList.processSummary.mcpChip", { server }),
-				moreChip: (count: number) => t("messageList.processSummary.moreChip", { count }),
-			},
+			summaryLabels: getProcessSummaryLabels(t),
 			streamingPhrases: Array.isArray(phrases) ? (phrases as string[]) : [],
 		};
 	}, [t]);
@@ -218,7 +209,10 @@ function useAgentMessageInputState(receivedInput: AgentMessageInput): AgentMessa
 		[model.processSummary, labels.summaryLabels, durationLabel],
 	);
 	const diff = diffStatsViewProps(model.processSummary?.diff, t, "process", !exportMode);
-	const showSummary = !model.isCurrentlyStreaming || diff !== undefined || Boolean(model.processSummary?.codemodeCount);
+	const showSummary =
+		!model.isCurrentlyStreaming ||
+		diff !== undefined ||
+		Boolean(model.processSummary?.codemodeCount || model.processSummary?.subagentDispatchCount);
 	const foldSummary: FoldSummary = {
 		metrics: (showSummary && summaryView?.metrics) || [],
 		summaryParts: (showSummary && summaryView?.summaryParts) || [],

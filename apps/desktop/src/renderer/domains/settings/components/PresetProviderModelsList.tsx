@@ -3,23 +3,32 @@ import {
 	type PresetProviderModelTestView,
 	type PresetProviderModelsListViewLabels,
 } from "@tengen-agent/theme-ui/settings";
+import { isAnthropicMessagesApi } from "@tengen/ai/protocol";
 import { useCallback, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { thinkingProtocolSelect } from "./model-api-options";
 import type {
 	PresetProviderRow,
 	PresetProvidersSectionLabels,
+	PresetProvidersSectionModel,
 } from "./usePresetProvidersSectionModel";
 
 export function PresetProviderModelsList({
 	row,
 	labels,
+	saving,
+	onThinkingProtocolChange,
 	onReorderModels,
 	onPinModel,
 }: {
 	row: PresetProviderRow;
 	labels: PresetProvidersSectionLabels;
+	saving?: boolean;
+	onThinkingProtocolChange?: PresetProvidersSectionModel["onThinkingProtocolChange"];
 	onReorderModels?: (fromModelId: string, insertBeforeModelId: string | null) => void;
 	onPinModel?: (modelId: string) => void;
 }): JSX.Element {
+	const { t } = useTranslation("settings");
 	const [searchQuery, setSearchQuery] = useState("");
 	const [tests, setTests] = useState<Record<string, PresetProviderModelTestView>>({});
 	const providerId = row.id;
@@ -38,10 +47,27 @@ export function PresetProviderModelsList({
 		[providerId],
 	);
 	const normalizedQuery = searchQuery.trim().normalize("NFKC").toLocaleLowerCase();
-	const allRows = useMemo(
-		() => row.modelRows.map((model) => ({ ...model, test: tests[model.id] })),
-		[row.modelRows, tests],
-	);
+	const allRows = useMemo(() => {
+		return row.modelRows.map(({ thinkingProtocol, ...model }) => {
+			const item = { ...model, test: tests[model.id] };
+			if (!row.enabled || row.managedBy || !onThinkingProtocolChange || !isAnthropicMessagesApi(model.api || row.api)) {
+				return item;
+			}
+			const disabled = !model.hasReasoning || Boolean(saving) || row.refreshing;
+			return {
+				...item,
+				thinkingProtocol: {
+					label: t("thinkingProtocol.label"),
+					select: {
+						"aria-label": t("thinkingProtocol.modelLabel", { model: model.id }),
+						...thinkingProtocolSelect(t, thinkingProtocol, disabled, (next) =>
+							void onThinkingProtocolChange(providerId, model.id, next),
+						),
+					},
+				},
+			};
+		});
+	}, [row, onThinkingProtocolChange, providerId, saving, t, tests]);
 	const modelRows = useMemo(() => {
 		if (!normalizedQuery) return allRows;
 		return allRows.filter((model) => {

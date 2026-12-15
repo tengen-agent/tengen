@@ -115,7 +115,9 @@ const abilitiesManageRoute = createRoute({
 	path: "/abilities/manage",
 	component: AbilitiesManagePage,
 	validateSearch: (search: Record<string, unknown>) => ({
-		...(search.tab === "skills" || search.tab === "plugins" || search.tab === "mcp" ? { tab: search.tab } : {}),
+		...(search.tab === "skills" || search.tab === "plugins" || search.tab === "mcp" || search.tab === "subagents"
+			? { tab: search.tab }
+			: {}),
 		...(typeof search.project === "string" && search.project ? { project: search.project } : {}),
 		...(typeof search.q === "string" && search.q ? { q: search.q } : {}),
 		...(typeof search.detail === "string" ? { detail: search.detail } : {}),

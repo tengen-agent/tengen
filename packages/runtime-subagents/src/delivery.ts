@@ -126,7 +126,15 @@ export class SubagentDelivery {
 			return claimed ? [claimed] : [];
 		});
 		this.notifyBuffer = [];
-		if (batch.length > 0) this.safeCallback(() => notify(batch), "publish subagent notification");
+		// 同一时间窗里，首批屏障与后续执行可能同时满足。不能把两代快照作为同一批结果交给父会话。
+		const groups = new Map<string | undefined, SubagentSnapshot[]>();
+		for (const snapshot of batch) {
+			const key = snapshot.deliveryMode === "batch" ? snapshot.batchId : undefined;
+			const group = groups.get(key) ?? [];
+			group.push(snapshot);
+			groups.set(key, group);
+		}
+		for (const group of groups.values()) this.safeCallback(() => notify(group), "publish subagent notification");
 	}
 
 	private safeCallback(callback: () => void, operation: string): void {

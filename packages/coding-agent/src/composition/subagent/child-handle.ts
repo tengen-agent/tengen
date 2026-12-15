@@ -10,6 +10,7 @@ import {
 export interface CodingAgentSubagentChildHandleOptions {
 	readonly session: RuntimeActiveSession;
 	readonly sessionFile?: string;
+	readonly tryInject?: (message: string) => Promise<boolean>;
 	appendContext(records: readonly SessionContextRecord[]): void;
 	deliverContext(records: readonly SessionContextRecord[]): Promise<void>;
 	disposeComposition(): Promise<void>;
@@ -32,10 +33,13 @@ export function createCodingAgentSubagentChildHandle(
 		options.onTodoItemsChanged(options.session.invokeExtensionSync?.(CODING_AGENT_TODO_READ, undefined) ?? []);
 	}
 	let disposed = false;
+	let start = 0;
 	return {
 		sessionId: options.session.sessionId,
 		sessionFile: options.sessionFile,
+		tryInject: options.tryInject,
 		prompt: async (text) => {
+			start = options.session.readMessages().length;
 			await options.session.prompt({ text });
 		},
 		sendMessage: async (text) => {
@@ -44,12 +48,10 @@ export function createCodingAgentSubagentChildHandle(
 		followUp: async (text) => {
 			await options.deliverContext([contextRecord("subagent-followup", text)]);
 		},
-		abort: () => {
-			void options.session.abort("Subagent interrupted").catch(() => undefined);
-		},
+		abort: () => options.session.abort("Subagent interrupted"),
 		waitForIdle: () => waitForIdle(options.session),
 		isStreaming: () => options.session.readState().isStreaming,
-		getLastAssistantText: () => lastAssistantText(options.session.readMessages()),
+		getLastAssistantText: () => lastAssistantText(options.session.readMessages().slice(start)),
 		readUsage: () => aggregateUsage(options.session.readMessages()),
 		dispose: async () => {
 			if (disposed) return;
@@ -95,7 +97,14 @@ async function waitForIdle(session: RuntimeActiveSession): Promise<void> {
 
 function lastAssistantText(messages: readonly Message[]): string | undefined {
 	const message = [...messages].reverse().find((candidate) => candidate.role === "assistant");
-	if (!message || message.role !== "assistant") return undefined;
+	if (
+		!message ||
+		message.role !== "assistant" ||
+		message.stopReason === "error" ||
+		message.stopReason === "aborted" ||
+		message.stopReason === "toolUse"
+	)
+		return undefined;
 	return message.content
 		.filter((part) => part.type === "text")
 		.map((part) => part.text)

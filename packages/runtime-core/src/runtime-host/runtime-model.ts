@@ -118,7 +118,7 @@ export class RuntimeModel implements RuntimeModelRuntime {
 	async bind(context?: RuntimeSnapshotAcquireContext): Promise<RuntimeTurnModelBinding> {
 		const requested = context?.request?.model;
 		if (!requested?.key) {
-			// 目录刷新会替换同名模型。只在新快照同步捕获同端点的传输偏好，
+			// 目录刷新会替换同名模型。只在新快照同步捕获同端点的传输偏好和思考协议，
 			// 不覆盖会话专属参数，也不修改在途 Turn 已持有的模型。
 			const current = this.currentModel;
 			const latest = this.catalog.find(current.provider, current.id);
@@ -127,9 +127,16 @@ export class RuntimeModel implements RuntimeModelRuntime {
 				latest.api === current.api &&
 				latest.baseUrl === current.baseUrl &&
 				latest.gatewayUrl === current.gatewayUrl &&
-				latest.transportPreference !== current.transportPreference
+				(latest.transportPreference !== current.transportPreference ||
+					latest.fineGrainedToolStreaming !== current.fineGrainedToolStreaming ||
+					latest.thinkingProtocol !== current.thinkingProtocol)
 			) {
-				this.currentModel = { ...current, transportPreference: latest.transportPreference };
+				this.currentModel = {
+					...current,
+					transportPreference: latest.transportPreference,
+					fineGrainedToolStreaming: latest.fineGrainedToolStreaming,
+					thinkingProtocol: latest.thinkingProtocol,
+				};
 			}
 		}
 		if (!requested?.key && requested?.reasoning === undefined) {

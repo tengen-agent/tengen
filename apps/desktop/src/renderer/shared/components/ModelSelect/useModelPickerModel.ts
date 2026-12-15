@@ -6,6 +6,7 @@ import { fmtMultiplier } from "@tengen-agent/theme-ui/shared/MultiplierTag";
 import { useAtom } from "jotai";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { mergePreservingPresetModelOrder } from "../../../../shared/preset-models.js";
 import { type ResolvedReasoning, resolveReasoning } from "./resolveReasoning";
 import { type ModelOption, useModelOptions } from "./useModelOptions";
 
@@ -320,8 +321,12 @@ async function refreshPresetProviderModels(): Promise<{ failed: string[] }> {
 	for (const result of results) {
 		const current = providers[result.id];
 		if (result.error) failed.push(current?.displayName ?? result.id);
-		if (!current || result.models.length === 0) continue;
-		providers[result.id] = { ...current, models: result.models, modelsSyncedAt: new Date().toISOString() };
+		if (current?.source !== "template" || result.models.length === 0) continue;
+		providers[result.id] = {
+			...current,
+			models: mergePreservingPresetModelOrder(current.models, result.models, current.api),
+			modelsSyncedAt: new Date().toISOString(),
+		};
 		changed = true;
 	}
 	if (changed) {

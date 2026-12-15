@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import type { ModelsConfigData } from "@preload/api.js";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -76,6 +77,26 @@ afterEach(() => {
 });
 
 describe("ModelSelect", () => {
+	it("从模型选择器刷新时保留同一模型的思考协议，同时更新目录参数", async () => {
+		const user = userEvent.setup();
+		const saved: ModelsConfigData[] = [];
+		vi.stubGlobal("tengen", { models: {
+			get: async () => ({ providers: { provider: {
+				source: "template", api: "anthropic-messages", apiKey: "***",
+				models: [{ id: "thinker", reasoning: true, thinkingProtocol: "adaptive" }],
+			} } }),
+			refreshPresetModels: async () => ({ models: [{ id: "thinker", reasoning: true, maxTokens: 8192 }] }),
+			set: async (next: ModelsConfigData) => { saved.push(next); },
+		} });
+		const { unmount } = render(<ModelSelect value="provider/thinker" onChange={vi.fn()} ariaLabel="Model" />);
+		await user.click(screen.getByRole("button", { name: "Model" }));
+		await user.click(await screen.findByRole("button", { name: "modelSelect.refresh" }));
+		await waitFor(() => expect(saved[0]?.providers.provider?.models).toEqual([
+			{ id: "thinker", reasoning: true, thinkingProtocol: "adaptive", maxTokens: 8192 },
+		]));
+		unmount();
+	});
+
 	it("renders the input bar's selector view with a form-field trigger", async () => {
 		const user = userEvent.setup();
 		const onChange = vi.fn();

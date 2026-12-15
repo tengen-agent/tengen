@@ -26,6 +26,7 @@ import type { CodingAgentMemoryRolloverRuntime } from "../../memory/index.js";
 import type { ModelInputImageProcessor } from "../../model-context/image-normalization.js";
 import type { CodingAgentModePromptResolver } from "../../model-context/system-prompt-sources.js";
 import type { ConversationScenario } from "../../profiles/index.js";
+import type { SubagentCatalog } from "../../runtime-contracts/subagent-catalog.js";
 import type { ToolDisclosureMode } from "../../tool-policy/disclosure/contracts.js";
 
 export type { ToolDisclosureMode };
@@ -125,6 +126,7 @@ export interface CodingAgentRuntimeSubagentOptions {
 	/** 仅 Root Profile 启用；子 Session 必须显式关闭，保持单层委派。 */
 	readonly enableSubagents?: boolean;
 	readonly subagentMaxConcurrent?: number;
+	readonly readSubagentCatalog?: (agentDir: string) => SubagentCatalog;
 	/** 运行时实时读取的子代理类型注册表；注册变化影响后续 spawn，不重建当前 Session。 */
 	readonly subagentTypeRegistry?: SubagentTypeRegistryLike<CodingAgentSubagentProfile>;
 	readonly createSubagentId?: () => string;

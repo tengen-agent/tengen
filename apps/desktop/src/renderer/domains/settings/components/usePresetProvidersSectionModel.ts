@@ -2,12 +2,19 @@ import type { ModelsConfigData, PresetError, PresetProviderInfo } from "@preload
 import { confirmDialogAtom } from "@shared/store/atoms";
 import { magpieHandoverDialogAtom } from "@shared/store/magpie-handover-atoms";
 import { showToast } from "@shared/store/toast-atoms";
-import { supportsModelTransportPreference } from "@tengen/ai/protocol";
+import {
+	type AnthropicThinkingProtocol,
+	isAnthropicMessagesApi,
+	supportsFineGrainedToolStreaming,
+	supportsModelTransportPreference,
+} from "@tengen/ai/protocol";
 import type { TFunction } from "i18next";
 import { useSetAtom } from "jotai";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { mergePreservingModelOrder, pinModelToTop, reorderProviderModels } from "./model-ordering";
+import { mergePreservingPresetModelOrder } from "../../../../shared/preset-models.js";
+import { type EndpointPreferences, endpointPreferences } from "./model-api-options";
+import { pinModelToTop, reorderProviderModels } from "./model-ordering";
 import { isInvalidKey, translatePresetError } from "./translatePresetError";
 
 type ProviderEntry = ModelsConfigData["providers"][string];
@@ -20,12 +27,15 @@ export interface PresetProviderModelRow {
 	contextWindow?: number;
 	hasVision: boolean;
 	hasReasoning: boolean;
+	api?: string;
+	thinkingProtocol?: AnthropicThinkingProtocol;
 	reasoningLevels?: string[];
 	price: string | null;
 }
 
 export interface PresetProviderRow {
 	transportPreference?: ProviderEntry["transportPreference"];
+	fineGrainedToolStreaming?: boolean;
 	id: string;
 	displayName: string;
 	api: string;
@@ -101,7 +111,12 @@ export interface PresetProvidersSectionModel {
 	onToggleEditor: (row: PresetProviderRow) => void;
 	onDraftKeyChange: (rowId: string, key: string) => void;
 	onAdopt: (row: PresetProviderRow) => Promise<boolean>;
-	onTransportChange: (id: string, value: ProviderEntry["transportPreference"]) => Promise<void>;
+	onTransportChange: (id: string, patch: EndpointPreferences) => Promise<void>;
+	onThinkingProtocolChange: (
+		providerId: string,
+		modelId: string,
+		protocol: AnthropicThinkingProtocol,
+	) => Promise<void>;
 	onToggleEnabled: (row: PresetProviderRow, next: boolean) => Promise<void>;
 	onRemove: (row: PresetProviderRow) => Promise<void>;
 	onRefreshModels: (row: PresetProviderRow) => Promise<void>;
@@ -203,8 +218,10 @@ export function usePresetProvidersSectionModel({
 			const adopted = config.providers[row.id]?.source === (row.managedBy ?? "template");
 			return {
 				...row,
+				api: adopted ? (config.providers[row.id]?.api ?? row.api) : row.api,
 				modelRows: row.models.map((model) => toModelRow(model, t)),
 				transportPreference: adopted ? config.providers[row.id]?.transportPreference : undefined,
+				fineGrainedToolStreaming: adopted ? config.providers[row.id]?.fineGrainedToolStreaming : undefined,
 				adopted,
 				enabled: adopted && !config.providers[row.id]?.disabled,
 				isOpen: openId === row.id,
@@ -252,17 +269,43 @@ export function usePresetProvidersSectionModel({
 	);
 
 	const changeTransport = useCallback(
-		async (id: string, value: ProviderEntry["transportPreference"]) => {
+		async (id: string, patch: EndpointPreferences) => {
 			const provider = config.providers[id];
-			if (provider?.source !== "template" || !supportsModelTransportPreference(provider.api)) return;
+			if (provider?.source !== "template") return;
 			const updated = { ...provider };
-			if (value) updated.transportPreference = value;
-			else delete updated.transportPreference;
+			if (supportsFineGrainedToolStreaming(provider.api) && patch.fineGrainedToolStreaming !== undefined) {
+				updated.fineGrainedToolStreaming = patch.fineGrainedToolStreaming;
+			} else if (supportsModelTransportPreference(provider.api) && "transportPreference" in patch) {
+				if (patch.transportPreference) updated.transportPreference = patch.transportPreference;
+				else delete updated.transportPreference;
+			} else return;
 			setSaving(true);
 			try {
 				await saveConfig({ ...config, providers: { ...config.providers, [id]: updated } });
 			} catch {
 				showToast({ variant: "error", message: t("modelSettings.transportSaveFailed") });
+			} finally {
+				setSaving(false);
+			}
+		},
+		[config, saveConfig, t],
+	);
+
+	const changeThinkingProtocol = useCallback(
+		async (providerId: string, modelId: string, protocol: AnthropicThinkingProtocol) => {
+			const provider = config.providers[providerId];
+			if (provider?.source !== "template" || provider.disabled || !provider.models) return;
+			const model = provider.models.find((item) => item.id === modelId);
+			if (!model || !isAnthropicMessagesApi(model.api || provider.api)) return;
+			const next = { ...model };
+			if (protocol === "auto") delete next.thinkingProtocol;
+			else next.thinkingProtocol = protocol;
+			const models = provider.models.map((item) => (item === model ? next : item));
+			setSaving(true);
+			try {
+				await saveConfig({ ...config, providers: { ...config.providers, [providerId]: { ...provider, models } } });
+			} catch {
+				showToast({ variant: "error", message: t("thinkingProtocol.saveFailed") });
 			} finally {
 				setSaving(false);
 			}
@@ -301,13 +344,14 @@ export function usePresetProvidersSectionModel({
 							displayName: row.displayName,
 							icon: row.icon,
 							api: row.api,
-							...(supportsModelTransportPreference(row.api) && row.transportPreference
-								? { transportPreference: row.transportPreference }
-								: {}),
+							...endpointPreferences(row),
 							baseUrl,
 							apiKey: key,
 							...(headers ? { headers } : {}),
-							models: fetched?.models ?? row.models,
+							models:
+								fetched && row.adopted
+									? mergePreservingPresetModelOrder(row.models, fetched.models, row.api)
+									: (fetched?.models ?? row.models),
 							...(fetched ? { modelsSyncedAt: new Date().toISOString() } : {}),
 						},
 					},
@@ -361,7 +405,7 @@ export function usePresetProvidersSectionModel({
 						...config.providers,
 						[row.id]: {
 							...provider,
-							models: mergePreservingModelOrder(provider.models, result.models),
+							models: mergePreservingPresetModelOrder(provider.models, result.models, provider.api),
 							modelsSyncedAt: new Date().toISOString(),
 						},
 					},
@@ -533,6 +577,7 @@ export function usePresetProvidersSectionModel({
 		onDraftKeyChange: handleDraftKeyChange,
 		onAdopt: adopt,
 		onTransportChange: changeTransport,
+		onThinkingProtocolChange: changeThinkingProtocol,
 		onToggleEnabled: toggleEnabled,
 		onRemove: remove,
 		onRefreshModels: refresh,
@@ -554,7 +599,9 @@ function toModelRow(
 		name: model.name || model.id,
 		contextWindow: model.contextWindow,
 		hasVision: model.input?.includes("image") ?? false,
-		hasReasoning: Boolean(model.reasoning),
+		api: model.api,
+		thinkingProtocol: model.thinkingProtocol,
+		hasReasoning: model.reasoning ?? Boolean(model.reasoningLevels?.length),
 		reasoningLevels: model.reasoningLevels,
 		price: formatPrice(model.cost, t),
 	};

@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createConversationAgentMessage, createConversationUserMessage } from "@shared/conversation";
 import { Fragment, type ReactNode, useState } from "react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { registerHistoryPlaceholder, setHistorySource, type HistoryRowSource } from "../../services/history-window-view";
 import { MessageTimeline } from "./MessageTimeline";
 import type { ChatConversationItem } from "./types";
 
@@ -80,6 +81,27 @@ function NavigableTimeline({ initialIndex = 0, turns = 8 }: { initialIndex?: num
 	);
 }
 
+function WindowTimeline({ search }: { search: HistoryRowSource["search"] }) {
+	const [activeIndex, setActiveIndex] = useState(0);
+	const [messages] = useState(() => {
+		const rows = conversation(10);
+		rows[3] = createConversationAgentMessage({ id: "assistant-1", blocks: [] });
+		rows[8] = createConversationUserMessage({ id: "user-4", text: "Older request" });
+		const source = { search, complete: async (items: readonly ChatConversationItem[]) => items };
+		for (const row of [rows[3], rows[8]]) {
+			registerHistoryPlaceholder(row, 140, () => undefined);
+			setHistorySource(row, source);
+		}
+		return rows;
+	});
+	return (
+		<>
+			<MessageTimeline activeMessageIndex={activeIndex} messages={messages} onNavigate={setActiveIndex} />
+			<output aria-label="Active message">{activeIndex}</output>
+		</>
+	);
+}
+
 function activeMessage(): string | null {
 	return screen.getByRole("status", { name: "Active message" }).textContent;
 }
@@ -122,6 +144,60 @@ describe("MessageTimeline", () => {
 		await user.click(match);
 		expect(activeMessage()).toBe("11");
 		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("finds offscreen questions and replies, retains local hits and jumps to original item positions", async () => {
+		const queries: string[] = [];
+		render(<WindowTimeline search={async (term) => {
+			queries.push(term);
+			return new Map([["assistant-1", "Launch from history"], ["user-4", "Older request for LAUNCH"]]);
+		}} />);
+		const user = userEvent.setup();
+		await user.click(screen.getByRole("button", { name: "View questions" }));
+		const input = screen.getByRole("searchbox");
+		await user.type(input, "  ");
+		expect(queries).toEqual([]);
+		await user.type(input, "launch");
+		expect(screen.getByRole("button", { name: "Find the launch plan" })).toBeTruthy();
+		const answer = await screen.findByRole("button", { name: "Question 1 Launch from history" });
+		expect(screen.getByRole("button", { name: "Older request for LAUNCH" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Find the launch plan" })).toBeTruthy();
+		expect(queries).toEqual(["launch"]);
+		await user.click(answer);
+		expect(activeMessage()).toBe("3");
+		await user.click(screen.getByRole("button", { name: "View questions" }));
+		expect(screen.getByRole("button", { name: "Older request" })).toBeTruthy();
+		await user.type(screen.getByRole("searchbox"), "launch");
+		await user.click(await screen.findByRole("button", { name: "Older request for LAUNCH" }));
+		expect(activeMessage()).toBe("8");
+	});
+
+	it("discards late matches and falls back to the existing outline on search failure", async () => {
+		let finish: ((matches: Map<string, string>) => void) | undefined;
+		const failed: string[] = [];
+		render(<WindowTimeline search={async (term) => {
+			if (term === "old") return new Promise(resolve => { finish = resolve; });
+			if (term === "launch") {
+				failed.push(term);
+				throw new Error("history unavailable");
+			}
+			return new Map([["assistant-1", "Current result"]]);
+		}} />);
+		const user = userEvent.setup();
+		await user.click(screen.getByRole("button", { name: "View questions" }));
+		const input = screen.getByRole("searchbox");
+		fireEvent.input(input, { target: { value: "old" } });
+		await waitFor(() => expect(finish).toBeTypeOf("function"));
+		fireEvent.input(input, { target: { value: "current" } });
+		await screen.findByRole("button", { name: "Question 1 Current result" });
+		await act(async () => finish?.(new Map([["user-4", "old result"]])));
+		expect(screen.getByRole("button", { name: "Question 1 Current result" })).toBeTruthy();
+		expect(screen.queryByText("old result")).toBeNull();
+		fireEvent.input(input, { target: { value: "launch" } });
+		await waitFor(() => expect(failed).toEqual(["launch"]));
+		expect(screen.queryByText("Current result")).toBeNull();
+		await user.keyboard("{Enter}");
+		expect(activeMessage()).toBe("10");
 	});
 
 	it("jumps to the first match when Enter is pressed in the search field", async () => {

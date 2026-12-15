@@ -118,7 +118,7 @@ description: 声明插件身份、加载入口、样式、权限、命令、网�
 
 ## Plugin API 版本
 
-当前桌面宿主实现的 Plugin API 是 `2.16.0`。`pluginApiVersion` 应写成插件实际用到的那一档：清单校验对未知字段 fail-closed，旧宿主会整份拒掉用到新字段的清单；声明了版本，旧宿主给出的就是指向明确的「版本不支持」错误，而不是少了一项贡献。只用基础能力的插件写 `^2.0.0` 即可。
+当前桌面宿主实现的 Plugin API 是 `2.18.0`。`pluginApiVersion` 应写成插件实际用到的那一档：旧宿主可能忽略不认识的声明，也可能拒绝清单。声明正确的版本下限，才能让旧宿主明确提示「版本不支持」。只用基础能力的插件写 `^2.0.0` 即可。
 
 | 版本 | 新增 |
 | --- | --- |
@@ -137,6 +137,8 @@ description: 声明插件身份、加载入口、样式、权限、命令、网�
 | `2.14.0` | `openActivityTab` / `setActivityPanelWidth` 的 `sessionId`；`ui.isSessionInView`；对话消息的 `toolNames`；`registerActivityTab` 的 `defaultWidth` |
 | `2.15.0` | 输入框按钮（`registerComposerAction`、`ui.slot.composer-action`）与改写草稿的 `conversation.draft.write` |
 | `2.16.0` | 一次性读当前会话最近消息的 `conversation.getMessages` |
+| `2.17.0` | `command.run` 可通过 `stdoutEncoding: "base64"` 返回二进制输出 |
+| `2.18.0` | `agent.subagents` 声明普通子代理职责 |
 
 ## Skill 展示策略
 

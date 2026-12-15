@@ -57,6 +57,31 @@ export function createCodingAgentChildCompositionFactory(
 		};
 		return {
 			createSession: (childOptions) => createSession(childOptions, false),
+			async tryInject(session, text) {
+				// 原子提交到本轮的 steering 队列；到终态仍可撤回则交由调度器续做。
+				const result = await runtimeHost.queuePromptIfRunning(session.sessionId, {
+					text,
+					streamingBehavior: "steer",
+				});
+				if (result.status === "idle") return false;
+				const id = result.id;
+				if (!id) throw new Error("Missing steering receipt");
+				return new Promise<boolean>((resolve) => {
+					const settle = () => {
+						unsubscribe();
+						resolve(!runtimeHost.removeQueuedMessage(session.sessionId, id));
+					};
+					const unsubscribe = session.subscribe((event) => {
+						if (event.type === "queue.changed" && !event.entries.some((entry) => entry.id === id)) {
+							unsubscribe();
+							resolve(true);
+						}
+						if (event.type === "session.lifecycle" && (event.phase === "agent_end" || event.phase === "aborted"))
+							settle();
+					});
+					if (!session.readState().isStreaming) settle();
+				});
+			},
 			resumeSession: (childOptions) => createSession(childOptions, true),
 			appendSessionContext: (sessionId, records) => childComposition.appendSessionContext(sessionId, records),
 			deliverSessionContext: (sessionId, records) => childComposition.deliverSessionContext(sessionId, records),
@@ -86,6 +111,13 @@ function createChildCompositionOptions(
 		runtimeHostRetrySettings: _runtimeHostRetrySettings,
 		...inheritedOptions
 	} = parent;
+	// 只转交由宿主注册且本次明确授权的浏览器，不复制其他扩展。
+	const browser =
+		request.activation.mode === "explicit" && request.activation.toolNames.includes("builtin_browser")
+			? _extensionTools
+					?.map((source) => source.tools.get("builtin_browser"))
+					.find((entry) => entry?.extensionPath === "desktop:builtin-browser")
+			: undefined;
 	const promptResourceSource = parent.promptResourceSource
 		? applySkillPolicy(parent.promptResourceSource, request.skillPolicy)
 		: undefined;
@@ -100,6 +132,7 @@ function createChildCompositionOptions(
 		: undefined;
 	return {
 		...inheritedOptions,
+		...(browser ? { extensionTools: [{ tools: new Map([["builtin_browser", browser]]) }] } : {}),
 		promptResourceSource,
 		createPromptRuntimeSources,
 		conversationDir: request.conversationDir,

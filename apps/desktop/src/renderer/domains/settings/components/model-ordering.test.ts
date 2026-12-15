@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-	mergePreservingModelOrder,
-	pinModelToTop,
-	pinProviderToTop,
-	reorderProviderModels,
-	reorderProvidersMap,
-} from "./model-ordering";
+import { mergePreservingPresetModelOrder } from "../../../../shared/preset-models.js";
+import { pinModelToTop, pinProviderToTop, reorderProviderModels, reorderProvidersMap } from "./model-ordering";
 
 describe("model-ordering", () => {
 	it("reorders provider keys forward, backward, to the end, and ignores no-op drops", () => {
@@ -50,11 +45,11 @@ describe("model-ordering", () => {
 			{ id: "m3", name: "New M3" },
 		];
 
-		expect(mergePreservingModelOrder(existing, incoming)).toEqual([
+		expect(mergePreservingPresetModelOrder(existing, incoming)).toEqual([
 			{ id: "m3", name: "New M3" },
 			{ id: "m1", name: "New M1" },
 			{ id: "m2", name: "Brand New M2" },
 		]);
-		expect(mergePreservingModelOrder([], incoming)).toEqual(incoming);
+		expect(mergePreservingPresetModelOrder([], incoming)).toEqual(incoming);
 	});
 });

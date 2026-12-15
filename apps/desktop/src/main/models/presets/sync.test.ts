@@ -154,10 +154,10 @@ describe("Kimi 国际站与国内站", () => {
 
 describe("mergePreservingPresetModelOrder", () => {
 	it("刷新模型时保留用户已排好的顺序、更新元数据并保留本地生图标记", async () => {
-		const { mergePreservingPresetModelOrder } = await import("./sync.js");
+		const { mergePreservingPresetModelOrder } = await import("../../../shared/preset-models.js");
 		const existing = [
 			{ id: "m-fav", name: "Old Fav", imageGeneration: { textToImage: true } },
-			{ id: "m-second", name: "Old Second" },
+			{ id: "m-second", name: "Old Second", thinkingProtocol: "standard" as const },
 			{ id: "m-deprecated", name: "Removed Upstream" },
 		];
 		const incoming = [
@@ -166,9 +166,9 @@ describe("mergePreservingPresetModelOrder", () => {
 			{ id: "m-fav", name: "Fav v2", contextWindow: 256000 },
 		];
 
-		expect(mergePreservingPresetModelOrder(existing, incoming)).toEqual([
+		expect(mergePreservingPresetModelOrder(existing, incoming, "anthropic-messages")).toEqual([
 			{ id: "m-fav", name: "Fav v2", contextWindow: 256000, imageGeneration: { textToImage: true } },
-			{ id: "m-second", name: "Second v2", contextWindow: 128000 },
+			{ id: "m-second", name: "Second v2", contextWindow: 128000, thinkingProtocol: "standard" },
 			{ id: "m-new", name: "Brand New" },
 		]);
 	});

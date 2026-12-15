@@ -25,12 +25,13 @@ function wrapTool<TParameters extends TSchema, TDetails>(
 		...tool,
 		execute: async (toolCallId, params, signal, onUpdate, context) => {
 			const descriptor = toolDescriptor(tool);
+			const hostName = typeof descriptor === "string" ? descriptor : descriptor.hostName;
 			const pre = await hooks.runPreToolUse(toolCallId, descriptor, params, signal);
 			await hooks.recordAdditionalContexts(pre.additionalContexts);
 			if (pre.shouldStop || pre.shouldBlock) {
 				const reason = pre.stopReason ?? pre.blockReason ?? "Tool execution blocked by ecosystem hook";
 				console.info("[ecosystem-hooks] pre-tool blocked", {
-					tool: descriptor.hostName,
+					tool: hostName,
 					toolUseId: toolCallId,
 					shouldStop: pre.shouldStop,
 					shouldBlock: pre.shouldBlock,
@@ -52,7 +53,7 @@ function wrapTool<TParameters extends TSchema, TDetails>(
 						post.feedbackMessage ??
 						"Tool result blocked by ecosystem hook";
 					console.info("[ecosystem-hooks] post-tool blocked", {
-						tool: descriptor.hostName,
+						tool: hostName,
 						toolUseId: toolCallId,
 						shouldStop: post.shouldStop,
 						shouldBlock: post.shouldBlock,
@@ -94,13 +95,9 @@ function isHookBlocked(error: unknown): boolean {
 	return typeof error === "object" && error !== null && HOOK_BLOCKED in error;
 }
 
-function toolDescriptor(tool: { name: string; ecosystemHook?: EcosystemToolDescriptor }): EcosystemToolDescriptor {
-	const metadata = tool.ecosystemHook;
-	if (metadata) return metadata;
-	const hostName = tool.name;
-	if (hostName === "bash" || hostName === "shell") return { hostName, kind: "shell" };
-	if (hostName === "edit" || hostName === "write") return { hostName, kind: "file-edit" };
-	if (hostName === "spawn_agent") return { hostName, kind: "agent" };
-	if (hostName.startsWith("mcp_")) return { hostName, kind: "mcp" };
-	return { hostName, kind: "function" };
+function toolDescriptor(tool: {
+	name: string;
+	ecosystemHook?: EcosystemToolDescriptor;
+}): EcosystemToolDescriptor | string {
+	return tool.ecosystemHook ?? tool.name;
 }

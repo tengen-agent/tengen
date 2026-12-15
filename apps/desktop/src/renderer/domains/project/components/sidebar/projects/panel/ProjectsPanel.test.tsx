@@ -12,6 +12,7 @@ import {
 	settingsModalAtom,
 	type SessionInfo,
 } from "@shared/store/atoms";
+import { attentionSessionPathsAtom } from "@shared/store/attention-sessions-atoms";
 import { pendingInteractionPathsAtom } from "@shared/store/pending-interactions-atoms";
 import { runningSessionPathsAtom } from "@shared/store/running-sessions-atoms";
 import project from "@/shared/i18n/locales/en/project.json";
@@ -383,6 +384,43 @@ it("flips a session row between running and waiting without reselecting it", asy
 	act(() => store.set(pendingInteractionPathsAtom, new Map()));
 	await waitFor(() => expect(leading()?.getAttribute("data-session-waiting")).toBeNull());
 	expect(leading()?.classList.contains("project-running-icon")).toBe(true);
+});
+
+// 用户流程：多会话并行时，跑完但没看的会话在转圈消失后仍留下未读点（项目折叠时点在项目行上），
+// 用户打开会话或「全部已读」后主进程把它移出 attention 集合，点随之消失。
+it("keeps a finished but unseen session findable until it is marked seen", async () => {
+	const { store } = renderPanel();
+	const chatPath = `${DEFAULT_CWD}/chat.jsonl`;
+	const projectCwd = "/test/normal-project";
+	const projectSessions = await listProjectSession(projectCwd);
+	const projectSessionPath = projectSessions[0]?.path as string;
+	act(() => store.set(sessionsMapAtom, new Map([...store.get(sessionsMapAtom), [projectCwd, projectSessions]])));
+	const chatRow = () => screen.getByRole("button", { name: /Existing conversation/ });
+	const projectToggle = () => screen.getByRole("button", { name: "normal-project", expanded: false });
+	await screen.findByRole("button", { name: "Existing conversation" });
+
+	// 两个会话都在跑：只有运行信号，没有未读。
+	act(() => store.set(runningSessionPathsAtom, new Set([chatPath, projectSessionPath])));
+	await waitFor(() => expect(chatRow().querySelector(".project-running-icon")).not.toBeNull());
+	expect(chatRow().querySelector("[data-session-unread]")).toBeNull();
+
+	// 跑完且用户没在看：主进程先记入 attention，运行集合随后清空。
+	act(() => {
+		store.set(attentionSessionPathsAtom, new Set([chatPath, projectSessionPath]));
+		store.set(runningSessionPathsAtom, new Set());
+	});
+	const unreadRow = await screen.findByRole("button", { name: "New result not viewed yet Existing conversation" });
+	expect(unreadRow.querySelector(".project-running-icon")).toBeNull();
+	expect(unreadRow.querySelector('[data-session-title="true"]')?.getAttribute("title")).toBe(
+		"Existing conversation\nNew result not viewed yet",
+	);
+	await waitFor(() => expect(projectToggle().querySelector('[data-unread-dot="true"]')).not.toBeNull());
+
+	// 标为已读：未读点消失，行恢复普通名称。
+	act(() => store.set(attentionSessionPathsAtom, new Set()));
+	await screen.findByRole("button", { name: "Existing conversation" });
+	expect(chatRow().querySelector("[data-session-unread]")).toBeNull();
+	expect(projectToggle().querySelector('[data-unread-dot="true"]')).toBeNull();
 });
 
 describe("ProjectsPanel session view settings", () => {

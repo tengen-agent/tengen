@@ -19,6 +19,8 @@ interface SessionRowViewLike {
 	running: boolean;
 	/** 会话在等用户处理；与 running 会独立翻转，必须参与比较。 */
 	waiting?: boolean;
+	/** 跑完未看；主进程标已读时只有它翻转，同样必须参与比较。 */
+	unread?: boolean;
 	scheduled: boolean;
 	pinned: boolean;
 	hasDraft?: boolean;
@@ -50,6 +52,7 @@ export function reuseUnchangedSessionViews<T extends SessionRowViewLike>(cache: 
 			cached.renaming === view.renaming &&
 			cached.running === view.running &&
 			cached.waiting === view.waiting &&
+			cached.unread === view.unread &&
 			cached.scheduled === view.scheduled &&
 			cached.pinned === view.pinned &&
 			cached.hasDraft === view.hasDraft &&

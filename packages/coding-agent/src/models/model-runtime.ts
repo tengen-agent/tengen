@@ -2,6 +2,7 @@ import {
 	type Api,
 	getModels,
 	getProviders,
+	isAnthropicMessagesApi,
 	type KnownProvider,
 	type Model,
 	registerApiProvider,
@@ -271,10 +272,14 @@ class ModelRuntimeImplementation implements CodingAgentModelRuntime {
 						(config.apiKey ? this.configurationValueResolver.resolve(config.apiKey) : undefined);
 					if (key) headers = { ...headers, Authorization: `Bearer ${key}` };
 				}
+				const transport = endpointTransport(config, api);
+				const { thinkingProtocol, ...fields } = definition;
 				this.models.push({
-					...definition,
+					...fields,
+					...(isAnthropicMessagesApi(api) && thinkingProtocol ? { thinkingProtocol } : {}),
 					// 外部模型可能是已有 Model 的副本，不能由它自行绕过端点策略。
-					transportPreference: endpointTransport(config, api).transportPreference,
+					transportPreference: transport.transportPreference,
+					fineGrainedToolStreaming: transport.fineGrainedToolStreaming,
 					input: [...definition.input],
 					...(definition.reasoningLevels === undefined
 						? {}
@@ -292,16 +297,17 @@ class ModelRuntimeImplementation implements CodingAgentModelRuntime {
 			}
 		} else if (config.baseUrl) {
 			const headers = this.configurationValueResolver.resolveHeaders(config.headers);
-			this.models = this.models.map((model) =>
-				model.provider === providerName
-					? {
-							...model,
-							transportPreference: endpointTransport(config, model.api).transportPreference,
-							baseUrl: config.baseUrl ?? model.baseUrl,
-							headers: headers ? { ...model.headers, ...headers } : model.headers,
-						}
-					: model,
-			);
+			this.models = this.models.map((model) => {
+				if (model.provider !== providerName) return model;
+				const transport = endpointTransport(config, model.api);
+				return {
+					...model,
+					transportPreference: transport.transportPreference,
+					fineGrainedToolStreaming: transport.fineGrainedToolStreaming,
+					baseUrl: config.baseUrl ?? model.baseUrl,
+					headers: headers ? { ...model.headers, ...headers } : model.headers,
+				};
+			});
 		}
 	}
 

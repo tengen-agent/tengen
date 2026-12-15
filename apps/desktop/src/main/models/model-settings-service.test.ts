@@ -63,8 +63,15 @@ describe("ModelSettingsService", () => {
 		await service.upsertProvider("openai", { transportPreference: null });
 		expect(config.providers.openai).not.toHaveProperty("transportPreference");
 		await service.upsertProvider("openai", { transportPreference: "sse" });
-		await service.upsertProvider("openai", { api: "anthropic-messages" });
+		await service.upsertProvider("openai", { api: "anthropic-messages", fineGrainedToolStreaming: false });
 		expect(config.providers.openai).not.toHaveProperty("transportPreference");
+		expect((await service.getRendererConfig()).providers.openai?.fineGrainedToolStreaming).toBe(false);
+		expect((await service.getSanitizedProvider("openai")).fineGrainedToolStreaming).toBe(false);
+		await service.upsertProvider("openai", { fineGrainedToolStreaming: null });
+		expect(config.providers.openai).not.toHaveProperty("fineGrainedToolStreaming");
+		await service.upsertProvider("openai", { fineGrainedToolStreaming: true });
+		await service.upsertProvider("openai", { api: "openai-responses" });
+		expect(config.providers.openai).not.toHaveProperty("fineGrainedToolStreaming");
 		expect(await service.getProviderApiKey("openai")).toBe("secret");
 	});
 
@@ -88,6 +95,27 @@ describe("ModelSettingsService", () => {
 		draft.providers.openai = { api: "openai-responses", apiKey: "new-key" };
 		await service.replaceConfig(draft);
 		expect(await service.getProviderApiKey("openai")).toBe("new-key");
+	});
+
+	it("只保存 Messages 模型的手动思考协议，切换端点后保留模型级 API 覆盖", async () => {
+		let config: ModelsConfig = { providers: {} };
+		const service = new ModelSettingsService({
+			readConfig: async () => config,
+			writeConfig: async (next) => {
+				config = next;
+			},
+			refreshRegistry: async () => {},
+			credentials: createCredentialStore(),
+		});
+		const models = [
+			{ id: "a", thinkingProtocol: "standard" },
+			{ id: "b", api: "anthropic-messages", thinkingProtocol: "adaptive" },
+			{ id: "c", thinkingProtocol: "auto" },
+		] as const;
+		await service.upsertProvider("test", { api: "anthropic-messages", models: [...models] });
+		expect((await service.getSanitizedProvider("test")).models).toEqual([models[0], models[1], { id: "c" }]);
+		await service.upsertProvider("test", { api: "openai-responses" });
+		expect((await service.getRendererConfig()).providers.test?.models).toEqual([{ id: "a" }, models[1], { id: "c" }]);
 	});
 
 	it("persists plugin reasoning and chat input choices through capability parsing and model read-back", async () => {

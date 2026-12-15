@@ -1,4 +1,5 @@
 import { BrowserWindow } from "electron";
+import { mergePreservingPresetModelOrder } from "../../../shared/preset-models.js";
 import { getAppLogger } from "../../logger.js";
 import { desktopModelFetch } from "../../proxy/proxy-host.js";
 import { getDesktopModelSettingsService } from "../model-settings-host.js";
@@ -270,44 +271,12 @@ export async function syncAdoptedPresets(): Promise<void> {
 		}
 		latest.providers[id] = {
 			...provider,
-			models: mergePreservingPresetModelOrder(provider.models, result.models),
+			models: mergePreservingPresetModelOrder(provider.models, result.models, provider.api),
 			modelsSyncedAt: syncedAt,
 		};
 		changed = true;
 	}
 	if (changed) await service.replaceConfig(latest);
-}
-
-/**
- * 定时/手动刷新预设模型时保留用户已排好的顺序：
- * 既有模型按本地顺序保留并更新元数据（同时保留本地手动勾选的 imageGeneration）；
- * 上游新增的模型按最新目录顺序追加到末尾，避免冲掉用户置顶的常用模型。
- */
-export function mergePreservingPresetModelOrder(
-	existing: readonly ModelDefinition[] | undefined,
-	incoming: readonly ModelDefinition[],
-): ModelDefinition[] {
-	if (!existing || existing.length === 0) return [...incoming];
-	const incomingById = new Map(incoming.map((item) => [item.id, item]));
-	const merged: ModelDefinition[] = [];
-	const seen = new Set<string>();
-
-	for (const oldItem of existing) {
-		const refreshed = incomingById.get(oldItem.id);
-		if (!refreshed || seen.has(oldItem.id)) continue;
-		merged.push(
-			oldItem.imageGeneration && !refreshed.imageGeneration
-				? { ...refreshed, imageGeneration: { ...oldItem.imageGeneration } }
-				: refreshed,
-		);
-		seen.add(oldItem.id);
-	}
-	for (const freshItem of incoming) {
-		if (seen.has(freshItem.id)) continue;
-		merged.push(freshItem);
-		seen.add(freshItem.id);
-	}
-	return merged;
 }
 
 /** 启动时同步一次,之后每 12 小时一次。返回清理函数。 */

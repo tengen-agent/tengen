@@ -1,7 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type ModelTransportPreference, supportsModelTransportPreference } from "@tengen/ai/protocol";
+import {
+	type AnthropicThinkingProtocol,
+	isAnthropicMessagesApi,
+	isAnthropicThinkingProtocol,
+	type ModelTransportPreference,
+	supportsFineGrainedToolStreaming,
+	supportsModelTransportPreference,
+} from "@tengen/ai/protocol";
 import { getAgentDir } from "@tengen/coding-agent/config";
 import { atomicWriteJSON } from "@tengen/toolkit/atomic-write";
 import type {
@@ -45,6 +52,7 @@ export interface ProviderConfig {
 	 */
 	useProxy?: boolean;
 	transportPreference?: ModelTransportPreference;
+	fineGrainedToolStreaming?: boolean;
 	/** 用户手动停用:保留配置与密钥,但不参与模型列表与请求。缺省视为启用。 */
 	disabled?: boolean;
 	models?: ModelDefinition[];
@@ -65,6 +73,7 @@ export interface ModelDefinition {
 	name?: string;
 	api?: string;
 	reasoning?: boolean;
+	thinkingProtocol?: AnthropicThinkingProtocol;
 	reasoningLevels?: string[];
 	defaultReasoningLevel?: string;
 	input?: string[];
@@ -125,6 +134,8 @@ function canEditProvider(value: unknown): value is ProviderConfig {
 		if (value[key] !== undefined && typeof value[key] !== "string") return false;
 	}
 	if (value.transportPreference !== undefined && !isTransportPreference(value.transportPreference)) return false;
+	if (value.fineGrainedToolStreaming !== undefined && typeof value.fineGrainedToolStreaming !== "boolean")
+		return false;
 	if (value.modelOverrides !== undefined && !record(value.modelOverrides)) return false;
 	if (value.models === undefined) return true;
 	return (
@@ -133,6 +144,7 @@ function canEditProvider(value: unknown): value is ProviderConfig {
 			(model: unknown) =>
 				record(model) &&
 				typeof model.id === "string" &&
+				(model.thinkingProtocol === undefined || isAnthropicThinkingProtocol(model.thinkingProtocol)) &&
 				[model.input, model.reasoningLevels].every(
 					(list) => list === undefined || (Array.isArray(list) && list.every((item) => typeof item === "string")),
 				),
@@ -201,6 +213,7 @@ function copyModel(model: ModelDefinition): ModelDefinitionDetail {
 		...(model.name === undefined ? {} : { name: model.name }),
 		...(model.api === undefined ? {} : { api: model.api }),
 		...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }),
+		...(model.thinkingProtocol === undefined ? {} : { thinkingProtocol: model.thinkingProtocol }),
 		...(model.reasoningLevels === undefined ? {} : { reasoningLevels: [...model.reasoningLevels] }),
 		...(model.defaultReasoningLevel === undefined ? {} : { defaultReasoningLevel: model.defaultReasoningLevel }),
 		...(model.input === undefined ? {} : { input: [...model.input] }),
@@ -222,6 +235,9 @@ function redactProvider(provider: ProviderConfig): ModelProviderConfigSnapshot {
 		...(provider.useProxy === undefined ? {} : { useProxy: provider.useProxy }),
 		...(supportsModelTransportPreference(provider.api) && provider.transportPreference
 			? { transportPreference: provider.transportPreference }
+			: {}),
+		...(supportsFineGrainedToolStreaming(provider.api) && provider.fineGrainedToolStreaming !== undefined
+			? { fineGrainedToolStreaming: provider.fineGrainedToolStreaming }
 			: {}),
 		...(headers === undefined ? {} : { headers }),
 		...(provider.models === undefined ? {} : { models: provider.models.map(copyModel) }),
@@ -441,6 +457,9 @@ export class ModelSettingsService {
 			if (data.useProxy !== undefined) next.useProxy = data.useProxy;
 			if (data.transportPreference === null) delete next.transportPreference;
 			else if (data.transportPreference !== undefined) next.transportPreference = data.transportPreference;
+			if (data.fineGrainedToolStreaming === null) delete next.fineGrainedToolStreaming;
+			else if (data.fineGrainedToolStreaming !== undefined)
+				next.fineGrainedToolStreaming = data.fineGrainedToolStreaming;
 			if (data.headers !== undefined) next.headers = { ...data.headers };
 			if (data.models !== undefined) next.models = data.models.map((model) => ({ ...model }));
 			const persisted = await this.persist(
@@ -484,6 +503,9 @@ export class ModelSettingsService {
 					...(data.displayName === undefined ? {} : { displayName: data.displayName }),
 					...(data.authHeader === undefined ? {} : { authHeader: data.authHeader }),
 					...(data.transportPreference ? { transportPreference: data.transportPreference } : {}),
+					...(data.fineGrainedToolStreaming != null
+						? { fineGrainedToolStreaming: data.fineGrainedToolStreaming }
+						: {}),
 					...(data.headers === undefined ? {} : { headers: { ...data.headers } }),
 					...(data.models === undefined ? {} : { models: data.models.map((model) => ({ ...model })) }),
 				};
@@ -525,6 +547,25 @@ export class ModelSettingsService {
 
 		for (const [providerId, provider] of Object.entries(persisted.providers)) {
 			const currentProvider = current.providers[providerId];
+			if (
+				provider.fineGrainedToolStreaming !== undefined &&
+				typeof provider.fineGrainedToolStreaming !== "boolean"
+			) {
+				throw new Error("Invalid fine-grained tool streaming preference");
+			}
+			if (!supportsFineGrainedToolStreaming(provider.api) && !isManagedByMagpie(provider)) {
+				delete provider.fineGrainedToolStreaming;
+			}
+			if (!isManagedByMagpie(provider)) {
+				for (const model of provider.models ?? []) {
+					if (model.thinkingProtocol === undefined) continue;
+					if (!isAnthropicThinkingProtocol(model.thinkingProtocol))
+						throw new Error("Invalid model thinking protocol");
+					if (model.thinkingProtocol === "auto" || !isAnthropicMessagesApi(model.api || provider.api)) {
+						delete model.thinkingProtocol;
+					}
+				}
+			}
 			if (provider.transportPreference !== undefined && !isTransportPreference(provider.transportPreference)) {
 				throw new Error("Invalid endpoint transport preference");
 			}
@@ -745,6 +786,7 @@ function sameProviderAccess(left: ProviderConfig | undefined, right: ProviderCon
 		left.credentialRef === right.credentialRef &&
 		left.api === right.api &&
 		left.transportPreference === right.transportPreference &&
+		left.fineGrainedToolStreaming === right.fineGrainedToolStreaming &&
 		left.useProxy === right.useProxy &&
 		left.disabled === right.disabled &&
 		left.authHeader === right.authHeader &&

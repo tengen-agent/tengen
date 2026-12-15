@@ -15,6 +15,8 @@ const DEFAULT_NOTIFICATION_DELAY_MS = 50;
 
 export class SubagentCoordinator<TProfile = unknown> implements SubagentCoordinatorPort {
 	private readonly delivery: SubagentDelivery;
+	/** 同批成员可能先于整批完成就进入下一轮，屏障不能再读该成员的最新结果。 */
+	private readonly completedBatches = new Map<string, SubagentSnapshot[]>();
 	private readonly dispatcher: SubagentDispatcher<TProfile>;
 	private disposed = false;
 	private disposePromise: Promise<void> | undefined;
@@ -66,6 +68,18 @@ export class SubagentCoordinator<TProfile = unknown> implements SubagentCoordina
 		return this.dispatcher.spawnMany(requests);
 	}
 
+	capacity() {
+		return this.dispatcher.capacity();
+	}
+
+	setMaxConcurrent(maxConcurrent: number, maxQueued?: number): void {
+		this.dispatcher.setMaxConcurrent(maxConcurrent, maxQueued);
+	}
+
+	append(target: string, message: string, mode: "queue" | "immediate", title?: string): Promise<SubagentSnapshot> {
+		return this.dispatcher.append(target, message, mode, title);
+	}
+
 	sendMessage(target: string, message: string): Promise<SubagentSnapshot> {
 		return this.dispatcher.sendMessage(target, message);
 	}
@@ -97,6 +111,7 @@ export class SubagentCoordinator<TProfile = unknown> implements SubagentCoordina
 
 	private async performDispose(): Promise<void> {
 		await this.dispatcher.dispose();
+		this.completedBatches.clear();
 		this.delivery.clearWaiters();
 	}
 
@@ -109,10 +124,20 @@ export class SubagentCoordinator<TProfile = unknown> implements SubagentCoordina
 			this.delivery.queue(snapshot);
 			return;
 		}
-		const batch = this.dispatcher
-			.list()
-			.filter((candidate) => candidate.deliveryMode === "batch" && candidate.batchId === snapshot.batchId);
-		if (batch.length === 0 || batch.some((candidate) => !isTerminal(candidate.status))) return;
+		const batch = this.completedBatches.get(snapshot.batchId) ?? [];
+		batch.push(snapshot);
+		if (
+			this.dispatcher
+				.list()
+				.some(
+					(child) =>
+						child.deliveryMode === "batch" && child.batchId === snapshot.batchId && !isTerminal(child.status),
+				)
+		) {
+			this.completedBatches.set(snapshot.batchId, batch);
+			return;
+		}
+		this.completedBatches.delete(snapshot.batchId);
 		for (const candidate of batch) this.delivery.queue(candidate);
 	}
 }

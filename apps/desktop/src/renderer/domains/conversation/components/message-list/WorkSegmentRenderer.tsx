@@ -25,7 +25,12 @@ import { ToolPathTooltip } from "../blocks/tool-views/shared/ToolPathTooltip";
 import { diffStatsViewProps, getToolCallDiffStats } from "../blocks/tool-views/shared/tool-diff-stats";
 import { ContentRenderer } from "./ContentRendering";
 import { useExpansion } from "./expansionStore";
-import { buildProcessSummaryView, buildSemanticGroupTitle, summarizeProcessBlocks } from "./processSummaryModel";
+import {
+	buildProcessSummaryView,
+	buildSemanticGroupTitle,
+	getProcessSummaryLabels,
+	summarizeProcessBlocks,
+} from "./processSummaryModel";
 import type { GroupBlock, ProgressGroupSegment, WorkSegment } from "./progressGroupModel";
 import { isProgressGroupDone } from "./progressGroupModel";
 import { SubagentReplyCards } from "./SubagentReplyCards";
@@ -178,16 +183,7 @@ const StageGroup = memo(function StageGroup({
 
 	const summaryStats = summarizeProcessBlocks(segment.blocks, { showThinking: preferences.showThinking, liveDiff });
 	const diff = diffStatsViewProps(summaryStats.diff, t, "process", !exportMode);
-	const summaryView = buildProcessSummaryView(summaryStats, {
-		toolCount: (count) => t("messageList.processSummary.toolCount", { count }),
-		shellCount: (count) => t("messageList.processSummary.shellCount", { count }),
-		codemodeCount: (count) => t("messageList.processSummary.codemodeCount", { count }),
-		hasThinking: t("messageList.processSummary.hasThinking"),
-		errorCount: (count) => t("messageList.processSummary.errorCount", { count }),
-		skillChip: (name) => t("messageList.processSummary.skillChip", { name }),
-		mcpChip: (server) => t("messageList.processSummary.mcpChip", { server }),
-		moreChip: (count) => t("messageList.processSummary.moreChip", { count }),
-	});
+	const summaryView = buildProcessSummaryView(summaryStats, getProcessSummaryLabels(t));
 
 	return (
 		<ProgressGroup.Root

@@ -1,9 +1,12 @@
-import { chmod, mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as projection from "@tengen/runtime-core/conversation";
 import type { MessageAppendedEvent, TurnCompletedEvent, TurnStartedEvent } from "@tengen/runtime-core/kernel";
-import { afterEach, describe, expect, it } from "vitest";
+import { CONVERSATION_SCHEMA_VERSION } from "@tengen/runtime-storage/conversation";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CONVERSATION_STORAGE_ERROR_CODES, FileConversationRepository } from "../../src/conversation/index.js";
+import { ParsedConversationFileCache } from "../../src/conversation/parsed-conversation-file-cache.js";
 
 const temporaryRoots: string[] = [];
 
@@ -54,6 +57,90 @@ async function runTwoTurns(repository: FileConversationRepository, sessionId: st
 const canRevokeRead = process.platform !== "win32" && process.getuid?.() !== 0;
 
 describe("FileConversationRepository parsed file cache", () => {
+	it("冷开恢复检查、模型状态及文档读取只重放同一批持久化事件一次", async () => {
+		const rootDir = await createRoot();
+		const writer = new FileConversationRepository({ rootDir });
+		const id = "reopened";
+		await runTwoTurns(writer, id);
+		await writer.close();
+
+		const reader = new FileConversationRepository({ rootDir });
+		const replay = vi.spyOn(projection, "applyStoredEventToConversationDocument");
+		try {
+			const recovered = await reader.load(id);
+			const [state, document] = await Promise.all([reader.load(id), reader.readDocument(id)]);
+			expect(state).toEqual(recovered);
+			expect(state.messages).not.toBe(recovered.messages);
+			expect(state.events).not.toBe(recovered.events);
+			expect(document).toMatchObject({ journalVersion: 6, name: "renamed", activeLeafId: "event-5" });
+			expect(state.messages.map((message) => message.content)).toEqual(["first", "second"]);
+			// 不替换投影：计量真实事件重放工作量，而不是用计时阈值判断是否命中缓存。
+			expect(replay.mock.calls.map(([, event]) => event)).toEqual(state.events);
+		} finally {
+			replay.mockRestore();
+			await reader.close();
+		}
+	});
+
+	it("在条数未满时也按源文件字节淘汰最久未访问的会话，更新大小后重新计算预算", async () => {
+		const rootDir = await createRoot();
+		const writer = new FileConversationRepository({ rootDir });
+		for (const sessionId of ["a", "b", "c"]) await writer.create({ sessionId, createdAt: 1 });
+		await writer.close();
+		const path = (id: string) => writer.resolveConversationPath(id);
+		const bytes = (await stat(path("a"))).size;
+		const cache = new ParsedConversationFileCache(16, bytes * 2);
+		const read = (id: string) => cache.read(path(id), id);
+		const a = await read("a");
+		const b = await read("b");
+		expect(await read("a")).toBe(a);
+		await read("c");
+		expect(await read("a")).toBe(a);
+		const reloaded = await read("b");
+		expect(reloaded).not.toBe(b);
+		await cache.append(path("b"), "b", reloaded, [
+			{
+				recordType: "conversation.event",
+				schemaVersion: CONVERSATION_SCHEMA_VERSION,
+				sequence: 1,
+				event: started("b", "turn-1"),
+				documentEntry: null,
+			},
+		]);
+		// 单个超大文件可独占，避免每次追加都重新解码；切换到另一个会话后不再驻留。
+		const expanded = await read("b");
+		expect(expanded.document().journalVersion).toBe(1);
+		expect(await read("b")).toBe(expanded);
+		expect(await read("a")).not.toBe(a);
+		expect(await read("b")).not.toBe(expanded);
+		cache.forget("b");
+		const small = await read("a");
+		await read("c");
+		expect(await read("a")).toBe(small);
+		cache.clear();
+		const afterClear = await read("a");
+		expect(afterClear).not.toBe(small);
+		await read("c");
+		expect(await read("a")).toBe(afterClear);
+	});
+
+	it("字节预算不能覆盖条数上限，任一预算为零时不保留缓存", async () => {
+		const rootDir = await createRoot();
+		const repository = new FileConversationRepository({ rootDir });
+		await repository.create({ sessionId: "first", createdAt: 1 });
+		await repository.create({ sessionId: "second", createdAt: 2 });
+		await repository.close();
+		const firstPath = repository.resolveConversationPath("first");
+		const limited = new ParsedConversationFileCache(1);
+		const first = await limited.read(firstPath, "first");
+		await limited.read(repository.resolveConversationPath("second"), "second");
+		expect(await limited.read(firstPath, "first")).not.toBe(first);
+		for (const cache of [new ParsedConversationFileCache(0), new ParsedConversationFileCache(16, 0)]) {
+			const initial = await cache.read(firstPath, "first");
+			expect(await cache.read(firstPath, "first")).not.toBe(initial);
+		}
+	});
+
 	// 每追加一条事件都重读并逐条校验整份会话文件，长会话会在 Electron 主进程里反复卡住几十到几百毫秒。
 	it.runIf(canRevokeRead)("keeps appending a turn without re-reading the unchanged history", async () => {
 		const rootDir = await createRoot();

@@ -50,7 +50,6 @@ import {
 import {
 	conversationFromFile,
 	createDocumentEntryReference,
-	documentFromFile,
 	encodeConversationSessionId,
 	type ParsedConversationFile,
 	serializeConversationLine,
@@ -190,14 +189,15 @@ export class FileConversationRepository
 		this.assertOpen();
 		return this.exclusive(sessionId, () =>
 			this.withFileLock(sessionId, async () => {
-				const file = await this.readConversationFile(sessionId);
+				const parsed = await this.readParsed(sessionId);
+				const { file } = parsed;
 				if (file.header.schemaVersion !== CONVERSATION_SCHEMA_VERSION) {
 					throw new ConversationStorageError(
 						CONVERSATION_STORAGE_ERROR_CODES.READ_ONLY,
 						`Conversation ${sessionId} uses read-only schema version ${file.header.schemaVersion}`,
 					);
 				}
-				return this.writeFork(sessionId, entryId, file);
+				return this.writeFork(sessionId, entryId, file, parsed.document());
 			}),
 		);
 	}
@@ -206,14 +206,16 @@ export class FileConversationRepository
 		this.assertOpen();
 		return this.exclusive(input.sourceSessionId, () =>
 			this.withFileLock(input.sourceSessionId, async () => {
-				const sourceFile = await this.readConversationFile(input.sourceSessionId);
+				const parsed = await this.readParsed(input.sourceSessionId);
+				const sourceFile = parsed.file;
 				if (sourceFile.header.schemaVersion !== CONVERSATION_SCHEMA_VERSION) {
 					throw new ConversationStorageError(
 						CONVERSATION_STORAGE_ERROR_CODES.READ_ONLY,
 						`Conversation ${input.sourceSessionId} uses read-only schema version ${sourceFile.header.schemaVersion}`,
 					);
 				}
-				const sourceConversation = conversationFromFile(input.sourceSessionId, sourceFile);
+				const sourceDocument = parsed.document();
+				const sourceConversation = conversationFromFile(sourceFile, sourceDocument);
 				if (sourceConversation.version !== input.expectedVersion) {
 					throw new ConversationStorageError(
 						CONVERSATION_STORAGE_ERROR_CODES.VERSION_CONFLICT,
@@ -228,7 +230,6 @@ export class FileConversationRepository
 					);
 				}
 
-				const sourceDocument = documentFromFile(input.sourceSessionId, sourceFile);
 				const carried = buildContinuationEntries(sourceDocument);
 				if (!carried) {
 					throw new ConversationStorageError(
@@ -458,14 +459,13 @@ export class FileConversationRepository
 		if (this.closed) return;
 		this.closed = true;
 		await Promise.all(this.queues.values());
+		this.parsedFiles.clear();
 	}
 
 	private async readConversation(sessionId: string): Promise<StoredConversation> {
-		return conversationFromFile(sessionId, await this.readConversationFile(sessionId));
-	}
-
-	private async readConversationFile(sessionId: string): Promise<ParsedConversationFile> {
-		return (await this.readParsed(sessionId)).file;
+		// 恢复检查与 Kernel 装配会先后读取模型和文档，同一文件版本只重放一次。
+		const parsed = await this.readParsed(sessionId);
+		return conversationFromFile(parsed.file, parsed.document());
 	}
 
 	private async readParsed(sessionId: string): Promise<ParsedConversationState> {
@@ -487,8 +487,8 @@ export class FileConversationRepository
 		sessionId: string,
 		entryId: string,
 		file: ParsedConversationFile,
+		document: ConversationDocument,
 	): Promise<ConversationDocumentForkResult> {
-		const document = documentFromFile(sessionId, file);
 		const selectedEntry = conversationDocumentEntry(document, entryId);
 		const text = extractConversationEntryText(selectedEntry);
 		if (

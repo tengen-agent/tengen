@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 import { i18n, initI18n } from "@shared/i18n";
 import type { ToolCallBlock } from "@shared/store/atoms";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { atom, createStore, Provider } from "jotai";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { ConversationFeedContext, createConversationFeed } from "../../conversation-view/feed";
-import { ToolCallBlockView } from "./ToolCallBlock";
+import { registerHistoryToolText } from "../../services/history-window-view";
+import { MessageExpansionScope } from "../message-list/expansionStore";
+import { WorkSegmentRenderer } from "../message-list/WorkSegmentRenderer";
+import { EmbeddedToolCallBlockView, ToolCallBlockView } from "./ToolCallBlock";
 
 beforeAll(async () => {
 	initI18n();
@@ -37,6 +40,112 @@ function renderInWorkspace(
 		</Provider>,
 	);
 }
+
+function delayedRead(load: () => Promise<string>): ToolCallBlock {
+	const block: ToolCallBlock = {
+		type: "tool_call",
+		toolCallId: "large-read",
+		toolName: "read",
+		args: { path: "example.txt" },
+		status: "success",
+		result: "",
+	};
+	registerHistoryToolText(block, load);
+	return block;
+}
+
+describe("大型历史工具结果", () => {
+	it("展开才读取，保留复制所需的原始空白，收起即移除正文，重开重新读取", async () => {
+		const user = userEvent.setup();
+		let loads = 0;
+		const text = "  first line\n\t<plain text>\n";
+		const block = delayedRead(async () => ++loads === 1 ? text : "read again");
+		const { container } = renderInWorkspace(block);
+		const trigger = screen.getByRole("button");
+		expect(trigger.getAttribute("aria-expanded")).toBe("false");
+		expect(loads).toBe(0);
+		await user.click(trigger);
+		const result = await screen.findByText(/first line/);
+		expect(result.textContent).toBe(text);
+		const selection = window.getSelection();
+		selection?.selectAllChildren(result);
+		expect((await user.copy())?.getData("text/plain")).toBe(text);
+		await user.click(trigger);
+		expect(container.textContent).not.toContain("first line");
+		expect(block.result).toBe("");
+		await user.click(trigger);
+		expect((await screen.findByText("read again")).textContent).toBe("read again");
+	});
+
+	it("快速收起并重开时忽略上一次展开的迟到结果", async () => {
+		const user = userEvent.setup();
+		let resolve!: (text: string) => void;
+		const first = new Promise<string>((done) => { resolve = done; });
+		let requests = 0;
+		renderInWorkspace(delayedRead(async () => ++requests === 1 ? first : "current text"));
+		const trigger = screen.getByRole("button");
+		await user.click(trigger);
+		expect(screen.getByRole("status").textContent).toBe(i18n.t("settings:loading"));
+		await user.click(trigger);
+		expect(screen.queryByRole("status")).toBeNull();
+		await user.click(trigger);
+		await screen.findByText("current text");
+		await act(async () => resolve("stale text"));
+		expect(screen.queryByText("stale text")).toBeNull();
+		expect(screen.getByText("current text").textContent).toBe("current text");
+	});
+
+	it("展开阶段时不预读工具结果，实际展开工具时才加载，收起后立即移除", async () => {
+		const user = userEvent.setup();
+		let reads = 0;
+		const block = delayedRead(async () => `output ${++reads}`);
+		render(
+			<Provider store={createStore()}>
+				<MessageExpansionScope scope="history">
+					<WorkSegmentRenderer
+						segment={{
+							type: "progress_group",
+							id: "stage",
+							stageId: "stage",
+							label: "核对历史",
+							closed: true,
+							blocks: [block],
+						}}
+					/>
+				</MessageExpansionScope>
+			</Provider>,
+		);
+		await user.click(screen.getByRole("button", { name: /核对历史/ }));
+		const tool = screen.getByRole("button", { name: /example.txt/ });
+		expect(reads).toBe(0);
+		await user.click(tool);
+		await screen.findByText("output 1");
+		await user.click(tool);
+		expect(screen.queryByText("output 1")).toBeNull();
+		await user.click(tool);
+		expect((await screen.findByText("output 2")).textContent).toBe("output 2");
+	});
+
+	it("嵌入的工具行失败时可重试，相同调用 ID 对应的新块不复用旧正文", async () => {
+		const user = userEvent.setup();
+		let unavailable = true;
+		const block = delayedRead(async () => {
+			if (unavailable) throw new Error("internal error with private details");
+			return "retried result";
+		});
+		const view = render(<EmbeddedToolCallBlockView block={block} />);
+		const alert = await screen.findByRole("alert");
+		expect(alert.textContent).toContain(i18n.t("settings:loadFailed"));
+		expect(alert.textContent).not.toContain("private details");
+		unavailable = false;
+		await user.click(screen.getByRole("button", { name: i18n.t("settings:retry") }));
+		await screen.findByText("retried result");
+		expect(screen.queryByRole("alert")).toBeNull();
+		view.rerender(<EmbeddedToolCallBlockView block={delayedRead(async () => "new source")} />);
+		expect(screen.queryByText("retried result")).toBeNull();
+		expect((await screen.findByText("new source")).textContent).toBe("new source");
+	});
+});
 
 describe("ToolCallBlockView file path display and absolute path tooltip", () => {
 	it("shows filename with extension, reveals full absolute path in Radix Tooltip on hover, and keeps click-to-expand working", async () => {

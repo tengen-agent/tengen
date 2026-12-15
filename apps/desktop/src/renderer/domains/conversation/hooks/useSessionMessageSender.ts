@@ -64,11 +64,12 @@ import type { PluginPromptContext } from "@tengen-agent/plugin-sdk";
 import { getDefaultStore, useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useRef } from "react";
 import { buildBrowserCaptureContext } from "../../../../shared/browser-capture";
-import { fullHistoryToChat, isUserImageFile, nextId, toChatErrorDetails } from "../services/chat-service";
+import { isUserImageFile, nextId, toChatErrorDetails } from "../services/chat-service";
 import { claimUnboundConversationFeed, dispatchConversationFeed } from "../services/conversation-feed-store";
 import { planFailedResendRollback } from "../services/failed-resend-rollback";
 import { rewindForMessageEdit } from "../services/message-edit";
 import { applyDraftPlanMode } from "../services/plan-mode-draft";
+import { readDurableItems } from "../services/session-history-window";
 import { getSessionRuntimeWhenReady } from "../services/session-runtime-readiness";
 import {
 	abortPendingSessionSends,
@@ -449,8 +450,9 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 				}
 				try {
 					await rewindForMessageEdit(window.tengen.session, session.runtimeId, pendingEdit);
-					const history = await window.tengen.session.getFullHistory(session.runtimeId);
-					dispatchConversationFeed({ type: "feed.replaced", items: fullHistoryToChat(history) });
+					const items = await readDurableItems(session.runtimeId);
+					if (store.get(conversationFeedAtom).runtimeId !== session.runtimeId) return;
+					dispatchConversationFeed({ type: "feed.replaced", items });
 					store.set(pendingMessageEditAtom, null);
 				} catch (err) {
 					const message = err instanceof Error ? err.message : String(err);

@@ -1,5 +1,5 @@
 import { Value } from "@sinclair/typebox/value";
-import type { Api, Model } from "@tengen/ai";
+import { type Api, isAnthropicMessagesApi, type Model } from "@tengen/ai";
 import { endpointTransport, RETIRED_CODEX_API } from "../configuration/endpoint-transport.js";
 import { type RemoteModelsResponse, RemoteModelsResponseSchema } from "../configuration/model-config-schema.js";
 
@@ -62,6 +62,9 @@ function parseRemoteModels(response: RemoteModelsResponse): RemoteModelLoadResul
 				baseUrl: raw.upstreamBaseUrl || gatewayUrl,
 				gatewayUrl: raw.upstreamBaseUrl ? gatewayUrl : undefined,
 				reasoning: definition.reasoning ?? Boolean(definition.reasoningLevels?.length),
+				...(isAnthropicMessagesApi(api) && definition.thinkingProtocol
+					? { thinkingProtocol: definition.thinkingProtocol }
+					: {}),
 				...(definition.reasoningLevels === undefined ? {} : { reasoningLevels: [...definition.reasoningLevels] }),
 				...(definition.defaultReasoningLevel === undefined
 					? {}

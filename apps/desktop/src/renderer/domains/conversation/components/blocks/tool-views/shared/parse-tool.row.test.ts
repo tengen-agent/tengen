@@ -29,6 +29,14 @@ function block(toolName: string, args: Record<string, unknown>): ToolCallBlock {
 	};
 }
 
+it("主控工具按动作显示本地化标签，非派发操作不暴露完整提示词", () => {
+	const append = block("subagent_master", { action: "append", summary: "检查排队顺序", prompt: "访问完整任务上下文" });
+	expect(toolLabel(append, true)).toEqual({ name: "追加任务", detail: "检查排队顺序" });
+	expect(toolLabel(block("subagent_master", { action: "capacity" }), true).name).toBe("查看子代理并发与排队名额");
+	expect(toolLabel(block("subagent_master", { action: "list_types" }), true).name).toBe("查看子代理类型");
+	expect(toolLabel(block("subagent_master", { action: "result" }), true).name).toBe("读取子代理结果");
+});
+
 describe("toolCallIconColorClass", () => {
 	it("paints success green and keeps pending muted", () => {
 		expect(toolCallIconColorClass("success")).toBe("text-emerald-400");

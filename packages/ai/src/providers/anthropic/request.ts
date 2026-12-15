@@ -1,10 +1,11 @@
 import type { MessageCreateParamsStreaming, TextBlockParam } from "@anthropic-ai/sdk/resources/messages.js";
 import type { Context, Model } from "../../types.js";
 import { sanitizeSurrogates } from "../../utils/sanitize-unicode.js";
+import { supportsClaudeAdaptiveThinking } from "../claude-thinking.js";
 import { type AnthropicCacheControl, getCacheControl } from "./cache.js";
 import { convertMessages } from "./messages.js";
 import type { AnthropicOptions } from "./options.js";
-import { supportsAdaptiveThinking } from "./options.js";
+import { resolveAnthropicThinkingProtocol } from "./options.js";
 import { resolveAnthropicOutputTokenLimit } from "./output-token-limit.js";
 import { convertTools } from "./tools.js";
 
@@ -38,7 +39,7 @@ export function buildAnthropicParams(
 	}
 
 	// Anthropic API 2026-10-21 已移除 temperature 等采样参数，继续发送会返回 HTTP 400。
-	if (context.tools) params.tools = convertTools(context.tools, isOAuthToken);
+	if (context.tools) params.tools = convertTools(context.tools, isOAuthToken, model.fineGrainedToolStreaming);
 	applyThinkingOptions(params, model, options);
 
 	const userId = options?.metadata?.user_id;
@@ -89,7 +90,7 @@ function applyThinkingOptions(
 	const isOfficialAnthropic = (model.gatewayUrl || model.baseUrl).includes("api.anthropic.com");
 	if (options?.thinkingEnabled) {
 		if (model.reasoning) {
-			if (supportsAdaptiveThinking(model.id)) {
+			if (resolveAnthropicThinkingProtocol(model) === "adaptive") {
 				// Claude Opus 4.7+ / 5.x 在 adaptive 模式下默认 display="omitted"（只返签名、不返思考摘要），
 				// 显式指定 "summarized" 让流式响应照常下发 thinking_delta 供过程区展示。
 				params.thinking = { type: "adaptive", display: "summarized" };
@@ -100,7 +101,8 @@ function applyThinkingOptions(
 		} else if (!isOfficialAnthropic) {
 			params.thinking = { type: "enabled", budget_tokens: options.thinkingBudgetTokens || 1024 };
 		}
-	} else if (supportsAdaptiveThinking(model.id) || !isOfficialAnthropic) {
+	} else if (supportsClaudeAdaptiveThinking(model.id) || !isOfficialAnthropic) {
+		// 关闭思考不受格式偏好影响，保留旧版官方模型省略 thinking 的行为。
 		params.thinking = { type: "disabled" };
 	}
 }

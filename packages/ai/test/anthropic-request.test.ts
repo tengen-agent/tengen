@@ -21,6 +21,20 @@ const model: Model<"anthropic-messages"> = {
 };
 
 describe("Anthropic request parameters", () => {
+	it.each(["standard", "adaptive"] as const)("选择 %s 不会自行开启推理或改变关闭时的请求", (thinkingProtocol) => {
+		const old = { ...model, id: "claude-sonnet-4-5", thinkingProtocol };
+		expect(buildAnthropicParams(old, context, false).thinking).toBeUndefined();
+		expect(buildAnthropicParams({ ...model, thinkingProtocol }, context, false).thinking).toEqual({
+			type: "disabled",
+		});
+		expect(buildAnthropicParams({ ...old, baseUrl: "https://proxy.test" }, context, false).thinking).toEqual({
+			type: "disabled",
+		});
+		expect(
+			buildAnthropicParams({ ...old, reasoning: false }, context, false, { thinkingEnabled: true }).thinking,
+		).toBeUndefined();
+	});
+
 	it("uses the configured model output limit instead of dividing it", () => {
 		const params = buildAnthropicParams(model, context, false);
 

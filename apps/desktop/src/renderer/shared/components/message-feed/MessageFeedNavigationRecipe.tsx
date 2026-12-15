@@ -1,7 +1,7 @@
 import { MessageTimeline } from "@tengen-agent/theme-ui/chat/MessageTimelineView";
 import { ScrollFade, StageDialogContent } from "@tengen-agent/theme-ui/shared";
 import { Dialog } from "radix-ui";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Virtuoso } from "react-virtuoso";
 import {
 	MessageFeedNavigation,
@@ -9,6 +9,7 @@ import {
 } from "./MessageFeedNavigation";
 import {
 	buildMessageFeedNavigationOutline,
+	createMessageFeedNavigationText,
 	findActiveMessageFeedNavigationTurnIndex,
 	type MessageFeedNavigationLabels,
 	type MessageFeedNavigationTurn,
@@ -19,6 +20,8 @@ export interface MessageFeedNavigationRecipeProps {
 	readonly labels: MessageFeedNavigationLabels;
 	readonly onNavigate: (itemIndex: number) => void;
 	readonly turns: readonly MessageFeedNavigationTurn[];
+	/** 仅窗口化消息源提供，按消息标识补充本地目录未持有的匹配正文。 */
+	readonly searchEntries?: (query: string) => Promise<ReadonlyMap<string, string> | undefined>;
 }
 
 /**
@@ -36,16 +39,70 @@ export function MessageFeedNavigationRecipe(
 	);
 }
 
+function useMatchingPreviews(query: string, search: MessageFeedNavigationRecipeProps["searchEntries"]) {
+	const [result, setResult] = useState<{
+		query: string;
+		search: typeof search;
+		previews: ReadonlyMap<string, string>;
+	}>();
+	useEffect(() => {
+		setResult(undefined);
+		if (!search || !query) return;
+		let cancelled = false;
+		const timer = window.setTimeout(async () => {
+			const previews = new Map<string, string>();
+			try {
+				const matches = await search(query);
+				if (cancelled) return;
+				// 查询只返回命中项，目录状态仅保留短预览，不保留整页消息或全文。
+				for (const [id, text] of matches ?? []) {
+					previews.set(id, createMessageFeedNavigationText(text).preview);
+				}
+			} catch (error) {
+				if (cancelled) return;
+				console.warn(
+					"[MessageFeedNavigation] History search failed; using local matches",
+					error instanceof Error ? error.name : "unknown",
+				);
+			}
+			setResult({ query, search, previews });
+		}, 150);
+		return () => {
+			cancelled = true;
+			window.clearTimeout(timer);
+		};
+	}, [query, search]);
+	return result?.query === query && result.search === search ? result.previews : undefined;
+}
+
 function MessageFeedNavigationRecipeContent({
 	activeItemIndex,
 	labels,
 	onNavigate,
+	searchEntries,
 	turns,
 }: MessageFeedNavigationRecipeProps): JSX.Element {
 	const { close, open, query, setOpen } = useMessageFeedNavigationContext("MessageFeedNavigationRecipe");
 	const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
 	const ticks = useMemo(() => buildMessageFeedNavigationOutline(turns, ""), [turns]);
-	const visibleItems = useMemo(() => buildMessageFeedNavigationOutline(turns, query), [query, turns]);
+	const term = open ? createMessageFeedNavigationText(query).searchText : "";
+	const matches = useMatchingPreviews(term, searchEntries);
+	const searching = Boolean(term && searchEntries && !matches);
+	const visibleItems = useMemo(() => {
+		if (!term) return ticks;
+		if (!matches?.size) return buildMessageFeedNavigationOutline(turns, term);
+		// 按当前轮次和全局 itemIndex 生成结果，保留实时消息与尚未写盘的本地匹配。
+		const supplemented = turns.map((turn) => {
+			if (!turn.entries.some((entry) => matches.has(entry.id))) return turn;
+			const entries = turn.entries.map((entry) => {
+				const preview = matches.get(entry.id);
+				if (preview === undefined || entry.searchText.includes(term)) return entry;
+				return { ...entry, preview, searchText: term };
+			});
+			return { ...turn, entries };
+		});
+		return buildMessageFeedNavigationOutline(supplemented, term);
+	}, [matches, term, ticks, turns]);
 	const activeTurnNumber =
 		turns[findActiveMessageFeedNavigationTurnIndex(turns, activeItemIndex)]?.turnNumber;
 	const activeVisibleIndex = visibleItems.findIndex((item) => item.turnNumber === activeTurnNumber);
@@ -99,6 +156,7 @@ function MessageFeedNavigationRecipeContent({
 									type="search"
 									placeholder={labels.searchPlaceholder}
 									aria-label={labels.searchLabel}
+									aria-busy={searching}
 									onKeyDown={(event) => {
 										const first = visibleItems[0];
 										if (event.key !== "Enter" || event.nativeEvent.isComposing || !first) return;
@@ -149,7 +207,7 @@ function MessageFeedNavigationRecipeContent({
 								) : null}
 							</ScrollFade>
 						) : (
-							<MessageTimeline.Empty>{labels.noResults}</MessageTimeline.Empty>
+							<MessageTimeline.Empty>{searching ? null : labels.noResults}</MessageTimeline.Empty>
 						)}
 					</div>
 				}

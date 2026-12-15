@@ -40,6 +40,8 @@ export {
 	type RuntimeConversationSessionRoot,
 } from "./file-conversation-session-services.js";
 export { InMemoryConversationRepository } from "./in-memory-conversation-repository.js";
+export { type IndexedHistory, type IndexedHistoryRecord, openIndexedHistory } from "./indexed-history.js";
+export { removeIndexedHistory } from "./indexed-history-cache.js";
 export {
 	LegacySessionDocumentReader,
 	type LegacySessionDocumentReaderOptions,

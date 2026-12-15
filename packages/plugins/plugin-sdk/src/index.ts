@@ -13,6 +13,7 @@ export type { PluginPermission } from "./permissions.js";
 export type { Disposable } from "./disposable.js";
 export type {
 	PluginAgentManifest,
+	PluginSubagentManifest,
 	PluginBrowserManifest,
 	PluginCliProviderManifest,
 	PluginServiceArtifact,

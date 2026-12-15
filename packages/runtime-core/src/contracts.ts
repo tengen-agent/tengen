@@ -334,6 +334,19 @@ export interface SessionAttachment {
 	readonly runningTurnId?: string;
 }
 
+/** 持久化文档的逻辑位置，不等价于事件回放序号或文件身份。 */
+export interface HistoryWindowVersion {
+	readonly sessionId: string;
+	readonly journalVersion: number;
+	readonly documentRevision: number;
+	readonly activeLeafId: string | null;
+}
+
+/** 窗口历史由宿主按版本读取；运行中轮次仍只由回放事件重建。 */
+export interface HistoryWindowAttachment extends Pick<SessionAttachment, "unsubscribe" | "runningTurnId"> {
+	readonly version: HistoryWindowVersion;
+}
+
 export interface SessionStateSnapshot {
 	sessionId: string;
 	contextState?: SessionContextState;

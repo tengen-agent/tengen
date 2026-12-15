@@ -1,13 +1,138 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+	type ConversationDocumentEntry,
+	createSeededConversationDocument,
+	projectConversationDocumentHistory,
+} from "../../src/conversation/index.js";
+import {
 	CatalogRoutedRuntimeHostSessionBackend,
 	RuntimeHost,
 	type RuntimeHostSessionAssembly,
 	type RuntimeHostSessionBackend,
 	type RuntimeSessionCatalog,
 	type RuntimeSessionCreateRequest,
+	type SessionEvent,
 } from "../../src/index.js";
 import type { SessionContextRecord } from "../../src/kernel/index.js";
+
+describe("RuntimeHost 恢复持久化会话的上次模型", () => {
+	function reply(id: string, parentId: string | null, model: string | undefined): ConversationDocumentEntry {
+		return {
+			type: "message",
+			id,
+			parentId,
+			timestamp: new Date(0).toISOString(),
+			message: { role: "assistant", provider: "test", model },
+		};
+	}
+
+	async function reopen(
+		entries: ConversationDocumentEntry[],
+		leaf: string | null,
+		source: "native" | "legacy" | "failed" = "native",
+	) {
+		const document = createSeededConversationDocument({ sessionId: "resume", createdAt: 0 }, entries, leaf);
+		let fullReads = 0;
+		let entryReads = 0;
+		const tracked = new Proxy(entries, {
+			get(target, key, receiver) {
+				if (typeof key === "string" && /^\d+$/.test(key)) entryReads++;
+				return Reflect.get(target, key, receiver);
+			},
+		});
+		const base = assembly("resume");
+		let selected = "default";
+		const host = new RuntimeHost({
+			sessionBackend: {
+				createAssembly: async () => ({
+					...base,
+					conversationView:
+						source === "legacy"
+							? undefined
+							: {
+									readDocument: () => {
+										if (source === "failed") throw new Error("Document view unavailable");
+										return { ...document, entries: tracked };
+									},
+								},
+					historyReader: {
+						readHistory: () => {
+							fullReads++;
+							return projectConversationDocumentHistory(document);
+						},
+					},
+					modelController: {
+						...base.modelController,
+						selectModel: async (key, strategy) => {
+							selected = `${key}:${strategy}`;
+						},
+					},
+				}),
+			},
+		});
+		try {
+			const { sessionId } = await host.createSession({ sessionPath: "sessions/resume.conversation.jsonl" });
+			expect(host.getState(sessionId).sessionId).toBe("resume");
+			return { selected, fullReads, entryReads };
+		} finally {
+			await host.close();
+		}
+	}
+
+	it("文档视图暂时不可用时沿用原有历史读取器", async () => {
+		expect(await reopen([reply("a", null, "fallback")], "a", "failed")).toMatchObject({
+			selected: "test/fallback:if-changed",
+			fullReads: 1,
+		});
+	});
+
+	it("连续长历史只读取尾部，忽略续接和末尾用户行", async () => {
+		const entries: ConversationDocumentEntry[] = Array.from({ length: 2000 }, (_, i) =>
+			reply(String(i), i ? String(i - 1) : null, `m-${i}`),
+		);
+		entries.push(
+			{
+				type: "message",
+				id: "hidden",
+				parentId: "1999",
+				timestamp: "t",
+				message: { role: "assistant", provider: "other", model: "hidden" },
+				origin: { kind: "continuation", source: "test" },
+			},
+			{
+				type: "message",
+				id: "pending",
+				parentId: "hidden",
+				timestamp: "t",
+				message: { role: "user", content: "next", timestamp: 1 },
+			},
+		);
+		const result = await reopen(entries, "pending");
+		expect(result.selected).toBe("test/m-1999:if-changed");
+		expect(result.fullReads).toBe(0);
+		expect(result.entryReads).toBeLessThan(10);
+	});
+
+	it("分支切换、倒序种子与缺少模型的末条回复和旧历史选择一致", async () => {
+		const entries: ConversationDocumentEntry[] = [
+			{ type: "custom", id: "meta", parentId: "selected", timestamp: "t", customType: "turn_failed", data: {} },
+			reply("root", null, "first"),
+			reply("selected", "root", "chosen"),
+			reply("incomplete", "selected", undefined),
+			reply("alternate", "root", "other"),
+		];
+		for (const [leaf, expected] of [
+			["meta", "test/chosen:if-changed"],
+			["incomplete", "default"],
+			["alternate", "test/other:if-changed"],
+			[null, "default"],
+		] as const) {
+			const legacy = await reopen(entries, leaf, "legacy");
+			expect(legacy).toMatchObject({ selected: expected, fullReads: 1 });
+			expect(await reopen(entries, leaf)).toMatchObject({ selected: legacy.selected, fullReads: 0 });
+		}
+	});
+});
 
 describe("CatalogRoutedRuntimeHostSessionBackend", () => {
 	it("coalesces concurrent creation requests for the same persisted Session path", async () => {
@@ -125,6 +250,57 @@ describe("CatalogRoutedRuntimeHostSessionBackend", () => {
 			await runtime.close();
 			expect(openAssemblies.size).toBe(0);
 		});
+	});
+
+	it.each(["unsupported", "failed"])("不在未建立窗口时留下订阅：%s", async (mode) => {
+		const base = assembly("window");
+		let publish!: (event: SessionEvent) => void;
+		const runtime = new RuntimeHost({
+			sessionBackend: {
+				createAssembly: async () => ({
+					...base,
+					conversationView:
+						mode === "failed"
+							? {
+									readDocument: () => {
+										throw new Error("projection unavailable");
+									},
+								}
+							: undefined,
+					corePorts: {
+						...base.corePorts,
+						eventStream: {
+							subscribe(handler) {
+								publish = handler;
+								return () => {};
+							},
+						},
+					},
+				}),
+			},
+		});
+		try {
+			const { sessionId } = await runtime.createSession();
+			const received: SessionEvent[] = [];
+			const attachWindow = () => runtime.attachHistoryWindow(sessionId, (event) => received.push(event));
+			if (mode === "unsupported") {
+				expect(runtime.getHistoryWindowVersion(sessionId)).toBeUndefined();
+				expect(attachWindow()).toBeUndefined();
+				expect(received).toEqual([]);
+			} else {
+				expect(attachWindow).toThrow("projection unavailable");
+				received.length = 0;
+			}
+			const fullEvents: SessionEvent[] = [];
+			const full = runtime.attach(sessionId, (event) => fullEvents.push(event));
+			expect(full.history).toEqual([]);
+			publish({ type: "conversation.turn.started", sessionId, turnId: "live" } as SessionEvent);
+			expect(fullEvents.at(-1)).toMatchObject({ type: "conversation.turn.started", turnId: "live" });
+			expect(received).toEqual([]);
+			full.unsubscribe();
+		} finally {
+			await runtime.close();
+		}
 	});
 
 	it("exposes a session-scoped view without creating a second lifecycle owner", async () => {

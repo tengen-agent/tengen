@@ -1,4 +1,5 @@
 import { notifyTeamSessionsChanged } from "@shared/agent-teams/team-session-events";
+import { resolveSessionStatus, type SessionActivity } from "@shared/lib/session-activity-status";
 import { pathBasename } from "@shared/lib/utils";
 import type { Project, ProjectType } from "@shared/store/atoms";
 import {
@@ -12,6 +13,7 @@ import {
 	sessionContextMenuAtom,
 	sessionDisplayLabel,
 } from "@shared/store/atoms";
+import { attentionSessionPathsAtom } from "@shared/store/attention-sessions-atoms";
 import { pendingInteractionPathsAtom } from "@shared/store/pending-interactions-atoms";
 import { isSshProjectUri } from "@tengen/ssh-transport/project-uri";
 import { DEFAULT_VISIBLE_SESSIONS } from "@tengen-agent/theme-ui/project/types";
@@ -43,6 +45,8 @@ export interface ProjectGroupSessionView extends AutomationGroupRowFields {
 	running: boolean;
 	/** 会话正等着用户处理；行内优先显示问号而不是旋转图标。 */
 	waiting: boolean;
+	/** 一轮已结束但用户还没打开看（不在跑也不在等）。 */
+	unread: boolean;
 	scheduled: boolean;
 	pinned: boolean;
 	hasDraft: boolean;
@@ -91,6 +95,15 @@ export function useProjectGroupModel({
 	const revealedActiveSessionRef = useRef<string | null>(null);
 	const runningSessionPaths = useAtomValue(runningSessionPathsAtom);
 	const pendingInteractionPaths = useAtomValue(pendingInteractionPathsAtom);
+	const attentionSessionPaths = useAtomValue(attentionSessionPathsAtom);
+	const activity = useMemo<SessionActivity>(
+		() => ({
+			runningPaths: runningSessionPaths,
+			waitingPaths: pendingInteractionPaths,
+			attentionPaths: attentionSessionPaths,
+		}),
+		[attentionSessionPaths, pendingInteractionPaths, runningSessionPaths],
+	);
 	const pinnedSessionPaths = useAtomValue(pinnedSessionPathsAtom);
 	const scheduledSessionPaths = useAtomValue(scheduledSessionPathsAtom);
 	const draftSessionKeys = useAtomValue(draftSessionKeysAtom);
@@ -107,6 +120,11 @@ export function useProjectGroupModel({
 	const projectHasWaiting = useMemo(
 		() => sessions.some((session) => pendingInteractionPaths.has(session.path)),
 		[sessions, pendingInteractionPaths],
+	);
+	// 项目折叠后会话行不可见，靠项目行上的未读点提示「里面有结果没看」。
+	const projectHasUnread = useMemo(
+		() => sessions.some((session) => resolveSessionStatus(session.path, activity) === "unread"),
+		[sessions, activity],
 	);
 	// 同一自动化「每次新建会话」产生的会话折叠成一行，排序与「显示更多」都按折叠后的行数算。
 	const automationLinks = useAtomValue(automationSessionLinksAtom);
@@ -220,6 +238,7 @@ export function useProjectGroupModel({
 				renaming: identity.mutable && renamingSessionPath === session.path,
 				running: isRunning,
 				waiting: isWaiting,
+				unread: resolveSessionStatus(session.path, activity) === "unread",
 				scheduled: isSchedule,
 				iconClassName: identity.iconClassName,
 				trailingAvatarUrls: identity.trailingAvatarUrls,
@@ -238,6 +257,7 @@ export function useProjectGroupModel({
 	}, [
 		activeSessionPath,
 		activeTeamSessionId,
+		activity,
 		collapsed.groupsByHeadPath,
 		draftSessionKeys,
 		expandedTaskIds,
@@ -309,10 +329,12 @@ export function useProjectGroupModel({
 	return {
 		displayName,
 		draftLabel: t("sidebar.session.draftTooltip"),
+		unreadLabel: t("sidebar.session.unreadTooltip"),
 		expanded: isExpanded,
 		hasMoreSessions: ordering.hasMore,
 		hasRunning: projectHasRunning,
 		hasWaiting: projectHasWaiting,
+		hasUnread: projectHasUnread,
 		hiddenCount: ordering.hiddenCount,
 		isActive,
 		newSessionTitle: t("sidebar.nav.newSession"),

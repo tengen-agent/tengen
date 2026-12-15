@@ -5,7 +5,10 @@ export interface SubagentNotificationPayload {
 	readonly text: string;
 }
 
-export function buildSubagentNotification(agents: readonly SubagentSnapshot[]): SubagentNotificationPayload {
+export function buildSubagentNotification(
+	agents: readonly SubagentSnapshot[],
+	managed = false,
+): SubagentNotificationPayload {
 	const lines = ["<subagent_notification>"];
 	for (const agent of agents) {
 		lines.push(`id: ${agent.id}`);
@@ -14,7 +17,11 @@ export function buildSubagentNotification(agents: readonly SubagentSnapshot[]): 
 		lines.push(`task_name: ${agent.taskName}`);
 		if (agent.title) lines.push(`title: ${agent.title}`);
 		lines.push(`status: ${agent.status}`);
-		if (agent.status === "interrupted") {
+		if (managed) {
+			lines.push(
+				"Use subagent_master action=result for completed replies or action=append to continue a resumable task.",
+			);
+		} else if (agent.status === "interrupted") {
 			lines.push(
 				"hint: resumable — use followup_task to continue this child with its context and todo progress intact; do NOT re-dispatch it as a new workflow",
 			);
@@ -22,7 +29,7 @@ export function buildSubagentNotification(agents: readonly SubagentSnapshot[]): 
 		if (agent.errorMessage) lines.push(`error: ${agent.errorMessage}`);
 		const finalText = clipFinalText(agent.finalText);
 		if (finalText) lines.push("summary:", finalText);
-		if (agent.sessionFile) lines.push(`session_file: ${agent.sessionFile}`);
+		if (!managed && agent.sessionFile) lines.push(`session_file: ${agent.sessionFile}`);
 		lines.push("---");
 	}
 	lines.push("</subagent_notification>");

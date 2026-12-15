@@ -1,5 +1,7 @@
 import { readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { removeIndexedHistory } from "@tengen/runtime-node/conversation";
+import { getApplicationCacheService } from "../cache/application-cache-service.js";
 import { getAppLogger } from "../logger.js";
 import { getDesktopTurnSnapshotStore } from "../turn-changes/index.js";
 import { emitConversationListChanged } from "./conversation-list-events.js";
@@ -66,6 +68,15 @@ export function createDesktopSessionCommands(deps: DesktopSessionCommandsDepende
 			// 连带回收子目录里的产物。读 header 先取 cwd，再 delete，最后 rm 子目录。
 			const cwd = await readSessionCwd(sessionPath);
 			await deps.runtime.deleteSession(sessionPath);
+			if (sessionPath.endsWith(".conversation.jsonl")) {
+				const cache = getApplicationCacheService().namespace("conversation-history-index");
+				await removeIndexedHistory(sessionPath, cache.rootDir).catch((error: unknown) => {
+					log.warn(
+						"failed to remove deleted history index",
+						error instanceof Error ? error.name : "unknown error",
+					);
+				});
+			}
 			await deps.forgetAnnotations(sessionPath);
 			await getDesktopTurnSnapshotStore()
 				.deleteSessionSnapshots(sessionPath)

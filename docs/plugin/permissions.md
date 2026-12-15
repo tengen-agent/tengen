@@ -96,6 +96,8 @@ ctx.permissions.require("fs.read");  // 缺则抛 Plugin permission denied: fs.r
 
 > 清单 `agent.agents` / `agent.teams`（插件贡献的智能体与团队）**不需要权限**——那是声明面而非运行时 API，见 [manifest](./manifest.md#贡献智能体与团队)。
 >
+> 清单 `agent.subagents`（[普通子代理职责](./manifest.md#贡献普通子代理)）也无需额外插件权限；工具列表只是请求上限，不授予插件调用工具的能力。
+>
 > `ctx.i18n` / **`ctx.ui.notify`** **不需要权限**——分别读本插件 catalog、以及向宿主右下角推送 Toast（含错误堆栈复制）。错误上报规范见 [ui-slots → notify](./ui-slots.md#全局通知-notify)。
 
 ## 尚无专章的能力

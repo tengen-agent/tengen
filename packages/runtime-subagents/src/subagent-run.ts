@@ -32,6 +32,11 @@ export class SubagentRun<TProfile> {
 	private handle?: SubagentChildHandle;
 	private unsubscribe?: () => void;
 	private queuedRequest?: SubagentSpawnRequest;
+	private readonly reservedId?: string;
+	private readonly followUps: { message: string; title?: string }[] = [];
+	private supplements: string[] = [];
+	private injection?: Promise<void>;
+	private opening?: Promise<void>;
 	private startLifecycleCompleted: boolean;
 	private stopContinuationCount = 0;
 	private executionEpoch: number;
@@ -49,6 +54,7 @@ export class SubagentRun<TProfile> {
 	) {
 		this.snapshot = mutableSnapshot(snapshot);
 		this.queuedRequest = queuedRequest;
+		this.reservedId = queuedRequest?.reservedId;
 		this.startLifecycleCompleted = snapshot.sessionFile !== undefined;
 		this.executionEpoch = snapshot.status === "queued" ? 0 : 1;
 		this.settlement = this.createSettlement();
@@ -74,6 +80,11 @@ export class SubagentRun<TProfile> {
 		return this.snapshot.status;
 	}
 
+	/** 已进入全局 FIFO 的续做仍在 followUps 队首，只有首次派发才另计一项。 */
+	get waitingCount(): number {
+		return this.followUps.length + (this.status === "queued" && this.queuedRequest ? 1 : 0);
+	}
+
 	get hasLiveHandle(): boolean {
 		return this.handle !== undefined;
 	}
@@ -83,17 +94,43 @@ export class SubagentRun<TProfile> {
 	}
 
 	readSnapshot(): SubagentSnapshot {
-		return cloneSnapshot(this.snapshot);
+		const snapshot = cloneSnapshot(this.snapshot);
+		return this.followUps.length ? { ...snapshot, queuedCount: this.followUps.length } : snapshot;
+	}
+
+	/** 只在上一轮已交付终态、释放名额后，才把本 child 的队首加入全局 FIFO。 */
+	prepareFollowUp(): boolean {
+		if (!this.settled || !isTerminalStatus(this.status) || !this.followUps.length || this.disposed) return false;
+		this.beginExecution("queued");
+		return true;
 	}
 
 	activateQueued(): void {
 		if (this.snapshot.status !== "queued") throw new Error(`Subagent "${this.taskName}" is not queued`);
+		if (!this.queuedRequest) {
+			const next = this.followUps.shift();
+			if (!next) throw new Error(`Subagent "${this.taskName}" has no queued continuation`);
+			this.snapshot.task = next.message;
+			this.snapshot.title = next.title ?? this.snapshot.title;
+		}
 		this.executionEpoch += 1;
 		this.snapshot.status = "pending";
 		this.options.hooks.onChanged();
 	}
 
-	async start(type: SubagentTypeDefinition<TProfile>): Promise<void> {
+	start(type: SubagentTypeDefinition<TProfile>): Promise<void> {
+		if (this.status !== "pending") throw new Error(`Subagent "${this.taskName}" is not pending`);
+		return this.trackOpening(this.queuedRequest ? this.create(type) : this.reopen(type));
+	}
+
+	private trackOpening(operation: Promise<void>): Promise<void> {
+		this.opening = operation;
+		return operation.finally(() => {
+			if (this.opening === operation) this.opening = undefined;
+		});
+	}
+
+	private async create(type: SubagentTypeDefinition<TProfile>): Promise<void> {
 		const request = this.queuedRequest;
 		if (!request) throw new Error(`Subagent "${this.taskName}" has no queued request`);
 		this.queuedRequest = undefined;
@@ -119,12 +156,76 @@ export class SubagentRun<TProfile> {
 			message: request.message,
 		});
 		if (!this.isCurrent(epoch)) return;
+		if (isTerminalStatus(this.status)) return;
 		if (lifecycle?.blockedReason) throw new SubagentStartBlockedError(lifecycle.blockedReason);
 		this.startLifecycleCompleted = true;
 		void this.runPrompt(
 			epoch,
 			this.options.formatInitialMessage(this.readSnapshot(), lifecycle?.message ?? request.message),
 		);
+	}
+
+	async append(
+		message: string,
+		mode: "queue" | "immediate",
+		title: string | undefined,
+		mayQueue: boolean,
+	): Promise<void> {
+		if (
+			isTerminalStatus(this.status) &&
+			!this.handle &&
+			!(this.snapshot.sessionFile && this.options.factory.reopen)
+		) {
+			throw new Error(`Subagent "${this.taskName}" has no resumable session`);
+		}
+		if (mode === "immediate" && (this.status === "queued" || this.status === "pending")) {
+			this.supplements.push(message);
+			const next = this.status === "queued" && !this.queuedRequest ? this.followUps[0] : this.snapshot;
+			if (title && next) next.title = title;
+			this.options.hooks.onChanged();
+			return;
+		}
+
+		const entry = { message, title };
+		if (mayQueue) this.followUps.push(entry);
+		const handle = this.handle;
+		const injectMessage = handle?.tryInject?.bind(handle);
+		if (mode !== "immediate" || this.status !== "running" || !injectMessage || this.endingEpoch !== undefined) {
+			if (!mayQueue) throw new Error("QUEUE_FULL: no queue slot available");
+			this.options.hooks.onChanged();
+			return;
+		}
+
+		// 先占据原有 FIFO 位置。确认当前轮已消费才撤销排队；停止清空队列，迟到确认不能复活任务。
+		const epoch = this.executionEpoch;
+		const inject = async () => {
+			// 等待前一条确认期间当前轮可能已结束，此时本条继续留在队列。
+			if (!this.isCurrent(epoch) || this.endingEpoch === epoch) {
+				if (!mayQueue) throw new Error("QUEUE_FULL: immediate message could not be queued");
+				return;
+			}
+			let consumed: boolean | undefined;
+			try {
+				consumed = await injectMessage(message);
+				if (!consumed && !mayQueue) throw new Error("QUEUE_FULL: immediate message was not consumed or queued");
+			} finally {
+				if (this.isCurrent(epoch)) {
+					// 抛错时无法确认是否已消费，不自动重投造成重复副作用。
+					if (mayQueue && consumed !== false) this.followUps.splice(this.followUps.indexOf(entry), 1);
+					if (consumed && title) this.snapshot.title = title;
+					this.options.hooks.onChanged();
+				}
+			}
+		};
+		const operation = (this.injection ?? Promise.resolve()).then(inject);
+		// 由 append 调用方接收原始错误；终态只需等待顺序裁决完成。
+		const settled = operation.catch(() => undefined);
+		this.injection = settled;
+		try {
+			await operation;
+		} finally {
+			if (this.injection === settled) this.injection = undefined;
+		}
 	}
 
 	async sendMessage(message: string): Promise<void> {
@@ -143,8 +244,14 @@ export class SubagentRun<TProfile> {
 
 	async resume(message: string, type: SubagentTypeDefinition<TProfile>): Promise<void> {
 		if (!isTerminalStatus(this.snapshot.status)) throw new Error(`Subagent "${this.taskName}" is still active`);
-		await this.waitForSettled();
-		this.beginExecution(message);
+		if (!this.settled) await this.waitForSettled();
+		this.snapshot.task = message;
+		this.beginExecution("pending");
+		this.options.hooks.onChanged();
+		return this.trackOpening(this.reopen(type));
+	}
+
+	private async reopen(type: SubagentTypeDefinition<TProfile>): Promise<void> {
 		const epoch = this.executionEpoch;
 		if (!this.handle) {
 			const reopen = this.options.factory.reopen;
@@ -165,16 +272,24 @@ export class SubagentRun<TProfile> {
 				throw error;
 			}
 		}
-		void this.runPrompt(epoch, message);
+		void this.runPrompt(epoch, this.snapshot.task);
 	}
 
 	interrupt(): SubagentSnapshot {
-		if (isTerminalStatus(this.snapshot.status)) return this.readSnapshot();
+		if (isTerminalStatus(this.snapshot.status)) {
+			if (this.followUps.length) {
+				this.followUps.length = 0;
+				this.options.hooks.onChanged();
+			}
+			return this.readSnapshot();
+		}
 		const epoch = this.executionEpoch;
 		this.executionEpoch += 1;
 		const handle = this.handle;
 		this.queuedRequest = undefined;
-		this.snapshot.finalText = handle?.getLastAssistantText() ?? this.snapshot.finalText;
+		if (this.snapshot.status === "running" && this.snapshot.generation === 0) {
+			this.snapshot.finalText = handle?.getLastAssistantText();
+		}
 		this.updateUsage();
 		this.commitTerminal("interrupted");
 		this.options.hooks.onTerminal(this.readSnapshot());
@@ -186,7 +301,9 @@ export class SubagentRun<TProfile> {
 		if (isTerminalStatus(this.snapshot.status)) return;
 		this.executionEpoch += 1;
 		this.queuedRequest = undefined;
-		this.snapshot.finalText = this.handle?.getLastAssistantText() ?? this.snapshot.finalText;
+		if (this.snapshot.status === "running" && this.snapshot.generation === 0) {
+			this.snapshot.finalText = this.handle?.getLastAssistantText();
+		}
 		this.updateUsage();
 		this.commitTerminal("failed", prefix ? `${prefix}: ${errorMessage(error)}` : errorMessage(error));
 		this.options.hooks.onTerminal(this.readSnapshot());
@@ -219,20 +336,24 @@ export class SubagentRun<TProfile> {
 		await this.releaseHandle();
 	}
 
-	private beginExecution(message: string): void {
+	private beginExecution(status: "queued" | "pending"): void {
 		this.executionEpoch += 1;
 		this.stopContinuationCount = 0;
 		this.endingEpoch = undefined;
-		this.snapshot.status = "running";
-		this.snapshot.task = message;
+		this.snapshot.status = status;
 		this.snapshot.endedAt = undefined;
 		this.snapshot.errorMessage = undefined;
+		this.snapshot.finalText = undefined;
+		this.snapshot.deliveryMode = "terminal";
+		this.snapshot.batchId = undefined;
 		this.beginSettlement();
-		this.options.hooks.onChanged();
 	}
 
 	private attachHandle(handle: SubagentChildHandle): void {
 		const previousId = this.snapshot.id;
+		if ((this.reservedId !== undefined || this.snapshot.generation > 0) && previousId !== handle.sessionId) {
+			throw new Error(`Subagent session id "${handle.sessionId}" does not match reserved id "${previousId}"`);
+		}
 		this.options.hooks.rekey(this, previousId, handle.sessionId);
 		this.snapshot.id = handle.sessionId;
 		this.snapshot.sessionFile = handle.sessionFile;
@@ -242,7 +363,9 @@ export class SubagentRun<TProfile> {
 				this.snapshot.status = "running";
 				this.options.hooks.onChanged();
 			}
-			if (event.type === "agent_end") void this.onChildAgentEnd(this.executionEpoch);
+			if (event.type === "agent_end" && (this.status === "running" || !this.snapshot.generation)) {
+				void this.onChildAgentEnd(this.executionEpoch);
+			}
 		});
 	}
 
@@ -252,7 +375,10 @@ export class SubagentRun<TProfile> {
 		try {
 			this.snapshot.status = "running";
 			this.options.hooks.onChanged();
-			await handle.prompt(message);
+			if (!this.isCurrent(epoch)) return;
+			const prompt = [message, ...this.supplements].join("\n\n");
+			this.supplements = [];
+			await handle.prompt(prompt);
 			if (this.isCurrent(epoch) && !handle.isStreaming() && this.snapshot.status === "running") {
 				await this.onChildAgentEnd(epoch);
 			}
@@ -265,6 +391,8 @@ export class SubagentRun<TProfile> {
 		if (!this.isCurrent(epoch) || !isActiveStatus(this.snapshot.status) || this.endingEpoch === epoch) return;
 		this.endingEpoch = epoch;
 		try {
+			if (this.injection) await this.injection;
+			if (!this.isCurrent(epoch)) return;
 			this.snapshot.finalText = this.handle?.getLastAssistantText();
 			this.updateUsage();
 			let continuation: string | undefined;
@@ -324,10 +452,17 @@ export class SubagentRun<TProfile> {
 				this.options.hooks.onError(error, "interrupted subagent beforeStop lifecycle");
 			}
 		}
+		// 工厂或重开操作可能仍在分配句柄；迟到资源释放之前不能让出并发槽。
+		if (this.opening) await Promise.allSettled([this.opening]);
 		if (this.executionEpoch === epoch + 1) this.markSettled();
 	}
 
 	private commitTerminal(status: "completed" | "failed" | "interrupted", error?: string): void {
+		if (status !== "completed") {
+			this.followUps.length = 0;
+			this.supplements = [];
+			this.injection = undefined;
+		}
 		this.snapshot.status = status;
 		this.snapshot.endedAt = this.options.clock.now();
 		this.snapshot.errorMessage = error;

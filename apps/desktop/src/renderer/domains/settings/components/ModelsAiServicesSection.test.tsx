@@ -15,6 +15,7 @@ const { mockRevalidate } = vi.hoisted(() => ({
 vi.mock("react-i18next", () => {
 	const translation = {
 		t: (key: string, opts?: Record<string, unknown>) => {
+			if (key === "thinkingProtocol.modelLabel") return `protocol:${opts?.model}`;
 			if (key === "modelsCount" && opts?.count !== undefined) return `${opts.count} models`;
 			if (key === "toggleProvider" && opts?.provider) return `toggle:${opts.provider}`;
 			if (key === "apiKeyDirect" && opts?.provider) return `apiKeyDirect:${opts.provider}`;
@@ -242,6 +243,74 @@ describe("ModelsAiServicesSection", () => {
 		expect(screen.getByText("my-local")).toBeTruthy();
 	});
 
+	it("自定义模型继承 Messages，保存手动协议后重开并恢复自动，保留推理档位", async () => {
+		const original = { id: "custom", reasoning: true, reasoningLevels: ["medium", "high"], defaultReasoningLevel: "high" };
+		const { savedConfigs } = renderWithStore({ providers: {
+			local: { api: "anthropic-messages", fineGrainedToolStreaming: false, models: [original] },
+		} });
+		fireEvent.click(screen.getByText("local"));
+		const name = "thinkingProtocol.label";
+		for (const [current, next] of [["auto", "standard"], ["standard", "auto"]]) {
+			fireEvent.click(await screen.findByRole("button", { name: "editModel" }));
+			const select = await screen.findByRole("button", { name });
+			expect(select.textContent).toBe(`thinkingProtocol.${current}`);
+			fireEvent.click(select);
+			fireEvent.click(await screen.findByRole("button", { name: `thinkingProtocol.${next}` }));
+			fireEvent.click(screen.getByRole("button", { name: "save" }));
+			await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		}
+		expect(savedConfigs[0]?.providers.local?.models?.[0]).toMatchObject({ ...original, thinkingProtocol: "standard" });
+		expect(savedConfigs[1]?.providers.local?.models?.[0]).not.toHaveProperty("thinkingProtocol");
+		expect(savedConfigs[1]?.providers.local?.fineGrainedToolStreaming).toBe(false);
+	});
+
+	it("Claude 预设可在添加时关闭细粒度传输，之后无需重新输入密钥即可开启", async () => {
+		const { savedConfigs } = renderWithStore({ providers: {} });
+		const name = "modelSettings.fineGrainedToolStreaming";
+		fireEvent.click((await screen.findAllByRole("button", { name: "addAiService" }))[0]!);
+		fireEvent.click(await screen.findByRole("button", { name: /Claude/ }));
+		const toggle = screen.getByRole("switch", { name });
+		expect(toggle.getAttribute("aria-checked")).toBe("true");
+		fireEvent.click(toggle);
+		fireEvent.change(screen.getByLabelText("apiKeyDirect:Claude"), { target: { value: "test-key" } });
+		fireEvent.click(screen.getByRole("button", { name: "enable" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(savedConfigs[0]?.providers.claude?.fineGrainedToolStreaming).toBe(false);
+		fireEvent.click(screen.getByText("Claude"));
+		const saved = await screen.findByRole("switch", { name });
+		expect(saved.getAttribute("aria-checked")).toBe("false");
+		fireEvent.click(saved);
+		await waitFor(() => expect(savedConfigs[1]?.providers.claude?.fineGrainedToolStreaming).toBe(true));
+		expect(savedConfigs[1]?.providers.claude).toEqual({ ...savedConfigs[0]?.providers.claude, fineGrainedToolStreaming: true });
+		expect(screen.getByRole("switch", { name }).getAttribute("aria-checked")).toBe("true");
+	});
+
+	it("预设模型可分别设置、刷新并恢复自动，不给不同协议的模型提供选项", async () => {
+		const models = [
+			{ id: "a", reasoning: true }, { id: "b", reasoning: true, thinkingProtocol: "standard" as const },
+			{ id: "other", api: "openai-responses", reasoning: true },
+		];
+		const { savedConfigs, refreshPresetModels } = renderWithStore({ providers: {
+			claude: { source: "template", api: "anthropic-messages", apiKey: "***", models },
+		} });
+		fireEvent.click(await screen.findByText("Claude"));
+		const select = () => screen.getByRole("button", { name: "protocol:a" });
+		expect(screen.queryByRole("button", { name: "protocol:other" })).toBeNull();
+		fireEvent.click(select());
+		fireEvent.click(await screen.findByRole("button", { name: "thinkingProtocol.adaptive" }));
+		await waitFor(() => expect(select().textContent).toBe("thinkingProtocol.adaptive"));
+		expect(savedConfigs[0]?.providers.claude?.models?.[1]).toEqual(models[1]);
+		refreshPresetModels.mockResolvedValueOnce({ models: [{ id: "a", reasoning: true, contextWindow: 65536 }] });
+		fireEvent.click(screen.getByRole("button", { name: "refreshModels" }));
+		await waitFor(() => expect(savedConfigs[1]?.providers.claude?.models).toEqual([
+			{ id: "a", reasoning: true, thinkingProtocol: "adaptive", contextWindow: 65536 },
+		]));
+		fireEvent.click(select());
+		fireEvent.click(await screen.findByRole("button", { name: "thinkingProtocol.auto" }));
+		await waitFor(() => expect(select().textContent).toBe("thinkingProtocol.auto"));
+		expect(savedConfigs[2]?.providers.claude?.models?.[0]).not.toHaveProperty("thinkingProtocol");
+	});
+
 	it("saves a transport with a new preset and lets the user reset it without entering the key again", async () => {
 		const { savedConfigs } = renderWithStore({ providers: {} });
 		fireEvent.click((await screen.findAllByRole("button", { name: "addAiService" }))[0]!);
@@ -269,6 +338,20 @@ describe("ModelsAiServicesSection", () => {
 		fireEvent.click(await screen.findByText("Magpie"));
 		expect(await screen.findByText("managed-model")).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "modelSettings.transportLabel" })).toBeNull();
+		expect(savedConfigs).toEqual([]);
+	});
+
+	it("预设模型的协议保存失败时保留原协议并提示", async () => {
+		const { savedConfigs } = renderWithStore({ providers: {
+			claude: { source: "template", api: "anthropic-messages", models: [{ id: "test", reasoning: true }] },
+		} });
+		vi.spyOn(window.tengen.models, "set").mockRejectedValueOnce(new Error("write failed"));
+		fireEvent.click(await screen.findByText("Claude"));
+		const select = await screen.findByRole("button", { name: "protocol:test" });
+		fireEvent.click(select);
+		fireEvent.click(await screen.findByRole("button", { name: "thinkingProtocol.standard" }));
+		await waitFor(() => expect(notices).toContainEqual({ variant: "error", message: "thinkingProtocol.saveFailed" }));
+		expect(select.textContent).toBe("thinkingProtocol.auto");
 		expect(savedConfigs).toEqual([]);
 	});
 

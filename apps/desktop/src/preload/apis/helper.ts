@@ -38,27 +38,30 @@ export async function attachById<T, Snapshot>(
 		if (incomingId === subscriptionId) handlers.onEvent(decode(data));
 	};
 	ipc.on(eventChannel, listener);
-	let snapshot: Snapshot;
+	const detach = () => {
+		ipc.removeListener(eventChannel, listener);
+		if (subscriptionId !== undefined) {
+			void ipc.invoke(unsubscribeChannel, subscriptionId).catch((error: unknown) => {
+				console.warn("[attachById] Failed to release subscription", error);
+			});
+		}
+	};
 	try {
 		const response = (await ipc.invoke(attachChannel, ...args)) as {
 			subscriptionId: string;
 			snapshot: Snapshot;
 		};
 		subscriptionId = response.subscriptionId;
-		snapshot = response.snapshot;
+		handlers.onSnapshot(response.snapshot);
+		for (const event of buffered) {
+			if (event.incomingId === subscriptionId) handlers.onEvent(decode(event.data));
+		}
+		buffered.length = 0;
+		return detach;
 	} catch (error) {
-		ipc.removeListener(eventChannel, listener);
+		detach();
 		throw error;
 	}
-	handlers.onSnapshot(snapshot);
-	for (const event of buffered) {
-		if (event.incomingId === subscriptionId) handlers.onEvent(decode(event.data));
-	}
-	buffered.length = 0;
-	return () => {
-		ipc.removeListener(eventChannel, listener);
-		void ipc.invoke(unsubscribeChannel, subscriptionId);
-	};
 }
 
 export async function subscribeById<T>(

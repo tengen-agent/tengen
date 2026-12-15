@@ -50,6 +50,25 @@ describe("PluginRegistryStore", () => {
 		});
 	});
 
+	it("revalidates persisted subagents without disabling other contributions or plugins", () => {
+		withDirectory((directory) => {
+			const path = join(directory, "plugins-manifest.json");
+			const role = { id: "audit", label: "Audit", description: "Inspect", instructions: "Read", tools: ["read"] };
+			const warnings: string[] = [];
+			const store = new PluginRegistryStore(path, join(directory, "plugins"), {
+				warn: (message) => warnings.push(message),
+			});
+			store.write({
+				demo: plugin({ agent: { skillPaths: ["skills"], subagents: [{ ...role, tools: ["subagent_master"] }] } }),
+				good: plugin({ id: "good", agent: { subagents: [role] } }),
+			});
+			const restored = store.read();
+			expect(restored.demo.agent).toEqual({ skillPaths: ["skills"] });
+			expect(restored.good.agent?.subagents).toEqual([role]);
+			expect(warnings).toEqual(["Invalid persisted plugin subagents"]);
+		});
+	});
+
 	it("treats malformed persisted JSON as an empty registry", () => {
 		withDirectory((directory) => {
 			const path = join(directory, "plugins-manifest.json");

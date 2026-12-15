@@ -89,6 +89,39 @@ function setup() {
 	return { store, wrapper, workspace, session, watchers };
 }
 
+it("恢复快照使用当时的职责、别名和完整模型键，轮数不取通知代次", () => {
+	const { wrapper, store } = setup();
+	store.set(
+		subagentsBySessionAtom,
+		new Map([
+			[
+				"one",
+				[
+					{
+						...task("历史复核"),
+						typeLabel: "代码审查",
+						alias: "登录流程",
+						modelKey: "service/review",
+						thinkingLevel: "high",
+						generation: 7,
+						resultCount: 2,
+						status: "completed",
+						endedAt: 6100,
+						executionStartedAt: 2100,
+					},
+				],
+			],
+		]),
+	);
+	const { result } = renderHook(() => useWorkflowTabPanelModel(), { wrapper });
+	expect(result.current.items[0]).toMatchObject({
+		name: "历史复核",
+		role: "代码审查 · 登录流程 · service/review · high",
+		durationLabel: "4 秒",
+		progressLabel: "2 轮结果",
+	});
+});
+
 it("失败提醒直达子代理标签而非后台任务；同名子代理只停止所选运行时的任务", async () => {
 	const { wrapper, store, workspace, watchers } = setup();
 	store.set(

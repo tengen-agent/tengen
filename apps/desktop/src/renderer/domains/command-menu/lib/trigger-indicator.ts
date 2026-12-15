@@ -1,8 +1,8 @@
-import type { CommandMenuSessionActivity, CommandMenuSessionStatus } from "./sources";
+import type { SessionActivity, SessionActivityStatus } from "@shared/lib/session-activity-status";
 
 export interface CommandMenuTriggerIndicator {
 	/** 决定角标颜色：需要用户动手的（等回答、跑完未看）压过只是在跑的。 */
-	readonly status: CommandMenuSessionStatus;
+	readonly status: SessionActivityStatus;
 	/** 「进行中」组里的会话数，按路径去重。 */
 	readonly count: number;
 }
@@ -13,9 +13,7 @@ export interface CommandMenuTriggerIndicator {
  * 与面板分组同一份数据、同一套判定（resolveSessionStatus），但颜色取舍不同：
  * 角标要回答「现在要不要点开看」，所以等回答 > 跑完未看 > 在跑。
  */
-export function resolveCommandMenuTriggerIndicator(
-	activity: CommandMenuSessionActivity,
-): CommandMenuTriggerIndicator | undefined {
+export function resolveCommandMenuTriggerIndicator(activity: SessionActivity): CommandMenuTriggerIndicator | undefined {
 	const paths = new Set<string>(activity.runningPaths);
 	for (const path of activity.attentionPaths) paths.add(path);
 	let waiting = false;

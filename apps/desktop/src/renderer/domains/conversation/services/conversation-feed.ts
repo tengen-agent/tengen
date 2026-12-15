@@ -38,6 +38,7 @@ interface RuntimeScoped {
 }
 
 export type ConversationFeedAction =
+	| { readonly type: "history.page"; readonly replacements: ReadonlyMap<ChatConversationItem, ChatConversationItem> }
 	/** Replace every item, e.g. after a destructive history edit. All items become durable. */
 	| { readonly type: "feed.replaced"; readonly items: readonly ChatConversationItem[] }
 	/** Bind an unbound feed to its Runtime and restore that Runtime's unconfirmed sends. */
@@ -98,6 +99,16 @@ export function reduceConversationFeed(
 ): ConversationFeedState {
 	if (isForeignWrite(state, action)) return state;
 	switch (action.type) {
+		case "history.page": {
+			let changed = false;
+			const items = state.items.map((item) => {
+				const next = action.replacements.get(item);
+				if (!next || next.id !== item.id || !state.durableIds.has(item.id)) return item;
+				changed = true;
+				return next;
+			});
+			return changed ? { ...state, items } : state;
+		}
 		case "feed.replaced":
 			return { ...state, items: action.items, durableIds: new Set(action.items.map((item) => item.id)) };
 		case "feed.bound":

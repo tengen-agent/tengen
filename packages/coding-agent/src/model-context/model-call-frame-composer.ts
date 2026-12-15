@@ -65,7 +65,9 @@ export interface CodingAgentModelCallFrameComposerOptions {
 	/** Product-owned projection of the final Tool surface; captured once per Turn. */
 	readonly toolProjectionPipeline?: RuntimeToolProjectionPipeline;
 	readonly wrapTools?: CodingAgentModelCallToolWrapper;
+	readonly boundSessionTool?: RuntimeToolDefinition;
 	readonly bindToolWrapper?: (context: RuntimeSnapshotAcquireContext) => {
+		readonly boundSessionTool?: RuntimeToolDefinition;
 		readonly wrapTools: CodingAgentModelCallToolWrapper;
 		release(): Promise<void> | void;
 	};
@@ -152,7 +154,7 @@ export class CodingAgentModelCallFrameComposer implements ModelCallFrameComposer
 		let pluginMcpRuntime: CodingAgentPluginMcpToolComposer | undefined;
 		let extensionToolRuntime: CodingAgentModelCallExtensionToolPort | undefined;
 		let boundToolWrapper:
-			| { readonly wrapTools: CodingAgentModelCallToolWrapper; release(): Promise<void> | void }
+			| ReturnType<NonNullable<CodingAgentModelCallFrameComposerOptions["bindToolWrapper"]>>
 			| undefined;
 		let pluginHandlerLease: AgentPluginTurnHandlerLease | undefined;
 		try {
@@ -196,6 +198,7 @@ export class CodingAgentModelCallFrameComposer implements ModelCallFrameComposer
 				readAvailableTools: availableTools ? () => availableTools : undefined,
 				readActiveToolNamesOverride: () => activeToolNamesOverride,
 				readAgentMode: () => agentMode,
+				boundSessionTool: boundToolWrapper?.boundSessionTool,
 				wrapTools: boundToolWrapper?.wrapTools ?? this.options.wrapTools,
 				toolProjectionPipeline,
 				releaseTurnBinding: () =>
@@ -338,9 +341,16 @@ export class CodingAgentModelCallFrameComposer implements ModelCallFrameComposer
 		return systemPrompt;
 	}
 
-	private async prepare(context: ModelCallFrameCompositionContext): Promise<PreparedModelCallFrame> {
-		context.signal.throwIfAborted();
+	private async prepare(input: ModelCallFrameCompositionContext): Promise<PreparedModelCallFrame> {
+		input.signal.throwIfAborted();
+		// 在按需工具索引、搜索及模型说明生成前统一替换本轮绑定；不新增未授权的工具。
+		const bound = this.options.boundSessionTool;
+		const context =
+			bound && input.frame.tools.has(bound.name)
+				? { ...input, frame: { ...input.frame, tools: new Map(input.frame.tools).set(bound.name, bound) } }
+				: input;
 		const baseAvailableTools = new Map(this.options.readAvailableTools?.() ?? context.frame.tools);
+		if (bound && baseAvailableTools.has(bound.name)) baseAvailableTools.set(bound.name, bound);
 		for (const [name, tool] of context.frame.tools) {
 			baseAvailableTools.set(name, tool);
 		}

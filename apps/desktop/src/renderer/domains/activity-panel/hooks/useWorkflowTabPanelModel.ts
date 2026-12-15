@@ -1,12 +1,13 @@
 import { useSubagentClock } from "@shared/hooks/useSubagentClock";
-import { formatBackgroundWorkDuration } from "@shared/lib/background-work";
 import {
 	subagentErrorPresentation,
+	subagentIdentity,
+	subagentMetrics,
 	subagentName,
 	subagentObjective,
 	subagentUsageLabel,
 } from "@shared/lib/subagent-presentation";
-import { workflowProgressLabel, workflowStatusMeta } from "@shared/lib/workflow-status";
+import { workflowStatusMeta } from "@shared/lib/workflow-status";
 import {
 	getSubagentsForSession,
 	isSubagentActive,
@@ -66,15 +67,14 @@ export function useWorkflowTabPanelModel() {
 	const items: WorkflowSwitcherItem[] = scoped.map(({ key, item: task }) => {
 		const meta = workflowStatusMeta(task.status, t);
 		const error = subagentErrorPresentation(task.errorMessage, t);
+		const { role } = subagentIdentity(task, t);
+		const metrics = subagentMetrics(task, now, t);
 		return {
 			id: key,
 			name: subagentName(task),
-			role: task.agentType,
-			durationLabel:
-				task.endedAt !== undefined || task.status === "running"
-					? formatBackgroundWorkDuration(task.startedAt, task.endedAt, now, t)
-					: "",
-			progressLabel: workflowProgressLabel(task),
+			role: [role, task.modelKey, task.thinkingLevel].filter(Boolean).join(" · "),
+			durationLabel: metrics.duration,
+			progressLabel: [metrics.progress, metrics.rounds, metrics.queued, metrics.queue].filter(Boolean).join(" · "),
 			statusLabel: meta.label,
 			statusIcon: meta.icon,
 			statusClassName: meta.className,
