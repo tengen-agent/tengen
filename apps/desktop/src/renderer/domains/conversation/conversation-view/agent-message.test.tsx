@@ -22,6 +22,7 @@ vi.mock("react-i18next", () => ({
 			if (key === "messageList.processSummary.toolCount") return `${values?.count} 个工具`;
 			if (key === "messageList.processSummary.shellCount") return `${values?.count} 条命令`;
 			if (key === "messageList.processSummary.codemodeCount") return `${values?.count} 次脚本`;
+			if (key === "messageList.processSummary.subagentDispatchCount") return `${values?.count} 次子代理派发`;
 			if (key === "messageList.processSummary.hasThinking") return "含思考";
 			if (key === "messageList.processSummary.skillChip") return `技能: ${values?.name}`;
 			if (key === "messageList.processSummary.mcpChip") return `MCP: ${values?.server}`;
@@ -102,6 +103,46 @@ describe("AgentMessage parts", () => {
 		rerender(view([stage, done, finished, { type: "text", id: "end", text: "完成" }], undefined, false, true));
 		expect(active()).toEqual([]);
 		expect(container.querySelector("[data-execution-icon='completed']")).toBeTruthy();
+	});
+
+	it("流式派发按调用逐次累加，查询、完成、折叠和重新打开不改变派发次数", async () => {
+		const store = createStore();
+		store.set(chatDisplayPreferencesAtom, { smoothStreaming: false });
+		const first = {
+			type: "tool_call" as const,
+			toolCallId: "first",
+			toolName: "subagent_master",
+			args: { action: "dispatch", tasks: [{ type: "explorer" }, { type: "tester" }] },
+			status: "success" as const,
+		};
+		const pair = [first, { ...first, toolCallId: "second" }];
+		const calls = [...pair, { ...first, toolCallId: "result", args: { action: "result", id: "child" } }];
+		const view = (blocks: typeof reply.blocks, complete = false) => (
+			<Provider store={store}>
+				<Row streaming={!complete} message={{ ...reply, phase: complete ? "completed" : "streaming", blocks }}>
+					<AgentMessage.Root><AgentMessage.Fold /></AgentMessage.Root>
+				</Row>
+			</Provider>
+		);
+		const { rerender } = render(view([{ ...first, status: "pending", startedAt: 10 }]));
+		expect(screen.getByLabelText("1 次子代理派发").textContent).toBe("1");
+		expect(screen.queryByLabelText(/个工具/)).toBeNull();
+		rerender(view(pair));
+		expect(screen.getByLabelText("2 次子代理派发").textContent).toBe("2");
+		rerender(view(calls));
+		expect(screen.getByLabelText("1 个工具").textContent).toBe("1");
+		expect(screen.getByLabelText("2 次子代理派发").title).toBe("2 次子代理派发");
+		const completed = [...calls, { type: "text" as const, id: "answer", text: "回答" }];
+		rerender(view(completed, true));
+		const toggle = screen.getByRole("button", { name: /运行完成/ });
+		for (const expanded of ["true", "false"]) {
+			await userEvent.click(toggle);
+			expect(toggle.getAttribute("aria-expanded")).toBe(expanded);
+			expect(screen.getByLabelText("2 次子代理派发").textContent).toBe("2");
+		}
+		rerender(<></>);
+		rerender(view([...completed], true));
+		expect(screen.getByLabelText("2 次子代理派发").textContent).toBe("2");
 	});
 
 	it("renders only the parts placed in the template", () => {
@@ -216,6 +257,7 @@ describe("AgentMessage parts", () => {
 		// 总耗时只出现在过程摘要栏一次，不在消息头重复；命令执行数从工具数中单独剥离
 		expect(screen.getAllByText("43秒")).toHaveLength(1);
 		expect(screen.getByLabelText("2 个工具").textContent).toBe("2");
+		expect(screen.queryByLabelText(/子代理派发/)).toBeNull();
 		expect(screen.getByLabelText("1 条命令").textContent).toBe("1");
 		expect(screen.getByLabelText("含思考").textContent).toBe("1");
 		expect(screen.getByText("技能: pdf")).toBeTruthy();

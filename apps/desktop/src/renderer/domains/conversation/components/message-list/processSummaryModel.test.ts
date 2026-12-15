@@ -75,13 +75,29 @@ describe("processSummaryModel", () => {
 		expect(hiddenThinkingStats.thinkingCount).toBe(0);
 	});
 
-	it("生成剥离命令数后的微统计指标，并将超过 3 个的能力微徽章折叠为 +N", () => {
+	it("分别统计新旧派发调用，派发失败也计入异常，其他子代理和团队操作仍是普通工具", () => {
+		const management = ["capacity", "list_types", "list", "append", "stop", "result"].map((action) =>
+			tool("subagent_master", { action }),
+		);
+		const other = [...management, tool("subagent_master"), tool("team_create"), tool("followup_task")];
+		expect(summarizeProcessBlocks(other).subagentDispatchCount).toBe(0);
+		const stats = summarizeProcessBlocks([
+			...other,
+			tool("spawn_agent"),
+			tool("dispatch_workflows"),
+			tool("subagent_master", { action: "dispatch" }, { status: "error", isError: true }),
+		]);
+		expect(stats).toMatchObject({ toolCount: other.length + 3, subagentDispatchCount: 3, errorCount: 1 });
+	});
+
+	it("命令、脚本和子代理派发独立计数，超过 3 个的能力微徽章折叠为 +N", () => {
 		const stats = summarizeProcessBlocks([
 			thinking("分析"),
 			thinking("复核"),
 			tool("bash", { command: "echo hi" }, { status: "error" }),
 			tool("bash", { command: "pwd" }),
 			tool("codemode"),
+			tool("subagent_master", { action: "dispatch", tasks: [{ type: "explorer" }, { type: "tester" }] }),
 			tool("invoke_skill", { name: "pdf" }),
 			tool("mcp_github_search"),
 			tool("mcp_linear_list"),
@@ -93,6 +109,7 @@ describe("processSummaryModel", () => {
 				toolCount: (count) => `${count} 个工具`,
 				shellCount: (count) => `${count} 条命令`,
 				codemodeCount: (count) => `${count} 次脚本`,
+				subagentDispatchCount: (count) => `${count} 次子代理派发`,
 				hasThinking: "含思考",
 				errorCount: (count) => `${count} 项异常`,
 				skillChip: (name) => `技能: ${name}`,
@@ -102,13 +119,14 @@ describe("processSummaryModel", () => {
 			"43秒",
 		);
 
-		// 共 6 次外层调用 → 3 个工具 + 2 条命令 + 1 次脚本，不重复计数。
-		expect(view.summaryParts).toEqual(["43秒", "3 个工具", "2 条命令", "1 次脚本", "含思考"]);
+		expect(stats.toolCount).toBe(7);
+		expect(view.summaryParts).toEqual(["43秒", "3 个工具", "2 条命令", "1 次脚本", "1 次子代理派发", "含思考"]);
 		expect(view.metrics).toEqual([
 			{ kind: "duration", icon: "icon-[solar--clock-circle-linear]", value: "43秒", label: "43秒" },
 			{ kind: "tool", icon: "icon-[solar--wrench-linear]", value: "3", label: "3 个工具" },
 			{ kind: "shell", icon: "icon-[solar--programming-linear]", value: "2", label: "2 条命令" },
 			{ kind: "codemode", icon: "icon-[solar--code-linear]", value: "1", label: "1 次脚本" },
+			{ kind: "subagent", icon: "icon-[solar--users-group-rounded-linear]", value: "1", label: "1 次子代理派发" },
 			{ kind: "thinking", icon: "icon-[solar--lightbulb-bolt-linear]", value: "2", label: "含思考" },
 		]);
 		expect(view.hasError).toBe(true);

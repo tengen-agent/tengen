@@ -808,6 +808,8 @@
 			"toolCount": "{{count}} tools",
 			"shellCount": "{{count}} commands",
 			"codemodeCount": "{{count}} Codemode calls",
+			"subagentDispatchCount_one": "{{count}} subagent dispatch",
+			"subagentDispatchCount_other": "{{count}} subagent dispatches",
 			"hasThinking": "Thinking",
 			"errorCount": "{{count}} issues",
 			"skillChip": "Skill: {{name}}",

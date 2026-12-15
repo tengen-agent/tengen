@@ -69,6 +69,7 @@ function setup(blocks: ToolCallBlock[], children: SubagentTask[], finished = fal
 				>
 					<SubagentCardsScope sessionId="parent">
 						<AgentMessageProvider input={{ message, isTail: true, isStreaming: !finished, exportMode }}>
+							{!exportMode && <AgentMessage.Fold />}
 							<AgentMessage.Content />
 						</AgentMessageProvider>
 					</SubagentCardsScope>
@@ -104,6 +105,7 @@ it("主控批派只创建一组，追加和读取不重复绘制，显示实际�
 	};
 	const store = setup([master("dispatch"), master("append"), master("result")], [review, queued]);
 	expect(screen.getAllByText("派发详情")).toHaveLength(1);
+	expect(screen.getByLabelText("1 次子代理派发").textContent).toBe("1");
 	expect(screen.getByText("主会话")).toBeTruthy();
 	expect(screen.getByText("审查 · 队列复核")).toBeTruthy();
 	expect(screen.getByText("review-model · high").title).toContain("provider/review-model");
@@ -164,6 +166,7 @@ it("普通会话连续派发后直接打开尚未落盘的子代理，恢复已�
 	expect(screen.queryByText("补充测试")).toBeNull();
 	fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
 	expect(screen.getByText("补充测试完成")).toBeTruthy();
+	expect(screen.getByLabelText("2 次子代理派发").textContent).toBe("2");
 });
 
 it("父会话收起过程后仍显示批量派发的失败和运行中成员", () => {
@@ -175,6 +178,7 @@ it("父会话收起过程后仍显示批量派发的失败和运行中成员", (
 		],
 		true,
 	);
+	expect(screen.getByLabelText("1 次子代理派发").textContent).toBe("1");
 	expect(screen.getByText("检查失败项")).toBeTruthy();
 	expect(screen.getByText(/1\/3/)).toBeTruthy();
 });

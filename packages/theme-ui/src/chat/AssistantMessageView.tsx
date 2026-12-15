@@ -29,7 +29,7 @@ export interface AssistantMessageFoldChip {
 }
 
 export interface AssistantMessageFoldMetric {
-	readonly kind: "duration" | "tool" | "shell" | "codemode" | "thinking";
+	readonly kind: "duration" | "tool" | "shell" | "codemode" | "subagent" | "thinking";
 	readonly icon: string;
 	readonly value?: string;
 	readonly label: string;

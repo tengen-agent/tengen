@@ -4,8 +4,9 @@ import type {
 	AssistantMessageFoldChip,
 	AssistantMessageFoldMetric,
 } from "@tengen-agent/theme-ui/chat/AssistantMessageView";
+import type { TFunction } from "i18next";
 import { getToolCallDiffStats, type ToolDiffDisplay } from "../blocks/tool-views/shared/tool-diff-stats";
-import { PROGRESS_TOOL_NAME } from "./messageBlockModel";
+import { isSubagentDispatchBlock, PROGRESS_TOOL_NAME } from "./messageBlockModel";
 
 function parseMcpServerName(toolName: string): string | null {
 	const match = toolName.match(/^mcp_([^_]+)_(.+)$/);
@@ -57,6 +58,7 @@ export interface ProcessSummaryStats {
 	readonly toolCount: number;
 	readonly shellCount: number;
 	readonly codemodeCount: number;
+	readonly subagentDispatchCount: number;
 	readonly thinkingCount: number;
 	readonly errorCount: number;
 	readonly diff: ToolDiffDisplay | null;
@@ -73,6 +75,7 @@ export function summarizeProcessBlocks(
 	let toolCount = 0;
 	let shellCount = 0;
 	let codemodeCount = 0;
+	let subagentDispatchCount = 0;
 	let thinkingCount = 0;
 	let errorCount = 0;
 	const skillSet = new Set<string>();
@@ -95,7 +98,9 @@ export function summarizeProcessBlocks(
 		categorySet.add(category);
 		if (block.toolName === "edit" || block.toolName === "write") fileCalls.set(block.toolCallId, block);
 
-		if (category === "shell") {
+		if (isSubagentDispatchBlock(block)) {
+			subagentDispatchCount += 1;
+		} else if (category === "shell") {
 			shellCount += 1;
 		} else if (category === "codemode") {
 			codemodeCount += 1;
@@ -126,6 +131,7 @@ export function summarizeProcessBlocks(
 		toolCount,
 		shellCount,
 		codemodeCount,
+		subagentDispatchCount,
 		thinkingCount,
 		errorCount,
 		diff: additions > 0 || deletions > 0 ? { additions, deletions, estimated } : null,
@@ -139,11 +145,26 @@ export interface ProcessSummaryLabels {
 	readonly toolCount: (count: number) => string;
 	readonly shellCount: (count: number) => string;
 	readonly codemodeCount: (count: number) => string;
+	readonly subagentDispatchCount: (count: number) => string;
 	readonly hasThinking: string;
 	readonly errorCount: (count: number) => string;
 	readonly skillChip: (name: string) => string;
 	readonly mcpChip: (server: string) => string;
 	readonly moreChip: (count: number) => string;
+}
+
+export function getProcessSummaryLabels(t: TFunction<"chat">): ProcessSummaryLabels {
+	return {
+		toolCount: (count) => t("messageList.processSummary.toolCount", { count }),
+		shellCount: (count) => t("messageList.processSummary.shellCount", { count }),
+		codemodeCount: (count) => t("messageList.processSummary.codemodeCount", { count }),
+		subagentDispatchCount: (count) => t("messageList.processSummary.subagentDispatchCount", { count }),
+		hasThinking: t("messageList.processSummary.hasThinking"),
+		errorCount: (count) => t("messageList.processSummary.errorCount", { count }),
+		skillChip: (name) => t("messageList.processSummary.skillChip", { name }),
+		mcpChip: (server) => t("messageList.processSummary.mcpChip", { server }),
+		moreChip: (count) => t("messageList.processSummary.moreChip", { count }),
+	};
 }
 
 const MAX_SUMMARY_CHIPS = 3;
@@ -158,8 +179,11 @@ export function buildProcessSummaryView(
 	readonly chips: readonly AssistantMessageFoldChip[];
 	readonly hasError: boolean;
 } {
-	// 仅按外层调用计数，命令与 Codemode 单列，脚本内的查询不重复计数。
-	const regularToolCount = Math.max(0, stats.toolCount - stats.shellCount - stats.codemodeCount);
+	// 只计外层调用：脚本内的查询、批量派发的多个子任务都不另算。
+	const regularToolCount = Math.max(
+		0,
+		stats.toolCount - stats.shellCount - stats.codemodeCount - stats.subagentDispatchCount,
+	);
 	const metrics: AssistantMessageFoldMetric[] = [];
 	const summaryParts: string[] = [];
 
@@ -199,6 +223,16 @@ export function buildProcessSummaryView(
 			kind: "codemode",
 			icon: "icon-[solar--code-linear]",
 			value: String(stats.codemodeCount),
+			label,
+		});
+	}
+	if (stats.subagentDispatchCount > 0) {
+		const label = labels.subagentDispatchCount(stats.subagentDispatchCount);
+		summaryParts.push(label);
+		metrics.push({
+			kind: "subagent",
+			icon: "icon-[solar--users-group-rounded-linear]",
+			value: String(stats.subagentDispatchCount),
 			label,
 		});
 	}

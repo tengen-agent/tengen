@@ -15,18 +15,22 @@ export interface DispatchSegment {
 	blocks: ToolCallBlock[];
 }
 
-/** 在过滤阶段标记和隐藏思考之前合并，避免跨阶段派发被误认为同一批。 */
-export function groupDispatches(blocks: ContentBlock[]): (ContentBlock | DispatchSegment)[] {
-	const dispatch = (block: ContentBlock) =>
+export function isSubagentDispatchBlock(block: ContentBlock): boolean {
+	return (
 		block.type === "tool_call" &&
 		(block.toolName === "spawn_agent" ||
 			block.toolName === "dispatch_workflows" ||
-			(block.toolName === "subagent_master" && block.args.action === "dispatch"));
-	if (!blocks.some(dispatch)) return blocks;
+			(block.toolName === "subagent_master" && block.args.action === "dispatch"))
+	);
+}
+
+/** 在过滤阶段标记和隐藏思考之前合并，避免跨阶段派发被误认为同一批。 */
+export function groupDispatches(blocks: ContentBlock[]): (ContentBlock | DispatchSegment)[] {
+	if (!blocks.some(isSubagentDispatchBlock)) return blocks;
 	const result: (ContentBlock | DispatchSegment)[] = [];
 	let current: DispatchSegment | undefined;
 	for (const block of blocks) {
-		if (block.type === "tool_call" && dispatch(block)) {
+		if (block.type === "tool_call" && isSubagentDispatchBlock(block)) {
 			if (!current) {
 				current = { type: "dispatch", blocks: [] };
 				result.push(current);

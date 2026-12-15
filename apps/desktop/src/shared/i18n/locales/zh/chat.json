@@ -808,6 +808,7 @@
 			"toolCount": "{{count}} 个工具",
 			"shellCount": "{{count}} 条命令",
 			"codemodeCount": "{{count}} 次 Codemode 调用",
+			"subagentDispatchCount": "{{count}} 次子代理派发",
 			"hasThinking": "含思考",
 			"errorCount": "{{count}} 项异常",
 			"skillChip": "技能: {{name}}",
