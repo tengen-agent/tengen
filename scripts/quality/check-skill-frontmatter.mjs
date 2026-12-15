@@ -25,6 +25,8 @@ import { fail, isDirectRun, ok, readText, rel, repoRoot, stagedFiles } from "./l
 const MAX_DESCRIPTION_LENGTH = 1024;
 
 const SCAN_ROOTS = ["packages", "apps", ".claude"];
+// WDIO 的隔离用户目录包含运行时下载的市场快照，不是仓库技能源码。
+const DESKTOP_E2E_USER_DATA = join(repoRoot, "apps", "desktop", ".wdio-electron-user-data");
 const SKIP_DIRS = new Set([
 	"node_modules",
 	"dist",
@@ -53,7 +55,9 @@ function findSkillFiles(dir, results = []) {
 	for (const entry of entries) {
 		if (entry.isDirectory()) {
 			if (SKIP_DIRS.has(entry.name)) continue;
-			findSkillFiles(join(dir, entry.name), results);
+			const child = join(dir, entry.name);
+			if (child === DESKTOP_E2E_USER_DATA) continue;
+			findSkillFiles(child, results);
 			continue;
 		}
 		if (entry.name === "SKILL.md") results.push(join(dir, entry.name));
