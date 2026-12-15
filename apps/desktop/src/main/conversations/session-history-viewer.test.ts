@@ -190,6 +190,29 @@ it.each(["reset", "exit"])("打开回包后主进程续执行前 %s 不得复活
 	await expect(viewer.readPage("expired", 0)).rejects.toThrow();
 });
 
+it("首次打开和订阅仅透传本会话待办，清空或损坏时仍交付历史", async () => {
+	const { viewer, threads, watcher, errors } = setup();
+	const history = fixturePage(1).history;
+	const todo = { id: 1, content: "仅子会话可见", status: "pending" as const };
+	const opening = viewer.open("child");
+	const thread = threads[0];
+	thread.reply({ requestId: thread.requests[0].requestId, history, revision: "1", todoItems: [todo] });
+	await expect(opening).resolves.toEqual({ history, todoItems: [todo] });
+	const events: unknown[] = [];
+	viewer.subscribe("child", (_key, snapshot) => events.push(snapshot));
+	const done = { ...todo, status: "done" as const };
+	for (const change of [{ todoItems: [done] }, {}, { todoReadFailed: true as const }]) {
+		watcher.emit("change");
+		vi.advanceTimersByTime(80);
+		const { requestId } = thread.requests[thread.requests.length - 1];
+		thread.reply({ requestId, history, revision: String(requestId), ...change });
+		await vi.advanceTimersByTimeAsync(0);
+	}
+	expect(events).toEqual([{ history, todoItems: [done] }, { history }, { history }]);
+	expect(errors).toEqual([expect.objectContaining({ name: "ViewerTodoReadError" })]);
+	viewer.reset();
+});
+
 it("coalesces writes during a read, skips duplicate snapshots and drops replies after unsubscribe", async () => {
 	const { viewer, watcher, threads, errors } = setup();
 	const events: unknown[] = [];

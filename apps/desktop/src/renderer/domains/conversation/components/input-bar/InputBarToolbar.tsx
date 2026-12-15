@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { ActiveActionCapsules, type ActiveActionCapsule } from "./ActiveActionCapsules";
 import { InputBarToolbarButton } from "./InputBarToolbarButton";
 import { SpeechModelPromptDialog } from "./SpeechModelPromptDialog";
-import type { SpeechInputModel } from "./types";
+import type { InputBarModel, SpeechInputModel } from "./types";
 import type { ContextRingModel } from "../../hooks/useContextRingModel";
 import type { ExecutionModeSelectorViewProps } from "../execution-mode-selector/types";
 import type { ModelSelectorScope } from "../../hooks/useModelSelectorModel";
@@ -169,6 +169,7 @@ export interface InputBarSendActionProps {
 	readonly isEmpty: boolean;
 	readonly isStreaming: boolean;
 	readonly queueTitle: string;
+	readonly stopState?: InputBarModel["stopState"];
 	readonly pending?: { readonly label: string };
 	readonly onAbort: () => void | Promise<void>;
 	readonly onSend: () => void;
@@ -180,11 +181,13 @@ export function InputBarSendAction({
 	isEmpty,
 	isStreaming,
 	queueTitle,
+	stopState,
 	pending,
 	onAbort,
 	onSend,
 }: InputBarSendActionProps): JSX.Element {
-	return canQueue && isStreaming && !isEmpty && !pending ? (
+	const stopping = stopState === "waiting" || stopState === "forcing";
+	return canQueue && isStreaming && !isEmpty && !pending && !stopping ? (
 		<button
 			type="button"
 			onClick={onSend}
@@ -201,6 +204,7 @@ export function InputBarSendAction({
 				canSend={canSend}
 				isStreaming={isStreaming}
 				pending={pending}
+				stopState={stopState}
 				onSend={onSend}
 				onAbort={onAbort}
 			/>

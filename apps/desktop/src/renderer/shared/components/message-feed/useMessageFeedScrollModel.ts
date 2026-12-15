@@ -350,7 +350,16 @@ export function useMessageFeedScrollModel<T>({
 		(index: number) => {
 			stopFollowingBottom();
 			skipNextLerpRef.current = true;
-			virtuosoRef.current?.scrollToIndex({ index, align: "start", behavior: "smooth" });
+			// Virtuoso 的 start 会把列表头也滚出视口；跳转时保留沉浸式顶栏为正文预留的空间。
+			const inset = scrollerElementRef.current?.querySelector<HTMLElement>(
+				'[data-message-feed-layout-part="top-inset"]',
+			)?.offsetHeight;
+			virtuosoRef.current?.scrollToIndex({
+				index,
+				align: "start",
+				behavior: "smooth",
+				...(inset ? { offset: -inset } : {}),
+			});
 		},
 		[stopFollowingBottom],
 	);

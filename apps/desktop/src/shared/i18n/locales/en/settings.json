@@ -656,6 +656,9 @@
     "endpointUrlPlaceholder": "e.g. http://localhost:11434/v1",
     "transportLabel": "Transport preference",
     "fineGrainedToolStreaming": "Fine-grained tool streaming",
+    "autoVersionPath": "Auto-append /{{segment}}",
+    "autoVersionPathHint": "Appends /{{segment}} when the URL has no version segment. Turn this off for services that serve the API at the root path.",
+    "requestUrlPreview": "Request URL: {{url}}",
     "transportWebSocket": "Prefer WebSocket",
     "transportSse": "SSE only",
     "transportDescriptions": {

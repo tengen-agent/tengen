@@ -100,6 +100,20 @@ export function withRuntimeHostSessionRetry(
 		corePorts: {
 			...assembly.corePorts,
 			turnControl: {
+				readActiveTurnId: () => assembly.corePorts.turnControl.readActiveTurnId?.(),
+				requestStopAtCheckpoint: (turnId) => {
+					const control = assembly.corePorts.turnControl;
+					if (!control.requestStopAtCheckpoint) throw new Error("Session does not support checkpoint stop");
+					const result = control.requestStopAtCheckpoint(turnId);
+					// 退避时 Kernel 已空闲：停止同一回合的等待即可，不得取消接管它的新回合。
+					if (result === "idle" && events.isPendingFailure(turnId)) {
+						retry.abortRetry();
+						return "requested";
+					}
+					// 只取消重试协调器的调度，不影响在途模型请求使用的 Turn signal。
+					if (result === "requested" || result === "already_requested") retry.abortRetry();
+					return result;
+				},
 				prompt: async (request: RuntimeTurnPrompt) => mapPromptOutcome(await run(() => session.prompt(request))),
 				promptWhenAvailable: async (request: RuntimeTurnPrompt, signal?: AbortSignal) =>
 					mapPromptOutcome(await run(() => session.promptWhenAvailable(request, signal))),
@@ -188,6 +202,10 @@ export class DeferredRuntimeRetryEventStream implements RuntimeSessionEventStrea
 	isFailureSuperseded(turnId: string | undefined): boolean {
 		if (this.liveTurnId !== undefined && this.liveTurnId !== turnId) return true;
 		return turnId !== undefined && this.supersededTurnIds.has(turnId);
+	}
+
+	isPendingFailure(turnId: string): boolean {
+		return this.liveTurnId === undefined && this.pendingErrorTurnId === turnId;
 	}
 
 	/**

@@ -96,7 +96,10 @@
 			"errorPermission": "Permission blocked",
 			"errorContext": "Context limit reached",
 			"errorConnection": "Connection interrupted",
-			"errorExecution": "Run failed"
+			"errorExecution": "Run failed",
+			"errorContinuation": "Follow-up failed",
+			"errorBusy": "The previous turn was still running, so this one could not start.",
+			"errorUnknown": "No failure details are available."
 		},
 		"batchProgress": {
 			"notFound": "Batch project not found"
@@ -677,6 +680,7 @@
 			"queuePausedDesc": "Paused · {{count}} queued",
 			"queueResume": "Resume sending",
 			"queueSendNow": "Send now",
+			"queueWaiting": "Waiting for the current step",
 			"queueEditOverwriteBody": "The input already has content. Recalling this queued message will replace your draft."
 		},
 		"permission": {
@@ -1213,7 +1217,11 @@
 	},
 	"sendButton": {
 		"sendMessage": "Send message",
-		"stopGenerating": "Stop generating"
+		"stopGenerating": "Stop generating",
+		"stopAtCheckpoint": "Stop after the current step",
+		"forceStop": "Waiting for the current step to finish. Click again to stop now.",
+		"forcing": "Stopping now",
+		"stopFailed": "Could not stop the current task. Please try again."
 	},
 	"sessionOpenFailed": {
 		"title": "Couldn't open the conversation",
@@ -1234,6 +1242,16 @@
 		"progress": "To-dos {{progress}}",
 		"rounds_one": "{{count}} result",
 		"rounds_other": "{{count}} results",
+		"retained_one": "{{count}} previous result retained",
+		"retained_other": "{{count}} previous results retained",
+		"result": {
+			"queued": "The subagent is queued. You’ll be notified when it finishes.",
+			"pending": "The subagent is starting. You’ll be notified when it finishes.",
+			"running": "The subagent is still running. You’ll be notified when it finishes.",
+			"completed": "The subagent finished without returning any text.",
+			"interrupted": "The subagent was interrupted. No result is available.",
+			"failed": "The subagent failed without a result. Reason: {{reason}}"
+		},
 		"queued": "{{count}} queued",
 		"actions": {
 			"dispatch": "Dispatch subagents",

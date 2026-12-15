@@ -55,61 +55,24 @@ vi.mock("react-i18next", () => ({
 
 vi.mock("react-virtuoso", () => ({
 	Virtuoso: (props: Record<string, unknown>) => {
+		useEffect(() => {
+			captured.virtualListMounts++;
+			return () => {
+				captured.virtualListUnmounts++;
+			};
+		}, []);
+		const computeItemKey = props.computeItemKey as (index: number, message: { id: string }) => string;
 		captured.virtuosoProps = props;
 		const data = props.data as Array<{ id: string }>;
 		const itemContent = props.itemContent as (index: number, message: { id: string }) => JSX.Element;
 		return (
 			<div>
 				{data.map((message, index) => (
-					<Fragment key={message.id}>{itemContent(index, message)}</Fragment>
+					<Fragment key={computeItemKey(index, message)}>{itemContent(index, message)}</Fragment>
 				))}
 			</div>
 		);
 	},
-}));
-
-vi.mock("@tengen-agent/theme-ui/chat/MessageFeedView", () => ({
-	MessageFeed: {
-		Root: ({ children }: { children: ReactNode }) => <>{children}</>,
-		VirtualList: (props: Record<string, unknown>) => {
-			useEffect(() => {
-				captured.virtualListMounts++;
-				return () => {
-					captured.virtualListUnmounts++;
-				};
-			}, []);
-			captured.virtuosoProps = props;
-			const data = props.items as Array<{ id: string; renderKey?: string }>;
-			const getKey = props.getKey as (message: { id: string; renderKey?: string }) => string;
-			const children = Array.isArray(props.children) ? props.children : [props.children];
-			const itemContent = children.find((child) => typeof child === "function") as (
-				message: { id: string; renderKey?: string },
-				index: number,
-			) => JSX.Element;
-			return (
-				<div>
-					{data.map((message, index) => (
-						<Fragment key={getKey(message)}>{itemContent(message, index)}</Fragment>
-					))}
-					{children.filter((child) => typeof child !== "function") as ReactNode[]}
-				</div>
-			);
-		},
-		Footer: ({ children }: { children: ReactNode }) => <>{children}</>,
-	},
-	MessageFeedLayout: {
-		Frame: ({ children }: { children: ReactNode }) => <>{children}</>,
-		Viewport: ({ children }: { children: ReactNode }) => <>{children}</>,
-		Virtualizer: ({ children }: { children: ReactNode }) => <>{children}</>,
-		List: () => null,
-		LeftRail: ({ children }: { children: ReactNode }) => (
-			<div className="pointer-events-none absolute top-1/2 left-3 z-20 -translate-y-1/2 @max-[52rem]:hidden">
-				{children}
-			</div>
-		),
-		RailContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-	},
-	MessageSelectionContextMenuView: () => null,
 }));
 
 vi.mock("../hooks/useMessageSelectionContextMenu", () => ({
@@ -135,13 +98,6 @@ vi.mock("./defaults", async () => {
 	}
 	return { DefaultUserMessage: Row, DefaultAgentMessage: Row, DefaultEventMessage: Row };
 });
-vi.mock("../components/message-list/MessageTimeline", () => ({
-	MessageTimeline: ({ onNavigate }: { onNavigate: (index: number) => void }) => (
-		<button type="button" onClick={() => onNavigate(3)}>
-			message timeline
-		</button>
-	),
-}));
 
 function props(
 	deferredContentReady: boolean,
@@ -186,6 +142,7 @@ describe("MessageListView virtualization", () => {
 
 	it("非关键内容就绪不会在滚动期间改写虚拟列表布局参数", () => {
 		const initial = props(false);
+		initial.model.messages = [createConversationUserMessage({ id: "message-1", text: "first" })];
 		const { rerender } = render(<MessageListView {...initial} />);
 
 		expect(screen.getByTestId("full-message").textContent).toBe("message-1");
@@ -200,15 +157,15 @@ describe("MessageListView virtualization", () => {
 		expect(captured.virtuosoProps?.totalListHeightChanged).toEqual(expect.any(Function));
 		// 普通滚动始终保留真实消息；不能让 Virtuoso 用空白占位替换整屏内容。
 		expect(captured.virtuosoProps?.scrollSeekConfiguration).toBeUndefined();
-		expect(screen.queryByRole("button", { name: "message timeline" })).toBeNull();
+		expect(screen.queryByRole("navigation")).toBeNull();
 
-		rerender(<MessageListView {...props(true)} />);
+		rerender(<MessageListView {...initial} deferredContentReady />);
 
 		expect(captured.virtuosoProps?.overscan).toBe(0);
 		expect(captured.virtuosoProps?.minOverscanItemCount).toBeUndefined();
 		expect(captured.virtuosoProps?.increaseViewportBy).toEqual({ top: 320, bottom: 80 });
 		expect(captured.virtuosoProps?.scrollSeekConfiguration).toBeUndefined();
-		expect(screen.queryByRole("button", { name: "message timeline" })).not.toBeNull();
+		expect(screen.getByRole("navigation", { name: "messageList.navigation.open" })).toBeTruthy();
 	});
 
 	it("按全局行号双向请求窗口，未加载行只有定位点，补页时不重挂相邻消息", () => {
@@ -396,7 +353,7 @@ describe("MessageListView virtualization", () => {
 		expect(visibleRow.textContent).toBe("persisted-message");
 	});
 
-	it("空会话保留固定布局参数并提供空高度表", () => {
+	it("空会话保留固定布局参数且不向 Virtuoso 注入初始高度", () => {
 		const viewProps = props(false);
 		viewProps.model.messages = [];
 		render(<MessageListView {...viewProps} />);
@@ -404,7 +361,8 @@ describe("MessageListView virtualization", () => {
 		expect(captured.virtuosoProps?.overscan).toBe(0);
 		expect(captured.virtuosoProps?.minOverscanItemCount).toBeUndefined();
 		expect(captured.virtuosoProps?.increaseViewportBy).toEqual({ top: 320, bottom: 80 });
-		expect(captured.virtuosoProps?.heightEstimates).toEqual([]);
+		expect(captured.virtuosoProps?.heightEstimates).toBeUndefined();
+		expect(captured.virtuosoProps?.defaultItemHeight).toBeUndefined();
 	});
 
 	it("流式回复期间沿用同一套固定渲染窗口", () => {
@@ -425,13 +383,16 @@ describe("MessageListView virtualization", () => {
 		expect(screen.getByText("GPT-4 → GPT-5")).toBeTruthy();
 	});
 
-	it("把时间线的消息索引交给统一滚动模型", async () => {
+	it("点击单轮提问刻度时按原始消息索引跳过事件行", async () => {
 		const viewProps = props(true);
+		viewProps.model.messages = [
+			{ id: "compact", kind: "event", event: { kind: "compaction", summary: "summary" } },
+			createConversationUserMessage({ id: "question", text: "Explain" }),
+			...viewProps.model.messages,
+		];
 		render(<MessageListView {...viewProps} />);
-
-		await userEvent.click(screen.getByRole("button", { name: "message timeline" }));
-
-		expect(viewProps.model.scroll.scrollToMessage).toHaveBeenCalledWith(3);
+		await userEvent.click(screen.getByRole("button", { name: "messageList.navigation.jumpTo" }));
+		expect(viewProps.model.scroll.scrollToMessage).toHaveBeenCalledWith(1);
 		expect(captured.virtuosoProps?.itemsRendered).toEqual(expect.any(Function));
 	});
 
@@ -454,18 +415,9 @@ describe("MessageListView virtualization", () => {
 		expect(screen.queryByRole("button", { name: "messageList.scrollToBottom" })).toBeNull();
 	});
 
-	it("把提问目录悬浮在会话区域左侧，不占消息列宽度", () => {
+	it("只有助手消息时不显示提问目录", () => {
 		render(<MessageListView {...props(true)} />);
-		const trigger = screen.getByRole("button", { name: "message timeline" });
-		const host = trigger.closest(".absolute");
-		expect(host?.className).toContain("left-3");
-		expect(host?.className).not.toMatch(/\bright-/);
-	});
-
-	it("窄屏隐藏提问目录，避免压住右对齐气泡", () => {
-		render(<MessageListView {...props(true)} />);
-		const host = screen.getByRole("button", { name: "message timeline" }).closest(".absolute");
-		expect(host?.className).toContain("@max-[52rem]:hidden");
+		expect(screen.queryByRole("navigation")).toBeNull();
 	});
 
 	it("把所有历史助手消息的 usage 汇总后传给 Token 面板", () => {
@@ -495,5 +447,3 @@ function usage(overrides: Pick<Usage, "input" | "output">): Usage {
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 	};
 }
-
-vi.mock("@tengen-agent/theme-ui/chat/MessageFeedLayoutView", () => import("@tengen-agent/theme-ui/chat/MessageFeedView"));

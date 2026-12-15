@@ -31,7 +31,7 @@ import type { SessionInputQueueEntry, SessionInputQueueSnapshot } from "../kerne
 import type { SessionContextState } from "../session-context-state.js";
 import type { SessionExtensionEndpointToken } from "../session-extensions/contracts.js";
 import { ConversationDocumentMutationCoordinator } from "./conversation-document-mutation-coordinator.js";
-import { mapKernelEventToSessionEvents } from "./kernel-session-events.js";
+import { mapKernelEventToSessionEvents, queueSidecarSnapshot, queueStateView } from "./kernel-session-events.js";
 import { RetryableCleanup } from "./retryable-cleanup.js";
 import type { RuntimeDocumentParticipant, RuntimeDocumentParticipantContext } from "./runtime-document-participant.js";
 import type { RuntimeModelRuntime } from "./runtime-model.js";
@@ -509,22 +509,8 @@ export class RuntimeSession {
 					followUp: cleared.followUps.map(readQueuedInputText),
 				};
 			},
-			readQueueState: () => {
-				const snapshot = this.session.listQueue();
-				return {
-					paused: snapshot.paused,
-					// 与 queue.changed 镜像同一口径：内部控制信号不进用户可见队列。
-					entries: snapshot.entries
-						.filter((entry) => !entry.internal)
-						.map((entry) => ({
-							id: entry.id,
-							behavior: entry.behavior,
-							kind: entry.input.operation?.type === "context.compact" ? "context_compaction" : "message",
-							displayText: readQueuedInputText(entry.input),
-						})),
-				};
-			},
-			readQueueSnapshot: () => this.session.listQueue(),
+			readQueueState: () => queueStateView(this.session.listQueue(), readQueuedInputText),
+			readQueueSnapshot: () => queueSidecarSnapshot(this.session.listQueue()),
 			restoreQueue: (snapshot) => {
 				const parsed = parseQueueSnapshot(snapshot);
 				if (parsed) this.session.restoreQueue(parsed);
@@ -658,6 +644,8 @@ export class RuntimeSession {
 					retry: async () => {
 						await this.retry();
 					},
+					readActiveTurnId: () => this.session.activeTurnId,
+					requestStopAtCheckpoint: (turnId) => this.session.requestStopAtCheckpoint(turnId),
 					abort: () => this.abort(),
 				},
 				eventStream: {

@@ -75,6 +75,34 @@ function summary(s: CodingAgentSubagentSnapshot) {
 		batch_id: s.batchId,
 	};
 }
+// 成功正文保持纯文本；无正文时只报告任务状态，不把状态说明写入结果历史。
+function noReply(s: CodingAgentSubagentSnapshot): RuntimeToolResult {
+	const { status } = s;
+	const active = status === "queued" || status === "pending" || status === "running";
+	const message = s.errorMessage?.trim();
+	const error =
+		status === "failed"
+			? {
+					code: s.errorCode,
+					message: message && message !== "[object Object]" ? message : "No failure details available.",
+				}
+			: undefined;
+	const text = active
+		? `Subagent is ${status}. No reply yet. Completion will be reported automatically; do not poll.`
+		: error
+			? `Subagent failed${error.code ? ` (${error.code})` : ""}: ${error.message}`
+			: `Subagent ${status} with no reply text.`;
+	return {
+		content: [{ type: "text", text }],
+		details: {
+			status,
+			result_status: active ? "not_ready" : status === "completed" ? "empty" : "unavailable",
+			result_count: 0,
+			...(error ? { error } : {}),
+		},
+	};
+}
+
 function result(
 	input: Static<typeof schema>,
 	s: CodingAgentSubagentSnapshot,
@@ -82,13 +110,17 @@ function result(
 ): RuntimeToolResult {
 	const round = input.round ?? "last";
 	if (s.resultCount === undefined && round !== "last") throw new Error("HISTORY_INCOMPLETE");
-	const bodies = s.resultCount === undefined && s.status === "completed" && s.finalText ? [s.finalText] : history;
-	if (!bodies.length) throw new Error("NO_RESULT");
-	const index = round === "last" ? bodies.length - 1 : typeof round === "number" ? round - 1 : 0;
-	if (index >= bodies.length) throw new Error("ROUND_OUT_OF_RANGE");
-	const selected = round === "all" ? bodies : [bodies[index]];
 	const offset = input.offset ?? 0;
 	if (round === "all" && (offset || input.limit)) throw new Error("Choose one round for range reads");
+	const bodies =
+		s.resultCount === undefined && s.status === "completed" && s.finalText?.trim() ? [s.finalText] : history;
+	if (s.resultCount !== undefined && bodies.length < s.resultCount) throw new Error("HISTORY_INCOMPLETE");
+	if (typeof round === "number" && round > bodies.length) throw new Error("ROUND_OUT_OF_RANGE");
+	if (!bodies.length) {
+		if (offset) throw new Error("OFFSET_OUT_OF_RANGE");
+		return noReply(s);
+	}
+	const selected = round === "all" ? bodies : [bodies[round === "last" ? bodies.length - 1 : round - 1]];
 	const content = selected.map((body) => ({
 		type: "text" as const,
 		text: body.slice(offset, input.limit ? offset + input.limit : undefined),
@@ -125,7 +157,8 @@ export function createSubagentMaster(options: Options): RuntimeToolDefinition {
 			label: "subagent_master",
 			description:
 				`${limits}Optional private helpers. QUEUE_FULL rejects the entire batch. ` +
-				"list_types discovers roles, capabilities and models. dispatch tasks [{type,summary,prompt,name?,model?,thinking_level?,scope?,todos?}] asynchronously; completion is reported automatically. list shows this session’s tasks. stop uses ids. append uses id,prompt, optional summary and mode queue (new round) or immediate (next safe point). result uses id and round last (default), all, or a 1-based number; returns only reply text.",
+				"list_types discovers roles, capabilities and models. dispatch tasks [{type,summary,prompt,name?,model?,thinking_level?,scope?,todos?}] asynchronously; completion is reported automatically. Do not poll. list shows this session’s tasks and result counts. stop uses ids. append uses id,prompt, optional summary and mode queue (new round) or immediate (next safe point). " +
+				"result uses id and round last (default), all, or a 1-based number. Returns only successful reply text; last remains available during or after unsuccessful follow-ups. With no replies, last/all report task status instead.",
 			modelOrder: CODING_AGENT_MODEL_TOOL_ORDER.subagentStart,
 			inputSchema: schema,
 			bindForTurn: () => ({ tool: tool(capture(), true), release: () => undefined }),
@@ -150,10 +183,13 @@ export function createSubagentMaster(options: Options): RuntimeToolDefinition {
 							return { ...summary(coordinator.interrupt(key)), already_terminal: terminal };
 						}),
 					);
+				if (action === "result" && id) {
+					await persistence.flush();
+					signal.throwIfAborted();
+				}
 				const target = id ? find(id) : undefined;
 				if (id && !target) throw new Error("NOT_FOUND");
 				if (action === "result" && target) {
-					await persistence.flush();
 					return result(input, target, persistence.readResults(target.id));
 				}
 				const snapshot = pinned ? bound : capture();

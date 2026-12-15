@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import type { HistoryEntry } from "@tengen/runtime-core";
 import type { IpcRenderer } from "electron";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +16,27 @@ const read = async () => ({ history: [first, last] });
 afterEach(() => vi.useRealTimers());
 
 describe("HistoryPreview", () => {
+	it("查看器预加载透传待办快照，不接收其他会话或取消订阅后的推送", async () => {
+		const item = { id: 1, content: "检查实现", status: "pending" as const };
+		const initial = { history: [first], todoItems: [item] };
+		const ipc = Object.assign(new EventEmitter(), {
+			invoke: async (channel: string) =>
+				channel === "tengen:session:viewer-open" ? initial : { subscriptionId: "child" },
+		});
+		const { session } = createSessionApi(ipc as unknown as IpcRenderer);
+		expect((await session.openViewer("child")).todoItems).toEqual([item]);
+		const updates: unknown[] = [];
+		const stop = await session.subscribeViewer("child", ({ todoItems }) => updates.push(todoItems ?? []));
+		const send = (id: string, data: unknown) => ipc.emit("tengen:session:viewer-event", {}, id, data);
+		send("parent", initial);
+		const done = { ...item, status: "done" };
+		send("child", { history: [first], todoItems: [done] });
+		send("child", { history: [first] });
+		stop();
+		send("child", initial);
+		expect(updates).toEqual([[done], []]);
+	});
+
 	it("sends no duplicate history through preload and consumes the preview once", async () => {
 		const preview = new HistoryPreview();
 		const ipc = {

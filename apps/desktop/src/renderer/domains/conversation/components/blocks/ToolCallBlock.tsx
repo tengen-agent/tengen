@@ -2,6 +2,7 @@ import { Button } from "@shared/components/ui/button";
 import { ToolActivityIcon } from "./ToolActivityIcon";
 import { CODEMODE_TOOL } from "@shared/conversation/codemode-details";
 import { toCodemodeRun } from "@shared/conversation/codemode-runs";
+import { subagentFailureDetail } from "@shared/lib/subagent-presentation";
 import type { ToolCallBlock } from "@shared/store/atoms";
 import { ToolCall } from "@tengen-agent/theme-ui/chat/ToolCallBlockView";
 import { Component, type ErrorInfo, type ReactNode, useEffect, useRef, useState } from "react";
@@ -242,6 +243,24 @@ function ToolSpecificContent({
 	block: ToolCallBlock;
 	projection: ReturnType<typeof projectToolCallBlock>;
 }) {
+	const { t } = useTranslation("chat");
+	const result = block.uiDetails?.subagentResult;
+	if (
+		block.toolName === "subagent_master" &&
+		block.args.action === "result" &&
+		block.status === "success" &&
+		!block.isError &&
+		result
+	) {
+		const text =
+			result.status === "failed"
+				? t("subagentCard.result.failed", {
+						reason: subagentFailureDetail(result, t),
+						interpolation: { escapeValue: false },
+					})
+				: t(`subagentCard.result.${result.status}`);
+		return <PlainToolResult text={text} />;
+	}
 	if (projection.showImagePreview) {
 		return (
 			<div className="grid gap-2 sm:grid-cols-2">

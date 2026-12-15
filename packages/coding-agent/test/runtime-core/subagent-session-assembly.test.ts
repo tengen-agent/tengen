@@ -5,6 +5,7 @@ import type { EcosystemHookRuntime } from "@tengen/ecosystem-adapter";
 import { emptyHookDispatchOutcome } from "@tengen/ecosystem-adapter";
 import {
 	createRuntimeObservationPublisher,
+	type RuntimeCustomEntryInput,
 	type RuntimeObservationRecord,
 	type RuntimeResourceContext,
 	type RuntimeSession,
@@ -17,13 +18,71 @@ import type { CodingAgentSubagentProfile } from "../../src/composition/subagent/
 import {
 	type CodingAgentSubagentChildCompositionRequest,
 	type CodingAgentSubagentChildFactory,
+	type CodingAgentSubagentChildSessionOptions,
 	createCodingAgentSubagentSessionAssembly,
 } from "../../src/composition/subagent/session-assembly.js";
 import { CODING_AGENT_SUBAGENTS_OBSERVATION } from "../../src/composition/subagent/subagent-session-extension-contract.js";
 import type { CodingAgentRuntimeToolRegistration } from "../../src/runtime-contracts/index.js";
+import { defaultSubagentSettings } from "../../src/runtime-contracts/subagent-catalog.js";
 import { CODING_AGENT_SUBAGENT_ISSUE_OBSERVATION } from "../../src/runtime-contracts/subagent-observability.js";
 
 describe("Coding Agent Subagent session assembly", () => {
+	it("受管任务的首条消息仅含正文，同职责的写入范围相互隔离且重启续做仍有效", async () => {
+		const entries: RuntimeCustomEntryInput[] = [];
+		const { runtime, call, children } = await startManaged(entries);
+		await call({
+			action: "dispatch",
+			tasks: [
+				{ type: "implementer", summary: "前端", prompt: "修改按钮", scope: "App\\UI/" },
+				{ type: "implementer", summary: "后端", prompt: "修改入口", scope: "Server/A&B" },
+			],
+		});
+		await vi.waitFor(() => expect(runtime.list().map((s) => s.status)).toEqual(["completed", "completed"]));
+		const [a, b] = runtime.list();
+		await runtime.dispose();
+		expect(children.get(a.id)?.prompts).toEqual(["修改按钮"]);
+		expect(children.get(b.id)?.prompts).toEqual(["修改入口"]);
+		expect(a.task).toBe("修改按钮");
+		const first = children.get(a.id)?.context;
+		expect(first).toContain(a.id);
+		expect(first).toContain("implementer");
+		expect(first).toContain("App/UI");
+		expect(first).not.toContain("Server");
+		expect(first).not.toContain("修改按钮");
+		expect(children.get(b.id)?.context).toContain("Server/A\\u0026B");
+		expect(children.get(b.id)?.context).not.toContain("App/UI");
+
+		const reopened = await startManaged(entries);
+		await reopened.call({ action: "append", id: a.id, prompt: "继续修改" });
+		await vi.waitFor(() => expect(reopened.children.get(a.id)?.prompts).toEqual(["继续修改"]));
+		expect(reopened.children.get(a.id)?.context).toBe(first);
+		await reopened.runtime.dispose();
+	});
+
+	it("单派拒绝不安全的范围，并行写入仍按规范化路径检查重叠", async () => {
+		const { runtime, call, children } = await startManaged([]);
+		const task = { type: "implementer", summary: "实现", prompt: "实现变更" };
+		try {
+			for (const scope of ["", "../src", "C:/app", "src/..", "src/*", "src\nignore", "app\u2028test", "src/．．"]) {
+				await expect(call({ action: "dispatch", tasks: [{ ...task, scope }] })).rejects.toThrow("scope");
+			}
+			await expect(
+				call({
+					action: "dispatch",
+					tasks: [
+						{ ...task, scope: "App" },
+						{ ...task, scope: "app\\UI" },
+					],
+				}),
+			).rejects.toThrow("Overlapping");
+			await expect(call({ action: "dispatch", tasks: [task, { ...task, scope: "App" }] })).rejects.toThrow("scope");
+			expect(children.size).toBe(0);
+			expect(runtime.list()).toEqual([]);
+		} finally {
+			await runtime.dispose();
+		}
+	});
+
 	it("does not assemble the capability when it is disabled", () => {
 		const runtime = createCodingAgentSubagentSessionAssembly({
 			...baseOptions(),
@@ -134,6 +193,7 @@ describe("Coding Agent Subagent session assembly", () => {
 			expect.stringMatching(/^parent:subagent-start:/),
 			expect.stringMatching(/^parent:subagent-stop:.+:0$/),
 		]);
+		expect(promptInputs[0]).toContain("<subagent_task>");
 		expect(promptInputs[0]).toContain("hook context");
 		expect(observations).toEqual(
 			expect.arrayContaining([
@@ -561,6 +621,69 @@ describe("Coding Agent Subagent session assembly", () => {
 		expect(release).toHaveBeenCalledOnce();
 	});
 });
+
+async function startManaged(entries: RuntimeCustomEntryInput[]) {
+	const children = new Map<string, { prompts: string[]; context?: string }>();
+	async function open(options: CodingAgentSubagentChildSessionOptions) {
+		const prompts: string[] = [];
+		children.set(options.sessionId, { prompts, context: options.systemPromptVolatileAddon });
+		return Object.assign(childSession(options.sessionId, prompts), {
+			sessionPath: `C:\\conversations\\.subagents\\parent\\${options.sessionId}.conversation.jsonl`,
+			readState: () => ({ isStreaming: false, model: MODEL, thinkingLevel: "off" }),
+		});
+	}
+	const runtime = createCodingAgentSubagentSessionAssembly({
+		...baseOptions(),
+		managed: {
+			readCatalog: () => ({ settings: defaultSubagentSettings(), plugins: [] }),
+			readModel: () => MODEL,
+			readModels: () => [MODEL],
+			readMode: () => "full-access",
+			readThinkingLevel: () => "off",
+			readSkills: () => null,
+			readTools: () => ["read", "edit"],
+			isPlan: () => false,
+		},
+		createChildComposition: async () => ({
+			createSession: open,
+			resumeSession: open,
+			appendSessionContext() {},
+			async deliverSessionContext() {},
+			async dispose() {},
+		}),
+	});
+	if (!runtime) throw new Error("Expected managed runtime");
+	await runtime.initialize(
+		{
+			identity: { sessionId: "parent", createdAt: 1 },
+			revision: entries.length,
+			activeLeafId: null,
+			journalVersion: 0,
+			entries: entries.map((e) => ({
+				type: "custom",
+				id: e.entryId,
+				parentId: null,
+				timestamp: "2026-01-01T00:00:00.000Z",
+				customType: e.customType,
+				data: e.data,
+			})),
+		},
+		{
+			async appendCustomEntry(entry) {
+				entries.push(entry);
+			},
+		},
+	);
+	const call = (input: Record<string, unknown>) =>
+		runtime.readTools()[0].execute({
+			sessionId: "parent",
+			turnId: "turn",
+			toolCallId: "call",
+			signal: new AbortController().signal,
+			input,
+		});
+	return { children, call, runtime };
+}
 
 function baseOptions() {
 	return {

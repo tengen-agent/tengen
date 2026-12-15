@@ -1,5 +1,5 @@
 import { Value } from "@sinclair/typebox/value";
-import { type Api, isAnthropicMessagesApi, type Model } from "@tengen/ai";
+import { type Api, isAnthropicMessagesApi, type Model, resolveEndpointBaseUrl } from "@tengen/ai";
 import {
 	type CodingAgentConfigurationValueResolver,
 	literalCodingAgentConfigurationValueResolver,
@@ -117,6 +117,7 @@ export function loadLocalModelConfig(
 				apiKey: provider.apiKey,
 				transportPreference: provider.transportPreference,
 				fineGrainedToolStreaming: provider.fineGrainedToolStreaming,
+				autoVersionPath: provider.autoVersionPath,
 				retiredModelIds: retired?.length ? new Set(retired.map((model) => model.id)) : undefined,
 			});
 			validProviders[name] = provider;
@@ -175,6 +176,7 @@ function parseModels(
 			if (!rawApi) continue;
 			if (IMAGE_ONLY_MODEL_APIS.has(rawApi.trim().toLowerCase())) continue;
 			addedForProvider = true;
+			const api = (API_TYPE_ALIASES[rawApi] ?? rawApi) as Api;
 			const providerHeaders = configurationValueResolver.resolveHeaders(provider.headers);
 			const modelHeaders = configurationValueResolver.resolveHeaders(definition.headers);
 			let headers = providerHeaders || modelHeaders ? { ...providerHeaders, ...modelHeaders } : undefined;
@@ -188,10 +190,10 @@ function parseModels(
 			models.push({
 				id: definition.id,
 				name: definition.name ?? definition.id,
-				api: (API_TYPE_ALIASES[rawApi] ?? rawApi) as Api,
+				api,
 				...endpointTransport(provider, rawApi),
 				provider: providerName,
-				baseUrl: provider.baseUrl as string,
+				baseUrl: resolveEndpointBaseUrl(api, provider.baseUrl as string, provider.autoVersionPath),
 				reasoning: definition.reasoning ?? Boolean(definition.reasoningLevels?.length),
 				...(isAnthropicMessagesApi(rawApi) && definition.thinkingProtocol
 					? { thinkingProtocol: definition.thinkingProtocol }

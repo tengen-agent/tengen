@@ -71,11 +71,20 @@ function conversation(turns: number): ChatConversationItem[] {
 }
 
 /** 像会话页一样把跳转结果回灌给时间线，并把当前所在的消息位置显示出来供断言。 */
-function NavigableTimeline({ initialIndex = 0, turns = 8 }: { initialIndex?: number; turns?: number }) {
-	const [activeIndex, setActiveIndex] = useState(initialIndex);
+function NavigableTimeline({
+	initialIndex = 0,
+	turns = 8,
+	messages = conversation(turns),
+}: {
+	initialIndex?: number;
+	turns?: number;
+	messages?: readonly ChatConversationItem[];
+}) {
+	const [target, setActiveIndex] = useState<number>();
+	const activeIndex = target ?? initialIndex;
 	return (
 		<>
-			<MessageTimeline activeMessageIndex={activeIndex} messages={conversation(turns)} onNavigate={setActiveIndex} />
+			<MessageTimeline activeMessageIndex={activeIndex} messages={messages} onNavigate={setActiveIndex} />
 			<output aria-label="Active message">{activeIndex}</output>
 		</>
 	);
@@ -107,9 +116,46 @@ function activeMessage(): string | null {
 }
 
 describe("MessageTimeline", () => {
-	it("stays hidden below the long-conversation threshold", () => {
-		render(<MessageTimeline activeMessageIndex={0} messages={conversation(7)} onNavigate={vi.fn()} />);
-		expect(screen.queryByRole("button", { name: "View questions" })).toBeNull();
+	it("shows the first question before a reply and jumps back from the active long answer", async () => {
+		const question = createConversationUserMessage({ id: "q", text: "Review the changes" });
+		const { rerender } = render(<NavigableTimeline messages={[]} />);
+		expect(screen.queryByRole("navigation")).toBeNull();
+		rerender(<NavigableTimeline messages={[question]} />);
+		expect(screen.getByRole("button", { name: "View questions" })).toBeTruthy();
+		const reply = createConversationAgentMessage({ id: "a", text: "Long answer. ".repeat(2000), blocks: [] });
+		rerender(<NavigableTimeline initialIndex={1} messages={[question, reply]} />);
+		expect(activeMessage()).toBe("1");
+		const tick = screen.getByRole("button", { name: "Jump to Review the changes" });
+		expect(tick.getAttribute("aria-current")).toBe("location");
+		await userEvent.click(tick);
+		expect(activeMessage()).toBe("0");
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("keeps only user ticks but can still search replies preceding the first input", async () => {
+		const rows: ChatConversationItem[] = [
+			{ id: "compact", kind: "event", event: { kind: "compaction", summary: "summary" } },
+			createConversationAgentMessage({ id: "a", text: "Introduction", blocks: [] }),
+		];
+		const { rerender } = render(<NavigableTimeline initialIndex={1} messages={rows} />);
+		expect(screen.queryByRole("navigation")).toBeNull();
+		const input = createConversationUserMessage({ id: "u", text: "" });
+		rerender(<NavigableTimeline messages={[...rows, input]} />);
+		expect(screen.getAllByRole("button", { name: /^Jump to / })).toHaveLength(1);
+		const user = userEvent.setup();
+		await user.click(screen.getByRole("button", { name: "Jump to (No text)" }));
+		expect(activeMessage()).toBe("2");
+		await user.click(screen.getByRole("button", { name: "View questions" }));
+		await user.type(screen.getByRole("searchbox"), "intro{Enter}");
+		expect(activeMessage()).toBe("1");
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("navigates between questions in a short conversation", async () => {
+		render(<NavigableTimeline turns={7} initialIndex={13} />);
+		expect(screen.getAllByRole("button", { name: /^Jump to / })).toHaveLength(7);
+		await userEvent.click(screen.getByRole("button", { name: "Jump to Question 2" }));
+		expect(activeMessage()).toBe("4");
 	});
 
 	it("keeps the question list closed until the outline is opened", () => {

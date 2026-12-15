@@ -1,5 +1,12 @@
 import type { Usage } from "@tengen/ai/protocol";
+import type { TodoItem } from "@tengen/coding-agent/session-extensions";
 import type { HistoryEntry, HistoryWindowVersion, TurnFileChangesRecord } from "@tengen/runtime-core";
+
+/** 查看器每次推送完整快照，缺少 todoItems 表示本次没有可用待办，不能沿用上次数据。 */
+export interface SessionViewerSnapshot {
+	readonly history: HistoryEntry[];
+	readonly todoItems?: readonly TodoItem[];
+}
 
 export function conversationAssistantMessageId(turnId: string, segment: number): string {
 	return `assistant:${turnId}:${segment}`;

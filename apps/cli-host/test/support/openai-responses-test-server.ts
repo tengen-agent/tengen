@@ -66,7 +66,7 @@ export async function startOpenAiResponsesTestServer(
 		resolveHeldRequestStarted = resolve;
 	});
 	const server = createServer(async (request, response) => {
-		if (request.method !== "POST" || request.url !== "/responses") {
+		if (request.method !== "POST" || request.url !== "/v1/responses") {
 			response.writeHead(404).end();
 			return;
 		}
@@ -117,7 +117,7 @@ export async function startOpenAiResponsesTestServer(
 		throw new Error("Expected OpenAI Responses test server TCP address");
 	}
 	return {
-		baseUrl: `http://127.0.0.1:${address.port}`,
+		baseUrl: `http://127.0.0.1:${address.port}/v1`,
 		get requests() {
 			return requests;
 		},

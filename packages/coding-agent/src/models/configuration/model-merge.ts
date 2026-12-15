@@ -5,6 +5,7 @@ import {
 	type ModelTransportPreference,
 	type OpenAICompletionsCompat,
 	type OpenAIResponsesCompat,
+	resolveEndpointBaseUrl,
 } from "@tengen/ai";
 import {
 	type CodingAgentConfigurationValueResolver,
@@ -17,6 +18,7 @@ export interface ProviderOverride {
 	readonly api?: string;
 	readonly transportPreference?: ModelTransportPreference;
 	readonly fineGrainedToolStreaming?: boolean;
+	readonly autoVersionPath?: boolean;
 	readonly retiredModelIds?: ReadonlySet<string>;
 	readonly baseUrl?: string;
 	readonly headers?: Readonly<Record<string, string>>;
@@ -50,7 +52,9 @@ export function applyProviderAndModelOverrides(
 				model = {
 					...model,
 					...endpointTransport(providerOverride, model.api),
-					baseUrl: providerOverride.baseUrl ?? model.baseUrl,
+					baseUrl: providerOverride.baseUrl
+						? resolveEndpointBaseUrl(model.api, providerOverride.baseUrl, providerOverride.autoVersionPath)
+						: model.baseUrl,
 					headers: headers ? { ...model.headers, ...headers } : model.headers,
 				};
 			}

@@ -456,46 +456,24 @@ describe("AgentSession 队列生命周期（ADR-0060）", () => {
 		expect(snapshot.entries).toHaveLength(0);
 	});
 
-	it("sendQueuedNow 在 running 时打断当前 turn，并立刻以该条目开新 turn；其余条目保持可消费", async () => {
-		const runs: Array<{ input: unknown; signal: AbortSignal }> = [];
-		const runTurn = vi.fn(
-			(_identity: unknown, input: { message?: { content?: unknown } } | undefined, signal: AbortSignal) => {
-				runs.push({ input, signal });
-				if (runs.length === 1) {
-					return new Promise<TurnResult>((resolve) => {
-						signal.addEventListener("abort", () => resolve(cancelledTurn("turn-1")));
-					});
-				}
-				return Promise.resolve(completedTurn("turn-2"));
-			},
-		);
-		const pipeline = {
-			createSession: vi.fn(async (): Promise<StoredConversation> => conversation()),
-			run: runTurn,
-			continue: vi.fn(async () => completedTurn("turn-continuation")),
-			recordContext: vi.fn(async () => {}),
-		} as unknown as TurnPipeline;
-		const session = await createAgentSession({ id: "s", pipeline });
+	it("空闲时立即发送指定消息会直接开启新回合，解除暂停且保留其他消息", async () => {
+		const fixture = createFixture();
+		const session = await createAgentSession({ id: "s", pipeline: fixture.pipeline });
+		session.restoreQueue({
+			paused: true,
+			entries: [
+				{ id: "later", behavior: "followUp", input: { message: userMessage("stay queued") } },
+				{ id: "now", behavior: "followUp", input: { message: userMessage("jump the queue") } },
+			],
+		});
 
-		const active = session.send({ message: userMessage("first") });
-		await vi.waitFor(() => expect(runTurn).toHaveBeenCalledOnce());
-		const queuedA = await session.send({ message: userMessage("jump the queue") }, { streamingBehavior: "followUp" });
-		await session.send({ message: userMessage("stay queued") }, { streamingBehavior: "followUp" });
-		if (queuedA.status !== "queued" || !queuedA.id) throw new Error("expected queued receipt with id");
-
-		const result = await session.sendQueuedNow(queuedA.id);
-
-		expect(result.status).toBe("started");
-		await expect(active).resolves.toMatchObject({ status: "cancelled" });
-		if (result.status === "started") {
-			await expect(result.turn).resolves.toMatchObject({ status: "completed" });
-		}
-		expect(runTurn).toHaveBeenCalledTimes(2);
-		const secondInput = runs[1]?.input as { message?: { content?: unknown } };
-		expect(secondInput.message?.content).toBe("jump the queue");
+		const result = await session.sendQueuedNow("now");
+		if (result.status !== "started") throw new Error("expected an immediate turn while idle");
+		await expect(result.turn).resolves.toMatchObject({ status: "completed" });
+		expect(fixture.runTurn.mock.calls[0]?.[1].message.content).toBe("jump the queue");
 		const snapshot = session.listQueue();
 		expect(snapshot.paused).toBe(false);
-		expect(snapshot.entries.map((entry) => entry.input.message?.content)).toEqual(["stay queued"]);
+		expect(snapshot.entries.map((entry) => entry.id)).toEqual(["later"]);
 	});
 
 	it("自然完成的 turn 不触发暂停，队列保持可消费", async () => {

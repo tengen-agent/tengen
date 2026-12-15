@@ -11,6 +11,7 @@ import {
 	serializeHeadersJson,
 } from "./provider-headers";
 import { EndpointTransportField } from "./EndpointTransportField";
+import { EndpointVersionPathField } from "./EndpointVersionPathField";
 import { buildModelApiOptions, REMOVED_CODEX_API } from "./model-api-options";
 import type { ProviderFormState } from "./useModelsSettingsModel";
 
@@ -153,6 +154,13 @@ export function ModelsProviderForm({
 				api={form.api}
 				value={form}
 				onChange={(patch) => setForm((current) => ({ ...current, ...patch }))}
+				disabled={saving}
+			/>
+			<EndpointVersionPathField
+				api={form.api}
+				baseUrl={form.baseUrl}
+				value={form.autoVersionPath}
+				onChange={(autoVersionPath) => setForm((current) => ({ ...current, autoVersionPath }))}
 				disabled={saving}
 			/>
 		</ModelsProviderFormView>

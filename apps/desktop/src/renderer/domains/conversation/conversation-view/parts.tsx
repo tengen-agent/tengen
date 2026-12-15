@@ -326,10 +326,7 @@ export function ConversationFooter({ children }: { readonly children?: ReactNode
 	);
 }
 
-/**
- * Floating question index on the left edge of the conversation. It needs no
- * message-column width; below 52rem the column fills the area and it hides.
- */
+/** 首屏消息就绪后挂载提问导航，避免在切换会话时阻塞正文。 */
 export function ConversationTimelineRail() {
 	const { model, activeIndex } = useConversationViewport("Conversation.TimelineRail");
 	if (!model.deferredContentReady) return null;

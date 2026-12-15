@@ -25,6 +25,7 @@ export interface SubagentSnapshot {
 	readonly endedAt?: number;
 	readonly finalText?: string;
 	readonly errorMessage?: string;
+	readonly errorCode?: string;
 	readonly usage: SubagentUsageSnapshot;
 	readonly generation: number;
 	readonly title?: string;
@@ -65,10 +66,15 @@ export interface SubagentChildEvent {
 	readonly type: "agent_start" | "agent_end";
 }
 
+export type SubagentPromptOutcome =
+	| { readonly status: "completed" | "queued" | "cancelled" }
+	| { readonly status: "failed"; readonly error: unknown };
+
 export interface SubagentChildHandle {
 	readonly sessionId: string;
 	readonly sessionFile?: string;
-	prompt(text: string): Promise<void>;
+	/** 旧句柄可返回 void；有回执时以回执而非提前发出的生命周期事件裁决本轮。 */
+	prompt(text: string): Promise<void> | Promise<SubagentPromptOutcome>;
 	sendMessage(text: string): Promise<void>;
 	/** 只有当前轮确实消费才返回 true；false 保证本轮不会再消费，由调度器排队。 */
 	tryInject?(message: string): Promise<boolean>;

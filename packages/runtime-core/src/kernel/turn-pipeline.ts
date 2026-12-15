@@ -227,6 +227,7 @@ export class TurnPipeline {
 	): Promise<TurnResult | HandledSessionInputResult> {
 		const identity = normalizeSessionIdentity(sessionIdentity);
 		const turnId = this.idGenerator.next("turn");
+		inputQueue?.boundary?.begin(turnId);
 		const state: MutableTurnState = {
 			sessionId: identity.sessionId,
 			identity,
@@ -660,6 +661,7 @@ export class TurnPipeline {
 
 			await this.enterStage(state.sessionId, turnId, "finalization");
 			await this.appendRuntimeContext(turnId, state, signal);
+			if (inputQueue?.boundary?.stopRequested) throw new DOMException("Stopped at checkpoint", "AbortError");
 			await this.append(state, signal, [
 				{
 					type: "turn.completed",
@@ -679,7 +681,8 @@ export class TurnPipeline {
 			};
 		} catch (error) {
 			if (signal.aborted || isAbortError(error)) {
-				const reason = abortReason(signal);
+				const reason =
+					!signal.aborted && inputQueue?.boundary?.stopRequested ? "Stopped at checkpoint" : abortReason(signal);
 				const terminalResult = await this.appendTerminalSafely(turnId, state, {
 					type: "turn.cancelled",
 					sessionId: state.sessionId,

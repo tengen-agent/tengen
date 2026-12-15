@@ -52,7 +52,8 @@ export function ActivityPanel(props: ActivityPanelProps): JSX.Element {
 		pluginScenario,
 	});
 
-	const contextValue = useMemo(() => ({ workspace, knowledgeHistory }), [workspace, knowledgeHistory]);
+	const { viewerTodos } = props;
+	const contextValue = useMemo(() => ({ workspace, knowledgeHistory, viewerTodos }), [workspace, knowledgeHistory, viewerTodos]);
 	useMountedActivityWorkspace(workspace);
 
 	return (

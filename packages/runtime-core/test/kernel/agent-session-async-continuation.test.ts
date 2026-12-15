@@ -475,6 +475,228 @@ describe("AgentSession asynchronous continuation", () => {
 	});
 });
 
+describe("AgentSession 模型请求间安全检查点", () => {
+	it("生成时点发指定消息不打断当前请求，整批工具完成后在同一回合优先发送且不重复", async () => {
+		const run = await startCheckpointTurn();
+		await run.enqueue("later");
+		const id = await run.enqueue("priority");
+		expect(await run.session.sendQueuedNow(id)).toEqual({ status: "promoted" });
+		expect(await run.session.sendQueuedNow(id)).toEqual({ status: "promoted" });
+		expect(run.session.listQueue().entries).toHaveLength(2);
+		expect(run.snapshots.at(-1)?.entries.find((entry) => entry.id === id)?.pendingAtCheckpoint).toBe(true);
+		expect(run.signal.aborted).toBe(false);
+		expect(run.contexts).toHaveLength(1);
+
+		run.finishWithTools();
+		await expect(run.active).resolves.toMatchObject({ status: "completed", turnId: run.turnId });
+		expect(run.tools).toEqual(["first", "second"]);
+		expect(run.contexts).toHaveLength(3);
+		expect(run.contexts[1]?.slice(-3)).toMatchObject([
+			{ role: "toolResult", toolCallId: "a", isError: false },
+			{ role: "toolResult", toolCallId: "b", isError: false },
+			{ role: "user", content: "priority" },
+		]);
+		expect(run.contexts[2]?.at(-1)).toMatchObject({ role: "user", content: "later" });
+		const stored = await run.repository.load(run.session.id);
+		expect(stored.events.filter((event) => event.type === "turn.started")).toHaveLength(1);
+		expect(
+			stored.events.filter((event) => event.type === "message.appended" && event.message.role === "user"),
+		).toMatchObject([
+			{ message: { content: "start" } },
+			{ messageId: "message-priority" },
+			{ messageId: "message-later" },
+		]);
+		expect(run.session.listQueue().entries).toEqual([]);
+	});
+
+	it("纯文本回复结束时只插入未撤回的点发消息", async () => {
+		const run = await startCheckpointTurn();
+		const recalled = await run.enqueue("recall");
+		const sent = await run.enqueue("send");
+		await run.session.sendQueuedNow(recalled);
+		expect(run.session.recallQueued(recalled)?.input.request?.displayText).toBe("recall");
+		expect(await run.session.sendQueuedNow(recalled)).toEqual({ status: "missing" });
+		await run.session.sendQueuedNow(sent);
+		run.finishText();
+		await expect(run.active).resolves.toMatchObject({ status: "completed", turnId: run.turnId });
+		expect(run.signal.aborted).toBe(false);
+		expect(run.contexts).toHaveLength(2);
+		expect(run.contexts[1]).toMatchObject([
+			{ role: "user", content: "start" },
+			{ role: "assistant", content: [{ text: "complete" }] },
+			{ role: "user", content: "send" },
+		]);
+	});
+
+	it("多条点发按点击顺序分次消费，普通消息仍在最后", async () => {
+		const run = await startCheckpointTurn();
+		await run.enqueue("later");
+		const second = await run.enqueue("second");
+		const first = await run.enqueue("first");
+		await run.session.sendQueuedNow(first);
+		await run.session.sendQueuedNow(second);
+		run.finishText();
+		await expect(run.active).resolves.toMatchObject({ status: "completed", turnId: run.turnId });
+		expect(run.contexts.map((context) => context.at(-1)?.content)).toEqual(["start", "first", "second", "later"]);
+	});
+
+	it("在点发消息准备期间撤回，已完成的纯文本回复不会被无输入的请求重复生成", async () => {
+		let recalled: string | undefined;
+		const run = await startCheckpointTurn({
+			beforeQueuedInput: () => {
+				recalled = run.session.recallQueued(id)?.input.request?.displayText;
+			},
+		});
+		const id = await run.enqueue("recall");
+		await run.session.sendQueuedNow(id);
+		run.finishText();
+		await expect(run.active).resolves.toMatchObject({ status: "completed" });
+		expect(recalled).toBe("recall");
+		expect(run.session.listQueue().entries).toEqual([]);
+		expect(run.contexts).toHaveLength(1);
+	});
+
+	it("点发消息准备失败时不丢失原始请求，也不会向模型发送不完整输入", async () => {
+		const run = await startCheckpointTurn({
+			beforeQueuedInput: () => {
+				throw new Error("attachment is unavailable");
+			},
+		});
+		const id = await run.enqueue("keep");
+		await run.session.sendQueuedNow(id);
+		run.finishText();
+		await expect(run.active).resolves.toMatchObject({ status: "failed" });
+		expect(run.contexts).toHaveLength(1);
+		expect(run.session.listQueue()).toMatchObject({ paused: true, entries: [{ id }] });
+		expect(run.session.recallQueued(id)?.input.request).toMatchObject({
+			messageId: "message-keep",
+			payload: { text: "keep" },
+		});
+	});
+
+	it("首次停止优先于已点发的消息，串行工具全部执行并落盘后才停止，暂停余下队列", async () => {
+		const run = await startCheckpointTurn();
+		const id = await run.enqueue("keep");
+		await run.session.sendQueuedNow(id);
+		expect(run.session.activeTurnId).toBe(run.turnId);
+		const pending = expect(run.session.requestContinuation()).rejects.toMatchObject({ code: "turn_interrupted" });
+		expect(run.session.requestStopAtCheckpoint(run.turnId)).toBe("requested");
+		expect(run.session.requestStopAtCheckpoint(run.turnId)).toBe("already_requested");
+		await pending;
+		await expect(run.session.requestContinuation()).rejects.toMatchObject({ code: "turn_interrupted" });
+		expect(run.snapshots.at(-1)?.stopRequestedTurnId).toBe(run.turnId);
+		expect(run.signal.aborted).toBe(false);
+
+		run.finishWithTools();
+		await expect(run.active).resolves.toMatchObject({ status: "cancelled", turnId: run.turnId });
+		expect(run.signal.aborted).toBe(false);
+		expect(run.tools).toEqual(["first", "second"]);
+		expect(run.contexts).toHaveLength(1);
+		const stored = await run.repository.load(run.session.id);
+		expect(stored.messages).toMatchObject([
+			{ role: "user", content: "start" },
+			{ role: "assistant", stopReason: "toolUse" },
+			{ role: "toolResult", toolCallId: "a", isError: false },
+			{ role: "toolResult", toolCallId: "b", isError: false },
+		]);
+		expect(stored.events.at(-1)).toMatchObject({ type: "turn.cancelled", turnId: run.turnId });
+		// turn.cancelled 自带 aborted → agent_end，不能提前发出一次自然结束。
+		expect(
+			run.events.filter(
+				(event) =>
+					event.type === "session.observation" &&
+					event.observation.type === "lifecycle" &&
+					event.observation.phase === "agent_end",
+			),
+		).toEqual([]);
+		expect(run.session.activeTurnId).toBeUndefined();
+		expect(run.session.requestStopAtCheckpoint(run.turnId)).toBe("idle");
+		const queue = run.session.listQueue();
+		expect(queue).toMatchObject({ paused: true, entries: [{ id }] });
+		expect(queue.stopRequestedTurnId).toBeUndefined();
+		expect(queue.entries[0]?.pendingAtCheckpoint).not.toBe(true);
+	});
+
+	it("纯文本安全停止保留完整回复，不消费压缩屏障及后续消息，下一次显式输入可用", async () => {
+		const run = await startCheckpointTurn();
+		const operation = run.session.queueOperation({ type: "context.compact" });
+		const after = await run.enqueue("after");
+		expect(await run.session.sendQueuedNow(after)).toEqual({ status: "missing" });
+		expect(run.session.requestStopAtCheckpoint(run.turnId)).toBe("requested");
+		run.finishText();
+		await expect(run.active).resolves.toMatchObject({ status: "cancelled" });
+		expect(run.signal.aborted).toBe(false);
+		expect(run.session.listQueue()).toMatchObject({ paused: true, entries: [{ id: operation.id }, { id: after }] });
+		expect(run.contexts).toHaveLength(1);
+
+		await expect(run.session.sendRequest(inputRequest("next"))).resolves.toMatchObject({ status: "completed" });
+		expect(run.contexts).toHaveLength(2);
+		expect(run.contexts[1]).toMatchObject([
+			{ role: "user", content: "start" },
+			{ role: "assistant", stopReason: "stop", content: [{ text: "complete" }] },
+			{ role: "user", content: "next" },
+		]);
+	});
+
+	it("下一次请求仍在准备上下文时收到停止，不能再调用模型", async () => {
+		let stopResult: string | undefined;
+		const run = await startCheckpointTurn({
+			beforeNextRequest: () => {
+				stopResult = run.session.requestStopAtCheckpoint(run.turnId);
+			},
+		});
+		run.finishWithTools();
+		await expect(run.active).resolves.toMatchObject({ status: "cancelled" });
+		expect(stopResult).toBe("requested");
+		expect(run.tools).toEqual(["first", "second"]);
+		expect(run.contexts).toHaveLength(1);
+	});
+
+	it("下一轮凭证解析期间点发：废弃旧上下文，不向 Provider 发送过期请求", async () => {
+		let handled = false;
+		const run = await startCheckpointTurn({
+			beforeNextProvider: async () => {
+				if (handled) return;
+				handled = true;
+				await run.session.sendQueuedNow(id);
+			},
+		});
+		const id = await run.enqueue("amend");
+		run.finishWithTools();
+		await expect(run.active).resolves.toMatchObject({ status: "completed", turnId: run.turnId });
+		expect(run.contexts).toHaveLength(2);
+		expect(run.contexts[1]?.at(-1)).toMatchObject({ role: "user", content: "amend" });
+		expect(run.session.pendingMessageCount).toBe(0);
+	});
+
+	it("等待停止期间模型返回错误：保留真实错误，回合取消且不再请求", async () => {
+		const run = await startCheckpointTurn();
+		expect(run.session.requestStopAtCheckpoint(run.turnId)).toBe("requested");
+		run.fail();
+		await expect(run.active).resolves.toMatchObject({ status: "cancelled", turnId: run.turnId });
+		expect(run.signal.aborted).toBe(false);
+		expect(run.contexts).toHaveLength(1);
+		const stored = await run.repository.load(run.session.id);
+		expect(stored.messages.at(-1)).toMatchObject({ role: "assistant", stopReason: "error", errorMessage: "offline" });
+	});
+
+	it("等待安全停止时再次强制取消会立即终止提供商流，保留未发送输入", async () => {
+		const run = await startCheckpointTurn();
+		const id = await run.enqueue("keep");
+		expect(run.session.requestStopAtCheckpoint("old-turn")).toBe("stale");
+		expect(run.session.listQueue().stopRequestedTurnId).toBeUndefined();
+		expect(run.session.requestStopAtCheckpoint(run.turnId)).toBe("requested");
+		expect(run.signal.aborted).toBe(false);
+		const cancelling = run.session.cancel("user forced stop");
+		expect(run.signal.aborted).toBe(true);
+		await cancelling;
+		await expect(run.active).resolves.toMatchObject({ status: "cancelled" });
+		expect(run.contexts).toHaveLength(1);
+		expect(run.session.listQueue()).toMatchObject({ paused: true, entries: [{ id }] });
+		expect(run.session.listQueue().stopRequestedTurnId).toBeUndefined();
+	});
+});
+
 function createFixture(options: { readonly blockRun?: boolean } = {}) {
 	let completeRun = (_result: TurnResult = completedTurn("turn-run")) => {};
 	const runResult = options.blockRun
@@ -606,7 +828,98 @@ function recordedStream(message: AssistantMessage): AssistantMessageEventStream 
 	return stream;
 }
 
+// 只挂起第一个模型请求，后续请求自然完成；所有状态和历史均由真实 Kernel 产生。
+async function startCheckpointTurn(
+	options: {
+		beforeNextRequest?: () => void;
+		beforeQueuedInput?: () => void;
+		beforeNextProvider?: () => Promise<void>;
+	} = {},
+) {
+	const stream = new AssistantMessageEventStream();
+	const contexts: Message[][] = [];
+	const snapshots: SessionInputQueueSnapshot[] = [];
+	const tools: string[] = [];
+	let started!: (signal: AbortSignal) => void;
+	const firstRequest = new Promise<AbortSignal>((resolve) => {
+		started = resolve;
+	});
+	const harness = createRealSessionHarness({
+		beforeNextRequest: options.beforeNextRequest,
+		resolveApiKey: async () => {
+			if (contexts.length) await options.beforeNextProvider?.();
+			return undefined;
+		},
+		responses: (_model, context, options) => {
+			contexts.push([...context.messages]);
+			if (contexts.length > 1) return recordedStream(assistantMessage([{ type: "text", text: "done" }]));
+			const signal = options?.signal;
+			if (!signal) throw new Error("expected a provider cancellation signal");
+			const partial = assistantMessage([{ type: "text", text: "partial" }]);
+			stream.push({ type: "start", partial });
+			signal.addEventListener(
+				"abort",
+				() => stream.push({ type: "error", reason: "aborted", error: { ...partial, stopReason: "aborted" } }),
+				{ once: true },
+			);
+			started(signal);
+			return stream;
+		},
+		executeTool: async ({ step }) => {
+			tools.push(String(step));
+			return { content: [{ type: "text", text: `done:${step}` }] };
+		},
+		onQueueChange: (snapshot) => snapshots.push(snapshot),
+		inputRequestPreparer: {
+			prepare: async (request, context) => {
+				if (context.queueing) options.beforeQueuedInput?.();
+				return { action: "continue", input: { message: userMessage(request.displayText) } };
+			},
+		},
+	});
+	await harness.init();
+	const { session } = harness;
+	const active = session.sendRequest(inputRequest("start"));
+	const signal = await firstRequest;
+	const turnId = harness.events.find((event) => event.type === "turn.started")?.turnId;
+	if (!turnId) throw new Error("expected turn.started before the first request");
+	return {
+		...harness,
+		active,
+		signal,
+		turnId,
+		contexts,
+		snapshots,
+		tools,
+		async enqueue(text: string) {
+			const receipt = await session.sendRequest(
+				{ ...inputRequest(text), messageId: `message-${text}` },
+				{ streamingBehavior: "followUp" },
+			);
+			if (receipt.status !== "queued" || !receipt.id) throw new Error("expected a queue receipt");
+			return receipt.id;
+		},
+		fail() {
+			stream.push({
+				type: "error",
+				reason: "error",
+				error: { ...assistantMessage([], "error"), errorMessage: "offline" },
+			});
+		},
+		finishText() {
+			stream.push({ type: "done", reason: "stop", message: assistantMessage([{ type: "text", text: "complete" }]) });
+		},
+		finishWithTools() {
+			const calls = [toolCall("a", "work", { step: "first" }), toolCall("b", "work", { step: "second" })];
+			stream.push({ type: "done", reason: "toolUse", message: assistantMessage(calls, "toolUse") });
+		},
+	};
+}
+
 function createRealSessionHarness(options: {
+	readonly beforeNextRequest?: () => void;
+	readonly resolveApiKey?: () => Promise<undefined>;
+	readonly inputRequestPreparer?: RuntimeSnapshot["inputRequestPreparer"];
 	readonly responses: NonNullable<ConstructorParameters<typeof AgentCoreTurnEngine>[0]["streamFn"]>;
 	readonly executeTool?: (input: Record<string, unknown>) => Promise<{ content: [{ type: "text"; text: string }] }>;
 	readonly onQueueChange?: (snapshot: SessionInputQueueSnapshot) => void;
@@ -667,11 +980,13 @@ function createRealSessionHarness(options: {
 	const idGenerator: IdGenerator = { next: () => `turn-${++turnCounter}` };
 	const contextStrategy: ContextStrategy = {
 		async prepare(input) {
+			if (input.reason === "model_call" && input.modelCallIndex === 1) options.beforeNextRequest?.();
 			return { messages: input.messages, estimatedTokens: input.messages.length * 10 };
 		},
 	};
 	const snapshot: RuntimeSnapshot = {
 		id: "snapshot-1",
+		inputRequestPreparer: options.inputRequestPreparer,
 		instructions: [{ id: "base", content: "You are helpful.", priority: 10 }],
 		tools: new Map(
 			options.executeTool
@@ -702,6 +1017,7 @@ function createRealSessionHarness(options: {
 		turnEngine: new AgentCoreTurnEngine({
 			model: testModel(),
 			streamFn: options.responses,
+			resolveApiKey: options.resolveApiKey,
 		}),
 		eventSink,
 		clock,

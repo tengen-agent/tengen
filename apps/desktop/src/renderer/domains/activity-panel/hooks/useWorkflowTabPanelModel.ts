@@ -66,7 +66,7 @@ export function useWorkflowTabPanelModel() {
 
 	const items: WorkflowSwitcherItem[] = scoped.map(({ key, item: task }) => {
 		const meta = workflowStatusMeta(task.status, t);
-		const error = subagentErrorPresentation(task.errorMessage, t);
+		const error = subagentErrorPresentation(task, t);
 		const { role } = subagentIdentity(task, t);
 		const metrics = subagentMetrics(task, now, t);
 		return {

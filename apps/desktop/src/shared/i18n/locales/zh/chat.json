@@ -96,7 +96,10 @@
 			"errorPermission": "权限受限",
 			"errorContext": "上下文超限",
 			"errorConnection": "连接中断",
-			"errorExecution": "执行失败"
+			"errorExecution": "执行失败",
+			"errorContinuation": "续做失败",
+			"errorBusy": "上一轮会话尚未结束，无法启动本轮任务。",
+			"errorUnknown": "未能获取具体失败原因。"
 		},
 		"batchProgress": {
 			"notFound": "未找到批量任务项目"
@@ -677,6 +680,7 @@
 			"queuePausedDesc": "已暂停 · {{count}} 条待发",
 			"queueResume": "继续发送",
 			"queueSendNow": "立即发送",
+			"queueWaiting": "等待当前步骤完成",
 			"queueEditOverwriteBody": "输入框中已有内容。撤回这条排队消息进行修改将覆盖当前草稿。"
 		},
 		"permission": {
@@ -1212,7 +1216,11 @@
 	},
 	"sendButton": {
 		"sendMessage": "发送消息",
-		"stopGenerating": "停止生成"
+		"stopGenerating": "停止生成",
+		"stopAtCheckpoint": "当前步骤完成后停止",
+		"forceStop": "正在等待当前步骤完成，再次点击立即中断",
+		"forcing": "正在立即中断",
+		"stopFailed": "未能停止当前任务，请重试。"
 	},
 	"sessionOpenFailed": {
 		"title": "对话没能打开",
@@ -1231,6 +1239,15 @@
 		"queueTime": "排队 {{duration}}",
 		"progress": "待办 {{progress}}",
 		"rounds": "{{count}} 轮结果",
+		"retained": "已保留 {{count}} 轮结果",
+		"result": {
+			"queued": "子代理正在排队，完成后将自动通知。",
+			"pending": "子代理正在启动，完成后将自动通知。",
+			"running": "子代理仍在执行，完成后将自动通知。",
+			"completed": "子代理已完成，但没有返回正文。",
+			"interrupted": "子代理已中断，没有可用结果。",
+			"failed": "子代理执行失败，未产生可用结果。原因：{{reason}}"
+		},
 		"queued": "待执行 {{count}} 项",
 		"actions": {
 			"dispatch": "派发子代理",

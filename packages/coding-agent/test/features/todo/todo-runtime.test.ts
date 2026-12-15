@@ -6,6 +6,7 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { CodingAgentTodoRuntime } from "../../../src/features/todo/todo-runtime.js";
 import { createCodingAgentTodoRuntimeToolRegistration } from "../../../src/features/todo/todo-tool-feature.js";
+import { readConversationTodoItems } from "../../../src/public-api/session-extensions.js";
 
 describe("CodingAgentTodoRuntime", () => {
 	it("shares one store across Runtime Tool, persistence and Controller", async () => {
@@ -54,10 +55,40 @@ describe("CodingAgentTodoRuntime", () => {
 				lockedBy: null,
 			},
 		});
+		expect(readConversationTodoItems(document)).toEqual(runtime.readItems());
 		expect(runtime.clear()).toBe(true);
 		await runtime.flush();
 		expect(runtime.readItems()).toEqual([]);
+		expect(readConversationTodoItems(document)).toEqual([]);
 		await runtime.dispose();
+	});
+
+	it("只读查看器只读取活动分支最新的数组或带锁快照，不改写缓存中的文档", () => {
+		const root = createEmptyConversationDocument({ sessionId: "child", createdAt: 1 });
+		expect(readConversationTodoItems(root)).toEqual([]);
+		const legacy = [{ id: 1, content: "检查", status: "pending" }];
+		const locked = [{ id: 1, content: "检查", status: "in_progress" }];
+		const first = applyConversationDocumentCommand(root, {
+			type: "custom.append",
+			entryId: "legacy",
+			customType: "todo_snapshot",
+			data: legacy,
+			timestamp: "2026-07-28T00:00:00.000Z",
+		}).document;
+		const second = applyConversationDocumentCommand(first, {
+			type: "custom.append",
+			entryId: "locked",
+			customType: "todo_snapshot",
+			data: { items: locked, lockedBy: "scene" },
+			timestamp: "2026-07-28T00:01:00.000Z",
+		}).document;
+		const sibling = appendSnapshot({ ...second, activeLeafId: "legacy" }, "sibling", "其他分支", "done");
+		const selected = { ...sibling, activeLeafId: "locked" };
+		const items = readConversationTodoItems(selected);
+		expect(items).toEqual(locked);
+		items[0].status = "done";
+		expect(readConversationTodoItems(selected)[0].status).toBe("in_progress");
+		expect(readConversationTodoItems({ ...sibling, activeLeafId: "legacy" })).toEqual(legacy);
 	});
 
 	it("restores the latest snapshot from the selected branch", () => {
@@ -88,6 +119,7 @@ describe("CodingAgentTodoRuntime", () => {
 			},
 		).document;
 
+		expect(() => readConversationTodoItems(malformed)).toThrow("Invalid todo_snapshot entry: invalid");
 		expect(() =>
 			runtime.initialize(malformed, {
 				appendCustomEntry: vi.fn(async () => undefined),

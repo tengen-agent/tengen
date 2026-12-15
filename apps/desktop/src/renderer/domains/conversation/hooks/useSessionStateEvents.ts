@@ -18,11 +18,9 @@ import {
 	upsertLiveTurnChangesAtom,
 } from "@shared/store/atoms";
 import {
+	applyQueueSnapshotAtom,
 	getQueueForSession,
 	messageQueueBySessionAtom,
-	type QueuedMessage,
-	setQueueForSessionAtom,
-	setQueuePausedAtom,
 } from "@shared/store/message-queue-atoms";
 import { showToast } from "@shared/store/toast-atoms";
 import {
@@ -158,15 +156,7 @@ export function useSessionStateEvents({ activeSessionRef, syncDurableHistory }: 
 				// Kernel queue snapshot (ADR-0060). Its disappearance never means consumption;
 				// conversation.message.appended alone decides when a queued message joins a Turn.
 				case "queue.changed": {
-					const store = getDefaultStore();
-					const items: QueuedMessage[] = event.entries.map((entry) => ({
-						id: entry.id,
-						displayText: entry.displayText,
-						behavior: entry.behavior,
-						kind: entry.kind ?? "message",
-					}));
-					store.set(setQueueForSessionAtom, { runtimeId, items });
-					store.set(setQueuePausedAtom, { runtimeId, paused: event.paused });
+					getDefaultStore().set(applyQueueSnapshotAtom, runtimeId, event);
 					return;
 				}
 				// 自动重试的退避等待；错误本身要等重试彻底失败才会来。

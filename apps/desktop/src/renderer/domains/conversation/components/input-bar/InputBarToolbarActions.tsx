@@ -85,6 +85,7 @@ export function InputBarTrailingActions({ model }: { readonly model: InputBarMod
 				isStreaming={model.isStreaming}
 				queueTitle={model.labels.toolbar.queue}
 				pending={model.sendPending}
+				stopState={model.stopState}
 				onAbort={model.actions.handleAbort}
 				onSend={model.actions.handleSend}
 			/>

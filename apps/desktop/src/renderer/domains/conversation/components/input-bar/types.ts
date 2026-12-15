@@ -10,6 +10,7 @@ import type {
 	BackgroundTasksStatusItem,
 	BackgroundTasksStatusItemKind,
 	InputBarContextMenuViewProps,
+	SendButtonProps,
 	SessionDropZoneViewProps,
 } from "@tengen-agent/theme-ui/chat";
 import type { ComponentProps, MouseEvent, ReactNode } from "react";
@@ -214,6 +215,7 @@ export interface InputBarModel {
 	contentWidth: InputBarContentWidth;
 	dropZone: Omit<SessionDropZoneViewProps, "children" | "className">;
 	isStreaming: boolean;
+	stopState?: SendButtonProps["stopState"];
 	/** 宿主传入的发送前准备态，原样透给发送按钮。 */
 	sendPending?: { readonly label: string };
 	pendingQuestion: ComponentProps<typeof QuestionPanel>["pending"] | undefined;

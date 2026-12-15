@@ -36,25 +36,29 @@ afterAll(async () => {
 });
 
 describe("Agent non-RPC CLI compatibility", () => {
-	it("defaults explicit text Print to the production Runtime", async () => {
-		const marker = "explicit text print response";
-		const server = await startOpenAiResponsesTestServer(() => ({
-			kind: "events",
-			events: textResponseEvents(marker),
-		}));
-		const fixture = await createAgentRpcFixture({ baseUrl: server.baseUrl });
-		try {
-			const result = await runAgentCli(fixture, ["--print", "reply in text"]);
+	it.each(["/", "/v1"])(
+		"defaults explicit text Print to the production Runtime for path %s",
+		async (path) => {
+			const marker = "explicit text print response";
+			const server = await startOpenAiResponsesTestServer(() => ({
+				kind: "events",
+				events: textResponseEvents(marker),
+			}));
+			const fixture = await createAgentRpcFixture({ baseUrl: new URL(server.baseUrl).origin + path });
+			try {
+				const result = await runAgentCli(fixture, ["--print", "reply in text"]);
 
-			expect(result.code).toBe(0);
-			expect(result.stdout).toContain(marker);
-			expect(result.stderr).not.toContain("requested=");
-			expect(server.requests).toHaveLength(1);
-		} finally {
-			await fixture.dispose();
-			await server.dispose();
-		}
-	}, 30_000);
+				expect(result.code, result.stderr).toBe(0);
+				expect(result.stdout).toContain(marker);
+				expect(result.stderr).not.toContain("requested=");
+				expect(server.requests).toHaveLength(1);
+			} finally {
+				await fixture.dispose();
+				await server.dispose();
+			}
+		},
+		30_000,
+	);
 
 	it("keeps JSON print as a JSONL event stream", async () => {
 		const marker = "JSON print response";

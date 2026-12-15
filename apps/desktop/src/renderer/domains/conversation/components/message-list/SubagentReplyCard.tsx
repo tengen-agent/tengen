@@ -20,7 +20,7 @@ export function SubagentReplyCard({ task, now, onOpen }: SubagentReplyCardProps)
 	const { role, model } = subagentIdentity(task, t);
 	const status = workflowStatusMeta(task.status, t);
 	const { progress, duration, queue, rounds, queued } = subagentMetrics(task, now, t);
-	const error = subagentErrorPresentation(task.errorMessage, t);
+	const error = subagentErrorPresentation(task, t);
 	const preview =
 		task.status === "completed" && task.resultCount === undefined ? task.finalText?.trim().slice(0, 200) : undefined;
 	const metrics = [progress, rounds, queued, queue].filter(Boolean);
@@ -29,7 +29,7 @@ export function SubagentReplyCard({ task, now, onOpen }: SubagentReplyCardProps)
 			type="button"
 			onClick={onOpen}
 			aria-label={t("subagentCard.openPanel", {
-				name: [role, name, model, status.label, ...metrics].filter(Boolean).join(" · "),
+				name: [role, name, model, status.label, ...metrics, error?.label, error?.detail].filter(Boolean).join(" · "),
 			})}
 			className="flex w-full min-w-0 items-start gap-2 rounded-xl border border-border/50 bg-card/50 px-3 py-2.5 text-left transition-colors duration-200 hover:border-primary/40 hover:bg-card/60 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
 		>
@@ -65,8 +65,8 @@ export function SubagentReplyCard({ task, now, onOpen }: SubagentReplyCardProps)
 					</span>
 				)}
 				{error && (
-					<span className="truncate text-[12px] text-destructive" title={error.detail}>
-						{error.label}
+					<span className="line-clamp-2 text-[12px] text-destructive [overflow-wrap:anywhere]" title={error.detail}>
+						<span className="font-medium">{error.label}</span> · {error.detail}
 					</span>
 				)}
 				{preview && <span className="truncate text-[12px] text-muted-foreground">{preview}</span>}

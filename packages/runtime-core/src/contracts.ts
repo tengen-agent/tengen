@@ -314,10 +314,13 @@ export type RuntimeQueuePromptIfRunningOutcome =
 /** 输入队列变化广播：renderer 镜像队列抽屉、插件卡片据此渲染排队状态（ADR-0060）。 */
 export interface QueueChangedEvent extends SessionEventBase {
 	type: "queue.changed";
+	/** 仅对当前回合有效，不随队列写入持久化快照。 */
+	stopRequestedTurnId?: string;
 	paused: boolean;
 	entries: Array<{
 		id: string;
 		behavior: "steer" | "followUp";
+		pendingAtCheckpoint?: boolean;
 		kind?: "message" | "context_compaction";
 		displayText: string;
 	}>;

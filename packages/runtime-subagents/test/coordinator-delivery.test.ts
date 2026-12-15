@@ -38,7 +38,8 @@ describe("SubagentCoordinator delivery", () => {
 		const onNotify = vi.fn();
 		const fixture = createFixture({ onNotify, notificationDelayMs: 5 });
 		fixture.coordinator.spawnMany([request("first"), request("second")]);
-		await waitUntil(() => fixture.children.length === 2);
+		// 创建句柄不代表已提交 prompt，不能在任务启动前伪造完成事件。
+		await waitUntil(() => fixture.children.filter((child) => child.prompts.length === 1).length === 2);
 
 		fixture.children[1]?.complete("second result");
 		fixture.children[0]?.complete("first result");

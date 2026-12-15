@@ -9004,6 +9004,9 @@
                   "fineGrainedToolStreaming": {
                     "type": "boolean"
                   },
+                  "autoVersionPath": {
+                    "type": "boolean"
+                  },
                   "headers": {
                     "type": "object",
                     "patternProperties": {
@@ -9166,6 +9169,9 @@
             ]
           },
           "fineGrainedToolStreaming": {
+            "type": "boolean"
+          },
+          "autoVersionPath": {
             "type": "boolean"
           },
           "headers": {
@@ -9429,6 +9435,16 @@
                   }
                 ]
               },
+              "autoVersionPath": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "headers": {
                 "type": "object",
                 "patternProperties": {
@@ -9551,6 +9567,9 @@
             ]
           },
           "fineGrainedToolStreaming": {
+            "type": "boolean"
+          },
+          "autoVersionPath": {
             "type": "boolean"
           },
           "headers": {
@@ -9741,6 +9760,16 @@
                       }
                     ]
                   },
+                  "autoVersionPath": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "headers": {
                     "type": "object",
                     "patternProperties": {
@@ -9895,6 +9924,9 @@
                     ]
                   },
                   "fineGrainedToolStreaming": {
+                    "type": "boolean"
+                  },
+                  "autoVersionPath": {
                     "type": "boolean"
                   },
                   "headers": {

@@ -182,6 +182,39 @@ describe("Greenfield runtime session services", () => {
 		expect(existsSync(snapshotPath)).toBe(false);
 	});
 
+	it("读取文档与历史共享同一版缓存，单独追加扩展快照也会刷新历史引用", async () => {
+		const rootDir = await createTemporaryRoot();
+		const repository = new FileConversationRepository({ rootDir });
+		const sessionId = "child";
+		const reader = new FileConversationRuntimeSessionFileHistoryReader();
+		await repository.create({ sessionId, createdAt: 1 });
+		const path = repository.resolveConversationPath(sessionId);
+		try {
+			await repository.append(sessionId, 0, [userMessage(sessionId, "start")]);
+			const initial = reader.read(path);
+			expect(Object.keys(initial)).toEqual(["history"]);
+			const before = reader.readWithDocument(path);
+			expect(before.history).toBe(initial.history);
+			expect(before.document.identity.sessionId).toBe(sessionId);
+			await repository.execute(sessionId, null, {
+				type: "custom.append",
+				entryId: "state-1",
+				customType: "extension_state",
+				data: { done: true },
+				timestamp: "2026-07-28T00:00:00.000Z",
+			});
+			const after = reader.readWithDocument(path);
+			expect(after.document.activeLeafId).toBe("state-1");
+			expect(after.document.entries.at(-1)).toMatchObject({ data: { done: true } });
+			expect(after.history).toEqual(initial.history);
+			expect(after.history).not.toBe(initial.history);
+			expect(reader.read(path).history).toBe(after.history);
+			expect(reader.readWithDocument(path).document).toBe(after.document);
+		} finally {
+			await repository.close();
+		}
+	});
+
 	it("reads only appended records of a watched session and keeps the history identity while unchanged", async () => {
 		const rootDir = await createTemporaryRoot();
 		const sessionId = "watched";
@@ -212,14 +245,19 @@ describe("Greenfield runtime session services", () => {
 		const initial = reader.read(sessionPath).history;
 		expect(reader.read(sessionPath).history).toBe(initial);
 
+		const initialDocument = reader.readWithDocument(sessionPath).document;
 		// A writer caught mid-record: the half line is not parsed yet.
 		await appendFile(sessionPath, appended.slice(0, cut), "utf8");
 		expect(reader.read(sessionPath).history).toBe(initial);
 
+		expect(reader.readWithDocument(sessionPath).document).toBe(initialDocument);
 		await appendFile(sessionPath, appended.slice(cut), "utf8");
 		const grown = reader.read(sessionPath).history;
 		expect(grown).not.toBe(initial);
 		expect(grown).toEqual(expected);
+		const snapshot = reader.readWithDocument(sessionPath);
+		expect(snapshot.history).toBe(grown);
+		expect(snapshot.document.entries.length).toBeGreaterThan(initialDocument.entries.length);
 
 		// Any rewrite other than an append falls back to a whole read.
 		await writeFile(sessionPath, firstText, "utf8");

@@ -306,6 +306,42 @@ describe("自动重试被其他回合接管", () => {
 		await host.close();
 	}, 5_000);
 
+	it("退避期间安全停止只作用于对应回合，保留实际错误且不再发起请求", async () => {
+		const emitted: Array<(event: SessionEvent) => void> = [];
+		const session = {
+			prompt: async () => {
+				emitFailedTurn(emitted, "turn-a");
+				return { status: "failed", sessionId: "session-1", turnId: "turn-a", error: failure(), messages: [] };
+			},
+			retry: async () => runRetryTurn(emitted),
+		} as unknown as RuntimeSession;
+		const host = await createRetryHost(session, emitted, 60_000);
+		const observed: SessionEvent[] = [];
+		let notifyScheduled: (() => void) | undefined;
+		const scheduled = new Promise<void>((resolve) => {
+			notifyScheduled = resolve;
+		});
+		host.subscribe("session-1", (event) => {
+			observed.push(event);
+			if (event.type === "retry.start") notifyScheduled?.();
+		});
+		try {
+			const prompt = host.prompt("session-1", { text: "继续" });
+			await scheduled;
+			expect(host.requestStopAtCheckpoint("session-1", "other-turn")).toBe("idle");
+			expect(host.requestStopAtCheckpoint("session-1", "turn-a")).toBe("requested");
+			await expect(prompt).resolves.toMatchObject({ status: "failed", error: failure() });
+			expect(observed.some(isRetryTurn)).toBe(false);
+			expect(observed.find((event) => event.type === "retry.end")).toMatchObject({
+				failure: { code: "RETRY_CANCELLED" },
+			});
+			expect(observed.filter(isAgentEnd)).toHaveLength(1);
+			expect(host.getRunningSessionPaths()).toEqual([]);
+		} finally {
+			await host.close();
+		}
+	});
+
 	it("接管回合在退避期内跑完后不再重试失败回合", async () => {
 		const emitted: Array<(event: SessionEvent) => void> = [];
 		const session = {
@@ -453,6 +489,7 @@ function baseAssembly(emitted: Array<(event: SessionEvent) => void>): RuntimeHos
 		corePorts: {
 			turnControl: {
 				prompt: async () => undefined,
+				requestStopAtCheckpoint: () => "idle",
 				continue: async () => {},
 				retry: async () => {},
 				abort: async () => {},

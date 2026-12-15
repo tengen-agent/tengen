@@ -625,9 +625,12 @@ it("失步竞态：以为空闲实则已在跑（回执 queued）时撤掉抢先
 	expect(store.get(chatMessagesAtom).filter((message) => message.kind === "user")).toEqual([]);
 });
 
-it("turn 内接力消费：第二条回复的流式内容开新气泡、排在补出的用户气泡之后", async () => {
+it.each(["followUp", "promoted"])("排队消息（%s）：第二条回复开新气泡、排在补出的用户气泡之后", async (mode) => {
+	const promoted = mode === "promoted";
+	const snapshot = deferred<{ paused: boolean; entries: never[] }>();
 	let eventHandler: SessionEventHandler | undefined;
 	const sessionApi = (window as unknown as { tengen: { session: Record<string, unknown> } }).tengen.session;
+	if (promoted) sessionApi.getQueueState = () => snapshot.promise;
 	sessionApi.create = vi.fn(async () => ({ cwd, sessionId: runtimeId, sessionPath }));
 	sessionApi.getSessionPath = vi.fn(async () => sessionPath);
 	sessionApi.getState = vi.fn(async () => ({
@@ -656,8 +659,20 @@ it("turn 内接力消费：第二条回复的流式内容开新气泡、排在�
 	const base = { schemaVersion: 1, sessionId: runtimeId, eventId: "e", timestamp: Date.now(), source: "runtime-core" };
 
 	emit({ ...base, type: "conversation.turn.started", turnId: "turn-a" });
+	emit({
+		...base,
+		type: "conversation.message.appended",
+		turnId: "turn-a",
+		messageId: "user-a",
+		message: { role: "user", content: "第一条消息", timestamp: base.timestamp },
+	});
+	// 打开已有会话时历史映射可能被推迟；等首条消息可见，避免对空列表断言。
+	await act(async () => {
+		await vi.waitFor(() =>
+			expect(store.get(chatMessagesAtom)[0]).toMatchObject({ kind: "user", text: "第一条消息" }),
+		);
+	});
 	emit(assistantTextDelta(base, "turn-a", "回答一", 1));
-	// 入队（第二条消息进入 kernel 队列）→ 随后被本轮自然停止点消费。
 	emit({
 		...base,
 		type: "queue.changed",
@@ -665,19 +680,42 @@ it("turn 内接力消费：第二条回复的流式内容开新气泡、排在�
 		entries: [{ id: "q-2", behavior: "followUp", displayText: "第二条消息" }],
 		snapshot: {},
 	});
+	const replyTurn = promoted ? "turn-a" : "turn-b";
+	if (promoted) {
+		const { messageQueueBySessionAtom } = await import("@shared/store/message-queue-atoms");
+		sessionApi.sendQueuedMessageNow = async (session: string, id: string) => {
+			if (session !== runtimeId || id !== "q-2") return "missing";
+			emit({
+				...base,
+				type: "queue.changed",
+				paused: false,
+				entries: [{ id, behavior: "followUp", displayText: "第二条消息", pendingAtCheckpoint: true }],
+				snapshot: {},
+			});
+			return "promoted";
+		};
+		await act(async () => manager?.sendQueuedNow(runtimeId, "q-2"));
+		await act(async () => snapshot.resolve({ paused: false, entries: [] }));
+		expect(store.get(messageQueueBySessionAtom).get(runtimeId)?.[0]?.pendingAtCheckpoint).toBe(true);
+		expect(store.get(chatMessagesAtom).filter((message) => message.kind === "user")).toHaveLength(1);
+	}
 	emit({ ...base, type: "queue.changed", paused: false, entries: [], snapshot: {} });
-	emit({ ...base, type: "conversation.turn.started", turnId: "turn-b" });
+	if (!promoted) emit({ ...base, type: "conversation.turn.started", turnId: replyTurn });
 	emit({
 		...base,
 		type: "conversation.message.appended",
-		turnId: "turn-b",
+		turnId: replyTurn,
 		messageId: "user-b",
 		message: { role: "user", content: "第二条消息", timestamp: base.timestamp },
 	});
-	emit(assistantTextDelta(base, "turn-b", "回答二", 2));
-	// delta 按 100ms 批量落地。
-	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 150));
+	emit(assistantTextDelta(base, replyTurn, "回答二", 2));
+	// 使用后续非增量事件冲刷流式缓冲，无需猜测刷新时间。
+	emit({
+		...base,
+		type: "conversation.message.appended",
+		turnId: replyTurn,
+		messageId: "answer",
+		message: { role: "assistant", content: [{ type: "text", text: "回答二" }] },
 	});
 
 	const shape = store
@@ -686,13 +724,14 @@ it("turn 内接力消费：第二条回复的流式内容开新气泡、排在�
 			message.kind !== "event" && (message.text?.length ?? 0) > 0 ? [[message.role, message.text]] : [],
 		);
 	expect(shape).toEqual([
+		["user", "第一条消息"],
 		["assistant", "回答一"],
 		["user", "第二条消息"],
 		["assistant", "回答二"],
 	]);
 });
 
-it("立即发送打断插队：上一回合已 streaming 的部分回复保留，不被吞掉", async () => {
+it("强制中断后再立即发送：上一回合已 streaming 的部分回复保留，不被吞掉", async () => {
 	let eventHandler: SessionEventHandler | undefined;
 	const sessionApi = (window as unknown as { tengen: { session: Record<string, unknown> } }).tengen.session;
 	sessionApi.create = vi.fn(async () => ({ cwd, sessionId: runtimeId, sessionPath }));
@@ -712,6 +751,12 @@ it("立即发送打断插队：上一回合已 streaming 的部分回复保留�
 		return vi.fn();
 	});
 	sessionApi.sendQueuedMessageNow = vi.fn(async () => "started");
+	const currentRequest = new AbortController();
+	sessionApi.requestStopAtCheckpoint = async (id: string, turn: string) =>
+		id === runtimeId && turn === "turn-a" ? "requested" : "stale";
+	sessionApi.abort = async (id: string, turn: string) => {
+		if (id === runtimeId && turn === "turn-a") currentRequest.abort();
+	};
 	// 历史随流程推进：打开会话时只有第一条用户消息；新回合结束后才是完整 canonical
 	// （U1、被打断的部分回复 stopReason=aborted、U2、回复二）。
 	const historyRef: { current: unknown[] } = {
@@ -781,14 +826,20 @@ it("立即发送打断插队：上一回合已 streaming 的部分回复保留�
 		snapshot: {},
 	});
 
-	// 用户点「立即发送」：Kernel 原子地 take → cancel → start。queue.changed
-	// 只更新抽屉；消息和终态由带身份的持久化事实驱动。
-	await act(async () => {
-		await manager?.sendQueuedNow(runtimeId, "q-2");
-	});
+	// 先停止再升级到强制中断，剩余条目暂停，用户可以显式发送其中一条。
+	const { activeTurnStopStateAtom, turnStopsAtom } = await import("@shared/store/message-queue-atoms");
+	await act(async () => manager?.abortMessage());
+	expect(currentRequest.signal.aborted).toBe(false);
+	expect(store.get(activeTurnStopStateAtom)).toBe("waiting");
+	await act(async () => manager?.abortMessage());
+	expect(currentRequest.signal.aborted).toBe(true);
+	emit({ ...base, type: "conversation.turn.cancelled", turnId: "turn-a" });
+	expect(store.get(turnStopsAtom).has(runtimeId)).toBe(false);
+	emit({ ...base, type: "queue.changed", stopRequestedTurnId: "turn-a", paused: true, entries: [], snapshot: {} });
+	expect(store.get(turnStopsAtom).has(runtimeId)).toBe(false);
+	await act(async () => manager?.sendQueuedNow(runtimeId, "q-2"));
 	emit({ ...base, type: "queue.changed", paused: false, entries: [], snapshot: {} });
 	expect(store.get(chatMessagesAtom)).toHaveLength(2);
-	emit({ ...base, type: "conversation.turn.cancelled", turnId: "turn-a" });
 	emit({ ...base, type: "conversation.turn.started", turnId: "turn-b" });
 	emit({
 		...base,

@@ -41,6 +41,7 @@ export class SubagentRun<TProfile> {
 	private stopContinuationCount = 0;
 	private executionEpoch: number;
 	private endingEpoch: number | undefined;
+	private waitingForEndEpoch: number | undefined;
 	private settled = false;
 	private settlement: Promise<void>;
 	private resolveSettlement: () => void = () => {};
@@ -276,6 +277,10 @@ export class SubagentRun<TProfile> {
 	}
 
 	interrupt(): SubagentSnapshot {
+		return this.interruptExecution(true);
+	}
+
+	private interruptExecution(abortChild: boolean): SubagentSnapshot {
 		if (isTerminalStatus(this.snapshot.status)) {
 			if (this.followUps.length) {
 				this.followUps.length = 0;
@@ -293,7 +298,7 @@ export class SubagentRun<TProfile> {
 		this.updateUsage();
 		this.commitTerminal("interrupted");
 		this.options.hooks.onTerminal(this.readSnapshot());
-		void this.settleInterruptedExecution(epoch, handle);
+		void this.settleInterruptedExecution(epoch, abortChild ? handle : undefined);
 		return this.readSnapshot();
 	}
 
@@ -305,7 +310,9 @@ export class SubagentRun<TProfile> {
 			this.snapshot.finalText = this.handle?.getLastAssistantText();
 		}
 		this.updateUsage();
-		this.commitTerminal("failed", prefix ? `${prefix}: ${errorMessage(error)}` : errorMessage(error));
+		const failure = describeFailure(error);
+		this.snapshot.errorCode = failure.code;
+		this.commitTerminal("failed", prefix ? `${prefix}: ${failure.message}` : failure.message);
 		this.options.hooks.onTerminal(this.readSnapshot());
 		await this.releaseHandle();
 		this.markSettled();
@@ -343,6 +350,7 @@ export class SubagentRun<TProfile> {
 		this.snapshot.status = status;
 		this.snapshot.endedAt = undefined;
 		this.snapshot.errorMessage = undefined;
+		this.snapshot.errorCode = undefined;
 		this.snapshot.finalText = undefined;
 		this.snapshot.deliveryMode = "terminal";
 		this.snapshot.batchId = undefined;
@@ -363,7 +371,9 @@ export class SubagentRun<TProfile> {
 				this.snapshot.status = "running";
 				this.options.hooks.onChanged();
 			}
-			if (event.type === "agent_end" && (this.status === "running" || !this.snapshot.generation)) {
+			// 只有已返回排队或流式回执的句柄才靠后续事件结束；早到的 agent_end 不是成功回执。
+			if (event.type === "agent_end" && this.waitingForEndEpoch === this.executionEpoch) {
+				this.waitingForEndEpoch = undefined;
 				void this.onChildAgentEnd(this.executionEpoch);
 			}
 		});
@@ -378,8 +388,17 @@ export class SubagentRun<TProfile> {
 			if (!this.isCurrent(epoch)) return;
 			const prompt = [message, ...this.supplements].join("\n\n");
 			this.supplements = [];
-			await handle.prompt(prompt);
-			if (this.isCurrent(epoch) && !handle.isStreaming() && this.snapshot.status === "running") {
+			this.waitingForEndEpoch = undefined;
+			const outcome = await handle.prompt(prompt);
+			if (!this.isCurrent(epoch) || this.snapshot.status !== "running") return;
+			if (outcome?.status === "failed") return await this.fail(outcome.error);
+			if (outcome?.status === "cancelled") {
+				this.interruptExecution(false);
+				return;
+			}
+			if (outcome?.status === "queued" || handle.isStreaming()) {
+				this.waitingForEndEpoch = epoch;
+			} else {
 				await this.onChildAgentEnd(epoch);
 			}
 		} catch (error) {
@@ -511,8 +530,29 @@ export class SubagentRun<TProfile> {
 	}
 }
 
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
+// 只提取公开的错误码和消息；不序列化 provider 响应、堆栈或任意 details。
+function describeFailure(error: unknown): { code?: string; message: string } {
+	let code: string | undefined;
+	let value = error;
+	for (let depth = 0; depth < 3 && value && typeof value === "object"; depth++) {
+		if ("code" in value && typeof value.code === "string" && /^[\w.-]{1,80}$/u.test(value.code)) code ??= value.code;
+		if ("message" in value && typeof value.message === "string" && value.message.trim()) {
+			value = value.message;
+			break;
+		}
+		value = "error" in value ? value.error : "cause" in value ? value.cause : undefined;
+	}
+	const text = typeof value === "string" ? value.trim() : "";
+	if (!text || text === "[object Object]") return { code, message: "Subagent failed without an error message" };
+	const message = text
+		.replace(/\s+/gu, " ")
+		.replace(/\bbearer\s+[^\s,;]+/giu, "Bearer [REDACTED]")
+		.replace(/\bsk-[a-z0-9_-]{8,}\b/giu, "[REDACTED]")
+		.replace(
+			/(["']?(?:api[_-]?key|token|authorization|password|cookie)["']?\s*[:=]\s*["']?)[^"'\s,;}]+/giu,
+			"$1[REDACTED]",
+		);
+	return { code, message: message.slice(0, 2048) };
 }
 
 export class SubagentStartBlockedError extends Error {

@@ -178,32 +178,216 @@ describe("fetchProviderModels", () => {
 		]);
 	});
 
-	it("非 Anthropic 服务商保持直接请求 {baseUrl}/models 与 Bearer 鉴权", async () => {
-		mocks.config = {
-			providers: {
-				deepseek: {
-					api: "openai-completions",
-					baseUrl: "https://api.deepseek.com",
-					apiKey: "sk-ds-key",
+	it.each([
+		["openai-completions", "https://api.deepseek.com", undefined, "https://api.deepseek.com/v1/models"],
+		["openai-responses", "https://gw.example.com/", true, "https://gw.example.com/v1/models"],
+		["openai-completions", "https://api.deepseek.com", false, "https://api.deepseek.com/models"],
+		[
+			"openai-completions",
+			"https://open.bigmodel.cn/api/paas/v4",
+			true,
+			"https://open.bigmodel.cn/api/paas/v4/models",
+		],
+		["openai-completions", "https://gw.example.com/v1", false, "https://gw.example.com/v1/models"],
+	] as const)(
+		"%s 服务商 baseUrl=%s、autoVersionPath=%s 时请求 %s 并使用 Bearer 鉴权",
+		async (api, baseUrl, autoVersionPath, expectedUrl) => {
+			mocks.config = {
+				providers: {
+					deepseek: {
+						api,
+						baseUrl,
+						apiKey: "sk-ds-key",
+						...(autoVersionPath === undefined ? {} : { autoVersionPath }),
+					},
 				},
-			},
+			};
+			const seen: Array<{ url: string; headers: Record<string, string> }> = [];
+			mocks.fetch.mockImplementation(async (url: string, init?: { headers?: Record<string, string> }) => {
+				seen.push({ url, headers: { ...init?.headers } });
+				return jsonResponse({ data: [{ id: "deepseek-chat" }] });
+			});
+
+			const { fetchProviderModels } = await import("./fetch-models.js");
+			const result = await fetchProviderModels("deepseek");
+
+			expect(result.error).toBeUndefined();
+			expect(result.models.map((m) => m.id)).toEqual(["deepseek-chat"]);
+			expect(seen).toEqual([{ url: expectedUrl, headers: { Authorization: "Bearer sk-ds-key" } }]);
+		},
+	);
+
+	it("网关对模型列表路径返回 200 前端页面时报告不可识别并带上实际请求地址", async () => {
+		mocks.config = {
+			providers: { gw: { api: "openai-completions", baseUrl: "https://gw.example.com?tenant=secret", apiKey: "k" } },
 		};
-		const seen: Array<{ url: string; headers: Record<string, string> }> = [];
-		mocks.fetch.mockImplementation(async (url: string, init?: { headers?: Record<string, string> }) => {
-			seen.push({ url, headers: { ...init?.headers } });
-			return jsonResponse({ data: [{ id: "deepseek-chat" }] });
+		mocks.fetch.mockResolvedValue(new Response("<!doctype html><html></html>", { status: 200 }));
+
+		const { fetchProviderModels } = await import("./fetch-models.js");
+		const result = await fetchProviderModels("gw");
+
+		expect(result.models).toEqual([]);
+		expect(result.error).toBe("接口未返回可识别的模型列表（GET https://gw.example.com/v1/models）");
+	});
+
+	it("anthropic-messages 的 /v1/models 返回前端页面时同样回退到 /models", async () => {
+		mocks.config = {
+			providers: { cc: { api: "anthropic-messages", baseUrl: "https://cc.example.com", apiKey: "k" } },
+		};
+		const urls: string[] = [];
+		mocks.fetch.mockImplementation(async (url: string) => {
+			urls.push(url);
+			if (url.endsWith("/v1/models")) return new Response("<html></html>", { status: 200 });
+			return jsonResponse({ data: [{ id: "claude-sonnet-5-5" }] });
 		});
 
 		const { fetchProviderModels } = await import("./fetch-models.js");
-		const result = await fetchProviderModels("deepseek");
+		const result = await fetchProviderModels("cc");
 
 		expect(result.error).toBeUndefined();
-		expect(result.models.map((m) => m.id)).toEqual(["deepseek-chat"]);
-		expect(seen).toEqual([
-			{
-				url: "https://api.deepseek.com/models",
-				headers: { Authorization: "Bearer sk-ds-key" },
+		expect(urls).toEqual(["https://cc.example.com/v1/models", "https://cc.example.com/models"]);
+	});
+
+	it.each([
+		[
+			"https://generativelanguage.googleapis.com",
+			undefined,
+			"https://generativelanguage.googleapis.com/v1beta/models",
+		],
+		[
+			"https://generativelanguage.googleapis.com/v1beta",
+			true,
+			"https://generativelanguage.googleapis.com/v1beta/models",
+		],
+		["https://gw.example.com/gemini", false, "https://gw.example.com/gemini/models"],
+	] as const)(
+		"Gemini 原生端点 baseUrl=%s、autoVersionPath=%s 时用 x-goog-api-key 请求 %s",
+		async (baseUrl, autoVersionPath, expectedUrl) => {
+			mocks.config = {
+				providers: {
+					gemini: {
+						api: "google-generative-ai",
+						baseUrl,
+						apiKey: "AIza-test",
+						...(autoVersionPath === undefined ? {} : { autoVersionPath }),
+					},
+				},
+			};
+			const seen: Array<{ url: string; headers: Record<string, string> }> = [];
+			mocks.fetch.mockImplementation(async (url: string, init?: { headers?: Record<string, string> }) => {
+				seen.push({ url, headers: { ...init?.headers } });
+				return jsonResponse({ models: [{ name: "models/gemini-2.5-pro" }] });
+			});
+
+			const { fetchProviderModels } = await import("./fetch-models.js");
+			const result = await fetchProviderModels("gemini");
+
+			expect(result.error).toBeUndefined();
+			expect(result.models.map((m) => m.id)).toEqual(["gemini-2.5-pro"]);
+			expect(seen).toEqual([{ url: expectedUrl, headers: { "x-goog-api-key": "AIza-test" } }]);
+		},
+	);
+
+	it("Gemini 网关拒绝 x-goog-api-key 时退回 Bearer 鉴权", async () => {
+		mocks.config = {
+			providers: { gemini: { api: "google-generative-ai", baseUrl: "https://gw.example.com", apiKey: "sk-gw" } },
+		};
+		const seen: Array<Record<string, string>> = [];
+		mocks.fetch.mockImplementation(async (_url: string, init?: { headers?: Record<string, string> }) => {
+			seen.push({ ...init?.headers });
+			if (init?.headers?.["x-goog-api-key"]) return new Response("unauthorized", { status: 401 });
+			return jsonResponse({ data: [{ id: "gemini-2.5-flash" }] });
+		});
+
+		const { fetchProviderModels } = await import("./fetch-models.js");
+		const result = await fetchProviderModels("gemini");
+
+		expect(result.error).toBeUndefined();
+		expect(result.models.map((m) => m.id)).toEqual(["gemini-2.5-flash"]);
+		expect(seen).toEqual([{ "x-goog-api-key": "sk-gw" }, { Authorization: "Bearer sk-gw" }]);
+	});
+
+	it.each([
+		["https://gw.example.com", undefined, "https://gw.example.com/v1beta/models", "https://gw.example.com/v1/models"],
+		[
+			"https://gw.example.com/v1beta/",
+			true,
+			"https://gw.example.com/v1beta/models",
+			"https://gw.example.com/v1/models",
+		],
+		[
+			"https://gw.example.com/gemini",
+			false,
+			"https://gw.example.com/gemini/models",
+			"https://gw.example.com/gemini/v1/models",
+		],
+	] as const)(
+		"Gemini 端点 baseUrl=%s、autoVersionPath=%s 的原生列表 %s 404 时回退 %s",
+		async (baseUrl, autoVersionPath, nativeUrl, fallbackUrl) => {
+			mocks.config = {
+				providers: {
+					gemini: {
+						api: "google-generative-ai",
+						baseUrl,
+						apiKey: "sk-gw",
+						...(autoVersionPath === undefined ? {} : { autoVersionPath }),
+					},
+				},
+			};
+			const seen: Array<{ url: string; headers: Record<string, string> }> = [];
+			mocks.fetch.mockImplementation(async (url: string, init?: { headers?: Record<string, string> }) => {
+				seen.push({ url, headers: { ...init?.headers } });
+				if (url === nativeUrl) return new Response("not found", { status: 404, statusText: "Not Found" });
+				// 聚合网关的 OpenAI 兼容列表只认 Bearer。
+				if (init?.headers?.["x-goog-api-key"]) return new Response("unauthorized", { status: 401 });
+				return jsonResponse({ data: [{ id: "gemini-2.5-pro" }] });
+			});
+
+			const { fetchProviderModels } = await import("./fetch-models.js");
+			const result = await fetchProviderModels("gemini");
+
+			expect(result.error).toBeUndefined();
+			expect(result.models.map((m) => m.id)).toEqual(["gemini-2.5-pro"]);
+			expect(seen).toEqual([
+				{ url: nativeUrl, headers: { "x-goog-api-key": "sk-gw" } },
+				{ url: fallbackUrl, headers: { "x-goog-api-key": "sk-gw" } },
+				{ url: fallbackUrl, headers: { Authorization: "Bearer sk-gw" } },
+			]);
+		},
+	);
+
+	it("Gemini 端点原生地址与回退地址相同时只请求一次，并报告实际地址", async () => {
+		mocks.config = {
+			providers: { gemini: { api: "google-generative-ai", baseUrl: "https://gw.example.com/v1", apiKey: "k" } },
+		};
+		const urls: string[] = [];
+		mocks.fetch.mockImplementation(async (url: string) => {
+			urls.push(url);
+			return new Response("not found", { status: 404, statusText: "Not Found" });
+		});
+
+		const { fetchProviderModels } = await import("./fetch-models.js");
+		const result = await fetchProviderModels("gemini");
+
+		expect(urls).toEqual(["https://gw.example.com/v1/models"]);
+		expect(result.error).toBe("接口返回 404 Not Found（GET https://gw.example.com/v1/models）");
+	});
+
+	it("OpenAI 系端点不尝试 Gemini 的 /v1/models 回退", async () => {
+		mocks.config = {
+			providers: {
+				root: { api: "openai-completions", baseUrl: "https://gw.example.com", autoVersionPath: false, apiKey: "k" },
 			},
-		]);
+		};
+		const urls: string[] = [];
+		mocks.fetch.mockImplementation(async (url: string) => {
+			urls.push(url);
+			return new Response("not found", { status: 404, statusText: "Not Found" });
+		});
+
+		const { fetchProviderModels } = await import("./fetch-models.js");
+		await fetchProviderModels("root");
+
+		expect(urls).toEqual(["https://gw.example.com/models"]);
 	});
 });

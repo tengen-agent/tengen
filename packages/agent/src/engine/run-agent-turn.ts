@@ -65,9 +65,27 @@ async function executeRun(
 	emit({ type: "run_start" });
 
 	try {
+		const boundary = request.executionBoundary;
+		// 只在本次执行中识别重组信号；Provider 抛出的异常仍走原有恢复和诊断路径。
+		const reprepare = new Error("Model call admission changed");
+		const stopAtBoundary = () => {
+			signal.throwIfAborted();
+			if (!boundary?.stopRequested()) return false;
+			finish("stopped", state, emit);
+			return true;
+		};
+		const takePriority = async (): Promise<PendingInput | undefined> => {
+			if (!boundary?.hasInput(state.modelCalls)) return undefined;
+			const messages = await interruptible(
+				boundary.takeInputs({ modelCallIndex: state.modelCalls, messages: [...state.messages], signal }),
+				signal,
+			);
+			return messages.length ? { kind: "steering", messages } : undefined;
+		};
+		if (stopAtBoundary()) return;
 		let pendingInputs = await takePreModelCallInputs(request, state, signal);
 		while (true) {
-			signal.throwIfAborted();
+			if (stopAtBoundary()) return;
 			if (pendingInputs.length > 0) {
 				appendInputs(state, pendingInputs, emit);
 				pendingInputs = [];
@@ -78,14 +96,22 @@ async function executeRun(
 			}
 
 			const modelCallIndex = state.modelCalls;
+			if (boundary?.hasInput(modelCallIndex)) {
+				const priority = await takePriority();
+				if (priority) appendInputs(state, [priority], emit);
+				if (stopAtBoundary()) return;
+			}
 			const tools = await interruptible(
 				request.resolveTools({ modelCallIndex, messages: [...state.messages], signal }),
 				signal,
 			);
+			if (stopAtBoundary()) return;
 			const prepared = await checkpoint(request, "model_call", state, modelCallIndex, signal);
 			if (prepared?.contextMessages) state.messages = [...prepared.contextMessages];
 			const modelMessages = prepared?.messages ?? state.messages;
 
+			if (stopAtBoundary()) return;
+			if (boundary?.hasInput(modelCallIndex)) continue;
 			state.modelCalls += 1;
 			let resolved: ResolvedModelCall | undefined;
 			let failedAssistant: AgentRunResult["lastAssistantMessage"];
@@ -93,6 +119,10 @@ async function executeRun(
 			try {
 				const resolving = request
 					.resolveModelCall({
+						checkAdmission: () => {
+							signal.throwIfAborted();
+							if (boundary?.stopRequested() || boundary?.hasInput(modelCallIndex)) throw reprepare;
+						},
 						modelCallIndex,
 						messages: [...modelMessages],
 						tools,
@@ -127,10 +157,15 @@ async function executeRun(
 				emit({ type: "model_call_finish", modelCallIndex, callId: resolved.callId, status: "completed" });
 				emit({ type: "assistant_message", message: assistant });
 			} catch (error) {
+				if (error === reprepare) {
+					state.modelCalls -= 1;
+					continue;
+				}
 				if (!modelCallFinished) {
 					emit({ type: "model_call_finish", modelCallIndex, callId: resolved?.callId, status: "failed" });
 				}
 				if (signal.aborted) throw error;
+				if (stopAtBoundary()) return;
 				const recovery = await checkpoint(
 					request,
 					"assistant_error",
@@ -139,6 +174,7 @@ async function executeRun(
 					signal,
 					failedAssistant,
 				);
+				if (stopAtBoundary()) return;
 				if (recovery?.retry) {
 					if (state.recoveryAttempts >= request.limits.maxRecoveryAttempts) {
 						finish("recovery_exhausted", state, emit, error);
@@ -160,6 +196,7 @@ async function executeRun(
 
 			const toolCalls = state.lastAssistantMessage?.content.filter((block) => block.type === "toolCall") ?? [];
 			if (toolCalls.length === 0) {
+				if (stopAtBoundary()) return;
 				const completed = await checkpoint(
 					request,
 					"assistant_result",
@@ -168,6 +205,7 @@ async function executeRun(
 					signal,
 					state.lastAssistantMessage,
 				);
+				if (stopAtBoundary()) return;
 				if (completed?.contextMessages) state.messages = [...completed.contextMessages];
 				if (completed?.retry) {
 					if (state.recoveryAttempts >= request.limits.maxRecoveryAttempts) {
@@ -183,11 +221,20 @@ async function executeRun(
 				state.consecutiveRecoveryAttempts = 0;
 
 				pendingInputs = await takePreModelCallInputs(request, state, signal);
-				if (pendingInputs.length === 0) {
-					const continuation = await takeInput(request, "continuation", state, signal);
-					if (continuation) pendingInputs = [continuation];
+				if (stopAtBoundary()) return;
+				// 纯文本可能是最后一次回复。等异步准备确认确有输入后才能决定继续，
+				// 否则用户在准备期间撤回消息也会触发一次没有新输入的模型调用。
+				if (!pendingInputs.length && boundary?.hasInput(state.modelCalls)) {
+					const priority = await takePriority();
+					if (priority) pendingInputs.push(priority);
 				}
-				if (pendingInputs.length > 0) continue;
+				if (stopAtBoundary()) return;
+				if (!pendingInputs.length && !boundary?.hasInput(state.modelCalls)) {
+					const continuation = await takeInput(request, "continuation", state, signal);
+					if (continuation) pendingInputs.push(continuation);
+				}
+				if (stopAtBoundary()) return;
+				if (pendingInputs.length > 0 || boundary?.hasInput(state.modelCalls)) continue;
 				finish("completed", state, emit);
 				return;
 			}
@@ -215,6 +262,7 @@ async function executeRun(
 				signal,
 			);
 			state.messages.push(...batch.results);
+			if (stopAtBoundary()) return;
 			const nextInputs: PendingInput[] = [];
 			const contextInput = await takeInput(request, "context", state, signal);
 			if (contextInput) nextInputs.push(contextInput);

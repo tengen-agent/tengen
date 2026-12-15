@@ -4,25 +4,30 @@ import type { TodoTabPanelViewLabels } from "@tengen-agent/theme-ui/activity";
 import { useAtomValue } from "jotai";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { useActivityRuntimeIds } from "../registry/context";
+import { useActivityPanelContext } from "../registry/context";
 import { collectRuntimeItems } from "../services/runtime-scope";
 
 export interface TodoTabPanelModel {
-	items: TodoItem[];
+	items: readonly TodoItem[];
 	emptyLabel: string;
 	labels: TodoTabPanelViewLabels;
 }
 
-export function useTodoTabPanelModel(): TodoTabPanelModel {
-	const { t } = useTranslation("chat");
+export function useActivityTodoItems(): readonly TodoItem[] {
 	const todoMap = useAtomValue(todoItemsBySessionAtom);
-	const runtimeIds = useActivityRuntimeIds();
-	const items = useMemo(
-		() => collectRuntimeItems(runtimeIds, (runtimeId) => getTodoItemsForSession(todoMap, runtimeId)),
-		[todoMap, runtimeIds],
+	const {
+		workspace: { runtimeIds },
+		viewerTodos,
+	} = useActivityPanelContext();
+	return useMemo(
+		() => viewerTodos ?? collectRuntimeItems(runtimeIds, (runtimeId) => getTodoItemsForSession(todoMap, runtimeId)),
+		[todoMap, runtimeIds, viewerTodos],
 	);
+}
 
-	const labels = useMemo(
+export function useTodoLabels(): TodoTabPanelViewLabels {
+	const { t } = useTranslation("chat");
+	return useMemo(
 		(): TodoTabPanelViewLabels => ({
 			headline: t("activityPanel.todo.headline"),
 			allDone: t("activityPanel.todo.allDone"),
@@ -33,10 +38,11 @@ export function useTodoTabPanelModel(): TodoTabPanelModel {
 		}),
 		[t],
 	);
+}
 
-	return {
-		items,
-		emptyLabel: t("activityPanel.todo.empty"),
-		labels,
-	};
+export function useTodoTabPanelModel(): TodoTabPanelModel {
+	const { t } = useTranslation("chat");
+	const items = useActivityTodoItems();
+	const labels = useTodoLabels();
+	return { items, emptyLabel: t("activityPanel.todo.empty"), labels };
 }

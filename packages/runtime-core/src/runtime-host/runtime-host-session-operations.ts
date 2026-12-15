@@ -23,6 +23,7 @@ import type { RuntimeHostSessionDirectory } from "./runtime-host-session-directo
 import type { RuntimeHostSessionEventRelay } from "./runtime-host-session-event-relay.js";
 import { baseSessionEvent } from "./session-events.js";
 import type {
+	CheckpointStopResult,
 	RuntimeContextCompactionRequest,
 	RuntimeContextCompactionResult,
 	RuntimeContextCompactionState,
@@ -217,6 +218,16 @@ export class RuntimeHostSessionOperations {
 		const handle = this.requireSession(sessionId);
 		await this.applyPendingExecutionMode(sessionId, handle);
 		await handle.turnControl.retry();
+	}
+
+	getActiveTurnId(sessionId: string): string | undefined {
+		return this.requireSession(sessionId).turnControl.readActiveTurnId?.();
+	}
+
+	requestStopAtCheckpoint(sessionId: string, turnId: string): CheckpointStopResult {
+		const control = this.requireSession(sessionId).turnControl;
+		if (!control.requestStopAtCheckpoint) throw new Error("Session does not support checkpoint stop");
+		return control.requestStopAtCheckpoint(turnId);
 	}
 
 	abort(sessionId: string): Promise<void> {

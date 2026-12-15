@@ -656,6 +656,9 @@
     "endpointUrlPlaceholder": "例如：http://localhost:11434/v1",
     "transportLabel": "传输偏好",
     "fineGrainedToolStreaming": "细粒度流式传输",
+    "autoVersionPath": "自适应 /{{segment}}",
+    "autoVersionPathHint": "地址未带版本段时自动补上 /{{segment}}；服务在根路径直接提供接口时请关闭。",
+    "requestUrlPreview": "实际请求：{{url}}",
     "transportWebSocket": "优先 WebSocket",
     "transportSse": "仅 SSE",
     "transportDescriptions": {

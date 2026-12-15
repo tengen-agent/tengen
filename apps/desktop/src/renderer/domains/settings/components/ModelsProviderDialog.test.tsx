@@ -107,6 +107,35 @@ describe("端点传输偏好", () => {
 		},
 	);
 
+	it("旧端点未配置时自适应版本段显示为开启，关闭后重新编辑保留，换到 Messages 后隐藏并清除", async () => {
+		const name = "modelSettings.autoVersionPath";
+		const initial = {
+			providers: {
+				primary: { api: "openai-completions", baseUrl: "https://gw.example.com" },
+				other: { api: "openai-completions", baseUrl: "https://other.example.com" },
+			},
+		};
+		const first = renderEditDialog(initial, "primary");
+		const toggle = await screen.findByRole("switch", { name });
+		expect(toggle.getAttribute("aria-checked")).toBe("true");
+		fireEvent.click(toggle);
+		fireEvent.click(screen.getByRole("button", { name: "save" }));
+		await waitFor(() => expect(first.savedConfigs).toHaveLength(1));
+		const saved = first.savedConfigs[0]!;
+		expect(saved.providers.primary?.autoVersionPath).toBe(false);
+		expect(saved.providers.other).toEqual(initial.providers.other);
+		first.unmount();
+
+		const second = renderEditDialog(saved, "primary");
+		expect((await screen.findByRole("switch", { name })).getAttribute("aria-checked")).toBe("false");
+		fireEvent.click(screen.getByRole("button", { name: "apiType" }));
+		fireEvent.click(await screen.findByRole("button", { name: "modelApi.anthropic-messages" }));
+		expect(screen.queryByRole("switch", { name })).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "save" }));
+		await waitFor(() => expect(second.savedConfigs).toHaveLength(1));
+		expect(second.savedConfigs[0]?.providers.primary).not.toHaveProperty("autoVersionPath");
+	});
+
 	it("旧 Codex 端点必须重新选择协议，不把旧凭据转给新协议", async () => {
 		const { savedConfigs } = renderEditDialog({ providers: {
 			legacy: { api: "openai-codex-responses", apiKey: "***", credentialRef: "old-reference" },

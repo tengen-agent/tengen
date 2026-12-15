@@ -1,3 +1,4 @@
+import { useViewerSnapshot } from "@shared/hooks/useViewerSnapshot";
 import {
 	activityPanelOpenAtom,
 	type ChatConversationItem,
@@ -6,9 +7,10 @@ import {
 	inlineFilePreviewContextReadonlyAtom,
 	knowledgeProcessingCwdAtom,
 } from "@shared/store/atoms";
+import type { TodoItem } from "@shared/store/todo-atoms";
 import { useParams } from "@tanstack/react-router";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { fullHistoryToChat } from "../services/chat-service";
 
@@ -26,6 +28,7 @@ export interface SessionViewerPageModel {
 	path: string;
 	error: string | null;
 	messages: ChatConversationItem[];
+	todoItems?: readonly TodoItem[];
 	exporting: boolean;
 	exportTitle: string;
 	isKnowledge: boolean;
@@ -46,8 +49,8 @@ export function useSessionViewerPageModel(): SessionViewerPageModel {
 	const encodedPath = params.path as string | undefined;
 	const path = encodedPath ? decodeURIComponent(encodedPath) : "";
 
-	const [messages, setMessages] = useState<ChatConversationItem[]>([]);
-	const [error, setError] = useState<string | null>(null);
+	const { snapshot, error } = useViewerSnapshot(path);
+	const messages = useMemo(() => (snapshot ? fullHistoryToChat(snapshot.history) : []), [snapshot]);
 	const [exporting, setExporting] = useState(false);
 	const imCwd = useAtomValue(defaultImConversationCwdAtom);
 	const kbCwd = useAtomValue(knowledgeProcessingCwdAtom);
@@ -73,36 +76,11 @@ export function useSessionViewerPageModel(): SessionViewerPageModel {
 		setPanelOpen((o) => !o);
 	}, [inlinePreviewActive, closeInlinePreview, setPanelOpen]);
 
-	useEffect(() => {
-		if (!path) return;
-		let cancelled = false;
-		let unsubscribe: (() => void) | undefined;
-
-		(async () => {
-			try {
-				const initial = await window.tengen.session.openViewer(path);
-				if (cancelled) return;
-				setMessages(fullHistoryToChat(initial.history));
-
-				unsubscribe = await window.tengen.session.subscribeViewer(path, (snapshot) => {
-					setMessages(fullHistoryToChat(snapshot.history));
-				});
-				if (cancelled) unsubscribe?.();
-			} catch (err) {
-				if (!cancelled) setError((err as Error).message);
-			}
-		})();
-
-		return () => {
-			cancelled = true;
-			unsubscribe?.();
-		};
-	}, [path]);
-
 	return {
 		path,
 		error,
 		messages,
+		todoItems: snapshot?.todoItems,
 		exporting,
 		exportTitle,
 		isKnowledge,

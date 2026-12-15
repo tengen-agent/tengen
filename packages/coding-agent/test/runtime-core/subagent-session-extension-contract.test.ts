@@ -31,7 +31,13 @@ describe("Coding Agent Subagent session extension contract", () => {
 	});
 
 	it("accepts both linked and legacy snapshots", () => {
-		const linked = { ...snapshot(), originToolCallId: "call-1" };
+		const linked = {
+			...snapshot(),
+			originToolCallId: "call-1",
+			status: "failed" as const,
+			errorCode: "SESSION_BUSY",
+			errorMessage: "Session busy",
+		};
 		const legacy = snapshot();
 		expect(
 			readCodingAgentSubagentsObservation(extensionEvent(CODING_AGENT_SUBAGENTS_OBSERVATION, [linked, legacy])),

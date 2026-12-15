@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createQuickGuardPlan, runGuardPlan } from "./check-guards.mjs";
@@ -713,6 +714,20 @@ describe("affected package selection", () => {
 					"src/renderer/domains/conversation/components/input-bar/InputBarView.todo-position.test.tsx",
 				]),
 				relatedSources: [],
+			},
+		]);
+	});
+
+	it.each(["SendButton.tsx", "send-button.css"])("共享发送按钮 %s 覆盖单次中断和两阶段停止", (file) => {
+		const plan = createImpactTestPlan([`packages/theme-ui/src/chat/${file}`]);
+		expect(plan.selectionErrors).toEqual([]);
+		expect(plan.targets).toMatchObject([
+			{
+				key: "desktop",
+				directTests: [
+					"src/renderer/domains/conversation/components/SendButton.test.tsx",
+					"src/renderer/domains/conversation/services/stop-conversation-turn.test.tsx",
+				],
 			},
 		]);
 	});
@@ -1671,6 +1686,35 @@ describe("Turborepo build orchestration", () => {
 
 describe("skill frontmatter analysis", () => {
 	const wrap = (frontmatter) => `---\n${frontmatter}\n---\n\n# Skill body\n`;
+
+	it("全仓扫描只跳过桌面 E2E 用户数据，仍检查源码中的超长描述", () => {
+		const cwd = mkdtempSync(join(repoRoot, ".skill-guard-"));
+		const scan = () =>
+			spawnSync(process.execPath, [join(repoRoot, "scripts/quality/check-skill-frontmatter.mjs")], {
+				cwd,
+				encoding: "utf8",
+			});
+		function addSkill(dir, length) {
+			mkdirSync(join(cwd, dir), { recursive: true });
+			writeFileSync(join(cwd, dir, "SKILL.md"), wrap(`description: ${"x".repeat(length)}`));
+		}
+		try {
+			addSkill("apps/desktop/.wdio-electron-user-data/cache/marketplace/xlsx", 1086);
+			addSkill("apps/desktop/skills/demo", 1024);
+			const clean = scan();
+			expect(clean.status, clean.stderr).toBe(0);
+			expect(clean.stdout).toContain("ok (1 file(s))");
+
+			addSkill("apps/desktop/skills/demo", 1025);
+			addSkill("packages/example/.wdio-electron-user-data/demo", 1025);
+			const invalid = scan();
+			expect(invalid.status).toBe(1);
+			expect(invalid.stderr).toContain("description is 1025 chars (max 1024)");
+			expect(invalid.stderr).toContain("2 file(s) failed");
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+		}
+	});
 
 	it("accepts a plain skill", () => {
 		expect(findSkillFrontmatterProblems(wrap("name: demo\ndescription: Does a thing when asked."))).toEqual([]);

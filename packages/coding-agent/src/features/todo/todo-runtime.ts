@@ -1,5 +1,4 @@
 import type { ConversationDocument, RuntimeDocumentParticipantContext } from "@tengen/runtime-core";
-import { selectConversationDocumentEntries } from "@tengen/runtime-core";
 import type { StoredSessionEvent } from "@tengen/runtime-core/kernel";
 import type {
 	CodingAgentTodoRuntime as CodingAgentTodoRuntimePort,
@@ -9,7 +8,7 @@ import type {
 	TodoSnapshotEnvelope,
 	TodoUpdateListener,
 } from "./contracts.js";
-import { parseTodoSnapshot, TODO_SNAPSHOT_TYPE } from "./todo-snapshot.js";
+import { latestTodoSnapshot, TODO_SNAPSHOT_TYPE } from "./todo-snapshot.js";
 import { TodoState } from "./todo-state.js";
 
 export interface CodingAgentTodoRuntimeOptions {
@@ -173,12 +172,4 @@ export class CodingAgentTodoRuntime implements CodingAgentTodoRuntimePort {
 
 function createTodoEntryId(): string {
 	return globalThis.crypto.randomUUID();
-}
-
-function latestTodoSnapshot(document: ConversationDocument): TodoSnapshot | undefined {
-	for (const entry of [...selectConversationDocumentEntries(document)].reverse()) {
-		if (entry.type !== "custom" || entry.customType !== TODO_SNAPSHOT_TYPE) continue;
-		return parseTodoSnapshot(entry.data, entry.id);
-	}
-	return undefined;
 }

@@ -1,5 +1,7 @@
 import type { SubagentTask } from "@shared/store/atoms";
+import { AI_ERROR_CODES } from "@tengen/ai/protocol";
 import type { TFunction } from "i18next";
+import { redactSensitiveText } from "../../../shared/text-redaction";
 import { formatBackgroundWorkDuration } from "./background-work";
 import { workflowProgressLabel } from "./workflow-status";
 
@@ -43,7 +45,9 @@ export function subagentMetrics(task: SubagentTask, now: number, t: TFunction<"c
 				? t("subagentCard.queueTime", { duration: formatBackgroundWorkDuration(task.startedAt, waitUntil, now, t) })
 				: "",
 		progress: progress ? t("subagentCard.progress", { progress, interpolation: { escapeValue: false } }) : "",
-		rounds: task.resultCount ? t("subagentCard.rounds", { count: task.resultCount }) : "",
+		rounds: task.resultCount
+			? t(task.status === "failed" ? "subagentCard.retained" : "subagentCard.rounds", { count: task.resultCount })
+			: "",
 		queued: task.queuedCount ? t("subagentCard.queued", { count: task.queuedCount }) : "",
 	};
 }
@@ -78,20 +82,54 @@ export function subagentUsageLabel(usage: SubagentTask["usage"], t: TFunction<"c
 	});
 }
 
+const publicCodes = new Set<string>([...Object.values(AI_ERROR_CODES), "SESSION_BUSY", "POLICY_DENIED"]);
+
+export function subagentFailureDetail(
+	{ errorCode, errorMessage }: Pick<SubagentTask, "errorCode" | "errorMessage">,
+	t: TFunction<"chat">,
+): string {
+	const code = errorCode?.trim().toUpperCase();
+	// 历史快照可能包含原始异常、堆栈或隐式对象转换的占位符，不直接放进卡片或 title。
+	const line = errorMessage?.trim().split(/[\r\n]/u, 1)[0] ?? "";
+	const unavailable =
+		!line ||
+		line.includes("[object Object]") ||
+		line === "Subagent failed without an error message" ||
+		line === "No failure details available." ||
+		/^(?:\{|\[\s*[{"[])|\bsk-[\w-]{8,}|\b(?:authorization|api[-_]?key|password|token|secret|cookie)\s*[:=]/iu.test(
+			line,
+		);
+	const reason =
+		code === "SESSION_BUSY"
+			? t("activityPanel.subagents.errorBusy")
+			: unavailable
+				? t("activityPanel.subagents.errorUnknown")
+				: redactSensitiveText(line);
+	return [clipText(reason, 360), code && publicCodes.has(code) ? code : undefined].filter(Boolean).join(" · ");
+}
+
 export function subagentErrorPresentation(
-	errorMessage: string | undefined,
+	task: Pick<SubagentTask, "status" | "generation" | "resultCount" | "errorMessage" | "errorCode">,
 	t: TFunction<"chat">,
 ): SubagentErrorPresentation | undefined {
-	if (!errorMessage?.trim()) return undefined;
-	const normalized = errorMessage.toLowerCase();
-	const label = normalized.match(/permission|denied|unauthorized|forbidden/u)
+	if (task.status !== "failed") return undefined;
+	const detail = subagentFailureDetail(task, t);
+	if (task.generation > 1 && task.resultCount)
+		return { label: t("activityPanel.subagents.errorContinuation"), detail };
+	const code = task.errorCode?.toUpperCase();
+	if (code === "AI_CONTEXT_OVERFLOW") return { label: t("activityPanel.subagents.errorContext"), detail };
+	if (code === "AI_TIMEOUT" || code === "AI_TRANSPORT_FAILED")
+		return { label: t("activityPanel.subagents.errorConnection"), detail };
+	if (code === "AI_AUTHENTICATION_FAILED" || code === "AI_PERMISSION_DENIED" || code === "POLICY_DENIED")
+		return { label: t("activityPanel.subagents.errorPermission"), detail };
+	const label = /permission|denied|unauthorized|forbidden/iu.test(detail)
 		? t("activityPanel.subagents.errorPermission")
-		: normalized.match(/context|token|maximum length|too long/u)
+		: /context|token|maximum length|too long/iu.test(detail)
 			? t("activityPanel.subagents.errorContext")
-			: normalized.match(/network|timeout|timed out|connection|unavailable/u)
+			: /network|timeout|timed out|connection|unavailable/iu.test(detail)
 				? t("activityPanel.subagents.errorConnection")
 				: t("activityPanel.subagents.errorExecution");
-	return { label, detail: clipText(errorMessage.trim(), 360) };
+	return { label, detail };
 }
 
 function compactNumber(value: number): string {

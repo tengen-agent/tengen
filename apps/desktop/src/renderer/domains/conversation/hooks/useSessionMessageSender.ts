@@ -72,13 +72,13 @@ import { applyDraftPlanMode } from "../services/plan-mode-draft";
 import { readDurableItems } from "../services/session-history-window";
 import { getSessionRuntimeWhenReady } from "../services/session-runtime-readiness";
 import {
-	abortPendingSessionSends,
 	registerPendingSendAbort,
 	restoreStagedNewSessionSend,
 	restoreStagedPendingSessionSend,
 	stagePendingSessionSend,
 	takeStagedPendingSessionSend,
 } from "../services/staged-new-session-send";
+import { stopConversationTurn } from "../services/stop-conversation-turn";
 
 interface SessionMessageSenderOptions {
 	bumpSuggestionToken: (runtimeId: string) => void;
@@ -921,15 +921,7 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 		],
 	);
 
-	const abortMessage = useCallback(async () => {
-		abortPendingSessionSends();
-		const runtimeId = getDefaultStore().get(activeSessionAtom)?.runtimeId;
-		if (!runtimeId) return;
-		await window.tengen.session.abort(runtimeId);
-	}, []);
-
-	// 立即发送某条排队消息。Kernel 原子执行 take → cancel → start；Renderer
-	// 只等待带 Turn/message 身份的事实事件，不在本地猜测消费或中断时机。
+	// 运行中只提交优先发送意图；真正进入时间线仍以 message.appended 为准。
 	const sendQueuedNow = useCallback(async (runtimeId: string, id: string) => {
 		try {
 			await window.tengen.session.sendQueuedMessageNow(runtimeId, id);
@@ -940,5 +932,5 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 		}
 	}, []);
 
-	return { sendMessage, abortMessage, sendQueuedNow };
+	return { sendMessage, abortMessage: stopConversationTurn, sendQueuedNow };
 }

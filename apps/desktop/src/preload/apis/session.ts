@@ -12,6 +12,7 @@ const CHANNELS = {
 	PROMPT: "tengen:session:prompt",
 	CONTINUE: "tengen:session:continue",
 	RESUME_AFTER_FAILURE: "tengen:session:resume-after-failure",
+	REQUEST_STOP_AT_CHECKPOINT: "tengen:session:request-stop-at-checkpoint",
 	ABORT: "tengen:session:abort",
 	QUEUE_STATE: "tengen:session:queue-state",
 	QUEUE_CONTEXT_COMPACTION: "tengen:session:queue-context-compaction",
@@ -113,7 +114,12 @@ export function createSessionApi(ipc: IpcRenderer): Pick<DesktopApi, "session"> 
 			prompt: (sessionId, request, traceContext) => ipc.invoke(CHANNELS.PROMPT, sessionId, request, traceContext),
 			continue: (sessionId) => ipc.invoke(CHANNELS.CONTINUE, sessionId),
 			resumeAfterFailure: (sessionId) => ipc.invoke(CHANNELS.RESUME_AFTER_FAILURE, sessionId),
-			abort: (sessionId) => ipc.invoke(CHANNELS.ABORT, sessionId),
+			requestStopAtCheckpoint: (sessionId, turnId) =>
+				ipc.invoke(CHANNELS.REQUEST_STOP_AT_CHECKPOINT, sessionId, turnId),
+			abort: (sessionId, turnId) =>
+				turnId === undefined
+					? ipc.invoke(CHANNELS.ABORT, sessionId)
+					: ipc.invoke(CHANNELS.ABORT, sessionId, turnId),
 			getQueueState: (sessionId) => ipc.invoke(CHANNELS.QUEUE_STATE, sessionId),
 			queueContextCompaction: (sessionId) => ipc.invoke(CHANNELS.QUEUE_CONTEXT_COMPACTION, sessionId),
 			removeQueuedMessage: (sessionId, itemId) => ipc.invoke(CHANNELS.QUEUE_REMOVE, sessionId, itemId),

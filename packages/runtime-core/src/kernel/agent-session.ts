@@ -76,6 +76,7 @@ export class AgentSession {
 			onChange: options.onQueueChange,
 		});
 		this.turnInputQueue = {
+			boundary: this.inputQueue,
 			takeSteering: () => this.inputQueue.takeSteering(),
 			takeFollowUps: () => this.inputQueue.takeFollowUps(),
 			takeSteeringInputs: () => this.inputQueue.takeSteeringInputs(),
@@ -105,6 +106,19 @@ export class AgentSession {
 
 	get id(): string {
 		return this.identity.sessionId;
+	}
+
+	get activeTurnId(): string | undefined {
+		return this.inputQueue.activeTurnId;
+	}
+
+	requestStopAtCheckpoint(turnId: string): "requested" | "already_requested" | "idle" | "stale" {
+		if (!this.activeTurnId) return "idle";
+		if (this.activeTurnId !== turnId || this.currentState !== "running") return "stale";
+		if (this.inputQueue.stopRequested) return "already_requested";
+		this.rejectContinuationWaiters(continuationCancelledError());
+		this.inputQueue.requestStop();
+		return "requested";
 	}
 
 	get pendingMessageCount(): number {
@@ -252,7 +266,7 @@ export class AgentSession {
 		if (this.currentState === "closed" || this.currentState === "closing") {
 			return Promise.reject(sessionClosedError());
 		}
-		if (this.currentState === "cancelling") {
+		if (this.currentState === "cancelling" || this.inputQueue.stopRequested) {
 			return Promise.reject(continuationCancelledError());
 		}
 		if (this.currentState === "recovery_required") return Promise.reject(turnPersistenceError());
@@ -353,7 +367,7 @@ export class AgentSession {
 		this.inputQueue.reorderFollowUps(ids);
 	}
 
-	/** 「立即发送」的 streaming 形态：followUp 条目提升为 steering，工具间隙注入当前 turn。 */
+	/** 显式提升为 steering；不同于等待整批工具结束的「立即发送」。 */
 	promoteQueuedToSteering(id: string): boolean {
 		return this.inputQueue.promoteToSteering(id);
 	}
@@ -364,31 +378,26 @@ export class AgentSession {
 	}
 
 	/**
-	 * 「立即发送」某条排队消息：running 时**打断当前 turn**、以该条目立刻开启新 turn
-	 * （在 kernel 内原子完成 take → cancel → start，没有渲染端等待/超时竞态）；
-	 * 空闲时直接开启新 turn。其余排队条目保留并保持可消费（用户显式要继续，
-	 * 不落入 pause-on-terminal）。
+	 * 运行中只登记优先意图，消息仍可撤回；空闲时直接启动新 Turn。
 	 */
 	async sendQueuedNow(
 		id: string,
 	): Promise<
-		{ readonly status: "missing" } | { readonly status: "started"; readonly turn: Promise<SessionSendResult> }
+		| { readonly status: "missing" | "promoted" }
+		| { readonly status: "started"; readonly turn: Promise<SessionSendResult> }
 	> {
 		if (this.currentState === "closed" || this.currentState === "closing") {
 			throw sessionClosedError();
 		}
 		if (this.currentState === "recovery_required") throw turnPersistenceError();
-		if (this.activeQueueOperation) return { status: "missing" };
-		// 先取出条目再打断：确保这条消息绝不因中途失败而丢失在「已出队未发送」状态——
-		// takeById 失败即早退，成功后它只存在于本调用栈，随 startTurn 进入持久化。
+		await this.contextWrite;
+		if (this.activeQueueOperation || this.inputQueue.stopRequested) return { status: "missing" };
+		if (this.currentState === "running") {
+			return { status: this.inputQueue.markPriority(id) ? "promoted" : "missing" };
+		}
+		if (this.currentState !== "idle") return { status: "missing" };
 		const input = this.inputQueue.takeById(id);
 		if (!input) return { status: "missing" };
-		if (this.currentState !== "idle") {
-			await this.cancel("send queued message now");
-		}
-		await this.contextWrite;
-		// cancel 的 pause-on-terminal 会冻结其余排队条目；用户点「立即发送」表达的
-		// 是继续消费，解除暂停让它们在新 turn 的自然停止点接力。
 		this.inputQueue.resume();
 		return { status: "started", turn: this.startQueuedInput(input) };
 	}
@@ -661,6 +670,13 @@ export class AgentSession {
 	}
 
 	private finishActiveTurn(deferContinuations = false): void {
+		// 最后一次检查之后、终态写入期间才到达的优先发送，不能留在已无人消费的队列里。
+		const lateInput =
+			this.currentState === "running" && !this.inputQueue.paused && !this.inputQueue.stopRequested
+				? this.inputQueue.reserve()[0]
+				: undefined;
+		if (this.inputQueue.stopRequested && this.inputQueue.pendingCount) this.inputQueue.pause();
+		this.inputQueue.endTurn();
 		this.activeController = undefined;
 		this.activeTurn = undefined;
 		this.currentState =
@@ -669,6 +685,15 @@ export class AgentSession {
 				: this.currentState === "recovery_required"
 					? "recovery_required"
 					: "idle";
+		if (lateInput) {
+			const input = this.inputQueue.takeById(lateInput.id);
+			if (input) {
+				void this.startQueuedInput(input).catch((error) => {
+					console.warn("[runtime-core] late checkpoint input failed", error);
+				});
+				return;
+			}
+		}
 		const operationStarted = this.startQueuedOperationIfHead();
 		if (!deferContinuations && !operationStarted) this.scheduleRequestedContinuations();
 	}
