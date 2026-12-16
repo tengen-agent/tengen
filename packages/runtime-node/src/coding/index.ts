@@ -68,6 +68,7 @@ export type {
 	BackgroundCommandOutputStore,
 	BackgroundCommandProcess,
 	BackgroundCommandProcessOperations,
+	BackgroundCommandTaskStore,
 	DetachedProcessGroup,
 	DetachedProcessGroupListener,
 	DetachedProcessRecord,

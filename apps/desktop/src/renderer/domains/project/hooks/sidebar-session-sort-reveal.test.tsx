@@ -69,7 +69,7 @@ describe("sidebar keeps the selected session visible across sort changes", () =>
 		expect(visiblePaths()).not.toContain(selected.path);
 	});
 
-	it("reveals the selected chat inside a project after switching to creation order", () => {
+	it("keeps the selected chat visible inside a project after switching to creation order without expanding the group", () => {
 		const store = createStore();
 		const { result } = renderHook(
 			() =>
@@ -88,10 +88,17 @@ describe("sidebar keeps the selected session visible across sort changes", () =>
 				}),
 			{ wrapper: storeWrapper(store) },
 		);
-		expect(result.current.showAllSessions).toBe(false);
+		const visiblePaths = () => result.current.sessionViews.map((session) => session.path);
+		expect(visiblePaths()[0]).toBe(selected.path);
 
 		act(() => store.set(sidebarSessionViewAtom, { sort: "created" }));
 
-		expect(result.current.showAllSessions).toBe(true);
+		// 按创建时间它排在第 7：只把它补到前 5 条之后，其余仍收起。
+		expect(visiblePaths()).toHaveLength(6);
+		expect(visiblePaths().at(-1)).toBe(selected.path);
+		expect(result.current.revealedKey).toBe(`conversation:${selected.path}`);
+		expect(result.current.sessionDragRows.map((row) => row.path)).not.toContain(selected.path);
+		expect(result.current.collapseSessions).toBeUndefined();
+		expect(result.current.moreSessions).toMatchObject({ kind: "expand" });
 	});
 });

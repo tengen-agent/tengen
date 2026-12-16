@@ -75,7 +75,8 @@ function isStoredDetachedProcess(value: unknown): value is StoredDetachedProcess
 		typeof value.command === "string" &&
 		typeof value.cwd === "string" &&
 		typeof value.outputFile === "string" &&
-		(value.toolCallId === undefined || typeof value.toolCallId === "string")
+		(value.toolCallId === undefined || typeof value.toolCallId === "string") &&
+		(value.taskId === undefined || typeof value.taskId === "string")
 	);
 }
 

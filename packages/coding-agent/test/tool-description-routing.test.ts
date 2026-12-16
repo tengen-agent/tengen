@@ -52,6 +52,11 @@ describe("product tool description routing", () => {
 		expect(CODING_AGENT_READ_TOOL_DESCRIPTION).not.toContain("extract_text_from_img");
 	});
 
+	it("routes background task logs to task_output or read instead of the sandboxed shell", () => {
+		expect(TASK_OUTPUT_TOOL_DESCRIPTION).toContain("after the app restarts");
+		expect(TASK_OUTPUT_TOOL_DESCRIPTION).toContain("not shell commands such as cat or Get-Content");
+	});
+
 	it.each([
 		["bash", createCodingAgentCommandToolDescription("bash")],
 		["shell", createCodingAgentCommandToolDescription("shell")],

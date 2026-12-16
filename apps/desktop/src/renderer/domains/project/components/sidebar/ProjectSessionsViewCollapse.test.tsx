@@ -10,13 +10,9 @@ function renderView(expanded: boolean, loading = false) {
 		<ProjectSessionsView
 			empty={<div>empty</div>}
 			expanded={expanded}
-			hasMore={false}
 			loading={loading}
-			labels={{ collapse: "收起", expand: "展开" }}
-			onToggleShowAll={() => {}}
 			scrollParent={null}
 			sessions={SESSIONS}
-			showAll={false}
 			renderSession={(session) => (
 				<button key={session.key} type="button">
 					会话 {session.key}

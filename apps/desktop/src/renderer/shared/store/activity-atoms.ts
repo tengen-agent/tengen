@@ -1,7 +1,32 @@
 import type { ActivityTabKey } from "@shared/lib/project-profile";
 import { atom, type Getter, type Setter } from "jotai";
+import { atomWithStorage, createJSONStorage } from "jotai/utils";
 
-export const activityPanelOpenAtom = atom<boolean>(false);
+/** 活动面板展开态的持久化 key。 */
+export const ACTIVITY_PANEL_OPEN_STORAGE_KEY = "tengen-activity-panel-open";
+const activityPanelOpenStorage = createJSONStorage<boolean>();
+
+/**
+ * 活动面板展开态：全局一份（不按会话区分），记录「最后一次的状态」并在重启后恢复。
+ * 用户切换、程序打开（插件、Turn Review、浏览器 reveal、文件预览）与新会话页的自动收起
+ * 都会写入，因此重启看到的就是退出前最后看到的状态。
+ */
+export const activityPanelOpenAtom = atomWithStorage<boolean>(
+	ACTIVITY_PANEL_OPEN_STORAGE_KEY,
+	false,
+	{
+		...activityPanelOpenStorage,
+		// 损坏或被手改成非布尔值时回落为关闭，不把脏数据带进布局。
+		getItem(key, initialValue) {
+			const value: unknown = activityPanelOpenStorage.getItem(key, initialValue);
+			return typeof value === "boolean" ? value : initialValue;
+		},
+		// 多窗口各管各的：不跨窗口实时同步，只在启动/挂载时读回，最后一次写入者生效。
+		subscribe: undefined,
+	},
+	// 模块加载即读回，首帧就是持久化值，避免启动时面板先关后开地闪一下。
+	{ getOnInit: true },
+);
 export const activityPanelResizingAtom = atom<boolean>(false);
 
 export interface FloatingActivityTabPlacement {

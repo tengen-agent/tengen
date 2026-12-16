@@ -28,6 +28,11 @@ export interface CodingAgentSandboxHostServices {
 	assertSearchRootNotDenied(rootPath: string, toolName: string): void;
 	collectShellWritePermissionRequests(command: string, cwd: string): SandboxPermissionRequest[];
 	isDeniedPath(targetPath: string): boolean;
+	/**
+	 * 本会话自己的产物（工具完整结果、后台任务日志）所在路径。只读工具读这些路径时免确认，
+	 * 也不受拒绝列表约束；写入类工具不受影响。未实现时没有任何放行。
+	 */
+	isSessionReadOnlyPath?(targetPath: string): boolean;
 	findSessionGrant(sessionId: string, request: SandboxPermissionRequest): SandboxSessionGrantEntry | undefined;
 	addSessionGrant(sessionId: string, request: SandboxPermissionRequest): SandboxSessionGrantEntry;
 	/**

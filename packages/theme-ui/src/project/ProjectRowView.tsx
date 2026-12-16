@@ -3,10 +3,12 @@ import { type DragEvent, useId, type JSX, type Ref } from "react";
 import { RunningPulseDot } from "../sidebar/RunningPulseDot";
 import { UnreadDot } from "../sidebar/UnreadDot";
 import { WaitingPulseBadge } from "../sidebar/WaitingPulseBadge";
-import { PROJECT_TYPE_ICONS, type ProjectTypeIconKey, REMOTE_PROJECT_ICON } from "./types";
+import { PROJECT_TYPE_ICONS, type ProjectTypeIconKey, REMOTE_PROJECT_ICON, type SessionListCommand } from "./types";
 
 export interface ProjectRowViewProps {
 	badge?: string;
+	/** 会话列表已展开超出默认条数时，在项目行上也提供收起，滚动到列表中段时不必再找底部按钮。 */
+	collapseSessions?: SessionListCommand;
 	displayName: string;
 	draggable?: boolean;
 	expanded: boolean;
@@ -35,6 +37,7 @@ export interface ProjectRowViewProps {
 
 export function ProjectRowView({
 	badge,
+	collapseSessions,
 	displayName,
 	draggable,
 	expanded,
@@ -115,7 +118,21 @@ export function ProjectRowView({
 			>
 				{displayName}
 			</button>
-			<div className="relative flex shrink-0 items-center">
+			<div className="relative flex shrink-0 items-center gap-0.5">
+				{collapseSessions && (
+					<button
+						type="button"
+						title={collapseSessions.label}
+						aria-label={collapseSessions.label}
+						onClick={(event) => {
+							event.stopPropagation();
+							collapseSessions.onSelect();
+						}}
+						className="flex h-[18px] w-[18px] items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+					>
+						<span aria-hidden="true" className="icon-[solar--alt-arrow-up-linear] h-3 w-3" />
+					</button>
+				)}
 				{badge && (
 					<span className="rounded-sm bg-accent px-1 py-px text-[10px] text-muted-foreground group-hover:hidden">
 						{badge}

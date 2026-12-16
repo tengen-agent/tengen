@@ -1,12 +1,9 @@
-import { randomBytes } from "node:crypto";
-import { createWriteStream, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
 	type BackgroundCommandHost,
-	type BackgroundCommandOutputStore,
 	type BackgroundCommandProcess,
 	type BackgroundCommandProcessOperations,
+	type BackgroundCommandTaskStore,
+	createNodeTemporaryBackgroundCommandOutputStore,
 	createTerminalOutputStreamNormalizer,
 	type SpawnBackgroundCommandProcessOptions,
 } from "@tengen/runtime-node/coding";
@@ -15,16 +12,21 @@ import { type SshConnection, type SshHelperClient, SshHelperClosedError } from "
 /**
  * 远端后台任务（dev server、watcher 等）。
  *
- * 输出落在**本地**临时文件里：它已经跨过 SSH 到了本机，再往远端写一份只是多一次
- * 往返，而且读取还要再跨一次。
+ * 输出落在**本地**：它已经跨过 SSH 到了本机，再往远端写一份只是多一次往返，而且读取还要
+ * 再跨一次。前台命令写本机临时文件；给了 `taskStore` 时，后台任务的输出和快照写进本机的
+ * 持久任务存储，Tengen 重启后仍能按原任务 id 读取。
  *
  * 任务由谁托管取决于远端有没有 helper（ADR-0124 第二阶段）：有，任务在远端独立存活，
  * 本机断开、重连之后接着读输出；没有，任务绑在这条 SSH 通道上，通道一断就结束。
  */
-export function createSshBackgroundCommandHost(connection: SshConnection): BackgroundCommandHost {
+export function createSshBackgroundCommandHost(
+	connection: SshConnection,
+	taskStore?: BackgroundCommandTaskStore,
+): BackgroundCommandHost {
 	return {
 		processOperations: createSshBackgroundProcessOperations(connection),
 		outputStore: localBackgroundCommandOutputStore,
+		...(taskStore ? { taskStore } : {}),
 	};
 }
 
@@ -207,15 +209,4 @@ function toStringRecord(env: NodeJS.ProcessEnv): Record<string, string> {
 	return result;
 }
 
-const localBackgroundCommandOutputStore: BackgroundCommandOutputStore = {
-	create(taskId) {
-		const path = join(tmpdir(), `tengen-remote-task-${taskId}-${randomBytes(4).toString("hex")}.log`);
-		const stream = createWriteStream(path);
-		return {
-			path,
-			append: (text) => stream.write(text),
-			read: (offset) => readFileSync(path).subarray(offset).toString("utf-8"),
-			close: () => stream.end(),
-		};
-	},
-};
+const localBackgroundCommandOutputStore = createNodeTemporaryBackgroundCommandOutputStore("tengen-remote-task");

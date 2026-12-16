@@ -1,18 +1,16 @@
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { appendFileSync, createWriteStream, existsSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
 import { setImmediate } from "node:timers";
 import type { ForegroundCommandOperations } from "@tengen/runtime-tools";
 import type {
 	BackgroundCommandHost,
-	BackgroundCommandOutputStore,
 	BackgroundCommandProcessOperations,
+	BackgroundCommandTaskStore,
 	DetachedProcessRegistry,
 } from "../shared/background-command-host.js";
 import type { ForegroundCommandExecutorOptions } from "../shared/foreground-command-executor.js";
 import { createTerminalOutputStreamNormalizer } from "../shared/text-decoding.js";
+import { createNodeTemporaryBackgroundCommandOutputStore } from "./background-command-output.js";
 import { isProcessGroupAlive, isSameProcessGroup, watchDetachedProcessGroup } from "./detached-process-group.js";
 import { killNodeProcessTree } from "./process-tree.js";
 
@@ -36,6 +34,8 @@ export interface NodeBackgroundCommandHostOptions {
 	 * Without it they are still adopted, but forgotten when the session ends.
 	 */
 	readonly detachedProcessRegistry?: DetachedProcessRegistry;
+	/** Keeps background task output and snapshots across host restarts; without it they live in temp files. */
+	readonly taskStore?: BackgroundCommandTaskStore;
 	/** How long leftover processes must outlive the shell before they are adopted. */
 	readonly detachedGraceMs?: number;
 	readonly detachedPollMs?: number;
@@ -58,6 +58,7 @@ export function createNodeBackgroundCommandHost(options: NodeBackgroundCommandHo
 	return {
 		processOperations: createBackgroundProcessOperations(options),
 		outputStore: localBackgroundCommandOutputStore,
+		...(options.taskStore ? { taskStore: options.taskStore } : {}),
 		...(options.detachedProcessRegistry ? { detachedProcessRegistry: options.detachedProcessRegistry } : {}),
 	};
 }
@@ -246,29 +247,4 @@ function createBackgroundProcessOperations(
 	};
 }
 
-const localBackgroundCommandOutputStore: BackgroundCommandOutputStore = {
-	create(taskId) {
-		const path = join(tmpdir(), `tengen-task-${taskId}-${randomBytes(4).toString("hex")}.log`);
-		const stream = createWriteStream(path);
-		return {
-			path,
-			append: (text) => stream.write(text),
-			read: (offset) => readFileSync(path).subarray(offset).toString("utf-8"),
-			close: () => stream.end(),
-		};
-	},
-	open(path) {
-		return {
-			path,
-			append: (text) => {
-				try {
-					appendFileSync(path, text);
-				} catch {
-					// The earlier output may have been cleaned from the temp directory.
-				}
-			},
-			read: (offset) => readFileSync(path).subarray(offset).toString("utf-8"),
-			close: () => {},
-		};
-	},
-};
+const localBackgroundCommandOutputStore = createNodeTemporaryBackgroundCommandOutputStore("tengen-task");

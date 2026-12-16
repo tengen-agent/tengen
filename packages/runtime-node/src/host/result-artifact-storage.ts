@@ -23,7 +23,7 @@ abstract class NodeFileResultArtifactStore<Request extends ResultArtifactWriteRe
 	}
 
 	protected async writeArtifact(request: Request, nameSegments: readonly string[]): Promise<{ reference: string }> {
-		const directory = join(this.root, safeResultArtifactSegment(request.sessionId));
+		const directory = resolveSessionArtifactDirectory(this.root, request.sessionId);
 		await mkdir(directory, { recursive: true });
 		const fileName = `${nameSegments.map(safeResultArtifactSegment).join("-")}-${randomUUID()}.json`;
 		const targetPath = join(directory, fileName);
@@ -39,7 +39,7 @@ abstract class NodeFileResultArtifactStore<Request extends ResultArtifactWriteRe
 	}
 
 	deleteSessionArtifacts(sessionId: string): Promise<void> {
-		return rm(join(this.root, safeResultArtifactSegment(sessionId)), { force: true, recursive: true });
+		return rm(resolveSessionArtifactDirectory(this.root, sessionId), { force: true, recursive: true });
 	}
 }
 
@@ -88,6 +88,15 @@ export function createNodeResultArtifactStorage(options: NodeResultArtifactStora
 		mcp,
 		cleaner: new CompositeNodeSessionArtifactCleaner([coding, mcp]),
 	};
+}
+
+/**
+ * 会话产物目录（`tool-results`、`mcp-results`、`background-tasks` 等）下属于某个会话的子目录。
+ *
+ * 写入、删除会话时的清理与沙箱只读放行必须算出同一个目录，因此目录名算法只在这里维护。
+ */
+export function resolveSessionArtifactDirectory(root: string, sessionId: string): string {
+	return join(resolve(root), safeResultArtifactSegment(sessionId));
 }
 
 function safeResultArtifactSegment(value: string): string {

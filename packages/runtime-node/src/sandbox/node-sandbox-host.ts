@@ -18,6 +18,7 @@ import {
 	isDeniedSandboxPath,
 	runWithSandboxShellGrant,
 } from "./sandbox-permissions.js";
+import { isInsideSessionReadOnlyRoots } from "./session-read-only-roots.js";
 import { type NodeWorkspacePathAccess, resolveNodeWorkspacePathAccess } from "./workspace-path-access.js";
 
 export interface NodeSandboxHostOptions {
@@ -27,6 +28,12 @@ export interface NodeSandboxHostOptions {
 	readonly macosSandboxExecPath?: string;
 	readonly resolveShell?: () => NodeSandboxShell;
 	readonly commandOperations?: ForegroundCommandOperations;
+	/**
+	 * 当前会话自己的产物目录（工具完整结果、后台任务日志），在沙箱里只读放行。
+	 * 文件工具层所有平台生效；shell 层只有 macOS 与 Linux 生效，Windows 的沙箱 helper
+	 * 让拒读规则优先于一切放行，无法在被拒绝的目录里开例外。
+	 */
+	readonly sessionReadOnlyRoots?: readonly string[];
 }
 
 export interface NodeSandboxHost {
@@ -37,6 +44,8 @@ export interface NodeSandboxHost {
 	assertSearchRootNotDenied(rootPath: string, toolName: string): void;
 	collectShellWritePermissionRequests(command: string, cwd: string): SandboxPermissionRequest[];
 	isDeniedPath(targetPath: string): boolean;
+	/** 只读工具可直接读取的本会话产物路径；优先于拒绝列表与工作区边界。 */
+	isSessionReadOnlyPath(targetPath: string): boolean;
 	findSessionGrant(sessionId: string, request: SandboxPermissionRequest): SandboxSessionGrantEntry | undefined;
 	addSessionGrant(sessionId: string, request: SandboxPermissionRequest): SandboxSessionGrantEntry;
 	/** read 越过 cwd 时，目标是否落在本会话额外可读的根目录里（如同空间兄弟项目）。 */
@@ -56,6 +65,8 @@ export function createNodeSandboxHost(options: NodeSandboxHostOptions = {}): Nod
 		assertSearchRootNotDenied: assertSandboxSearchRootNotDenied,
 		collectShellWritePermissionRequests,
 		isDeniedPath: isDeniedSandboxPath,
+		isSessionReadOnlyPath: (targetPath) =>
+			isInsideSessionReadOnlyRoots(targetPath, options.sessionReadOnlyRoots ?? []),
 		findSessionGrant,
 		addSessionGrant,
 		findSessionReadRoot,
@@ -82,10 +93,12 @@ function createPlatformCommandOperations(
 		return createLinuxBubblewrapCommandOperations({
 			bubblewrapPath: options.linuxBubblewrapPath,
 			resolveShell,
+			readOnlyRoots: options.sessionReadOnlyRoots,
 		});
 	}
 	return createMacosSeatbeltCommandOperations({
 		sandboxExecPath: options.macosSandboxExecPath,
 		resolveShell,
+		readOnlyRoots: options.sessionReadOnlyRoots,
 	});
 }

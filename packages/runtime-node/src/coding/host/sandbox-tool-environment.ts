@@ -1,3 +1,4 @@
+import { mkdirSync } from "node:fs";
 import type { RuntimeConfigurationSnapshotSource } from "@tengen/runtime-core/configuration";
 import type { CodingToolFileMutationListener, CodingToolRegistration } from "@tengen/runtime-tools";
 import { createNodeSandboxHost, type NodeSandboxHost, type NodeSandboxHostOptions } from "../../sandbox/index.js";
@@ -34,6 +35,7 @@ export function createNodeSandboxCodingToolEnvironment(
 ): NodeSandboxCodingToolEnvironment | undefined {
 	const hostServices = createNodeSandboxHost(options);
 	if (!hostServices) return undefined;
+	ensureDirectories(options.sessionReadOnlyRoots);
 	const shell = options.resolveShell?.();
 	const executor = createForegroundCommandToolExecutor({
 		// Windows resolves its prefix at the process boundary (including its default encoding).
@@ -66,4 +68,15 @@ export function createNodeSandboxCodingToolEnvironment(
 		command,
 		hostServices,
 	};
+}
+
+/** OS 沙箱只能放行或挂载已存在的目录；会话的产物目录可能还没有写过任何文件。 */
+function ensureDirectories(directories: readonly string[] | undefined): void {
+	for (const directory of directories ?? []) {
+		try {
+			mkdirSync(directory, { recursive: true });
+		} catch (error) {
+			console.warn(`Failed to create sandbox read-only directory ${directory}.`, error);
+		}
+	}
 }

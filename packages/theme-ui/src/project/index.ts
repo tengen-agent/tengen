@@ -59,7 +59,6 @@ export { ProjectRowView } from "./ProjectRowView";
 export { ProjectSessionsLoadingView } from "./ProjectSessionsLoadingView";
 export type {
 	ProjectSessionsViewItem,
-	ProjectSessionsViewLabels,
 	ProjectSessionsViewProps,
 } from "./ProjectSessionsView";
 export { ProjectSessionsView } from "./ProjectSessionsView";
@@ -93,7 +92,12 @@ export type { SessionUnreadIndicatorProps } from "./SessionUnreadIndicator";
 export { SessionUnreadIndicator } from "./SessionUnreadIndicator";
 export type { SidebarProjectsSectionViewProps } from "./SidebarProjectsSectionView";
 export { SidebarProjectsSectionView } from "./SidebarProjectsSectionView";
-export type { ProjectSessionRowItem, ProjectTypeIconKey } from "./types";
+export type {
+	ProjectSessionRowItem,
+	ProjectTypeIconKey,
+	SessionListCommand,
+	SessionListMoreCommand,
+} from "./types";
 export {
 	DEFAULT_VISIBLE_SESSIONS,
 	PROJECT_TYPE_ICONS,
