@@ -25,7 +25,7 @@ import type { ProjectsPanelModel } from "../components/sidebar/projects/panel/ty
 import { copySessionIdToClipboard, resolveCopyableSessionId } from "../services/copy-session-id";
 import { filterManageSessions, moveSelection, selectionAfterRemoval } from "../services/manage-sessions";
 import { type SidebarConversationInfo, sidebarConversationIdentity } from "../services/sidebar-conversation-projection";
-import { buildSidebarSessionOrdering } from "../services/sidebar-session-order";
+import { orderSidebarSessions } from "../services/sidebar-session-order";
 
 const isMac = navigator.platform.toUpperCase().includes("MAC");
 const MODIFIER_LABEL = isMac ? "Control" : "Ctrl";
@@ -102,7 +102,7 @@ export function useManageSessionsModel(panel: ProjectsPanelModel): ManageSession
 
 	const views = useMemo<SessionView[]>(() => {
 		void i18n.language;
-		const ordered = buildSidebarSessionOrdering(rawSessions, pinnedPaths, Number.MAX_SAFE_INTEGER, true).all;
+		const ordered = orderSidebarSessions(rawSessions, pinnedPaths);
 		return ordered.map((session) => {
 			const identity = sidebarConversationIdentity(session, {
 				conversationLabel: session.kind === "conversation" ? sessionDisplayLabel(session) : undefined,

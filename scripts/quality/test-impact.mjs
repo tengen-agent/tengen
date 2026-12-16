@@ -325,6 +325,14 @@ const EXPLICIT_SOURCE_TESTS = new Map([
 		"packages/theme-ui/src/sidebar/AddProjectMenuTriggerView.tsx",
 		"packages/theme-ui/src/sidebar/SidebarSectionActionButton.tsx",
 	].map((source) => [source, desktopTests(PROJECTS_PANEL_TEST)]),
+	// 项目会话列表旧的「展开全部」适配器已无引用，分批展开由项目组流程测试覆盖。
+	...[
+		"apps/desktop/src/renderer/domains/project/components/sidebar/projects/ProjectSessions.tsx",
+		"apps/desktop/src/renderer/domains/project/hooks/useProjectSessionsModel.ts",
+	].map((source) => [
+		source,
+		desktopTests("src/renderer/domains/project/components/sidebar/projects/ProjectGroup.sessions.test.tsx"),
+	]),
 	[
 		"packages/theme-ui/src/project/DefaultSessionRowView.tsx",
 		desktopTests(

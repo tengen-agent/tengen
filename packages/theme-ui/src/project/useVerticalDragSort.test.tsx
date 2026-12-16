@@ -112,13 +112,9 @@ describe("useVerticalDragSort and project/session views", () => {
 								emptySessions={<span />}
 								sessions={{
 									expanded: false,
-									hasMore: false,
-									labels: { collapse: "Less", expand: "More" },
-									onToggleShowAll: () => {},
 									renderSession: () => null,
 									scrollParent: null,
 									sessions: [],
-									showAll: false,
 								}}
 							/>
 						);

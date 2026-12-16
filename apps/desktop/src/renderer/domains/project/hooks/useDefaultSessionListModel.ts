@@ -162,8 +162,10 @@ export function useDefaultSessionListModel({
 			buildSidebarSessionOrdering(
 				collapsed.sessions,
 				pinnedSessionPaths,
-				DEFAULT_VISIBLE_DEFAULT_SESSIONS,
-				showAll,
+				{
+					defaultVisibleCount: DEFAULT_VISIBLE_DEFAULT_SESSIONS,
+					extraVisibleCount: showAll ? Number.POSITIVE_INFINITY : 0,
+				},
 				sessionOrder,
 			),
 		[collapsed.sessions, pinnedSessionPaths, sessionOrder, showAll],
@@ -209,8 +211,7 @@ export function useDefaultSessionListModel({
 		const collapsedOrdering = buildSidebarSessionOrdering(
 			collapsed.sessions,
 			pinnedSessionPaths,
-			DEFAULT_VISIBLE_DEFAULT_SESSIONS,
-			false,
+			{ defaultVisibleCount: DEFAULT_VISIBLE_DEFAULT_SESSIONS, extraVisibleCount: 0 },
 			sessionOrder,
 		);
 		if (activeIndex >= collapsedOrdering.visible.length) setShowAll(true);

@@ -5,6 +5,7 @@ import type { Project, ProjectType } from "@shared/store/atoms";
 import {
 	automationSessionLinksAtom,
 	draftSessionKeysAtom,
+	manageSessionsProjectAtom,
 	pinnedSessionPathsAtom,
 	projectContextMenuAtom,
 	renamingSessionPathAtom,
@@ -16,6 +17,7 @@ import {
 import { attentionSessionPathsAtom } from "@shared/store/attention-sessions-atoms";
 import { pendingInteractionPathsAtom } from "@shared/store/pending-interactions-atoms";
 import { isSshProjectUri } from "@tengen/ssh-transport/project-uri";
+import type { SessionListMoreCommand } from "@tengen-agent/theme-ui/project";
 import { DEFAULT_VISIBLE_SESSIONS } from "@tengen-agent/theme-ui/project/types";
 import { useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -32,7 +34,11 @@ import {
 	sidebarConversationIdentity,
 	sidebarConversationKey,
 } from "../services/sidebar-conversation-projection";
-import { buildSidebarSessionOrdering } from "../services/sidebar-session-order";
+import {
+	buildSidebarSessionOrdering,
+	SIDEBAR_SESSION_EXPAND_STEP,
+	SIDEBAR_SESSION_MAX_VISIBLE,
+} from "../services/sidebar-session-order";
 import { reuseUnchangedSessionViews } from "./stableSessionViews";
 import { useSidebarSessionOrder } from "./useSidebarSessionOrder";
 
@@ -91,8 +97,10 @@ export function useProjectGroupModel({
 	const renamingSessionPath = useAtomValue(renamingSessionPathAtom);
 	const setRenamingSessionPath = useSetAtom(renamingSessionPathAtom);
 	const viewCacheRef = useRef(new Map<string, ProjectGroupSessionView>());
-	const [showAllSessions, setShowAllSessions] = useState(false);
-	const revealedActiveSessionRef = useRef<string | null>(null);
+	// 「展开更多」追加的条数；分批展开到上限后改为打开「管理会话」。
+	const [extraVisibleCount, setExtraVisibleCount] = useState(0);
+	const expandedActiveGroupRef = useRef<string | null>(null);
+	const setManageSessionsProject = useSetAtom(manageSessionsProjectAtom);
 	const runningSessionPaths = useAtomValue(runningSessionPathsAtom);
 	const pendingInteractionPaths = useAtomValue(pendingInteractionPathsAtom);
 	const attentionSessionPaths = useAtomValue(attentionSessionPathsAtom);
@@ -142,71 +150,65 @@ export function useProjectGroupModel({
 		[collapsed.groupsByHeadPath],
 	);
 	const sessionOrder = useSidebarSessionOrder(sessionScopeKey, orderKeyOf);
+	const activeConversationKey = activeTeamSessionId
+		? `agent-team:${activeTeamSessionId}`
+		: activeSessionPath
+			? `conversation:${activeSessionPath}`
+			: "";
+	// 正在看的会话藏在自动化会话组里时，以组头的位置代表它。
+	const activeGroup = useMemo(() => {
+		const taskId = activeTeamSessionId
+			? undefined
+			: automationGroupContaining(collapsed.groupsByHeadPath, activeSessionPath);
+		if (!taskId) return undefined;
+		const headPath = [...collapsed.groupsByHeadPath].find(([, group]) => group.taskId === taskId)?.[0];
+		return headPath ? { taskId, headPath } : undefined;
+	}, [activeSessionPath, activeTeamSessionId, collapsed.groupsByHeadPath]);
+	const isActiveRow = useCallback(
+		(session: SidebarConversationInfo): boolean =>
+			activeGroup
+				? session.path === activeGroup.headPath
+				: activeConversationKey !== "" && sidebarConversationKey(session) === activeConversationKey,
+		[activeConversationKey, activeGroup],
+	);
 	const ordering = useMemo(
 		() =>
 			buildSidebarSessionOrdering(
 				collapsed.sessions,
 				pinnedSessionPaths,
-				DEFAULT_VISIBLE_SESSIONS,
-				showAllSessions,
+				{
+					defaultVisibleCount: DEFAULT_VISIBLE_SESSIONS,
+					extraVisibleCount,
+					maxVisibleCount: SIDEBAR_SESSION_MAX_VISIBLE,
+					// 正在看的会话落在收起区时只补这一行，不再整组展开。
+					isRevealed: isActiveRow,
+				},
 				sessionOrder,
 			),
-		[collapsed.sessions, pinnedSessionPaths, sessionOrder, showAllSessions],
+		[collapsed.sessions, extraVisibleCount, isActiveRow, pinnedSessionPaths, sessionOrder],
 	);
+	const revealedKey = ordering.revealed ? orderKeyOf(ordering.revealed) : undefined;
 	const unpinnedBaselineKeys = useMemo(
 		() => ordering.all.filter((session) => !pinnedSessionPaths.has(session.path)).map(orderKeyOf),
 		[orderKeyOf, ordering.all, pinnedSessionPaths],
 	);
 
 	useEffect(() => {
-		if (!isExpanded) setShowAllSessions(false);
+		if (!isExpanded) setExtraVisibleCount(0);
 	}, [isExpanded]);
 
-	const activeConversationKey = activeTeamSessionId
-		? `agent-team:${activeTeamSessionId}`
-		: activeSessionPath
-			? `conversation:${activeSessionPath}`
-			: "";
-	// 换了排序方式，正在看的会话位置随之改变，需要按新顺序再判断一次是否要展开；
-	// 同一排序下的普通刷新（运行状态变化等）不再重复展开，尊重用户手动收起。
-	const revealDecisionKey = activeConversationKey ? `${sessionOrder.sort}|${activeConversationKey}` : "";
+	// 每打开一个会话只自动展开一次它所在的会话组；之后的普通刷新不再重复展开，尊重用户手动收起。
 	useEffect(() => {
-		if (!revealDecisionKey) {
-			revealedActiveSessionRef.current = null;
+		if (!activeConversationKey) {
+			expandedActiveGroupRef.current = null;
 			return;
 		}
-		if (revealedActiveSessionRef.current === revealDecisionKey) return;
-		// 正在看的会话藏在会话组里时展开该组，并以组的位置判断是否要「显示更多」。
-		const groupTaskId = activeTeamSessionId
-			? undefined
-			: automationGroupContaining(collapsed.groupsByHeadPath, activeSessionPath);
-		const groupHeadPath = groupTaskId
-			? [...collapsed.groupsByHeadPath].find(([, group]) => group.taskId === groupTaskId)?.[0]
-			: undefined;
-		const activeIndex = ordering.all.findIndex((session) =>
-			groupHeadPath ? session.path === groupHeadPath : sidebarConversationKey(session) === activeConversationKey,
-		);
-		if (activeIndex < 0) return;
-		revealedActiveSessionRef.current = revealDecisionKey;
-		if (groupTaskId) setExpandedTaskIds((prev) => (prev.has(groupTaskId) ? prev : new Set(prev).add(groupTaskId)));
-		const collapsedOrdering = buildSidebarSessionOrdering(
-			collapsed.sessions,
-			pinnedSessionPaths,
-			DEFAULT_VISIBLE_SESSIONS,
-			false,
-			sessionOrder,
-		);
-		if (activeIndex >= collapsedOrdering.visible.length) setShowAllSessions(true);
-	}, [
-		activeConversationKey,
-		revealDecisionKey,
-		activeSessionPath,
-		activeTeamSessionId,
-		collapsed,
-		ordering.all,
-		pinnedSessionPaths,
-		sessionOrder,
-	]);
+		if (expandedActiveGroupRef.current === activeConversationKey) return;
+		if (!ordering.all.some(isActiveRow)) return;
+		expandedActiveGroupRef.current = activeConversationKey;
+		const taskId = activeGroup?.taskId;
+		if (taskId) setExpandedTaskIds((prev) => (prev.has(taskId) ? prev : new Set(prev).add(taskId)));
+	}, [activeConversationKey, activeGroup, isActiveRow, ordering.all]);
 
 	const displayName = project.name ?? pathBasename(project.cwd);
 	const projectType = project.type;
@@ -271,6 +273,11 @@ export function useProjectGroupModel({
 		t,
 		ordering.visible,
 	]);
+	// 补位行不在连续窗口里；若参与拖拽，手动排序会按它的远处槽位回填，把别的会话挤到后面去。
+	const sessionDragRows = useMemo(
+		() => (revealedKey ? sessionViews.filter((view) => view.key !== revealedKey) : sessionViews),
+		[revealedKey, sessionViews],
+	);
 
 	// per-row 回调必须引用稳定，否则行组件的 memo 永远命中不了。
 	const projectCwd = project.cwd;
@@ -317,7 +324,12 @@ export function useProjectGroupModel({
 		(session: SidebarConversationInfo) => onSelectSession(projectCwd, session),
 		[onSelectSession, projectCwd],
 	);
-	const toggleShowAll = useCallback(() => setShowAllSessions((value) => !value), []);
+	const expandMoreSessions = useCallback(
+		() => setExtraVisibleCount((count) => count + SIDEBAR_SESSION_EXPAND_STEP),
+		[],
+	);
+	const collapseSessions = useCallback(() => setExtraVisibleCount(0), []);
+	const viewAllSessions = useCallback(() => setManageSessionsProject(project), [project, setManageSessionsProject]);
 	const toggleGroup = useCallback((taskId: string) => {
 		setExpandedTaskIds((prev) => {
 			const next = new Set(prev);
@@ -326,16 +338,28 @@ export function useProjectGroupModel({
 		});
 	}, []);
 
+	const moreSessions: SessionListMoreCommand | undefined = ordering.canExpandMore
+		? {
+				kind: "expand",
+				label: t("sidebar.projects.expandMore", { count: ordering.hiddenCount }),
+				onSelect: expandMoreSessions,
+			}
+		: ordering.hiddenCount > 0
+			? {
+					kind: "viewAll",
+					label: t("sidebar.projects.viewAllSessions", { count: ordering.all.length }),
+					onSelect: viewAllSessions,
+				}
+			: undefined;
+
 	return {
 		displayName,
 		draftLabel: t("sidebar.session.draftTooltip"),
 		unreadLabel: t("sidebar.session.unreadTooltip"),
 		expanded: isExpanded,
-		hasMoreSessions: ordering.hasMore,
 		hasRunning: projectHasRunning,
 		hasWaiting: projectHasWaiting,
 		hasUnread: projectHasUnread,
-		hiddenCount: ordering.hiddenCount,
 		isActive,
 		newSessionTitle: t("sidebar.nav.newSession"),
 		noSessionsLabel: t("sidebar.projects.noSessions"),
@@ -345,12 +369,14 @@ export function useProjectGroupModel({
 		remote: isRemoteProject,
 		sessionScopeKey,
 		sessionViews,
-		showAllSessions,
+		sessionDragRows,
+		/** 为当前会话补位的那一行；它不在连续顺序里，不参与拖拽排序。 */
+		revealedKey,
 		unpinnedBaselineKeys,
-		showMoreLabels: {
-			collapse: t("sidebar.projects.collapseSessions"),
-			expand: t("sidebar.projects.expandMore", { count: ordering.hiddenCount }),
-		},
+		moreSessions,
+		collapseSessions: ordering.canCollapse
+			? { label: t("sidebar.projects.collapseSessions"), onSelect: collapseSessions }
+			: undefined,
 		actions: {
 			collapse,
 			expand,
@@ -362,7 +388,6 @@ export function useProjectGroupModel({
 			renameSession: renameSessionByPath,
 			selectSession: selectSessionByPath,
 			toggleGroup,
-			toggleShowAll,
 		},
 	};
 }

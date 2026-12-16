@@ -116,7 +116,7 @@ export const ProjectGroup = memo(function ProjectGroup(props: ProjectGroupProps)
 	const model = useProjectGroupModel(props);
 	const sessionDrag = useSidebarSessionDrag({
 		scopeKey: model.sessionScopeKey,
-		rows: model.sessionViews,
+		rows: model.sessionDragRows,
 		unpinnedBaselineKeys: model.unpinnedBaselineKeys,
 		scrollParent: props.scrollParent,
 	});
@@ -161,20 +161,18 @@ export const ProjectGroup = memo(function ProjectGroup(props: ProjectGroupProps)
 				</p>
 			}
 			sessions={{
+				collapse: model.collapseSessions,
 				expanded: model.expanded,
-				hasMore: model.hasMoreSessions,
 				listDragProps: sessionDrag.containerProps,
 				loading: props.sessionsLoading,
-				labels: model.showMoreLabels,
-				onToggleShowAll: model.actions.toggleShowAll,
+				more: model.moreSessions,
 				scrollParent: props.scrollParent,
 				sessions: model.sessionViews,
-				showAll: model.showAllSessions,
 				renderSession: (session) => (
 					<ProjectSessionRow
 						key={session.key}
 						draftLabel={model.draftLabel}
-						dragHandlers={sessionDrag.handlers}
+						dragHandlers={session.key === model.revealedKey ? undefined : sessionDrag.handlers}
 						dragging={sessionDrag.draggingKey === session.key}
 						dropPosition={sessionDrag.getDropPosition(session.key)}
 						item={session}

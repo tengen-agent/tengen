@@ -150,6 +150,7 @@
 			"noSessions": "No sessions",
 			"collapseSessions": "Collapse sessions",
 			"expandMore": "Show more ({{count}})",
+			"viewAllSessions": "View all ({{count}})",
 			"scrollToTop": "Scroll to top",
 			"scrollToBottom": "Scroll to bottom"
 		},
