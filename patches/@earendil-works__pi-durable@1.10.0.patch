@@ -1,0 +1,343 @@
+diff --git a/dist/harness/generation.js b/dist/harness/generation.js
+index e456da6c6d234a6898d34e230f16862e3ea074d0..14818f1948ad93a73d62fd8b754ef11488e60cdb 100644
+--- a/dist/harness/generation.js
++++ b/dist/harness/generation.js
+@@ -153,7 +153,32 @@ export const GenerationTask = defineTask({
+                 ...(thinkingLevel === "off" ? {} : { reasoning: thinkingLevel }),
+                 onPayload: (payload) => providerPayload(runtime, model, payload, context),
+             };
+-            const message = await streamResponse(runtime, model, messages, options, attempt, context);
++            const settings = runtime.settings;
++            if (settings.inboxPolicy !== undefined) {
++                let send = false;
++                await runtime.commit(async (tx) => {
++                    const live = await tx.doc(LiveDoc, conversationId);
++                    if (live.run?.taskId !== runtime.taskId)
++                        throw new Error("Generation no longer owns this run");
++                    const boundary = await prepareBoundary(tx, conversationId, settings);
++                    const { users, first, stopped } = await applyBoundary(tx, boundary, "request", runtime.now());
++                    if (stopped)
++                        return stopAtBoundary(tx, live, runtime);
++                    if (!users.length) {
++                        send = true;
++                        return undefined;
++                    }
++                    live.run.inputs.push(...users);
++                    live.run.first ??= first;
++                    // No request escaped. Keep this task, run, attempt and compaction allowance.
++                    const checkpoint = { phase: "prepare", attempt, ...(compacted === undefined ? {} : { compacted }) };
++                    return { status: "running", checkpoint };
++                }, context);
++                if (!send)
++                    return;
++                runtime.signal.throwIfAborted();
++            }
++            const message = await streamResponse(runtime, model, messages, options, attempt, context, settings);
+             const request = { attempt, compacted, model: ref, thinkingLevel, cutoff, messages: view.messages };
+             await classify(runtime, request, message, context);
+         },
+@@ -550,8 +575,8 @@ async function providerPayload(runtime, model, payload, context) {
+  * thinking grew by and applies the argument changes since the last one (`PartialChanges`), so its cost follows the new
+  * text, not the strings' length.
+  */
+-async function streamResponse(runtime, model, messages, options, attempt, context) {
+-    const interval = runtime.settings.progress.partialIntervalMs;
++async function streamResponse(runtime, model, messages, options, attempt, context, settings) {
++    const interval = settings.progress.partialIntervalMs;
+     let pending;
+     let timer;
+     let inFlight;
+@@ -757,11 +782,15 @@ async function concludeAnswer(tx, runtime, live, boundary, answer, continuation,
+     const result = { status: "terminal", outcome: { status: "completed", result: { entryId: answer } } };
+     const continues = takesContinuation(continuation, boundary) ? continuation : undefined;
+     if (continues === undefined && afterRun) {
++        if (boundary.inboxPolicy !== undefined && (await applyBoundary(tx, boundary, "settle", runtime.now())).stopped)
++            return stopAtBoundary(tx, live, runtime);
+         const held = holdRun(tx, live, runtime, { reason: "answer", answer, last: answer });
+         if (held !== undefined)
+             return held;
+     }
+-    const { users, first } = await applyBoundary(tx, boundary, "final", runtime.now());
++    const { users, first, stopped } = await applyBoundary(tx, boundary, "final", runtime.now());
++    if (stopped)
++        return stopAtBoundary(tx, live, runtime);
+     if (continues !== undefined) {
+         const user = { role: "user", content: continues, timestamp: runtime.now() };
+         await tx.appendEntry(UserEntry, conversationId, { model: [user] });
+@@ -1031,16 +1060,21 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
+             last = entry.id;
+         }
+         const turns = live.run?.taskId === runtime.taskId ? live.run.turns : 0;
++        const limited = !terminate && maxTurns !== undefined && turns >= maxTurns;
++        if ((afterRun || limited) && boundary.inboxPolicy !== undefined && (await applyBoundary(tx, boundary, "settle", now)).stopped)
++            return stopAtBoundary(tx, live, runtime);
+         const held = afterRun ? holdRun(tx, live, runtime, { reason: "terminate", answer: assistant, last }) : undefined;
+         if (held !== undefined)
+             return held;
+         if (terminate) {
+-            const { users, first } = await applyBoundary(tx, boundary, "final", now);
++            const { users, first, stopped } = await applyBoundary(tx, boundary, "final", now);
++            if (stopped)
++                return stopAtBoundary(tx, live, runtime);
+             endRun(tx, live, runtime.taskId, { status: "done", answer: assistant });
+             if (users.length > 0)
+                 await startRun(tx, conversationId, live, { inputs: users, first });
+         }
+-        else if (maxTurns !== undefined && turns >= maxTurns) {
++        else if (limited) {
+             // The turn limit ends the run like a failure: `afterFailedRun` decides the queued items, and a continue resumes
+             // it on the round's results. The table was read for the boundary already, before any write.
+             const policy = runtime.settings.afterFailedRun;
+@@ -1052,7 +1086,9 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
+             });
+         }
+         else {
+-            const { users, first, reset } = await applyBoundary(tx, boundary, "postTools", now);
++            const { users, first, reset, stopped } = await applyBoundary(tx, boundary, "postTools", now);
++            if (stopped)
++                return stopAtBoundary(tx, live, runtime);
+             if (reset) {
+                 // The queued reset cut the run's context before an answer.
+                 endRun(tx, live, runtime.taskId, { status: "unanswered", reason: "reset" });
+@@ -1071,6 +1107,13 @@ async function endToolRound(runtime, assistant, tools, taskTerminates, context)
+         return { status: "terminal", outcome: { status: "completed", result: { entryId: assistant } } };
+     }, context);
+ }
++/**
++ * A cooperative stop has no in-flight model stream or unfinished tool. Leave every queued submission intact.
++ */
++function stopAtBoundary(tx, live, runtime) {
++    endRun(tx, live, runtime.taskId, { status: "unanswered", reason: "aborted" });
++    return { status: "terminal", outcome: { status: "aborted" } };
++}
+ /**
+  * Append a provider result and add its usage to `pi.usage` in the same commit.
+  * REMINDER: every built-in writer of assistant entries goes through here, so the usage ledger stays complete.
+diff --git a/dist/harness/harness.js b/dist/harness/harness.js
+index 0d2d784019ed1d09e622dfe1b74571129ffe5111..ed19d67f9213e8bda3b9e8bbce4ce197faac689a 100644
+--- a/dist/harness/harness.js
++++ b/dist/harness/harness.js
+@@ -45,6 +45,9 @@ class ConversationImpl {
+     admit(tx, submission) {
+         return this.#host.submissions.admit(tx, this.id, submission);
+     }
++    releaseInbox(tx) {
++        return this.#host.submissions.releaseInbox(tx, this.id);
++    }
+     async compact(instructions, context) {
+         this.#host.tasks.resume();
+         const input = { reason: "manual", ...(instructions === undefined ? {} : { instructions }) };
+@@ -119,7 +122,13 @@ class HarnessImpl extends SessionImpl {
+         this.#options = options;
+         this.#report = report;
+         this.#hostSettings = hostSettings;
+-        const settings = () => resolveSettings(hostSettings());
++        const { inboxPolicy } = options;
++        const settings = () => {
++            const resolved = resolveSettings(hostSettings());
++            if (inboxPolicy !== undefined)
++                Object.defineProperty(resolved, "inboxPolicy", { value: inboxPolicy });
++            return resolved;
++        };
+         this.#tasks = new TaskScheduler({
+             telemetry: options.telemetry,
+             session: this,
+diff --git a/dist/harness/inbox.js b/dist/harness/inbox.js
+index 35d2c0b8383b5d494a5f432e6fca9197bc36514e..a8765b4ce5f642a96b76a4b5f213dec81f2b33f8 100644
+--- a/dist/harness/inbox.js
++++ b/dist/harness/inbox.js
+@@ -1,6 +1,7 @@
+ import { copyJson } from "@earendil-works/chord/json";
+ import { defineDoc } from "../documents.js";
+ import { UserEntry } from "../entries.js";
++import { LiveDoc } from "./live.js";
+ export const InboxDoc = defineDoc({
+     kind: "pi.inbox",
+     version: 1,
+@@ -20,6 +21,7 @@ export async function prepareBoundary(tx, conversationId, modes) {
+     return {
+         conversationId,
+         inbox,
++        inboxPolicy: modes.inboxPolicy,
+         steeringMode: modes.steeringMode,
+         followUpMode: modes.followUpMode,
+         head,
+@@ -35,15 +37,21 @@ export async function prepareBoundary(tx, conversationId, modes) {
+ export async function applyBoundary(tx, boundary, at, now) {
+     const { conversationId, inbox } = boundary;
+     const items = inbox.items;
+-    const reset = hasQueuedReset(items);
+-    const final = at === "final" || reset;
++    const reset = at !== "request" && hasQueuedReset(items);
++    const final = at === "final" || at === "idle" || reset;
++    const selection = boundary.inboxPolicy === undefined ? undefined : await selectUsers(tx, boundary, at);
++    if (selection === "stop")
++        return { users: [], stopped: true, reset: false };
++    // This extra check is not a placement boundary unless the policy invalidates the prepared request.
++    if (at === "settle" || (at === "request" && !selection?.length))
++        return { users: [], reset: false };
+     const pick = (mode, queueMode) => {
+         const indexes = items.flatMap((item, index) => (item.mode === mode ? [index] : []));
+         return queueMode === "all" ? indexes : indexes.slice(0, 1);
+     };
+-    const writes = items.flatMap((item, index) => (item.mode === "write" ? [index] : []));
+-    const users = [...pick("steer", boundary.steeringMode), ...(final ? pick("followUp", boundary.followUpMode) : [])];
+-    users.sort((a, b) => a - b);
++    // Repreparing an unsent request is not a native write boundary. The next normal boundary owns all writes.
++    const writes = at === "request" ? [] : items.flatMap((item, index) => (item.mode === "write" ? [index] : []));
++    const users = selection ?? [...pick("steer", boundary.steeringMode), ...(final ? pick("followUp", boundary.followUpMode) : [])].sort((a, b) => a - b);
+     // `appendEntry()` copies the drafts' values; the items are removed only afterwards.
+     let first;
+     for (const index of writes) {
+@@ -72,6 +80,43 @@ export async function applyBoundary(tx, boundary, at, now) {
+         items.splice(index, 1);
+     return { users: placed, first, reset };
+ }
++/** The host can choose only actual queued user submissions, never the positions of writes or replacement content. */
++async function selectUsers(tx, { conversationId, inbox, inboxPolicy }, phase) {
++    const runId = (await tx.doc(LiveDoc, conversationId)).run?.inputs[0];
++    const indexes = new Map();
++    const items = [];
++    const candidates = phase === "settle" ? [] : inbox.items;
++    for (const [index, item] of candidates.entries()) {
++        if (item.mode === "write") {
++            if (phase === "request" && item.entry.head === "self")
++                break;
++            continue;
++        }
++        indexes.set(item.id, index);
++        items.push({ id: item.id, mode: item.mode });
++    }
++    const decision = await inboxPolicy({ conversationId, phase, runId, items }, {
++        doc(token, id) {
++            const { kind, scope, family } = token.definition;
++            if (scope !== "conversation" || id !== conversationId || family || kind.startsWith("pi."))
++                throw new TypeError("Inbox metadata must be a host document of this conversation");
++            return tx.doc(token, id);
++        },
++    });
++    if (decision === undefined || (decision === "stop" && runId !== undefined))
++        return decision;
++    if (!Array.isArray(decision))
++        throw new TypeError("Invalid inbox decision");
++    const selected = [];
++    for (const id of decision) {
++        const index = indexes.get(id);
++        if (index === undefined)
++            throw new TypeError("Unknown or duplicate inbox input");
++        indexes.delete(id);
++        selected.push(index);
++    }
++    return selected;
++}
+ /** Append the entry an input is placed as: `entry`'s kind and data, or `pi.user`, with the user message of `content`. */
+ export function appendInput(tx, conversationId, content, entry, now) {
+     const message = { role: "user", content, timestamp: now };
+diff --git a/dist/harness/submissions.js b/dist/harness/submissions.js
+index b9de656e15e2c02caee9d1cf64b5805e8ac68426..b87d9f05267f0610f4196802f3bda7129348f667 100644
+--- a/dist/harness/submissions.js
++++ b/dist/harness/submissions.js
+@@ -49,6 +49,23 @@ export class Submissions {
+         const admission = await this.#traced(conversationId, draft, tx.context, (span) => admitSubmission(tx, conversationId, draft, this.#now(), this.#queueModes(), span));
+         return admission.id;
+     }
++    async releaseInbox(tx, conversationId) {
++        if (!this.#session.ownsTransaction(tx))
++            throw new Error("The transaction belongs to another Session");
++        if (tx.hasTableWrite)
++            throw new ReadAfterWrite("releaseInbox");
++        const modes = this.#queueModes();
++        if (modes.inboxPolicy === undefined)
++            throw new Error("releaseInbox requires inboxPolicy");
++        const live = await tx.doc(LiveDoc, conversationId);
++        if (live.run !== undefined)
++            return [];
++        const boundary = await prepareBoundary(tx, conversationId, modes);
++        const { users, first } = await applyBoundary(tx, boundary, "idle", this.#now());
++        if (users.length > 0)
++            await startRun(tx, conversationId, live, { inputs: users, first });
++        return users;
++    }
+     /** Run one admission in its `pi.durable.submit` span, asking for progress first, as the run it starts needs it. */
+     #traced(conversationId, draft, context, admit) {
+         this.#resume();
+@@ -215,13 +232,14 @@ export async function admitSubmission(tx, conversationId, draft, now, queueModes
+         const { id } = await tx.createSubmission({ ...fields, type: "continue", status: "placed" });
+         // Items an earlier failed run left queued (`afterFailedRun: "keep"`) are placed first and join the run. Its history
+         // starts with the failed run's, so `afterRun` hooks see what that run did.
+-        const { users, first } = await applyBoundary(tx, boundary, "final", now);
++        const { users, first } = await applyBoundary(tx, boundary, "idle", now);
+         await startRun(tx, conversationId, live, { inputs: [...users, id], first: live.runFailure?.first ?? first });
+         return { id, status: "placed" };
+     }
+     // A boundary reads the table, so it is prepared before the first table write; a busy one needs none.
+     const boundary = busy ? undefined : await prepareBoundary(tx, conversationId, queueModes);
+-    if (boundary === undefined || boundary.inbox.items.length > 0) {
++    if (boundary === undefined || boundary.inbox.items.length > 0 ||
++        (draft.type === "input" && boundary.inboxPolicy !== undefined)) {
+         const { id } = await tx.createSubmission({
+             ...fields,
+             type: draft.type,
+@@ -242,10 +260,10 @@ export async function admitSubmission(tx, conversationId, draft, now, queueModes
+         }
+         if (boundary === undefined)
+             return { id, status: "queued" };
+-        const { users, first } = await applyBoundary(tx, boundary, "final", now);
++        const { users, first } = await applyBoundary(tx, boundary, "idle", now);
+         if (users.length > 0)
+             await startRun(tx, conversationId, live, { inputs: users, first });
+-        return { id, status: draft.type === "write" ? "done" : users.at(-1) === id ? "placed" : "queued" };
++        return { id, status: draft.type === "write" ? "done" : users.includes(id) ? "placed" : "queued" };
+     }
+     if (draft.type === "write") {
+         if (isStale(boundary, draft.entry)) {
+diff --git a/dist/harness/types.d.ts b/dist/harness/types.d.ts
+index 3f8cb4c526574682416f8b6593a5836deb78d374..28cd2fb5dc7d75208396c6b0c710ef1f91943845 100644
+--- a/dist/harness/types.d.ts
++++ b/dist/harness/types.d.ts
+@@ -1,4 +1,6 @@
+ import type { Context } from "@earendil-works/chord/context";
++import type { Draft } from "@earendil-works/chord/delta";
++import type { ConversationDocToken } from "../types.ts";
+ import type { JsonValue } from "@earendil-works/chord/json";
+ import type { WatchHandle } from "@earendil-works/chord/watch";
+ import type { Api, AssistantMessage, CacheRetention, ClientIdentity, Message, Model, Models, ModelThinkingLevel, ThinkingBudgets, Tool, ToolCall, ToolResultMessage, Transport, Usage, UserMessage } from "@earendil-works/pi-ai";
+@@ -744,7 +746,25 @@ export type EnvTarget = {
+     readonly cwd?: string;
+     readonly read: DocumentReader;
+ };
++type InboxDecision = readonly SubmissionId[] | "stop" | undefined;
+ export type HarnessOptions<Tool extends ToolRegistration = ToolRegistration> = {
++    /**
++     * Optional, trusted host policy on the Session line. Read/change only host conversation metadata via docs;
++     * never call the Harness, perform I/O or retain drafts. Select queued user IDs in placement order, [] to defer,
++     * undefined for native behavior (no placement at request), or "stop" to abort the unclaimed run at a safe point.
++     * runId is the run's first submission, absent when idle or after settlement. Writes remain owned by the Harness.
++     * Before early settlement (afterRun or turn limit), settle offers no candidates: only a stop can take effect.
++     * At request, a selection invalidates preparation, not an attempt. Writes are not placed, and inputs behind a
++     * queued reset are not candidates. The commit is the dispatch linearization point.
++     */
++    readonly inboxPolicy?: (view: {
++        readonly conversationId: ConversationId;
++        readonly phase: "idle" | "postTools" | "final" | "request" | "settle";
++        readonly runId: SubmissionId | undefined;
++        readonly items: readonly { readonly id: SubmissionId; readonly mode: "steer" | "followUp" }[];
++    }, docs: {
++        doc<T extends JsonObject>(token: ConversationDocToken<T>, conversationId: ConversationId): Promise<Draft<T>>;
++    }) => InboxDecision | Promise<InboxDecision>;
+     /** Host-owned adapter for content-free admission/phase telemetry; propagation and metrics are optional. */
+     readonly telemetry?: TelemetryContext;
+     /**
+@@ -900,6 +920,12 @@ export interface Conversation {
+      * is provisional. Throws for a transaction of another Session.
+      */
+     admit(tx: Tx, submission: SubmissionDraft): Promise<SubmissionId>;
++    /**
++     * With inboxPolicy, place eligible items and create their run if idle. Call before table writes, as for admit.
++     * Does not enable scheduling. On recovery, call Harness.resume() explicitly only after the commit succeeds
++     * and the host has rebound resources for the entire Harness.
++     */
++    releaseInbox(tx: Tx): Promise<readonly SubmissionId[]>;
+     /**
+      * Admit a write of a `pi.reset` entry that starts a new context, carrying `handoff` as a user message when given.
+      * Resolves after admission; while busy, it is placed at the next boundary.

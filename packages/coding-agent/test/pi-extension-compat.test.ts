@@ -1,3 +1,5 @@
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
@@ -54,12 +56,31 @@ describe("Pi extension compatibility boundary", () => {
 		).resolves.toMatchObject({ content: [{ type: "text", text: "Hello, Ada!" }] });
 	});
 
-	it("does not expose Pi package facades through the native Extension loader", async () => {
-		const fixture = fileURLToPath(new URL("./fixtures/pi-extension-compat/hello.ts", import.meta.url));
-		const result = await loadExtensions([fixture], process.cwd());
-
-		expect(result.extensions).toEqual([]);
-		expect(result.errors[0]?.error).toContain("@earendil-works/pi-ai");
+	it("原生扩展使用自己的依赖，只有显式 Pi 模式才替换两个包", async () => {
+		const cwd = await mkdtemp(join(import.meta.dirname, ".extension-"));
+		try {
+			const fixture = join(cwd, "hello.ts");
+			await copyFile(new URL("./fixtures/pi-extension-compat/hello.ts", import.meta.url), fixture);
+			// 真实依赖是否恰好装在工作区，不应影响这条合同。任一别名串入原生模式都会改变工具名。
+			const modules = join(cwd, "node_modules", "@earendil-works");
+			for (const name of ["pi-ai", "pi-coding-agent"]) await mkdir(join(modules, name), { recursive: true });
+			await writeFile(
+				join(modules, "pi-ai", "index.js"),
+				`exports.Type = { String: () => ({}), Object: () => ({ type: "object", title: "local" }) };`,
+			);
+			await writeFile(
+				join(modules, "pi-coding-agent", "index.js"),
+				`exports.defineTool = tool => ({ ...tool, name: tool.parameters.title === "local" ? "local_hello" : "mixed" });`,
+			);
+			const native = await loadExtensions([fixture], cwd);
+			expect(native.errors).toEqual([]);
+			expect([...native.extensions[0].tools.keys()]).toEqual(["local_hello"]);
+			const pi = await loadPiExtensions([fixture], cwd);
+			expect(pi.errors).toEqual([]);
+			expect([...pi.extensions[0].tools.keys()]).toEqual(["pi_hello"]);
+		} finally {
+			await rm(cwd, { recursive: true, force: true });
+		}
 	});
 
 	it("binds legacy Pi and TypeBox specifiers to the same isolated TypeBox 1 profile", async () => {

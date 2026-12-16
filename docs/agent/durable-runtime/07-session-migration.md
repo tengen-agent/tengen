@@ -9,7 +9,7 @@
 1. 以 [Session Backend 路由](../../../packages/runtime-core/src/runtime-host/session-backend.ts) 与 [Session Catalog](../../../packages/runtime-core/src/runtime-host/session-services.ts) 为基础，使用同一归属解析器处理在线恢复、离线列表、预览、重命名、分支、导出与删除。新建才允许走默认后端。旧路由按先后匹配，新增格式必须提供互斥认领或在路由前检查歧义。
 2. 保持公共 `sessionId` 和宿主可定位的 `sessionPath`。拟以受管描述文件标识 Durable 族，记录格式版本、稳定存储标识、Conversation ID 与映射修订；路径在可信根目录内解析，不能由会话内容指定任意数据库。目录索引可重建，不含消息副本、写者权限或凭据。
 3. 旧 JSONL 仍由 [原文件仓储](../../../packages/runtime-node/src/conversation/file-conversation-repository.ts) 和原锁、revision 校验处理；未知格式、身份冲突、多重认领、超前版本和损坏文件明确拒绝写入。禁止“打开失败就按另一格式试写”。
-4. Durable 已有写者时优先经该 Worker 读；离线使用已验证的只读入口。不能用打开写库的方式生成缩略图。按[历史窗口与索引约定](../../adr/desktop-indexed-history.md)另建可重建视图，不复用 JSONL 字节偏移；分页、搜索和超大附件按需取回。
+4. Durable 已有写者时优先经该 Worker 读。离线遵循 [S0 的物理只读结论](09-baseline-evidence.md)：先验证归属、版本及独占静止条件，将完整文件集隔离后再用 SQLite 一致备份，只在副本执行初始化，禁止调度。不能仅复制活动主文件，也不在原目录尝试可能新建 WAL/SHM 的只读连接。副本按原数据访问约束管理，限额并在失败、取消、退出时回收，不登记为第二个会话。空间不足或源身份变化时明确拒绝，不以可写方式打开原库生成缩略图。按[历史窗口与索引约定](../../adr/desktop-indexed-history.md)另建可重建视图，不复用 JSONL 字节偏移；分页、搜索和超大附件按需取回。
 
 ## 6B · 保留差异，不能简单复制消息列表
 

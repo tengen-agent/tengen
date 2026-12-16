@@ -73,3 +73,5 @@ overrides:
   vite: npm:@voidzero-dev/vite-plus-core@8.4.2000
   vitest: 5.1.2
   "@types/react": 19.3.3
+patchedDependencies:
+  "@earendil-works/pi-durable@1.10.0": patches/@earendil-works__pi-durable@1.10.0.patch

@@ -1,6 +1,6 @@
 # S0 · 冻结行为基线，验证 Pi Durable 的接入条件
 
-[总计划](README.md) · 下一阶段：[Host Core](02-host-core.md)
+[总计划](README.md) · [本机实验、差距与复现](09-baseline-evidence.md) · 下一阶段：[Host Core](02-host-core.md)
 
 本阶段回答一个问题：能否用公开 API 接入 Durable，同时保住现有 Tengen 合同？只产出测试夹具、隔离实验和差距记录，不注册生产路由。验证失败就暂停对应能力的推广，不改走另一套内核。
 
