@@ -267,6 +267,10 @@ export interface DesktopSessionApi {
 	readMcpAppResource(request: DesktopMcpAppResourceRead): Promise<unknown>;
 	releaseMcpAppSurface(id: string): Promise<boolean>;
 	onSandboxGrantRequest(handler: (request: CodingAgentSandboxAuthorizationFunctionRequest) => void): () => void;
+	/** 请求已应答、取消或超时，移除对应提示，不影响其余待审批项。 */
+	onSandboxGrantResolved(
+		handler: (event: Pick<CodingAgentSandboxAuthorizationFunctionRequest, "requestId" | "sessionId">) => void,
+	): () => void;
 	respondToSandboxGrant(requestId: string, decision: CodingAgentSandboxAuthorizationDecision): Promise<void>;
 	listSandboxGrants(sessionId: string): Promise<RuntimeSandboxGrantInfo[]>;
 	revokeSandboxGrant(sessionId: string, grantId: string): Promise<boolean>;

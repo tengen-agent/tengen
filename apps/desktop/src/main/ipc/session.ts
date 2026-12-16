@@ -236,6 +236,7 @@ const CHANNELS = {
 	MCP_APP_READ_RESOURCE: "tengen:session:mcp-app-read-resource",
 	MCP_APP_RELEASE: "tengen:session:mcp-app-release",
 	SANDBOX_GRANT_REQUEST: "tengen:session:sandbox-grant-request",
+	SANDBOX_GRANT_RESOLVED: "tengen:session:sandbox-grant-resolved",
 	SANDBOX_GRANT_RESPONSE: "tengen:session:sandbox-grant-response",
 	SANDBOX_GRANTS_LIST: "tengen:session:sandbox-grants-list",
 	SANDBOX_GRANTS_REVOKE: "tengen:session:sandbox-grants-revoke",
@@ -648,6 +649,16 @@ export function registerSessionIpc(webContents: WebContents): () => void {
 				const path = runtime.getSessionPath(request.sessionId);
 				if (path) setPendingInteraction(path, waitingKey, false);
 				resolve(decision);
+				if (webContents.isDestroyed()) return;
+				try {
+					webContents.send(CHANNELS.SANDBOX_GRANT_RESOLVED, {
+						requestId: request.requestId,
+						sessionId: request.sessionId,
+					});
+				} catch (error) {
+					// render-process-gone 也会收回审批，不能让失效通知中断后续清理。
+					sessionLog.warn("Failed to notify renderer of resolved sandbox grant", error);
+				}
 			};
 			const onAbort = (): void => finish("deny");
 			if (signal?.aborted) {
