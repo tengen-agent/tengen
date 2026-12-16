@@ -1,9 +1,15 @@
 import { perfSendBegin, perfSendMark } from "@shared/lib/perf-send";
 import type { OpenSessionOptions, SendMessageOptions, SessionExecutionMode } from "@shared/store/atoms";
-import { activeInputDraftKeyAtom, activeSessionAtom, pendingSessionSendAtom } from "@shared/store/atoms";
+import {
+	activeInputDraftKeyAtom,
+	activeSessionAtom,
+	pendingSessionSendAtom,
+	selectedModelAtom,
+} from "@shared/store/atoms";
 import { getDefaultStore } from "jotai";
 import { useCallback, useRef } from "react";
 import { dispatchConversationFeed } from "../../services/conversation-feed-store";
+import { readConversationModelSelection } from "../../services/conversation-model-selection";
 import type { StartNewSessionGoal } from "../../services/goal-mode-entry";
 import {
 	registerPendingSendAbort,
@@ -167,10 +173,12 @@ export function useNewSessionSend(options: NewSessionSendOptions): {
 			const interactionId = perfSendBegin("new-session-goal");
 			perfSendMark("new-session-goal-submit", interactionId);
 			try {
+				const newSessionModel = readConversationModelSelection(getDefaultStore().get(selectedModelAtom));
 				const targetCwd = prepareCwd ? await prepareCwd() : cwd;
 				if (!targetCwd) return null;
 				let startPromise: ReturnType<StartNewSessionGoal> | undefined;
 				await openSession(targetCwd, undefined, executionMode, {
+					newSessionModel,
 					interactionId,
 					...(agentProfileId ? { agentProfileId } : {}),
 					newSessionDraftKey: draftKey,

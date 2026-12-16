@@ -421,7 +421,8 @@ export function useSessionOpener(): SessionOpenerController {
 				batch: isBatchSession || isBatchProject,
 				projectType,
 			});
-			let createResult: Awaited<ReturnType<typeof window.tengen.session.create>>;
+			const newSessionModel = isExistingSessionOpen ? undefined : options?.newSessionModel;
+			let createResult: Awaited<ReturnType<typeof window.tengen.session.create>> | undefined;
 			try {
 				perfSendMark("session-create-start", interactionId);
 				markSessionSwitch("session-create-start");
@@ -438,12 +439,30 @@ export function useSessionOpener(): SessionOpenerController {
 				);
 				perfSendMark("session-create-end", interactionId);
 				markSessionSwitch("session-create-end");
+				// 目标首轮走 continue，不会像 prompt 那样绑定模型。先配置再发布会话，避免首轮用到默认值。
+				if (newSessionModel && myOpenToken === getOpenSessionToken()) {
+					const { modelKey, reasoning } = newSessionModel;
+					await window.tengen.session.updateSettings(createResult.sessionId, {
+						modelKey,
+						...(reasoning ? { thinkingLevel: reasoning } : {}),
+					});
+				}
 			} catch (error) {
+				if (createResult) {
+					// 初始化失败的会话尚未发布；若已切走，交由主进程的空闲回收处理，避免释放后来者的会话。
+					if (myOpenToken !== getOpenSessionToken()) {
+						finishCancelledOpen();
+						return;
+					}
+					void window.tengen.session.dispose(createResult.sessionId).catch((disposeError) => {
+						console.warn("[useSessionOpener] failed to dispose unconfigured session", disposeError);
+					});
+				}
 				perfSendMark("session-create-failed", interactionId);
 				markSessionSwitch("session-create-failed");
 				if (isExistingSessionOpen) perfSessionSwitchComplete("failed", interactionId);
 				const message = error instanceof Error ? error.message : String(error);
-				console.error("[useSessionOpener] session.create failed:", error);
+				console.error("[useSessionOpener] session initialization failed:", error);
 				dispatchConversationFeed({ type: "error.appended", message, timestamp: Date.now() });
 				setActiveSession(null);
 				activeSessionRef.current = null;
@@ -462,7 +481,7 @@ export function useSessionOpener(): SessionOpenerController {
 						}),
 					);
 				if (navigateBeforeCreate) {
-					if (isNoAvailableModelError(message)) notifyOpenFailure();
+					if (newSessionModel || isNoAvailableModelError(message)) notifyOpenFailure();
 					try {
 						options?.onCreateError?.(error);
 					} catch (restoreError) {
@@ -727,7 +746,7 @@ export function useSessionOpener(): SessionOpenerController {
 			// 用户的选择覆盖成默认模型（显示与本轮实际发送的模型不一致），所以反过来把前端选择
 			// push 到后端会话 settings，两端保持一致。
 			const backendModelKey = state.model ? `${state.model.provider}/${state.model.id}` : null;
-			if (sessionPath === undefined) {
+			if (sessionPath === undefined && !newSessionModel) {
 				const desired = selectedModelRef.current;
 				if (desired && desired !== backendModelKey) {
 					void window.tengen.session.updateSettings(sessionId, { modelKey: desired });

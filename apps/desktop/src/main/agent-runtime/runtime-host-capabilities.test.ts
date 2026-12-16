@@ -19,6 +19,7 @@ import {
 import { RuntimeHost } from "@tengen/runtime-core";
 import { DesktopRuntimeBackendPool } from "@tengen/runtime-desktop";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DesktopGoalController } from "../conversations/desktop-goal-controller.js";
 import { getDesktopUserQuestionBroker } from "../conversations/user-question-broker.js";
 import { createDesktopCodingAgentFunctionSource } from "./function-extension-source.js";
 import { createDesktopPromptRuntimeSources } from "./resource-runtime.js";
@@ -85,6 +86,56 @@ describe("Desktop RuntimeHost capabilities", () => {
 			[MODEL.id, "high"],
 			[MODEL.id, "minimal"],
 		]);
+	});
+
+	it("keeps the selected model and reasoning when a new goal continues automatically and resumes", async () => {
+		const cwd = await temporaryDirectory("desktop-runtime-goal-workspace-");
+		const sessionDir = await temporaryDirectory("desktop-runtime-goal-sessions-");
+		const agentDir = await temporaryDirectory("desktop-runtime-goal-agent-");
+		const selected = { ...MODEL, id: "goal-model" };
+		const modelKey = `${selected.provider}/${selected.id}`;
+		const calls: [string, string | undefined][] = [];
+		const responses: AssistantMessage[] = [];
+		const pool = new DesktopRuntimeBackendPool({
+			compositionDefaults: {
+				activation: { mode: "explicit", toolNames: [] },
+				modelRegistry: { ...modelRegistry(), getAvailable: () => [MODEL, selected] },
+				initialModel: MODEL,
+				initialThinkingLevel: "off",
+				resolveSystemPromptOptions: () => ({ customPrompt: "Goal test", scenario: "conversation" }),
+				streamFn: async (model, _context, options) => {
+					calls.push([`${model.provider}/${model.id}`, options?.reasoning]);
+					if (calls.length === 1) {
+						const goal = await goals.read(sessionId);
+						if (!goal) throw new Error("Expected an active goal before the first model request");
+						responses.push(
+							assistantText("Draft ready for review."),
+							assistantToolCall("update_goal", { goal_id: goal.goalId, status: "paused" }),
+							assistantText("Waiting for approval."),
+						);
+					}
+					const response = responses.shift();
+					if (!response) throw new Error("Unexpected extra goal request");
+					return new RecordedAssistantStream({ ...response, model: model.id });
+				},
+			},
+		});
+		const runtime = new RuntimeHost({ sessionBackend: pool, getDefaultExecutionMode: () => "full-access" });
+		registerDisposal(runtime, pool);
+		const goals = new DesktopGoalController(runtime);
+		const { sessionId } = await runtime.createSession({ cwd, sessionDir, agentDir });
+		expect(runtime.getState(sessionId)).toMatchObject({ model: { id: MODEL.id }, thinkingLevel: "off" });
+		await runtime.updateSettings(sessionId, { modelKey, thinkingLevel: "high" });
+
+		const { goalId } = await goals.start(sessionId, "Prepare and finalize a draft");
+		expect(await goals.read(sessionId)).toMatchObject({ status: "paused", continuationCount: 1 });
+		expect(calls).toHaveLength(3);
+
+		responses.push(assistantToolCall("update_goal", { goal_id: goalId, status: "complete" }), assistantText("Done."));
+		await goals.resume(sessionId, goalId);
+		expect(await goals.read(sessionId)).toMatchObject({ status: "complete" });
+		expect(calls).toHaveLength(5);
+		for (const call of calls) expect(call).toEqual([modelKey, "high"]);
 	});
 
 	it("passes plugin prompt, tool and continuation capabilities through the Desktop backend pool", async () => {

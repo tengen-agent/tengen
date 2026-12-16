@@ -508,6 +508,8 @@ export const actionButtonHandlersAtom = atom<Map<string, () => void>>(new Map())
 export interface OpenSessionOptions {
 	newSessionDraftKey?: string;
 	newConversationSpace?: string;
+	/** 不经 prompt 启动的新会话，须在首轮派发前应用提交时的模型选择。 */
+	newSessionModel?: { readonly modelKey: string; readonly reasoning?: string };
 	/**
 	 * When false, create/subscribe the session and set it active, but stay on the
 	 * current route (e.g. Settings AI assist fly-to-sidebar). Default true.
