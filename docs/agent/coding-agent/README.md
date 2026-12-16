@@ -9,6 +9,8 @@ Sandbox 与 Desktop 命令实现由平台 Runtime 持有。历史上的组合边
 
 ## 文档索引
 
+- [持久化 Agent 与多进程宿主实施总计划](../durable-runtime/README.md) — 后续架构主线：引入 Pi Durable、建设 Host Core、分阶段完成多进程化。下列历史评估不代表本计划的实施状态。
+
 - [工具选择边界与回归样例](../tool-routing-evaluation.md) — Tool、Skill、App Action 的实际说明入口、成对误用场景和模型评估范围。
 - [Coding Agent 与多主 Agent 基座](../../../packages/coding-agent/docs/runtime-agent-base.md) — 当前生产链路、共享 Host、动态 revision、观测汇聚与生命周期使用说明。
 - [架构现状与问题评估](./01-architecture-assessment.md) — 当前运行链路、量化证据、问题优先级、目标边界与渐进式重构建议。
@@ -17,7 +19,7 @@ Sandbox 与 Desktop 命令实现由平台 Runtime 持有。历史上的组合边
 - [grok-build Agent 内部实现分析](./04-grok-build-agent-internals-analysis.md) — 分析 grok-build 的 Agent、Session Actor、Sampler、Chat State、Tool、MCP、Skill 与 Plugin，并提炼完全重构时应借鉴和避免的设计。
 - [Coding Agent 全面重写方案](./05-greenfield-rewrite/README.md) — 按范围、目标架构、执行 Pipeline、包布局、实施路线、测试及迁移验收拆分的完整方案。
 
-建议按编号顺序阅读：先确认当前问题，再统一内核定义，用 `grok-build` 的真实实现校验目标边界，最后根据是否选择全面替换决定执行 `03` 的渐进式方案或 `05` 的全面重写方案。
+规划后续实施时从上面的总计划开始。回顾原有架构取舍时，按编号阅读问题分析、内核定义、外部实现对照和当时的渐进式与重写方案；这些方案不是当前主线的并行任务。
 
 ## 使用说明
 

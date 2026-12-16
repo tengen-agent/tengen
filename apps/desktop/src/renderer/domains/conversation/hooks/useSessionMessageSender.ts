@@ -50,7 +50,6 @@ import {
 	promptAttachmentAtom,
 	promptSuggestionsAtom,
 	pushSessionInputHistory,
-	reasoningByModelAtom,
 	recordSentInputAndClearDraft,
 	retryProgressAtom,
 	type SendMessageOptions,
@@ -66,6 +65,7 @@ import { useCallback, useRef } from "react";
 import { buildBrowserCaptureContext } from "../../../../shared/browser-capture";
 import { isUserImageFile, nextId, toChatErrorDetails } from "../services/chat-service";
 import { claimUnboundConversationFeed, dispatchConversationFeed } from "../services/conversation-feed-store";
+import { readConversationModelSelection } from "../services/conversation-model-selection";
 import { planFailedResendRollback } from "../services/failed-resend-rollback";
 import { rewindForMessageEdit } from "../services/message-edit";
 import { applyDraftPlanMode } from "../services/plan-mode-draft";
@@ -670,6 +670,7 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 			const promptMessageId = optimisticUserMsgId ?? nextId("user");
 			const promptReq: PromptRequest = {
 				text: text || ATTACHMENT_ONLY_PROMPT_TEXT,
+				...readConversationModelSelection(selectedModel),
 				messageId: promptMessageId,
 			};
 			if (!hasOverride && browserCaptures.length) {
@@ -707,12 +708,6 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 						mimeType: image.mimeType,
 					})),
 				];
-			}
-			if (selectedModel) {
-				promptReq.modelKey = selectedModel;
-				// Per-model reasoning level rides alongside modelKey (see reasoning-level design).
-				const level = getDefaultStore().get(reasoningByModelAtom)[selectedModel];
-				if (level) promptReq.reasoning = level;
 			}
 			// Caller-supplied metadata first (e.g. settings AI assist model-only instruction).
 			if (options?.metadata && Object.keys(options.metadata).length > 0) {

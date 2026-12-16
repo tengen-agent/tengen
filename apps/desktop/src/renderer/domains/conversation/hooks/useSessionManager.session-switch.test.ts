@@ -151,9 +151,15 @@ afterEach(async () => {
 });
 
 it("切回仍在执行的会话时保留尚未进入历史快照的乐观用户消息", { timeout: 30_000 }, async () => {
-	const { activeSessionAtom, chatMessagesAtom, inputSegmentsAtom, inputValueAtom, mentionedFilesAtom } = await import(
-		"@shared/store/atoms"
-	);
+	const {
+		activeSessionAtom,
+		chatMessagesAtom,
+		inputSegmentsAtom,
+		inputValueAtom,
+		mentionedFilesAtom,
+		reasoningByModelAtom,
+		selectedModelAtom,
+	} = await import("@shared/store/atoms");
 	const { useSessionManager } = await import("./useSessionManager");
 	const store = getDefaultStore();
 	const inputSegments: InputSegment[] = [
@@ -162,6 +168,8 @@ it("切回仍在执行的会话时保留尚未进入历史快照的乐观用户�
 		{ kind: "text", text: " as a file" },
 	];
 	const inputText = segmentsToText(inputSegments);
+	store.set(selectedModelAtom, "test/chosen");
+	store.set(reasoningByModelAtom, { "test/chosen": "high" });
 	store.set(activeSessionAtom, {
 		cwd,
 		runtimeId: "runtime-first",
@@ -230,6 +238,8 @@ it("切回仍在执行的会话时保留尚未进入历史快照的乐观用户�
 		"runtime-first",
 		expect.objectContaining({
 			text: inputText,
+			modelKey: "test/chosen",
+			reasoning: "high",
 			attachments: [{ kind: "file", path: "C:/workspace/screenshot.png" }],
 		}),
 		undefined,
@@ -444,6 +454,100 @@ it("新会话先导航并完成一帧绘制，再创建 runtime，同时保留�
 	expect(store.get(pendingSessionCreationAtom)).toBeNull();
 	expect(store.get(activeSessionAtom)?.runtimeId).toBe("runtime-new");
 	expect(store.get(chatMessagesAtom)).toEqual([stagedUser]);
+});
+
+async function submitNewGoal(level: string | undefined, modelKey: string | null = "test/chosen") {
+	const atoms = await import("@shared/store/atoms");
+	const { useSessionManager } = await import("./useSessionManager");
+	const { useNewSessionSend } = await import("../components/new-session/useNewSessionSend");
+	const store = getDefaultStore();
+	store.set(atoms.selectedModelAtom, modelKey);
+	store.set(atoms.reasoningByModelAtom, { "test/other": "low", ...(level ? { "test/chosen": level } : {}) });
+	const frames: FrameRequestCallback[] = [];
+	vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
+	const settings = deferred<Error | undefined>();
+	const events: unknown[] = [];
+	const session = withSessionAttach({
+		create: async () => {
+			events.push("created");
+			return { cwd, sessionId: "runtime-goal", sessionPath: firstCanonicalPath };
+		},
+		subscribe: async () => vi.fn(),
+		updateSettings: async (sessionId: string, patch: Parameters<typeof window.tengen.session.updateSettings>[1]) => {
+			events.push({ sessionId, ...patch });
+			const failure = await settings.promise;
+			if (failure) throw failure;
+			events.push("configured");
+		},
+		startGoal: async (sessionId: string, objective: string) => {
+			events.push({ sessionId, objective });
+			return { status: "active" };
+		},
+		dispose: async (sessionId: string) => events.push({ disposed: sessionId }),
+		getState: async () => ({ model: { provider: "test", id: "chosen" }, activeToolNames: [], scenario: "project" }),
+		getQueueState: async () => ({ paused: false, entries: [] }),
+		prompt: async () => events.push("prompt"),
+	});
+	vi.stubGlobal("tengen", { session });
+	let startGoal: ReturnType<typeof useNewSessionSend>["startGoal"];
+	function Probe() {
+		const { openSession, sendMessage } = useSessionManager();
+		startGoal = useNewSessionSend({ cwd, executionMode: "sandbox", openSession, sendMessage }).startGoal;
+		return null;
+	}
+	await act(async () => {
+		root = createRoot(container as HTMLDivElement);
+		root.render(createElement(Probe));
+	});
+	let started!: ReturnType<typeof startGoal>;
+	await act(async () => {
+		started = startGoal("Finish the release");
+		// 提交后改变全局模型选择，不能改写已提交的目标。
+		if (modelKey) store.set(atoms.selectedModelAtom, "test/other");
+		store.set(atoms.reasoningByModelAtom, { "test/chosen": "medium", "test/other": "low" });
+	});
+	expect(events).toEqual([]);
+	await act(async () => {
+		frames.shift()?.(0);
+		frames.shift()?.(16);
+	});
+	return { atoms, events, settings, started, store };
+}
+
+it.each(["high", "off", undefined])("新目标使用提交时的模型及记忆档位，配置生效后才启动：%s", async (level) => {
+	const { events, settings, started } = await submitNewGoal(level);
+	const selection = { sessionId: "runtime-goal", modelKey: "test/chosen", ...(level ? { thinkingLevel: level } : {}) };
+	expect(events).toEqual(["created", selection]);
+	await act(async () => {
+		settings.resolve(undefined);
+		await expect(started).resolves.toMatchObject({ sessionId: "runtime-goal", state: { status: "active" } });
+	});
+	expect(events).toEqual([
+		"created",
+		selection,
+		"configured",
+		{ sessionId: "runtime-goal", objective: "Finish the release" },
+	]);
+});
+
+it("未选模型时新目标沿用会话默认配置", async () => {
+	const { events, started } = await submitNewGoal(undefined, null);
+	await expect(started).resolves.toMatchObject({ sessionId: "runtime-goal" });
+	expect(events).toEqual(["created", { sessionId: "runtime-goal", objective: "Finish the release" }]);
+});
+
+it.each(["失败", "切走"])("新目标配置期间%s时不以默认配置启动，也不遗留创建状态", async (outcome) => {
+	const { atoms, events, settings, started, store } = await submitNewGoal("high");
+	const selection = { sessionId: "runtime-goal", modelKey: "test/chosen", thinkingLevel: "high" };
+	expect(events).toEqual(["created", selection]);
+	await act(async () => {
+		if (outcome === "切走") atoms.detachSessionFnRef.current?.();
+		settings.resolve(outcome === "失败" ? new Error("model unavailable") : undefined);
+		await expect(started).resolves.toBeNull();
+	});
+	expect(events).toEqual(["created", selection, outcome === "失败" ? { disposed: "runtime-goal" } : "configured"]);
+	expect(store.get(atoms.pendingSessionCreationAtom)).toBeNull();
+	expect(store.get(atoms.activeSessionAtom)).toBeNull();
 });
 
 it.each(["full", "confirmed", "appended", "window"] as const)(
