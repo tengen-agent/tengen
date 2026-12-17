@@ -80,6 +80,18 @@ not exported as alternative hosts:
 The root class wires these owners and forwards the existing `SessionFacade` contract. Product and platform compatibility
 fields are quarantined in the Session request factory instead of being spread across lifecycle code.
 
+### 队列修改的确认边界
+
+需要等待修改结果的宿主通过 `RuntimeHost` 调用 `removeQueuedMessageAsync`、`recallQueuedMessageAsync`、
+`reorderQueuedMessagesAsync`、`queueSessionContextCompactionAsync`、`clearQueueAsync`。最后一个参数可传
+`getQueueState(sessionId).revision`；省略时从命令入口的当前快照取值，不代表此前展示给用户的版本。
+`RuntimeHostSession` 也可直接使用 `queueContextCompactionAsync` 和 `clearQueueAsync`。压缩回执表示已入队而非摘要已完成。
+
+后端通过 `RuntimeSessionQueueController.commands` 提供整组 `RuntimeSessionQueueCommands`。支持修订的后端须在
+提交时再次校验，并仅对本次选定的条目操作；清空不能删除后来加入的输入。命令失败直接拒绝，不以同步端口重试。
+未提供命令端口时使用原同步队列实现（Kernel 保留原有旁路持久化语义，不额外承诺磁盘写入）。没有修订的队列
+不接受显式修订。原同步 API 和 `SessionFacade` 不变，不能用同步调用确认异步后端的持久提交。
+
 ### 窗口历史订阅
 
 `RuntimeHost.getHistoryWindowVersion(sessionId)` 从活动会话已加载的文档读取 `sessionId`、`journalVersion`、
@@ -96,7 +108,7 @@ fields are quarantined in the Session request factory instead of being spread ac
 - [packages/runtime-node](../runtime-node)
 - [packages/coding-agent](../coding-agent)
 - [packages/runtime-desktop](../runtime-desktop)
-- [apps/cli-host](../cli-host) and [apps/desktop](../desktop)
+- [apps/cli-host](../../apps/cli-host) and [apps/desktop](../../apps/desktop)
 
 ## Main Exports
 
