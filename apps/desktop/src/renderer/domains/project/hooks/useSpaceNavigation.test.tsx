@@ -121,6 +121,34 @@ describe("useSpaceNavigation", () => {
 		expect(opened).toEqual([`${DEFAULT_CWD}|${DEFAULT_CWD}/chat.jsonl`]);
 	});
 
+	it.each(["interactive", "viewer", "unavailable"] as const)("侧栏未加载时按单一路径恢复 %s 会话", async (target) => {
+		const path = `${DEFAULT_CWD}/chat.jsonl`;
+		const reads: Array<{ cwd: string; path?: string }> = [];
+		vi.stubGlobal("tengen", {
+			session: {
+				async resolveSessionAccess(cwd: string, path: string) {
+					reads.push({ cwd, path });
+					return target === "unavailable" ? undefined : {
+						resume: target === "interactive", readHistory: true, rename: false, delete: false,
+					};
+				},
+				async listSessions(cwd: string) {
+					reads.push({ cwd });
+					return [];
+				},
+			},
+		});
+		const opened: string[] = [];
+		openSessionFnRef.current = async (cwd, path) => {
+			opened.push(`${cwd}|${path}`);
+		};
+		await switchToWork({ kind: "conversation", path, cwd: DEFAULT_CWD });
+		expect(reads).toEqual([{ cwd: DEFAULT_CWD, path }]);
+		expect(opened).toEqual(target === "interactive" ? [`${DEFAULT_CWD}|${path}`] : []);
+		if (target === "viewer") expect(routed.path).toBe(`/viewer/${encodeURIComponent(path)}`);
+		if (target === "unavailable") expect(routed.path).toBe(`/new-session/${encodeURIComponent(DEFAULT_CWD)}`);
+	});
+
 	it("falls back to the new conversation page when the saved session is gone", async () => {
 		await switchToWork(
 			{ kind: "conversation", path: `${DEFAULT_CWD}/deleted.jsonl`, cwd: DEFAULT_CWD },

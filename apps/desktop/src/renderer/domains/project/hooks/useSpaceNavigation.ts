@@ -183,19 +183,13 @@ export function useSpaceNavigation() {
 						} else {
 							const bucketCwd = conversationBucketCwd(location.cwd, defaultCwd);
 							const cached = cachedSessionFor(store.get(sessionsMapAtom).get(bucketCwd), location.path);
-							const session =
-								cached !== null
-									? cached
-									: (await window.tengen.session.listSessions(bucketCwd)).find(
-											(candidate) => candidate.path === location.path,
-										);
+							const access =
+								cached === null
+									? await window.tengen.session.resolveSessionAccess(bucketCwd, location.path)
+									: cached?.access;
 							if (!current()) return;
-							const target = session?.access
-								? resolveDesktopSessionOpenTarget(session.access)
-								: session
-									? "interactive"
-									: "unavailable";
-							if (session && target !== "unavailable") {
+							const target = access ? resolveDesktopSessionOpenTarget(access) : "unavailable";
+							if (target !== "unavailable") {
 								if (location.viewer || target === "viewer") {
 									await navigate({ to: "/viewer/$path", params: { path: encodeURIComponent(location.path) } });
 									perfSessionSwitchMark("space-route-committed", interactionId);

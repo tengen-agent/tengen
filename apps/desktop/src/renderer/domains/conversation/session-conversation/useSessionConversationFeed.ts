@@ -7,23 +7,15 @@ import {
 	promptPredictingAtom,
 } from "@shared/store/atoms";
 import type { ActivityWorkspace } from "@shared/workspace/activity-workspace";
-import { atom, useAtomValue, useSetAtom, useStore } from "jotai";
+import { useAtomValue, useSetAtom, useStore } from "jotai";
 import { selectAtom } from "jotai/utils";
 import { useCallback, useMemo } from "react";
-import { type ConversationFeed, createConversationFeed, type FailureRecoveryCapability } from "../conversation-view";
-import { resolveFailureRecoveryTarget, sameFailureRecoveryTarget } from "../services/failure-recovery-target";
-import { confirmFailedPromptResend, resumeSessionAfterFailure } from "../services/resume-after-failure";
+import { type ConversationFeed, createConversationFeed } from "../conversation-view";
+import { createSessionFailureRecovery } from "./session-failure-recovery";
 import { sessionUserMessageCommands } from "./session-user-message-commands";
 
 const activeRuntimeIdAtom = selectAtom(activeSessionAtom, (session) => session?.runtimeId ?? null);
 const activeSessionPathAtom = selectAtom(activeSessionAtom, (session) => session?.sessionPath ?? null);
-
-/** Nothing is offered while a Turn runs: the failure it would continue from is not settled yet. */
-const failureRecoveryTargetAtom = selectAtom(
-	atom((get) => (get(isConversationBusyAtom) ? null : resolveFailureRecoveryTarget(get(chatMessagesAtom)))),
-	(target) => target,
-	sameFailureRecoveryTarget,
-);
 
 interface SessionConversationFeedInput {
 	/** The session shown, by durable path (or a pending open's target path). */
@@ -59,16 +51,9 @@ export function useSessionConversationFeed({
 	const shownRuntimeId = key && key === sessionPath ? (runtimeId ?? undefined) : undefined;
 	const store = useStore();
 	const subagentRuntimeId = shownRuntimeId;
-	const failureRecovery = useMemo<FailureRecoveryCapability | undefined>(
-		() =>
-			shownRuntimeId
-				? {
-						target: failureRecoveryTargetAtom,
-						resume: () => resumeSessionAfterFailure(shownRuntimeId, store),
-						confirmResend: (onConfirm) => confirmFailedPromptResend(onConfirm, store),
-					}
-				: undefined,
-		[shownRuntimeId, store],
+	const failureRecovery = useMemo(
+		() => (shownRuntimeId && key ? createSessionFailureRecovery(shownRuntimeId, key, store) : undefined),
+		[shownRuntimeId, key, store],
 	);
 	return useMemo(
 		() =>

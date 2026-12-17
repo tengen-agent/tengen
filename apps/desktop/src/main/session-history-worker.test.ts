@@ -140,7 +140,7 @@ it("原生查看器随待办快照更新和清空，损坏的待办不影响消�
 
 it("opens native and legacy snapshots off-thread without changing files and recovers from a bad path", async () => {
 	const packageDir = fileURLToPath(new URL("../../", import.meta.url));
-	const rootDir = await mkdtemp(join(packageDir, ".viewer-worker-"));
+	const rootDir = await mkdtemp(join(import.meta.dirname, ".viewer-worker-"));
 	const repository = new FileConversationRepository({ rootDir });
 	const viewer = new SessionHistoryViewer(
 		(error) => {
@@ -237,6 +237,20 @@ it("opens native and legacy snapshots off-thread without changing files and reco
 			},
 		];
 		await repository.append(sessionId, 1, toolEvents);
+		await expect(viewer.readSummary(join(rootDir, "missing.jsonl"), rootDir, 99)).resolves.toBeUndefined();
+		const damaged = repository.resolveConversationPath("damaged");
+		await writeFile(damaged, "invalid json\n");
+		await expect(viewer.readSummary(damaged, rootDir, 99)).resolves.toBeUndefined();
+		const summary = await viewer.readSummary(native, rootDir, 99);
+		expect(summary).toMatchObject({
+			id: sessionId,
+			path: native,
+			cwd: rootDir,
+			firstMessage: "native question",
+			createdAt: 1,
+			modifiedAt: 4,
+		});
+		expect(JSON.stringify(summary).length).toBeLessThan(4096);
 		const opened = await viewer.openWindow(native, join(rootDir, "cache"));
 		if (!opened) throw new Error("No indexed snapshot from worker");
 		expect(opened.tail.deferredTools).toEqual(["call"]);
@@ -258,10 +272,30 @@ it("opens native and legacy snapshots off-thread without changing files and reco
 			data: { items: [todo], lockedBy: null },
 			timestamp,
 		});
-		expect(await viewer.open(repository.resolveConversationPath(childId))).toEqual({
+		const childPath = repository.resolveConversationPath(childId);
+		await repository.execute(childId, 1, {
+			type: "custom.append",
+			entryId: "large",
+			customType: "state",
+			data: "x".repeat(1024 * 1024),
+			timestamp,
+		});
+		const cacheDir = join(rootDir, "cache");
+		expect(await viewer.openWindow(childPath, cacheDir)).toBeUndefined();
+		expect(await viewer.open(childPath, "preview")).toEqual({ history: [] });
+		expect(await viewer.open(childPath)).toEqual({
 			history: [],
 			todoItems: [todo],
 		});
+		expect(await viewer.openWindow(childPath, cacheDir)).toBeUndefined();
+		await repository.append(childId, 0, [
+			{
+				...base,
+				sessionId: childId,
+				message: { role: "user", content: "new", timestamp: 5 },
+			} satisfies MessageAppendedEvent,
+		]);
+		expect(await viewer.open(childPath, "preview")).toMatchObject({ history: [{ message: { content: "new" } }] });
 	} finally {
 		viewer.reset();
 		await repository.close();

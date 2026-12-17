@@ -3,6 +3,18 @@ import { describe, expect, it, vi } from "vitest";
 import { createSessionApi } from "./session.js";
 
 describe("createSessionApi trace propagation", () => {
+	it("仅查询指定项目下的会话访问能力，不请求历史列表", async () => {
+		const access = { readHistory: true, resume: false, rename: false, delete: false };
+		const invoke = vi.fn(async () => access);
+		const session = createSessionApi({ invoke } as unknown as IpcRenderer).session;
+		await expect(session.resolveSessionAccess("ssh://h/srv/project", "C:/sessions/file.jsonl")).resolves.toEqual(
+			access,
+		);
+		expect(invoke.mock.calls).toEqual([
+			["tengen:session:resolve-access", "ssh://h/srv/project", "C:/sessions/file.jsonl"],
+		]);
+	});
+
 	it("forwards the same correlation envelope for create and prompt", async () => {
 		const invoke = vi.fn(async () => undefined);
 		const ipc = { invoke } as unknown as IpcRenderer;

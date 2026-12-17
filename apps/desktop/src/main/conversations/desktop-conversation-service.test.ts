@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentProfile, AgentTeamDocument } from "@tengen/agent-team";
@@ -8,6 +8,9 @@ import { onConversationListChanged } from "./conversation-list-events.js";
 import type { ConversationOwnershipCatalogPort } from "./conversation-ownership-catalog.js";
 import { type DesktopConversationError, DesktopConversationService } from "./desktop-conversation-service.js";
 import { readSessionAgentBinding, recordSessionAgentBinding } from "./session-agent-binding-store.js";
+import { resolveDesktopRuntimeSessionRoots } from "./session-catalog-roots.js";
+
+vi.mock("./session-catalog-roots.js", () => ({ resolveDesktopRuntimeSessionRoots: vi.fn() }));
 
 vi.mock("../logger.js", () => ({
 	getAppLogger: () => ({
@@ -141,6 +144,62 @@ describe("DesktopConversationService session access", () => {
 		).resolves.toEqual({ status: "completed" });
 		expect(runtime.subscribe).not.toHaveBeenCalled();
 		expect(runtime.invokeSessionExtension).not.toHaveBeenCalled();
+	});
+
+	it("按已登记目录和单条归属查询访问能力，不枚举历史或恢复会话", async () => {
+		const root = await createTemporaryRoot();
+		const cwd = join(root, "project");
+		const sessionDir = join(root, "sessions");
+		await mkdir(sessionDir);
+		const files = ["normal.conversation.jsonl", "legacy.jsonl", "team.conversation.jsonl"].map((name) =>
+			join(sessionDir, name),
+		);
+		for (const path of files) await writeFile(path, "{}\n");
+		const [normal, legacy, team] = files;
+		const remote = "ssh://host/srv/App";
+		vi.mocked(resolveDesktopRuntimeSessionRoots).mockReturnValue([
+			{ cwd, sessionDir },
+			{ cwd: remote, sessionDir },
+		]);
+		const writable = { readHistory: true, resume: true, rename: true, delete: true };
+		const readOnly = { ...writable, resume: false };
+		const resolveSessionAccess = vi.fn(async (path: string) => (path === legacy ? readOnly : writable));
+		let ownershipReady = false;
+		const service = new DesktopConversationService(
+			{ resolveSessionAccess } as unknown as RuntimeHost,
+			{
+				async filterUserSessions(sessions) {
+					expect(ownershipReady).toBe(true);
+					return sessions.filter(({ path }) => path !== team);
+				},
+			},
+			async () => {
+				ownershipReady = true;
+			},
+		);
+		expect(await service.resolveSessionAccess(cwd, normal)).toEqual(writable);
+		expect(await service.resolveSessionAccess(cwd, legacy)).toEqual(readOnly);
+		expect(await service.resolveSessionAccess(remote, normal)).toEqual(writable);
+		expect(await service.resolveSessionAccess(remote.toLowerCase(), normal)).toBeUndefined();
+		expect(await service.resolveSessionAccess(cwd, team)).toBeUndefined();
+		expect(await service.resolveSessionAccess(cwd, join(sessionDir, "missing.jsonl"))).toBeUndefined();
+		expect(await service.resolveSessionAccess(join(root, "other"), normal)).toBeUndefined();
+		const outside = join(root, "outside.jsonl");
+		await writeFile(outside, "{}\n");
+		expect(await service.resolveSessionAccess(cwd, outside)).toBeUndefined();
+		const linkDir = join(root, "alias");
+		await symlink(sessionDir, linkDir, "junction");
+		vi.mocked(resolveDesktopRuntimeSessionRoots).mockReturnValue([
+			{ cwd, sessionDir: linkDir },
+			{ cwd, sessionDir },
+		]);
+		expect(await service.resolveSessionAccess(cwd, join(linkDir, "legacy.jsonl"))).toBeUndefined();
+		if (process.platform !== "win32") {
+			const link = join(sessionDir, "file.jsonl");
+			await symlink(outside, link);
+			expect(await service.resolveSessionAccess(cwd, link)).toBeUndefined();
+		}
+		expect(resolveSessionAccess.mock.calls).toEqual([[normal], [legacy], [normal]]);
 	});
 
 	it("adds host capabilities to listed sessions", async () => {

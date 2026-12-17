@@ -1,37 +1,36 @@
 import { atom, useAtomValue } from "jotai";
-import { useCallback, useContext, useState } from "react";
+import { useContext } from "react";
 import type { FailureRecoveryTarget } from "../services/failure-recovery-target";
 import { ConversationFeedContext } from "./feed";
 
 const NO_TARGET = atom<FailureRecoveryTarget | null>(null);
+const IDLE = atom(false);
 
-export interface FailureRecoveryEntry {
-	/** This element is where the conversation offers continuing after its failure. */
-	readonly offered: boolean;
-	readonly pending: boolean;
-	readonly run: () => void;
-	/** Asks first, then runs; for entries that act on the user's own message. */
-	readonly confirmThenRun: () => void;
+type EntryKind = "error-block" | "user-message";
+
+function matches(target: FailureRecoveryTarget | null, kind: EntryKind, id: string): boolean {
+	return kind === "error-block"
+		? target?.errorBlockId === id
+		: target?.showPromptMark === true && target.promptId === id;
 }
 
-/**
- * The failure recovery entry for one element (an error card or a prompt bubble).
- * Outside a feed that offers recovery (export, read-only views) nothing is offered.
- * Pending lasts until the request settles; a started Turn removes the entry anyway.
- */
-export function useFailureRecoveryEntry(kind: FailureRecoveryTarget["kind"], id: string): FailureRecoveryEntry {
+/** 会话里的旧卡片保留禁用入口；只读视图和导出不提供恢复能力。 */
+export function useFailureRecoveryEntry(kind: EntryKind, id: string) {
 	const capability = useContext(ConversationFeedContext)?.capabilities.failureRecovery;
 	const target = useAtomValue(capability?.target ?? NO_TARGET);
-	const [pending, setPending] = useState(false);
-	const resume = capability?.resume;
-	const run = useCallback(() => {
-		if (!resume) return;
-		setPending(true);
-		void resume()
-			.catch(() => undefined)
-			.finally(() => setPending(false));
-	}, [resume]);
-	const confirmResend = capability?.confirmResend;
-	const confirmThenRun = useCallback(() => confirmResend?.(run), [confirmResend, run]);
-	return { offered: Boolean(capability) && target?.kind === kind && target.id === id, pending, run, confirmThenRun };
+	const inFlight = useAtomValue(capability?.pending ?? NO_TARGET);
+	const busy = useAtomValue(capability?.busy ?? IDLE);
+	const pending = matches(inFlight, kind, id);
+	const available = matches(target, kind, id) && !busy && !inFlight;
+	const run = () => {
+		if (available && target) capability?.resume(target);
+	};
+	return {
+		offered: kind === "error-block" ? Boolean(capability) : available || pending,
+		pending,
+		disabled: !available,
+		busy: busy || Boolean(inFlight),
+		run,
+		confirmThenRun: () => capability?.confirmResend(run),
+	};
 }

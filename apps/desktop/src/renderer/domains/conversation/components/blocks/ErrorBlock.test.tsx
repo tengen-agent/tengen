@@ -61,7 +61,8 @@ it.each([
 	expect(panel.textContent).toContain(reason);
 	expect(panel.textContent).toContain("2250 ms");
 	expect(panel.textContent).toContain("SSE");
-	expect(panel.textContent).toContain(lng === "zh" ? "可重试：是" : "Retryable: yes");
+	expect(panel.textContent).toContain(lng === "zh" ? "适合自动重试：是" : "Eligible for automatic retry: yes");
+	expect(screen.queryByRole("button", { name: lng === "zh" ? "恢复" : "Resume" })).toBeNull();
 	await user.click(screen.getByRole("button", { name: copy }));
 	expect(await screen.findByRole("button", { name: copied })).toBeTruthy();
 	const text = await navigator.clipboard.readText();
@@ -97,5 +98,5 @@ it("显式零次重试覆盖旧历史推算值，不把可重试误报为已执�
 	await userEvent.setup().click(screen.getByRole("button", { name: "查看详情" }));
 	const panel = screen.getByText(/未启用自动重试/);
 	expect(panel.textContent).toContain("实际自动重试次数：0");
-	expect(panel.textContent).toContain("可重试：是");
+	expect(panel.textContent).toContain("适合自动重试：是");
 });

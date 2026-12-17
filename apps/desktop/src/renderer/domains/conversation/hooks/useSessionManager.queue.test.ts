@@ -457,23 +457,8 @@ it.each([false, true])("截图准备期间保护新输入并在所属会话恢�
 	expect(store.get(browserCapturesAtom)).toEqual([]);
 });
 
-it("暂停批任务不续跑无法承载的截图，并保留带备注的编辑器草稿", async () => {
-	const store = await mount("检查这个页面", false);
-	const { batchProjectsAtom, browserCapturesAtom, chatMessagesAtom, inputValueAtom, modelSupportsImagesAtom } =
-		await import("@shared/store/atoms");
-	const capture = {
-		version: 1 as const,
-		id: "capture-paused",
-		imagePath: "/cache/capture-paused.png",
-		url: "https://example.test/",
-		title: "Example",
-		mode: "region" as const,
-		width: 600,
-		height: 400,
-		viewport: { width: 600, height: 400 },
-		rect: { x: 10, y: 20, width: 100, height: 80 },
-		note: "关注右上角的错误提示",
-	};
+async function pauseBatchTask(store: ReturnType<typeof getDefaultStore>): Promise<void> {
+	const { batchProjectsAtom } = await import("@shared/store/atoms");
 	await act(async () => {
 		store.set(batchProjectsAtom, [
 			{
@@ -498,6 +483,52 @@ it("暂停批任务不续跑无法承载的截图，并保留带备注的编辑�
 			},
 		]);
 	});
+}
+
+it("暂停批任务未投递时只重新向原调度器提交一次，接收后撤销本地失败气泡", async () => {
+	const store = await mount("继续编辑", false);
+	const { chatMessagesAtom, inputValueAtom } = await import("@shared/store/atoms");
+	const { failedPromptResendAtom } = await import("./failed-prompt-resend");
+	await pauseBatchTask(store);
+	const resume = vi.mocked(window.tengen.batchTasks.resumeTaskWithText);
+	resume.mockRejectedValueOnce(new Error("调度器拒绝"));
+	await act(async () => {
+		await manager?.sendMessage();
+	});
+	expect(store.get(chatMessagesAtom)).toMatchObject([
+		{ deliveryPhase: "failed" },
+		{ blocks: [{ text: "调度器拒绝" }] },
+	]);
+	store.set(inputValueAtom, "别的草稿");
+	await act(async () => store.get(failedPromptResendAtom)?.resend());
+	expect(resume.mock.calls).toEqual([
+		["project-1", "task-1", "继续编辑"],
+		["project-1", "task-1", "继续编辑"],
+	]);
+	expect(store.get(chatMessagesAtom)).toEqual([]);
+	expect(store.get(failedPromptResendAtom)).toBeNull();
+	expect(store.get(inputValueAtom)).toBe("别的草稿");
+});
+
+it("暂停批任务不续跑无法承载的截图，并保留带备注的编辑器草稿", async () => {
+	const store = await mount("检查这个页面", false);
+	const { browserCapturesAtom, chatMessagesAtom, inputValueAtom, modelSupportsImagesAtom } = await import(
+		"@shared/store/atoms"
+	);
+	const capture = {
+		version: 1 as const,
+		id: "capture-paused",
+		imagePath: "/cache/capture-paused.png",
+		url: "https://example.test/",
+		title: "Example",
+		mode: "region" as const,
+		width: 600,
+		height: 400,
+		viewport: { width: 600, height: 400 },
+		rect: { x: 10, y: 20, width: 100, height: 80 },
+		note: "关注右上角的错误提示",
+	};
+	await pauseBatchTask(store);
 	store.set(browserCapturesAtom, [capture]);
 	store.set(modelSupportsImagesAtom, false);
 
@@ -926,6 +957,119 @@ it("编辑较早的消息后发送：退回到它之前另开分支再发，不�
 	]);
 });
 
+it("未投递的图文消息重发：拒绝后仍可重试，复用原气泡和附件，不消费新草稿", async () => {
+	const store = await mount("分析附件", false);
+	const { attachedImagesAtom, chatMessagesAtom, inputValueAtom, mentionedFilesAtom, knowledgeRetrievalActiveAtom } =
+		await import("@shared/store/atoms");
+	const { failedPromptResendAtom } = await import("./failed-prompt-resend");
+	const image = { id: "image-1", data: "aW1n", mimeType: "image/png", name: "pasted.png" };
+	store.set(attachedImagesAtom, [image]);
+	store.set(mentionedFilesAtom, [{ path: "/workspace/a.ts", name: "a.ts", isDirectory: false }]);
+	store.set(knowledgeRetrievalActiveAtom, true);
+	mocks.prompt
+		.mockResolvedValueOnce({ status: "failed", error: { message: "模型尚未就绪" } })
+		.mockRejectedValueOnce(new Error("IPC 断开"))
+		.mockResolvedValueOnce({ status: "completed", turnId: "turn-retried" });
+	await act(async () => {
+		await manager?.sendMessage();
+	});
+	const promptId = store.get(chatMessagesAtom)[0]?.id;
+	const original = store.get(failedPromptResendAtom);
+	expect(original).toMatchObject({ runtimeId, promptId });
+	expect(mocks.prompt.mock.calls[0]?.[1]).toMatchObject({
+		messageId: promptId,
+		text: "分析附件",
+		images: [{ data: image.data }],
+		attachments: [{ path: "/workspace/a.ts" }],
+		metadata: { knowledgeMode: true },
+	});
+	const nextImage = { ...image, id: "next", data: "bmV4dA==" };
+	store.set(inputValueAtom, "下一条草稿");
+	store.set(attachedImagesAtom, [nextImage]);
+	store.set(knowledgeRetrievalActiveAtom, false);
+	await act(async () => original?.resend());
+	expect(store.get(chatMessagesAtom)).toMatchObject([
+		{ kind: "user", id: promptId, deliveryPhase: "failed" },
+		{ kind: "agent", blocks: [{ type: "error", text: "IPC 断开", localFailure: { failedPromptId: promptId } }] },
+	]);
+	const next = store.get(failedPromptResendAtom);
+	expect(next).toMatchObject({ runtimeId, promptId });
+	await act(async () => {
+		await original?.resend();
+		await next?.resend();
+	});
+	const originalRequest = mocks.prompt.mock.calls[0]?.[1];
+	expect(mocks.prompt.mock.calls.map(([, request]) => request)).toEqual([
+		originalRequest,
+		originalRequest,
+		originalRequest,
+	]);
+	expect(store.get(chatMessagesAtom)).toMatchObject([{ kind: "user", id: promptId, deliveryPhase: "completed" }]);
+	expect(store.get(failedPromptResendAtom)).toBeNull();
+	expect(store.get(inputValueAtom)).toBe("下一条草稿");
+	expect(store.get(attachedImagesAtom)).toEqual([nextImage]);
+});
+
+it.each(["切到其他会话", "发送下一条消息"])("未投递的请求在%s后失效，旧回调不投递", async (action) => {
+	const store = await mount("最初的问题", false);
+	const { activeSessionAtom } = await import("@shared/store/atoms");
+	const { failedPromptResendAtom } = await import("./failed-prompt-resend");
+	mocks.prompt.mockRejectedValueOnce(new Error("IPC 断开"));
+	await act(async () => {
+		await manager?.sendMessage();
+	});
+	const original = store.get(failedPromptResendAtom);
+	expect(original?.runtimeId).toBe(runtimeId);
+	await act(async () => {
+		if (action === "切到其他会话") {
+			store.set(activeSessionAtom, { cwd, runtimeId: "another", sessionPath: "/other" });
+			store.set(activeSessionAtom, { cwd, runtimeId, sessionPath });
+		} else {
+			await manager?.sendMessage("新的问题");
+		}
+		await original?.resend();
+	});
+	expect(store.get(failedPromptResendAtom)).toBeNull();
+	const requested = mocks.prompt.mock.calls.map(([id, request]) => [id, (request as { text: string }).text]);
+	expect(requested).toEqual(
+		action === "切到其他会话"
+			? [[runtimeId, "最初的问题"]]
+			: [
+					[runtimeId, "最初的问题"],
+					[runtimeId, "新的问题"],
+				],
+	);
+});
+
+it("重发被 Runtime 收下后失败时，退出原消息重发并保留模型错误", async () => {
+	const store = await mount("继续原任务", false);
+	const { chatMessagesAtom } = await import("@shared/store/atoms");
+	const { failedPromptResendAtom } = await import("./failed-prompt-resend");
+	const response = deferred<unknown>();
+	mocks.prompt
+		.mockRejectedValueOnce(new Error("IPC 断开"))
+		.mockReturnValueOnce(response.promise)
+		.mockResolvedValue({ status: "failed", turnId: "duplicate", error: { message: "不应多开一轮" } });
+	await act(async () => {
+		await manager?.sendMessage();
+	});
+	const entry = store.get(failedPromptResendAtom);
+	expect(entry?.runtimeId).toBe(runtimeId);
+	const retry = entry?.resend();
+	expect(store.get(chatMessagesAtom)).toMatchObject([{ kind: "user", deliveryPhase: "pending" }]);
+	expect(store.get(failedPromptResendAtom)).toBeNull();
+	await act(async () => {
+		await entry?.resend();
+		response.resolve({ status: "failed", turnId: "retry-turn", error: { message: "503 unavailable" } });
+		await retry;
+	});
+	expect(store.get(chatMessagesAtom)).toMatchObject([
+		{ kind: "user", id: entry?.promptId, deliveryPhase: "completed" },
+		{ kind: "agent", blocks: [{ type: "error", turnId: "retry-turn", text: "503 unavailable" }] },
+	]);
+	expect(store.get(failedPromptResendAtom)).toBeNull();
+});
+
 it("失败回执：即使 error 事件未到达也上屏错误并返回 failed", async () => {
 	mocks.prompt.mockImplementation(async () => ({
 		status: "failed",
@@ -941,6 +1085,8 @@ it("失败回执：即使 error 事件未到达也上屏错误并返回 failed",
 	});
 
 	expect(result).toEqual({ status: "failed", error: { message: "供应商额度已用完" } });
+	expect(store.get(chatMessagesAtom)[0]).toMatchObject({ kind: "user", deliveryPhase: "completed" });
+	expect(store.get((await import("./failed-prompt-resend")).failedPromptResendAtom)).toBeNull();
 	expect(store.get(activeSessionStreamingAtom)).toBe(false);
 	expect(store.get(chatMessagesAtom).at(-1)).toMatchObject({
 		role: "assistant",
@@ -1180,6 +1326,7 @@ it.each(["rejected", "failed"] as const)(
 
 		expect(result?.status).toBe("failed");
 		expect(store.get(conversationFeedAtom).queuedUsers).toEqual([]);
+		expect(store.get((await import("./failed-prompt-resend")).failedPromptResendAtom)).toBeNull();
 		expect(store.get(inputValueAtom)).toBe("排队消息");
 		expect(store.get(browserCapturesAtom)).toEqual([capture]);
 	},

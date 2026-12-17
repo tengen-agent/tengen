@@ -8,6 +8,8 @@ import {
 	selectConversationDocumentBranch,
 } from "../../src/conversation/index.js";
 
+import { RuntimeSessionProjection } from "../../src/runtime-host/runtime-session-projection.js";
+
 const identity = { sessionId: "history", createdAt: 0 };
 
 function user(id: string, parentId: string | null, time: number): ConversationDocumentMessageEntry {
@@ -25,6 +27,30 @@ function marker(id: string, parentId: string): ConversationDocumentEntry {
 }
 
 describe("conversation history branches", () => {
+	it("追加元数据不改变消息，切换分支或改写前缀时重新投影", () => {
+		const initial = createSeededConversationDocument(identity, [user("a", null, 1), user("b", null, 2)], "a");
+		const projection = new RuntimeSessionProjection({ ...identity, version: 0, events: [], messages: [] }, initial);
+		const appended = applyConversationDocumentCommand(initial, {
+			type: "custom.append",
+			entryId: "state",
+			customType: "progress",
+			timestamp: new Date(3).toISOString(),
+		}).document;
+		projection.replaceDocument(appended);
+		expect(projection.readMessages()).toMatchObject([{ content: "a" }]);
+		expect(projection.readDocument().activeLeafId).toBe("state");
+		const switched = applyConversationDocumentCommand(appended, { type: "active_leaf.set", entryId: "b" }).document;
+		projection.replaceDocument(switched);
+		expect(projection.readMessages()).toMatchObject([{ content: "b" }]);
+		const edited = { ...user("edited", null, 4), id: "b" };
+		projection.replaceDocument({
+			...switched,
+			entries: [initial.entries[0], edited, appended.entries[2], marker("tail", "b")],
+			activeLeafId: "tail",
+			revision: switched.revision + 1,
+		});
+		expect(projection.readMessages()).toMatchObject([{ content: "edited" }]);
+	});
 	it("switches user versions across transparent entries, preferring direct siblings and preserving timestamp ties", () => {
 		const document = createSeededConversationDocument(
 			identity,

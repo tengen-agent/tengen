@@ -1,7 +1,6 @@
 import { i18n } from "@shared/i18n";
 import { type BatchProject, batchProjectsAtom, confirmDialogAtom } from "@shared/store/atoms";
 import { getDefaultStore } from "jotai";
-import { dispatchConversationFeed } from "./conversation-feed-store";
 
 type JotaiStore = ReturnType<typeof getDefaultStore>;
 
@@ -9,10 +8,15 @@ type JotaiStore = ReturnType<typeof getDefaultStore>;
 export function findBatchTaskForSession(
 	projects: readonly BatchProject[],
 	runtimeId: string,
-): { readonly projectId: string; readonly taskId: string } | undefined {
+): { readonly projectId: string; readonly taskId: string; readonly resumable: boolean } | undefined {
 	for (const project of projects) {
 		const task = project.tasks.find((candidate) => candidate.sessionId === runtimeId);
-		if (task) return { projectId: project.id, taskId: task.id };
+		if (task)
+			return {
+				projectId: project.id,
+				taskId: task.id,
+				resumable: task.status === "failed" || task.status === "paused",
+			};
 	}
 	return undefined;
 }
@@ -22,25 +26,17 @@ export function findBatchTaskForSession(
  * project scheduler so it keeps the project's concurrency; any other session asks
  * its Runtime directly. The new Turn reports itself through the session events.
  *
- * A rejected request did not start a Turn, so it is shown as an error card and the
- * returned promise rejects for the caller to leave its pending state.
+ * 调用方仅在原失败仍处于会话末尾时显示拒绝原因。
  */
 export async function resumeSessionAfterFailure(
 	runtimeId: string,
 	store: JotaiStore = getDefaultStore(),
 ): Promise<void> {
 	const batchTask = findBatchTaskForSession(store.get(batchProjectsAtom), runtimeId);
-	try {
-		if (batchTask) {
-			await window.tengen.batchTasks.resumeTaskAfterFailure(batchTask.projectId, batchTask.taskId);
-		} else {
-			await window.tengen.session.resumeAfterFailure(runtimeId);
-		}
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
-		console.error("[resumeSessionAfterFailure] resume rejected:", error);
-		dispatchConversationFeed({ type: "error.appended", runtimeId, message, timestamp: Date.now() }, store);
-		throw error;
+	if (batchTask) {
+		await window.tengen.batchTasks.resumeTaskAfterFailure(batchTask.projectId, batchTask.taskId);
+	} else {
+		await window.tengen.session.resumeAfterFailure(runtimeId);
 	}
 }
 

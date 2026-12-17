@@ -337,23 +337,59 @@ function replayConversationRecords(
 	initial: ConversationDocument,
 	records: readonly ConversationBodyRecord[],
 ): ConversationDocument {
+	// 单条在线追加、工具结果与计时的双记录追加不值得为整个已有文档建索引。
+	if (records.length <= 2) return records.reduce(replayRecord, initial);
+
 	let document = initial;
+	let batch: { entries: ConversationDocumentEntry[]; byId: Map<string, ConversationDocumentEntry> } | undefined;
 	for (const record of records) {
-		if (record.recordType === "conversation.event") {
-			const reference = record.schemaVersion === CONVERSATION_SCHEMA_VERSION ? record.documentEntry : undefined;
-			document = applyStoredEventToConversationDocument(
-				document,
-				record.event,
-				record.sequence,
-				reference ?? undefined,
-			);
+		const target = ordinaryAppend(record, document.activeLeafId);
+		if (!target) {
+			// 压缩及分支操作需要完整的树；删除、替换等改变节点集合后，旧索引不能再用。
+			const updated = replayRecord(document, record);
+			if (updated.entries !== document.entries) batch = undefined;
+			document = updated;
 			continue;
 		}
-		const result = applyConversationDocumentCommand(document, record.command, record.revision);
-		if (!result.changed) throw new Error(`Document operation ${record.revision} is a persisted no-op`);
-		document = result.document;
+		// 数组仅在本次重放内可变，不能原地追加到调用者或缓存持有的旧文档上。
+		batch ??= {
+			entries: [...document.entries],
+			byId: new Map(document.entries.map((entry) => [entry.id, entry])),
+		};
+		// 普通追加只需查重和验证父节点。冲突时交回完整文档，保留原错误顺序及幂等消息的 no-op 判定。
+		const parent = target.parentId ? batch.byId.get(target.parentId) : undefined;
+		const entries = batch.byId.has(target.id) ? document.entries : parent ? [parent] : [];
+		const updated = replayRecord({ ...document, entries }, record);
+		const appended = updated.entries[entries.length];
+		batch.entries.push(appended);
+		batch.byId.set(appended.id, appended);
+		document = { ...updated, entries: batch.entries };
 	}
 	return document;
+}
+
+function ordinaryAppend(record: ConversationBodyRecord, activeLeafId: string | null) {
+	if (record.recordType === "conversation.event") {
+		if (record.event.type === "context.compacted" || conversationDocumentEntryPersistence(record.event) === "none") {
+			return undefined;
+		}
+		if (record.schemaVersion === CONVERSATION_SCHEMA_VERSION && record.documentEntry) return record.documentEntry;
+		return { id: nativeConversationEntryId(record.sequence), parentId: activeLeafId };
+	}
+	const { command } = record;
+	if (command.type === "custom.append") return { id: command.entryId, parentId: activeLeafId };
+	if (command.type === "message.append") return { id: command.record.id, parentId: activeLeafId };
+	return undefined;
+}
+
+function replayRecord(document: ConversationDocument, record: ConversationBodyRecord): ConversationDocument {
+	if (record.recordType === "conversation.event") {
+		const reference = record.schemaVersion === CONVERSATION_SCHEMA_VERSION ? record.documentEntry : undefined;
+		return applyStoredEventToConversationDocument(document, record.event, record.sequence, reference ?? undefined);
+	}
+	const result = applyConversationDocumentCommand(document, record.command, record.revision);
+	if (!result.changed) throw new Error(`Document operation ${record.revision} is a persisted no-op`);
+	return result.document;
 }
 
 export function createDocumentEntryReference(
