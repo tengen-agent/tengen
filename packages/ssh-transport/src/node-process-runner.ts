@@ -101,17 +101,31 @@ function runCommandProcess(
 		let aborted = false;
 		let timedOut = false;
 		let settled = false;
+		let forceTimer: NodeJS.Timeout | undefined;
 
+		// exit 后仍可能有后代占用管道，不能等它们关闭，也不能再凭旧 PID 操作进程组。
+		const finishAborted = (): void => {
+			child.stdin.destroy();
+			child.stdout.destroy();
+			child.stderr.destroy();
+			finish(child.exitCode);
+		};
 		const stop = (reason: "signal" | "timeout"): void => {
-			if (settled || child.exitCode !== null) return;
+			if (settled || aborted) return;
 			aborted = true;
 			timedOut = reason === "timeout";
-			// ProxyCommand 和测试回环 shell 都会派生子进程；只杀 ssh PID 会让它们
-			// 继续持有 stdout/stderr 管道，close 永远不到。POSIX 下整组 TERM，再整组硬杀。
+			if (child.exitCode !== null || child.signalCode !== null) {
+				finishAborted();
+				return;
+			}
+			// 主进程尚在时保留 POSIX 进程组终止，覆盖 ProxyCommand 等同组子进程。
 			killChildProcess(child, "SIGTERM");
-			setTimeout(() => {
-				if (!settled) killChildProcess(child, "SIGKILL");
-			}, 2000).unref?.();
+			forceTimer = setTimeout(() => {
+				if (settled) return;
+				if (child.exitCode !== null || child.signalCode !== null) finishAborted();
+				else killChildProcess(child, "SIGKILL");
+			}, 2000);
+			forceTimer.unref?.();
 		};
 
 		const timer =
@@ -121,26 +135,32 @@ function runCommandProcess(
 		invocation.signal?.addEventListener("abort", onAbort, { once: true });
 
 		child.stdout.on("data", (chunk: Buffer) => {
+			if (settled) return;
 			if (invocation.onStdout) invocation.onStdout(chunk);
 			else stdoutChunks.push(chunk);
 		});
 		child.stderr.on("data", (chunk: Buffer) => {
+			if (settled) return;
 			const kept = stderrFilter.push(chunk);
 			if (kept === null) return;
 			// stderr 只留尾部：错误分类只需要最后几行，而流式消费的长任务同样会写个不停。
 			if (invocation.onStderr) {
-				invocation.onStderr(kept);
 				keepTail(stderrChunks, kept, STREAMED_STDERR_TAIL_BYTES);
+				invocation.onStderr(kept);
 			} else {
 				stderrChunks.push(kept);
 			}
 		});
 
+		const cleanup = (): void => {
+			settled = true;
+			clearTimeout(timer);
+			clearTimeout(forceTimer);
+			invocation.signal?.removeEventListener("abort", onAbort);
+		};
 		const finish = (exitCode: number | null): void => {
 			if (settled) return;
-			settled = true;
-			if (timer !== undefined) clearTimeout(timer);
-			invocation.signal?.removeEventListener("abort", onAbort);
+			cleanup();
 			const tail = stderrFilter.flush();
 			if (tail !== null) {
 				if (invocation.onStderr) invocation.onStderr(tail);
@@ -157,12 +177,13 @@ function runCommandProcess(
 
 		child.on("error", (error) => {
 			if (settled) return;
-			settled = true;
-			if (timer !== undefined) clearTimeout(timer);
-			invocation.signal?.removeEventListener("abort", onAbort);
+			cleanup();
 			reject(error);
 		});
-		// 用 close 而不是 exit：exit 可能早于 stdout 读完，那样会丢掉尾部输出。
+		child.once("exit", () => {
+			if (aborted && !settled) finishAborted();
+		});
+		// 未取消时仍等 close：exit 可能早于 stdout 读完，提前结算会丢掉尾部输出。
 		child.on("close", (code) => finish(code));
 
 		if (invocation.stdin !== undefined) {

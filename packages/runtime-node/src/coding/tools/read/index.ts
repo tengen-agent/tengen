@@ -1,4 +1,5 @@
 export { READ_TOOL_DESCRIPTION } from "./description.js";
+export { createNodeFileReadSession, type NodeFileReadSession, type NodePreparedRead } from "./file-read-session.js";
 export { convertToPng } from "./image-convert.js";
 export {
 	detectSupportedImageMimeTypeFromBuffer,
@@ -23,6 +24,7 @@ export {
 	createReadTool,
 	type ReadImageProcessor,
 	type ReadOperations,
+	type ReadSourceRequest,
 	type ReadToolDetails,
 	type ReadToolInput,
 	ReadToolInputSchema,

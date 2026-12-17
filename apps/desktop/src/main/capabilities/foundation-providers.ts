@@ -27,7 +27,6 @@ import {
 	readFilesystemFile,
 	renameFilesystemPath,
 	statFilesystemPath,
-	writeFilesystemFile,
 } from "../filesystem/filesystem-service.js";
 import type { JobManager } from "../jobs/job-manager.js";
 import { listPlugins } from "../plugins/plugin-catalog.js";
@@ -52,6 +51,7 @@ import {
 	setThemeStorageValue,
 } from "../themes/theme-data-store.js";
 import { registerDesktopBrowserProvider } from "./browser-provider.js";
+import { writeFoundationFile } from "./foundation-file-write.js";
 import { themeIdFromStorageCapabilityNamespace } from "./integrations/theme-capability-adapter.js";
 import { registerDesktopJobProvider } from "./job-provider.js";
 import { toPluginNetworkCapabilityError } from "./plugin-network-error.js";
@@ -159,13 +159,7 @@ export function registerDesktopFoundationProviders(
 				return readFilesystemBinaryFile(path);
 			},
 		}),
-		bindCapability(FOUNDATION_FILESYSTEM_CAPABILITIES.WRITE_FILE, {
-			execute: async ({ path, content, encoding }, context) => {
-				assertNotAborted(context.signal);
-				await assertFilesystemRealPathWithinProject(path);
-				await writeFilesystemFile(path, content, encoding);
-			},
-		}),
+		bindCapability(FOUNDATION_FILESYSTEM_CAPABILITIES.WRITE_FILE, { execute: writeFoundationFile }),
 		bindCapability(FOUNDATION_FILESYSTEM_CAPABILITIES.STAT, {
 			execute: async ({ path }, context) => {
 				assertNotAborted(context.signal);

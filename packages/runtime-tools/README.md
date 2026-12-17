@@ -33,7 +33,7 @@ createCodingToolsFeature({
 
 平台 Runtime 创建具体 Registration 并注入 Host Port；产品组合根只选择平台实现与产品策略。
 普通 Registry 变化只影响后续 Turn，活动 Turn 使用已租赁的稳定 Binding；显式 hard revoke
-会使旧 Binding 失效并协作取消在途执行。
+会使旧 Binding 失效并协作取消在途执行。会话实现通过 `revocationSource` 和 `sourceBinding` 关联源目录捕获的原始绑定对象（含工具别名），不再调用源实现或重复投影。硬撤销后，即使同名重注册，原绑定也不能恢复执行；新绑定和其他目录不受影响。
 
 需要整体替换一组 Tool（例如执行模式切换）时，将各代 Registry 包装进 `GenerationalCodingToolCatalog` 并调用
 `publish()`。仍有 lease 时，新旧 Catalog 不得复用相同 binding identity；实现会 fail-fast，避免旧 Turn 意外执行新 handler。

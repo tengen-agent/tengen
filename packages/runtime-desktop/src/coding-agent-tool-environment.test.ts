@@ -1,8 +1,74 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
-import { createDesktopCodingAgentToolEnvironment } from "./coding-agent-tool-environment.js";
+import { expect, it, vi } from "vitest";
+import {
+	createDesktopCodingAgentSessionExecutionEnvironment,
+	createDesktopCodingAgentToolEnvironment,
+} from "./coding-agent-tool-environment.js";
+import { resolveDesktopSessionReadOnlyRoots } from "./result-artifact-runtime.js";
+
+it("Desktop 会话读取保留路径纠正和行号，取消、无沙箱准入或已关闭时均不能读取", async () => {
+	const root = mkdtempSync(join(import.meta.dirname, ".desktop-read-"));
+	vi.stubEnv("TENGEN_HOME", root);
+	try {
+		const cwd = join(root, "workspace");
+		const agentDir = join(root, "agent");
+		mkdirSync(cwd);
+		mkdirSync(agentDir);
+		writeFileSync(join(cwd, "two words.txt"), "one\ntwo");
+		let current = "trusted";
+		const environment = await createDesktopCodingAgentSessionExecutionEnvironment({
+			readSessionId: () => current,
+			cwd,
+			agentDir,
+			sessionId: "trusted",
+			scenario: "project",
+		});
+		const read = environment.registrations.find(({ tool }) => tool.name === "read")?.tool;
+		if (!read) throw new Error("Missing read tool");
+		const request = {
+			sessionId: "trusted",
+			turnId: "turn",
+			toolCallId: "read",
+			input: { path: "twowords.txt", offset: 2 },
+			signal: new AbortController().signal,
+		};
+		try {
+			expect((await read.execute(request)).content).toEqual([{ type: "text", text: "2:two" }]);
+			await expect(read.execute({ ...request, signal: AbortSignal.abort() })).rejects.toThrow("Operation aborted");
+			await expect(read.execute({ ...request, sessionId: "other" })).rejects.toMatchObject({
+				details: { code: "read_permission_denied" },
+			});
+			const sandbox = environment.sandbox.createToolSet({});
+			if (!sandbox) throw new Error("Missing sandbox");
+			const access = (id: string) =>
+				resolveDesktopSessionReadOnlyRoots(agentDir, id).map((root) =>
+					sandbox.hostServices.isSessionReadOnlyPath?.(join(root, "result.log")),
+				);
+			expect(access("trusted")).toEqual([true, true]);
+			current = "next";
+			expect(access("trusted")).toEqual([false, false]);
+			expect(access("next")).toEqual([true, true]);
+			const service = environment.backgroundService;
+			if (!service) throw new Error("Missing background service");
+			const task = service.spawn({ command: "echo continued", cwd, env: {} });
+			const finished = await service.wait(task.id, { maxMs: 10_000 });
+			expect(finished.snapshot.status).toBe("completed");
+			expect(sandbox.hostServices.isSessionReadOnlyPath?.(task.outputFile)).toBe(true);
+			current = "trusted";
+			await expect(sandbox.read.tool.execute(request)).rejects.toMatchObject({
+				details: { code: "read_permission_denied" },
+			});
+		} finally {
+			await environment.dispose();
+		}
+		await expect(read.execute(request)).rejects.toMatchObject({ details: { code: "read_permission_denied" } });
+	} finally {
+		vi.unstubAllEnvs();
+		rmSync(root, { recursive: true, force: true });
+	}
+});
 
 it("命令只执行用户设置的前缀一次，不能由项目文件暗中插入指令", async () => {
 	const root = mkdtempSync(join(tmpdir(), "tengen-command-settings-"));

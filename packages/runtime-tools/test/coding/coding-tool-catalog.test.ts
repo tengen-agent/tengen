@@ -284,6 +284,55 @@ describe("coding tool registry", () => {
 		expect((await execute(guarded)).content).toEqual([{ type: "text", text: "toggle" }]);
 	});
 
+	it("源目录撤销别名时丢弃迟到结果，不影响其他目录或新绑定", async () => {
+		const source = new InMemoryCodingToolRegistry([registration("command")]);
+		const other = new InMemoryCodingToolRegistry([registration("command")]);
+		let resolve!: () => void;
+		const promise = new Promise<void>((release) => {
+			resolve = release;
+		});
+		let projected = 0;
+		function createAlias(registry: InMemoryCodingToolRegistry) {
+			const original = registry.resolve("command")?.binding;
+			const alias = new InMemoryCodingToolRegistry(
+				[
+					{
+						tool: {
+							...registration("shell").tool,
+							async execute() {
+								await promise;
+								return { content: [] };
+							},
+						},
+					},
+				],
+				{
+					revocationSource: registry,
+					sourceBinding: () => original,
+					resultPolicy: {
+						async project(result) {
+							projected++;
+							return result;
+						},
+					},
+				},
+			);
+			return guardCodingToolRegistration(alias, alias.snapshot().entries[0]);
+		}
+		const old = createAlias(source);
+		const pending = execute(old);
+		const independent = execute(createAlias(other));
+		source.revoke("command", { reason: "withdrawn", auditId: "test" });
+		source.unregister("command");
+		source.register(registration("command"));
+		resolve();
+		await expect(pending).rejects.toMatchObject({ code: CODING_TOOL_AVAILABILITY_ERROR_CODES.REVOKED });
+		await expect(execute(old)).rejects.toMatchObject({ code: CODING_TOOL_AVAILABILITY_ERROR_CODES.REVOKED });
+		await expect(independent).resolves.toMatchObject({ content: [] });
+		await expect(execute(createAlias(source))).resolves.toMatchObject({ content: [] });
+		expect(projected).toBe(2);
+	});
+
 	it("revokes old bindings and aborts their in-flight executions", async () => {
 		let markStarted: (() => void) | undefined;
 		const started = new Promise<void>((resolve) => {

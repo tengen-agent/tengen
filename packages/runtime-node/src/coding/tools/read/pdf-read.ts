@@ -1,10 +1,35 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdtemp, open, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { RuntimeToolExecutionError, type RuntimeToolResult } from "@tengen/runtime-core/kernel";
 import { DesktopCommandAbortedError, type DesktopCommandPort } from "../../shared/desktop-command.js";
 import { parseOcrDesktopResponse, parseOcrJsonDocument } from "../../shared/ocr-document.js";
 import { DEFAULT_MAX_BYTES, formatSize } from "../../shared/truncation.js";
+
+// Desktop 返回的路径不是新的读取授权；只允许本次调用指定的普通文件，禁止重定向和硬链接。
+async function readPrivateOutput(reported: string, expected: string, signal: AbortSignal): Promise<Buffer> {
+	const invalid = () => pdfError("Failed to read PDF: invalid rendering output.", "read_pdf_failed");
+	signal.throwIfAborted();
+	if (resolve(reported) !== expected || (await realpath(expected)) !== expected) throw invalid();
+	const before = await lstat(expected, { bigint: true });
+	if (!before.isFile() || before.nlink !== 1n || !before.ino) throw invalid();
+	const file = await open(expected, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+	try {
+		const actual = await file.stat({ bigint: true });
+		if (
+			!actual.isFile() ||
+			actual.nlink !== 1n ||
+			actual.dev !== before.dev ||
+			actual.ino !== before.ino ||
+			(await realpath(expected)) !== expected
+		)
+			throw invalid();
+		return await file.readFile({ signal });
+	} finally {
+		await file.close();
+	}
+}
 
 export const PDF_DEFAULT_PAGE_COUNT = 10;
 export const PDF_MAX_PAGES_PER_CALL = 20;
@@ -94,7 +119,8 @@ async function extractPdfPages(
 	const inputPath = join(workDir, "input.pdf");
 	const outputPath = join(workDir, "result.json");
 	const imageDir = join(workDir, "pages");
-	await writeFile(inputPath, pdfBytes);
+	signal.throwIfAborted();
+	await writeFile(inputPath, pdfBytes, { signal, flag: "wx" });
 	signal.throwIfAborted();
 	let stdout: string;
 	let stderr: string;
@@ -127,7 +153,9 @@ async function extractPdfPages(
 			"read_pdf_failed",
 		);
 	}
-	const document = parseOcrJsonDocument(await readFile(response.output ?? outputPath, "utf8"));
+	const document = parseOcrJsonDocument(
+		(await readPrivateOutput(response.output ?? outputPath, outputPath, signal)).toString("utf8"),
+	);
 	const totalPages = document.meta.totalPages;
 	if (typeof totalPages !== "number") {
 		throw pdfError("Failed to read PDF: Tengen Desktop did not report the page count.", "read_pdf_failed");
@@ -155,7 +183,7 @@ export interface ReadPdfOptions {
 	readonly desktop: DesktopCommandPort | undefined;
 	readonly tempDirectory?: string;
 	/** Converts one rendered page image through the read tool's resize/convert pipeline. */
-	readonly readPageImage: (imagePath: string) => Promise<RuntimeToolResult["content"]>;
+	readonly readPageImage: (imagePath: string, bytes: Buffer) => Promise<RuntimeToolResult["content"]>;
 }
 
 export async function readPdf(
@@ -169,7 +197,8 @@ export async function readPdf(
 	signal.throwIfAborted();
 	const workDir = await mkdtemp(join(options.tempDirectory ?? tmpdir(), "tengen-read-pdf-"));
 	try {
-		const read = await extractPdfPages(options.desktop, pdfBytes, selection, workDir, signal);
+		const canonicalDir = await realpath(workDir);
+		const read = await extractPdfPages(options.desktop, pdfBytes, selection, canonicalDir, signal);
 		const { totalPages } = read;
 		if (selection.first > totalPages) {
 			throw pdfError(
@@ -193,7 +222,9 @@ export async function readPdf(
 		for (const page of read.pages) {
 			signal.throwIfAborted();
 			if (page.kind === "scanned") {
-				const image = await options.readPageImage(page.imagePath);
+				const expected = join(canonicalDir, "pages", `page-${page.page}.png`);
+				const bytes = await readPrivateOutput(page.imagePath, expected, signal);
+				const image = await options.readPageImage(expected, bytes);
 				content.push({ type: "text", text: `--- Page ${page.page} (scanned, image follows) ---` }, ...image);
 				lastShown = page.page;
 				continue;
@@ -224,7 +255,7 @@ export async function readPdf(
 			content.push({ type: "text", text: `[PDF has ${totalPages} pages; none were returned.]` });
 		return { content, details: undefined };
 	} finally {
-		await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+		await rm(workDir, { recursive: true, force: true, maxRetries: 3 });
 	}
 }
 

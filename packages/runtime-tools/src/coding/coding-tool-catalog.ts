@@ -58,6 +58,9 @@ export interface CodingToolRegistry extends CodingToolCatalog {
 
 export interface InMemoryCodingToolRegistryOptions {
 	readonly sourceId?: string;
+	/** 会话实现继续使用原注册表的硬撤销域，不重复执行工具或结果投影。 */
+	readonly revocationSource?: InMemoryCodingToolRegistry;
+	readonly sourceBinding?: (name: string) => CapabilityBinding | undefined;
 	readonly resultPolicy?: CodingToolResultPolicy;
 	readonly observationPublisher?: RuntimeObservationPublisher;
 }
@@ -65,9 +68,9 @@ export interface InMemoryCodingToolRegistryOptions {
 export class InMemoryCodingToolRegistry implements CodingToolRegistry {
 	private readonly entriesByName = new Map<string, CodingToolCatalogEntry>();
 	private readonly entriesByBinding = new Map<string, CodingToolCatalogEntry>();
-	private readonly revokedBindings = new Set<string>();
 	private readonly bindingLeaseCounts = new Map<string, number>();
-	private readonly executionTracker = new CodingToolExecutionTracker();
+	private readonly executionTracker: CodingToolExecutionTracker;
+	private readonly sourceBinding: InMemoryCodingToolRegistryOptions["sourceBinding"];
 	private readonly sourceId: string;
 	private readonly resultPolicy: CodingToolResultPolicy;
 	private readonly observationPublisher: RuntimeObservationPublisher | undefined;
@@ -80,6 +83,8 @@ export class InMemoryCodingToolRegistry implements CodingToolRegistry {
 		options: InMemoryCodingToolRegistryOptions = {},
 	) {
 		this.sourceId = options.sourceId ?? "coding-tools";
+		this.executionTracker = options.revocationSource?.executionTracker ?? new CodingToolExecutionTracker();
+		this.sourceBinding = options.sourceBinding;
 		this.resultPolicy = options.resultPolicy ?? PRESERVE_CODING_TOOL_RESULT_POLICY;
 		this.observationPublisher = options.observationPublisher;
 		for (const registration of initialRegistrations) {
@@ -115,12 +120,11 @@ export class InMemoryCodingToolRegistry implements CodingToolRegistry {
 	revoke(toolName: string, options: CodingToolRevokeOptions): boolean {
 		const current = this.entriesByName.get(toolName);
 		if (!current || current.state === "revoked") return false;
-		this.revokedBindings.add(bindingKey(current.binding));
 		const binding = this.createBinding(toolName);
 		this.entriesByName.set(toolName, freezeEntry({ ...current, binding, state: "revoked" }));
 		this.pruneRetiredBinding(current.binding);
 		this.markChanged();
-		this.executionTracker.revoke(toolName, `${options.reason} [auditId=${options.auditId}]`);
+		this.executionTracker.revoke(current.binding, `${options.reason} [auditId=${options.auditId}]`);
 		this.observe("revoke", toolName);
 		return true;
 	}
@@ -214,15 +218,14 @@ export class InMemoryCodingToolRegistry implements CodingToolRegistry {
 		if (!advertised) {
 			throw this.availabilityError(CODING_TOOL_AVAILABILITY_ERROR_CODES.UNAVAILABLE, binding);
 		}
-		if (this.revokedBindings.has(bindingKey(binding))) {
-			throw this.availabilityError(CODING_TOOL_AVAILABILITY_ERROR_CODES.REVOKED, binding);
-		}
 		return this.executionTracker.run(
-			binding.capabilityId,
+			advertised.binding,
+			this.sourceBinding?.(binding.capabilityId),
 			request.signal,
 			async (signal) => {
 				const tool = implementation ?? advertised.registration.tool;
 				const result = await tool.execute({ ...request, signal });
+				signal.throwIfAborted();
 				return (advertised.registration.resultPolicy ?? this.resultPolicy).project(result, {
 					sessionId: request.sessionId,
 					turnId: request.turnId,
@@ -290,7 +293,6 @@ export class InMemoryCodingToolRegistry implements CodingToolRegistry {
 		if (this.bindingLeaseCounts.has(key)) return;
 		if ([...this.entriesByName.values()].some((entry) => bindingKey(entry.binding) === key)) return;
 		this.entriesByBinding.delete(key);
-		this.revokedBindings.delete(key);
 	}
 }
 

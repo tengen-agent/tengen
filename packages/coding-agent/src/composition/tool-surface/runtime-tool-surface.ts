@@ -3,6 +3,7 @@ import type { RuntimeConfigurationSnapshotSource } from "@tengen/runtime-core/co
 import type { ModelCallContributionContext } from "@tengen/runtime-core/kernel";
 import type { McpRuntimeToolSource, McpRuntimeToolView } from "@tengen/runtime-mcp";
 import type { CodingToolResultPolicy } from "@tengen/runtime-tools";
+import { isCompositionReadOnlyTool } from "../../execution/sandbox/tool-utils.js";
 import {
 	type CodingAgentSessionExecutionRuntime,
 	isCodingAgentSessionExecutionToolName,
@@ -169,8 +170,6 @@ export async function createCodingAgentRuntimeToolSurface(
 	};
 }
 
-const EXECUTION_GUARDED_READ_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set(["ls", "glob", "grep", "find", "tree"]);
-
 /** 这些只读工具由组合层注册，执行时交给所属 Session 的执行运行时，沙箱模式下与 read 同一守卫。 */
 export function routeReadOnlyToolsThroughExecutionRuntime(
 	environment: CodingAgentToolEnvironment,
@@ -178,7 +177,7 @@ export function routeReadOnlyToolsThroughExecutionRuntime(
 ): CodingAgentToolEnvironment {
 	return {
 		registrations: environment.registrations.map((registration) => {
-			if (!EXECUTION_GUARDED_READ_ONLY_TOOL_NAMES.has(registration.tool.name)) return registration;
+			if (!isCompositionReadOnlyTool(registration.tool.name)) return registration;
 			const tool = registration.tool;
 			return {
 				...registration,
@@ -186,7 +185,8 @@ export function routeReadOnlyToolsThroughExecutionRuntime(
 					...tool,
 					execute: (request) => {
 						const executionRuntime = executionRuntimes.get(request.sessionId);
-						return executionRuntime ? executionRuntime.executeReadOnlyTool(tool, request) : tool.execute(request);
+						if (!executionRuntime) return Promise.reject(new Error("Session execution runtime is unavailable"));
+						return executionRuntime.executeReadOnlyTool(tool, request);
 					},
 				},
 			};

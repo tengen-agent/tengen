@@ -1,4 +1,8 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import type * as childProcess from "node:child_process";
+import { EventEmitter } from "node:events";
+import type * as fs from "node:fs";
+import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import type { SandboxShellGrant } from "@tengen/runtime-core/sandbox";
@@ -9,6 +13,28 @@ import { buildWindowsSandboxPolicy } from "./commands/windows-policy.js";
 import { findLinuxBubblewrapBinary, resolveLinuxBubblewrapPath } from "./executables.js";
 import { createNodeSandboxHost } from "./node-sandbox-host.js";
 import { clearSessionGrants, getSandboxShellGrant } from "./sandbox-permissions.js";
+import { existingSessionReadOnlyRoots } from "./session-read-only-roots.js";
+
+// 让 Windows 也能验证真实的 Unix 策略生成逻辑，不启动系统沙箱。
+const policies = vi.hoisted(() => [] as string[]);
+vi.mock("node:fs", async (importOriginal) => {
+	const actual = await importOriginal<typeof fs>();
+	const artifact = (path: unknown) => path === "/artifacts/A" || path === "/artifacts/B";
+	return {
+		...actual,
+		existsSync: (path: fs.PathLike) => artifact(path) || actual.existsSync(path),
+		realpathSync: (path: fs.PathLike) => (artifact(path) ? path : actual.realpathSync(path)),
+	};
+});
+vi.mock("node:child_process", async (importOriginal) => ({
+	...(await importOriginal<typeof childProcess>()),
+	spawn(_binary: string, args: string[]) {
+		policies.push(args[0] === "-f" ? readFileSync(args[1], "utf8") : args.join(" "));
+		const child = new EventEmitter();
+		queueMicrotask(() => child.emit("close", 0));
+		return child;
+	},
+}));
 
 const TEST_SESSION_ID = "node-sandbox-host-test";
 
@@ -40,6 +66,83 @@ describe("Node sandbox host", () => {
 			expect(host?.commandOperations).toBe(operations);
 		},
 	);
+
+	it.each(["linux", "darwin"] as const)("%s 复用命令工具时只读放行启动时的会话产物", async (platform) => {
+		policies.length = 0;
+		let session = "A";
+		const host = createNodeSandboxHost({
+			platform,
+			linuxBubblewrapPath: process.execPath,
+			macosSandboxExecPath: process.execPath,
+			resolveShell: () => ({ executable: "/bin/sh", args: ["-c"] }),
+			get sessionReadOnlyRoots() {
+				return [`/artifacts/${session}`];
+			},
+		});
+		if (!host) throw new Error("Missing Node sandbox host");
+		const exec = () =>
+			host.commandOperations.exec("true", import.meta.dirname, {
+				onData: () => {},
+				env: { PATH: "", TENGEN_HOME: import.meta.dirname, TENGEN_CLI_APP_PATH: "" },
+			});
+		const first = exec();
+		session = "B";
+		await first;
+		await exec();
+		const allow = (id: string) =>
+			platform === "linux"
+				? `--ro-bind /artifacts/${id} /artifacts/${id}`
+				: `(allow file-read* (subpath "/artifacts/${id}"))`;
+		expect(policies[0]).toContain(allow("A"));
+		expect(policies[0]).not.toContain("/artifacts/B");
+		expect(policies[1]).toContain(allow("B"));
+		expect(policies[1]).not.toContain("/artifacts/A");
+	});
+
+	it("自定义宿主根允许初始别名，但不能在会话内改指另一份数据", async () => {
+		const home = await mkdtemp(join(import.meta.dirname, ".alias-"));
+		try {
+			const alias = join(home, "agent");
+			const root = join(alias, "tool-results", "A");
+			const link = (id: string) => symlink(join(home, id), alias, process.platform === "win32" ? "junction" : "dir");
+			for (const dir of ["first", "second"]) await mkdir(join(home, dir, "tool-results", "A"), { recursive: true });
+			await link("first");
+			const host = createNodeSandboxHost({ commandOperations: createOperations(), sessionReadOnlyRoots: [root] });
+			if (!host) throw new Error("Missing sandbox");
+			expect(host.isSessionReadOnlyPath(join(root, "result"))).toBe(true);
+			await rename(alias, `${alias}.old`);
+			await link("second");
+			expect(host.isSessionReadOnlyPath(join(root, "result"))).toBe(false);
+			expect(host.isSessionReadOnlyPath(join(home, "second", "tool-results", "A", "result"))).toBe(false);
+		} finally {
+			await rm(home, { recursive: true, force: true });
+		}
+	});
+
+	it.each(["session", "category"])("拒绝将 %s 产物目录重定向给另一会话，命令也不能挂载", async (kind) => {
+		const home = await mkdtemp(join(import.meta.dirname, ".artifact-"));
+		try {
+			const bucket = join(home, "tool-results");
+			const root = join(bucket, "A");
+			const other = join(home, "other");
+			const host = createNodeSandboxHost({ commandOperations: createOperations(), sessionReadOnlyRoots: [root] });
+			if (!host) throw new Error("Missing sandbox");
+			await mkdir(root, { recursive: true });
+			await writeFile(join(root, "result"), "A");
+			expect(host.isSessionReadOnlyPath(join(root, "result"))).toBe(true);
+			const replaced = kind === "session" ? root : bucket;
+			const target = kind === "session" ? other : join(other, "A");
+			await mkdir(target, { recursive: true });
+			await writeFile(join(target, "result"), "B");
+			await rename(replaced, `${replaced}.old`);
+			await symlink(other, replaced, process.platform === "win32" ? "junction" : "dir");
+			expect(host.isSessionReadOnlyPath(join(target, "result"))).toBe(false);
+			expect(host.isSessionReadOnlyPath(join(root, "result"))).toBe(false);
+			expect(existingSessionReadOnlyRoots([root])).toEqual([]);
+		} finally {
+			await rm(home, { recursive: true, force: true });
+		}
+	});
 
 	it("does not claim unsupported Node platforms", () => {
 		expect(createNodeSandboxHost({ platform: "aix", commandOperations: createOperations() })).toBeUndefined();

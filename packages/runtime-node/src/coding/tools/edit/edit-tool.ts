@@ -1,8 +1,7 @@
-import { constants } from "node:fs";
-import { access, readFile, writeFile } from "node:fs/promises";
 import type { RuntimeToolDefinition } from "@tengen/runtime-core/kernel";
 import type { CodingToolFileMutationListener } from "@tengen/runtime-tools";
 import { emitFileMutation } from "../../shared/file-mutation.js";
+import { createLocalMutationHost } from "../../shared/local-file-mutation.js";
 import { resolveExistingPath, type ToolPathHost } from "../../shared/path-resolution.js";
 import { type BlockEditResult, prepareBlockEdits } from "./block-edit.js";
 import { EDIT_TOOL_DESCRIPTION } from "./description.js";
@@ -10,12 +9,6 @@ import type { EditOperations, EditToolDetails, EditToolOptions } from "./edit-co
 import { generateDiffString, prepareExactTextEdit } from "./edit-text.js";
 import { type EditToolInput, EditToolInputSchema } from "./schema.js";
 import { detectStructuralRegression } from "./structural.js";
-
-const defaultEditOperations: EditOperations = {
-	readFile: (path) => readFile(path),
-	writeFile: (path, content) => writeFile(path, content, "utf-8"),
-	access: (path) => access(path, constants.R_OK | constants.W_OK),
-};
 
 interface EditToolResult {
 	readonly content: readonly [{ readonly type: "text"; readonly text: string }];
@@ -51,6 +44,17 @@ async function assertNoStructuralRegression(
 	);
 }
 
+async function checkAccess(operations: EditOperations, path: string, displayPath: string) {
+	try {
+		await operations.access(path);
+	} catch (error) {
+		if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+			throw new Error(`File not found: ${displayPath}`, { cause: error });
+		}
+		throw error;
+	}
+}
+
 async function executeBlockMode(
 	operations: EditOperations,
 	cwd: string,
@@ -62,18 +66,15 @@ async function executeBlockMode(
 	onFileMutated?: CodingToolFileMutationListener,
 ): Promise<EditToolResult> {
 	if (edits.length === 0) throw new Error("edits array is empty — provide at least one block edit.");
-	try {
-		await operations.access(absolutePath);
-	} catch {
-		throw new Error(`File not found: ${displayPath}`);
-	}
+	if (signal.aborted) throw new Error("Operation aborted");
+	await checkAccess(operations, absolutePath, displayPath);
 	const rawBuffer = await operations.readFile(absolutePath);
 	const rawContent = rawBuffer.toString("utf-8");
 	if (signal.aborted) throw new Error("Operation aborted");
 	const edit = prepareBlockEdits(rawContent, displayPath, edits);
 	await assertNoStructuralRegression(rawContent, edit.content, displayPath, edit.sites);
 	if (signal.aborted) throw new Error("Operation aborted");
-	await operations.writeFile(absolutePath, edit.content);
+	await operations.writeFile(absolutePath, edit.content, rawBuffer, signal);
 	await emitFileMutation({
 		listener: onFileMutated,
 		toolName: "edit",
@@ -116,13 +117,7 @@ function executeExactTextMode(
 
 		void (async () => {
 			try {
-				try {
-					await operations.access(absolutePath);
-				} catch {
-					signal.removeEventListener("abort", onAbort);
-					reject(new Error(`File not found: ${displayPath}`));
-					return;
-				}
+				await checkAccess(operations, absolutePath, displayPath);
 				if (aborted) return;
 				const rawBuffer = await operations.readFile(absolutePath);
 				const rawContent = rawBuffer.toString("utf-8");
@@ -130,7 +125,7 @@ function executeExactTextMode(
 				const edit = prepareExactTextEdit(rawContent, oldText, newText, displayPath, replaceAll);
 				await assertNoStructuralRegression(rawContent, edit.content, displayPath);
 				if (aborted) return;
-				await operations.writeFile(absolutePath, edit.content);
+				await operations.writeFile(absolutePath, edit.content, rawBuffer, signal);
 				if (aborted) return;
 				await emitFileMutation({
 					listener: onFileMutated,
@@ -168,8 +163,8 @@ function executeExactTextMode(
 }
 
 export function createEditTool(cwd: string, options: EditToolOptions): RuntimeToolDefinition<EditToolInput> {
-	const operations = options.operations ?? defaultEditOperations;
 	const pathPolicy = options.pathPolicy;
+	const bind = options.bindOperations ?? createLocalMutationHost(cwd).bindOperations;
 	return {
 		name: "edit",
 		label: "edit",
@@ -189,6 +184,7 @@ export function createEditTool(cwd: string, options: EditToolOptions): RuntimeTo
 					"`replaceAll` only applies to exact-text mode: pass `oldText`/`newText` with `replaceAll: true` instead of `edits`.",
 				);
 			}
+			const operations = options.operations ?? bind(request, pathPolicy);
 			if (edits !== undefined) {
 				return executeBlockMode(
 					operations,

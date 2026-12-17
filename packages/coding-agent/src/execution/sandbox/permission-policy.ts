@@ -17,12 +17,48 @@ export function isSensitiveSandboxRequest(
 	return request.grantRoot ? isDeniedPath(request.grantRoot) : false;
 }
 
+// 与 Desktop 操作确认采用相同的两分钟窗口。Hook 与宿主共享期限，不能逐段续期。
+const APPROVAL_TIMEOUT_MS = 2 * 60 * 1000;
+
 export async function confirmSandboxPermission(
 	context: CodingAgentSandboxPermissionContext,
 	sessionId: string,
 	request: SandboxPermissionRequest,
 	isDeniedPath: (targetPath: string) => boolean,
 	signal: AbortSignal,
+): Promise<SandboxPermissionDecision> {
+	signal.throwIfAborted();
+	const deadline = Date.now() + APPROVAL_TIMEOUT_MS;
+	const expiry = new AbortController();
+	const active = AbortSignal.any([signal, expiry.signal]);
+	const timer = setTimeout(() => expiry.abort(), APPROVAL_TIMEOUT_MS);
+	let retire!: () => void;
+	const cancelled = new Promise<"deny">((resolve) => {
+		retire = () => resolve("deny");
+	});
+	active.addEventListener("abort", retire, { once: true });
+	try {
+		const decision = await Promise.race([
+			requestDecision(context, sessionId, request, isDeniedPath, active, deadline),
+			cancelled,
+		]);
+		signal.throwIfAborted();
+		// 主线程阻塞或休眠时，已过期的响应可能先于计时器回调到达。
+		if (active.aborted || Date.now() >= deadline) return "deny";
+		return decision === "allow_once" || decision === "allow_session" ? decision : "deny";
+	} finally {
+		clearTimeout(timer);
+		active.removeEventListener("abort", retire);
+	}
+}
+
+async function requestDecision(
+	context: CodingAgentSandboxPermissionContext,
+	sessionId: string,
+	request: SandboxPermissionRequest,
+	isDeniedPath: (targetPath: string) => boolean,
+	signal: AbortSignal,
+	deadline: number,
 ): Promise<SandboxPermissionDecision> {
 	if (typeof context.requestEcosystemPermission === "function") {
 		try {
@@ -46,6 +82,7 @@ export async function confirmSandboxPermission(
 		}
 	}
 
+	if (signal.aborted || Date.now() >= deadline) return "deny";
 	const sensitive = isSensitiveSandboxRequest(request, isDeniedPath);
 	return context.authorization.request(sessionId, request, sensitive, signal);
 }

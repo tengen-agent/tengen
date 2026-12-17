@@ -2161,6 +2161,9 @@ importers:
       '@tengen/ai':
         specifier: workspace:*
         version: link:../ai
+      '@tengen/capability-runtime':
+        specifier: workspace:*
+        version: link:../capability-runtime
       '@tengen/runtime-core':
         specifier: workspace:*
         version: link:../runtime-core

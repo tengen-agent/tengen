@@ -112,6 +112,7 @@ export {
 	type ForegroundCommandOperations,
 	type ForegroundCommandToolDetails,
 } from "./shared/foreground-command-executor.js";
+export { runProviderFileIO, writeManagedLocalFile } from "./shared/local-file-mutation.js";
 export {
 	localToolPathHost,
 	remotePosixToolPathHost,
@@ -212,6 +213,7 @@ export {
 } from "./tools/ls/index.js";
 export {
 	convertToPng,
+	createNodeFileReadSession,
 	createReadTool,
 	createReadToolRegistration,
 	detectSupportedImageMimeTypeFromBuffer,
@@ -226,9 +228,12 @@ export {
 	installPhotonWasmPath,
 	isImageResizeFailure,
 	loadPhoton,
+	type NodeFileReadSession,
+	type NodePreparedRead,
 	READ_TOOL_DESCRIPTION,
 	type ReadImageProcessor,
 	type ReadOperations,
+	type ReadSourceRequest,
 	type ReadToolDetails,
 	type ReadToolInput,
 	ReadToolInputSchema,

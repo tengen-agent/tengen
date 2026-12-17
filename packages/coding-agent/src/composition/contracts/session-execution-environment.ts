@@ -18,7 +18,30 @@ export interface CodingAgentSandboxWorkspacePathAccess {
 	readonly targetBoundary: string;
 }
 
+interface PreparedSandboxAccess {
+	/** 写入服务在实际发布后置为真，策略拒绝返回普通文本也不能留下授权。 */
+	readonly committed?: boolean;
+	matchesGrant?(grant: SandboxSessionGrantEntry): boolean;
+	bindGrant?(grant: SandboxSessionGrantEntry): void;
+	readonly access: CodingAgentSandboxWorkspacePathAccess;
+	run<T>(execute: () => Promise<T>, revalidate?: () => boolean | Promise<boolean>): Promise<T>;
+}
+
 export interface CodingAgentSandboxHostServices {
+	/** 由文件宿主在审批前固定最终目标；许可仅限本次已批准的工具调用。 */
+	prepareRead?(
+		requestedPath: string,
+		workspaceCwd: string,
+		sessionId: string,
+		signal: AbortSignal,
+	): Promise<PreparedSandboxAccess>;
+	prepareTree?(requestedPath: string, workspaceCwd: string, signal: AbortSignal): Promise<PreparedSandboxAccess>;
+	prepareWrite?(
+		requestedPath: string,
+		workspaceCwd: string,
+		sessionId: string,
+		signal: AbortSignal,
+	): Promise<PreparedSandboxAccess>;
 	resolveWorkspacePathAccess(
 		requestedPath: string,
 		workspaceCwd: string,
@@ -62,6 +85,11 @@ export interface CodingAgentSandboxEnvironment {
 }
 
 export interface CodingAgentSessionExecutionEnvironmentContext {
+	/** 远程会话旧本机引用：只确认当前文件一次，缺少交互端不授权。 */
+	readonly confirmLocalRead?: (path: string, signal: AbortSignal) => Promise<boolean>;
+	readonly readPluginSkillRoots?: () => readonly string[];
+	/** 续会话可重绑当前身份；未提供时限定为装配时的会话。 */
+	readonly readSessionId?: () => string;
 	readonly sessionId: string;
 	readonly cwd: string;
 	readonly agentDir?: string;

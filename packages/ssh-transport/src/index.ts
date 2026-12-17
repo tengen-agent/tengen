@@ -107,6 +107,7 @@ export {
 	type SshConnectionOptions,
 	type SshExecOptions,
 	type SshExecResult,
+	type SshMutationTarget,
 } from "./ssh-connection.js";
 export { SshConnectionManager, type SshConnectionManagerOptions } from "./ssh-connection-manager.js";
 export {

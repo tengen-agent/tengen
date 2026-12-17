@@ -1,6 +1,7 @@
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
+	type CodingAgentSessionExecutionEnvironmentContext,
 	type CodingAgentSessionExecutionEnvironmentFactory,
 	type CodingAgentToolEnvironmentFactory,
 	createCodingAgentEditPathPolicy,
@@ -18,6 +19,7 @@ import { CODING_AGENT_READ_TOOL_OPTIONS } from "@tengen/coding-agent/host";
 import { SettingsRuntime } from "@tengen/coding-agent/settings";
 import {
 	createNodeDetachedProcessRegistry,
+	createNodeFileReadSession,
 	createNodeFileToolRegistrations,
 	createNodeHostCodingToolEnvironment,
 	createNodeHostSessionCommandEnvironment,
@@ -27,7 +29,8 @@ import {
 	resolveNodeShell,
 	resolveNodeShellCommandPrefix,
 } from "@tengen/runtime-node/coding";
-import { NodeScopedTextStorage } from "@tengen/runtime-node/host";
+import { NodeScopedTextStorage, resolveSessionArtifactDirectory } from "@tengen/runtime-node/host";
+import { isDeniedSandboxPath, isPathInsideRoot } from "@tengen/runtime-node/sandbox";
 import { createSshCodingToolEnvironment, createSshPathPolicies } from "@tengen/runtime-ssh";
 import { parseProjectLocation } from "@tengen/ssh-transport";
 import { resolveProjectSettingsPath } from "./project-settings-path.js";
@@ -52,7 +55,7 @@ export const createDesktopCodingAgentToolEnvironment: CodingAgentToolEnvironment
 			editPathPolicy: policies.editPathPolicy,
 			writePathPolicy: policies.writePathPolicy,
 			readOptions: CODING_AGENT_READ_TOOL_OPTIONS,
-			localReadRoots: resolveLocalReadRoots(context.agentDir),
+			...remoteLocalReads(context.agentDir),
 		});
 	}
 	const host = createDesktopNodeToolHost(context.cwd, context.agentDir);
@@ -83,15 +86,18 @@ export const createDesktopCodingAgentSessionExecutionEnvironment: CodingAgentSes
 	if (location.kind === "ssh") {
 		const policies = createSshPathPolicies(location.remotePath);
 		const environment = createSshCodingToolEnvironment({
+			sessionId: context.sessionId,
+			readSessionId: context.readSessionId,
 			connection: resolveDesktopSshConnection(location.hostId),
 			remoteCwd: location.remotePath,
 			editPathPolicy: policies.editPathPolicy,
 			writePathPolicy: policies.writePathPolicy,
 			readOptions: CODING_AGENT_READ_TOOL_OPTIONS,
-			localReadRoots: resolveLocalReadRoots(context.agentDir),
+			...remoteLocalReads(context.agentDir, context),
 			onFileMutated: context.onFileMutated,
 			backgroundTaskStore: createDesktopBackgroundTaskStorage(context.agentDir ?? getAgentDir()).forSession(
 				context.sessionId,
+				context.readSessionId,
 			),
 		});
 		return {
@@ -104,24 +110,28 @@ export const createDesktopCodingAgentSessionExecutionEnvironment: CodingAgentSes
 		};
 	}
 	const host = createDesktopNodeToolHost(context.cwd, context.agentDir);
-	const sessionReadOnlyRoots = resolveDesktopSessionReadOnlyRoots(host.agentDir, context.sessionId);
 	const command = createNodeHostSessionCommandEnvironment({
 		cwd: context.cwd,
 		resolveShell: host.resolveShell,
 		environment: host.environment,
-		sessionEnvironment: createCodingAgentSessionCommandEnvironment(context.sessionId, context.env),
+		get sessionEnvironment() {
+			return createCodingAgentSessionCommandEnvironment(context.readSessionId?.() ?? context.sessionId, context.env);
+		},
 		protectedDirectories: host.protectedCommandDirectories,
 		// 命令留在后台的进程（`&`、`nohup`）被收编成后台任务；记在 Tengen 主目录里，重开这个会话还能看到、能停止。
 		detachedProcessRegistry: createNodeDetachedProcessRegistry({
 			filePath: join(getTengenHomePath(), DETACHED_PROCESSES_FILE),
+			readSessionId: context.readSessionId,
 			sessionId: context.sessionId,
 		}),
 		// 后台任务的输出与快照记在 agentDir 里，重开 Tengen 后继续对话，模型仍能按原任务 id 读取。
-		taskStore: createDesktopBackgroundTaskStorage(host.agentDir).forSession(context.sessionId),
+		taskStore: createDesktopBackgroundTaskStorage(host.agentDir).forSession(context.sessionId, context.readSessionId),
 	});
+	const readSession = createNodeFileReadSession(context);
 	return {
 		registrations: [
 			...createNodeFileToolRegistrations({
+				readSession,
 				cwd: context.cwd,
 				editPathPolicy: host.editPathPolicy,
 				writePathPolicy: host.writePathPolicy,
@@ -136,6 +146,7 @@ export const createDesktopCodingAgentSessionExecutionEnvironment: CodingAgentSes
 			createToolSet: (options) =>
 				createNodeSandboxCodingToolEnvironment({
 					...options,
+					readSession,
 					cwd: context.cwd,
 					resolveShell: () => host.resolveShell(true),
 					environment: command.commandEnvironment,
@@ -145,10 +156,18 @@ export const createDesktopCodingAgentSessionExecutionEnvironment: CodingAgentSes
 					configurationSource: context.configurationSource,
 					readOptions: CODING_AGENT_READ_TOOL_OPTIONS,
 					onFileMutated: context.onFileMutated,
-					sessionReadOnlyRoots,
+					get sessionReadOnlyRoots() {
+						return resolveDesktopSessionReadOnlyRoots(
+							host.agentDir,
+							context.readSessionId?.() ?? context.sessionId,
+						);
+					},
 				}),
 		},
-		dispose: () => command.dispose(),
+		dispose() {
+			readSession.dispose();
+			command.dispose();
+		},
 	};
 };
 
@@ -204,23 +223,38 @@ function createDesktopNodeToolHost(cwd: string, configuredAgentDir?: string) {
 	};
 }
 
-/**
- * 远程会话里仍要从本机读取的目录：宿主交给模型的本机路径都落在这几处。
- *
- * - Tengen 主目录：粘贴图片的缓存、用户技能、场景、会话产物。
- * - agent 目录：通常在主目录之下，自定义位置时单独列出。
- * - 系统临时目录：被截断的前台命令输出的完整日志。远端后台任务的本地日志在 agentDir 的
- *   `background-tasks` 里。
- * - 应用资源目录：随应用分发的预设插件技能。
- */
-function resolveLocalReadRoots(configuredAgentDir: string | undefined): readonly string[] {
-	const roots = [
-		getTengenHomePath(),
-		configuredAgentDir ?? getAgentDir(),
-		getUserSkillsDir(),
-		tmpdir(),
-		// Electron 主进程才有；CLI 与测试里是 undefined。
-		(process as NodeJS.Process & { resourcesPath?: string }).resourcesPath,
-	];
-	return roots.filter((root): root is string => typeof root === "string" && root.length > 0);
+// 旧消息保存的是绝对路径，仍须认出本机地址；路由命中不代表整个目录可读。
+function remoteLocalReads(configuredAgentDir?: string, context?: CodingAgentSessionExecutionEnvironmentContext) {
+	const home = getTengenHomePath();
+	const agent = configuredAgentDir ?? getAgentDir();
+	const temp = tmpdir();
+	const resources = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+	const skills = [getUserSkillsDir(), join(agent, "skills")];
+	if (resources) skills.push(join(resources, "system-skills"));
+	const attachments = [join(home, "image-cache"), join(home, "pasted-text")];
+	const plugins = [join(home, "plugins")];
+	if (resources) plugins.push(join(resources, "system-plugins"));
+	return {
+		localReadRoots: [home, agent, temp, ...(resources ? [resources] : [])],
+		confirmLocalRead: context?.confirmLocalRead,
+		localReadPolicy(path: string, id: string): "allow" | "deny" | "confirm" {
+			const inside = (root: string) => isPathInsideRoot(path, root);
+			if (skills.some(inside)) return "allow";
+			if (!context) return "deny";
+			if (plugins.some(inside)) return context.readPluginSkillRoots?.().some(inside) ? "allow" : "deny";
+			if (
+				resolveDesktopSessionReadOnlyRoots(agent, id).some(inside) ||
+				inside(resolveSessionArtifactDirectory(join(agent, "mcp-results"), id))
+			)
+				return "allow";
+			if (inside(agent) || isDeniedSandboxPath(path)) return "deny";
+			if (attachments.some(inside)) {
+				const owned =
+					/^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(id) && attachments.some((root) => inside(join(root, id)));
+				return owned ? "allow" : "confirm";
+			}
+			if (inside(home) || (resources && inside(resources))) return "deny";
+			return inside(temp) ? "confirm" : "deny";
+		},
+	};
 }

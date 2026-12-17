@@ -1,5 +1,4 @@
-import { constants } from "node:fs";
-import { access as fsAccess, readFile as fsReadFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
 import { extname } from "node:path";
 import { type Static, Type } from "@sinclair/typebox";
 import {
@@ -13,7 +12,7 @@ import { localToolPathHost, resolveReadPath, type ToolPathHost } from "../../sha
 import { decodeTextBuffer } from "../../shared/text-decoding.js";
 import { DEFAULT_MAX_BYTES, formatSize, type TruncationResult, truncateHead } from "../../shared/truncation.js";
 import { READ_TOOL_DESCRIPTION } from "./description.js";
-import { detectSupportedImageMimeTypeFromFile } from "./image-mime.js";
+import { detectSupportedImageMimeTypeFromBuffer, IMAGE_SNIFF_BYTES } from "./image-mime.js";
 import {
 	formatDimensionNote,
 	formatImageResizeFailureNote,
@@ -23,6 +22,14 @@ import {
 	resizeImageBuffer,
 } from "./image-resize.js";
 import { hasPdfMagic, readPdf, rejectOffsetLimitForPdf } from "./pdf-read.js";
+import {
+	countControlBytes,
+	fileTooLarge,
+	MAX_WHOLE_FILE_BYTES,
+	ReadWindow,
+	type TextRange,
+	type TextWindow,
+} from "./read-window.js";
 
 export const ReadToolInputSchema = Type.Object({
 	description: Type.Optional(
@@ -73,7 +80,22 @@ export interface ReadImageProcessor {
 	resize(buffer: Buffer, mimeType: string, options?: ImageResizeOptions): Promise<ImageResizeResult>;
 }
 
+export interface ReadSourceRequest {
+	readonly range?: TextRange;
+	readonly requestedPath?: string;
+	readonly sessionId: string;
+	readonly signal: AbortSignal;
+}
+
 export interface ReadToolOptions {
+	/** 宿主提供一份已授权字节；失败不得回退到当前进程或旧 operations。 */
+	readonly readSource?: (absolutePath: string, request: ReadSourceRequest) => Promise<Buffer | TextWindow>;
+	readonly resolveSourcePath?: (path: string, request: ReadSourceRequest) => string;
+	readonly readSignal?: AbortSignal;
+	readonly processRead?: (
+		request: ReadSourceRequest,
+		process: (signal: AbortSignal) => Promise<RuntimeToolResult>,
+	) => Promise<RuntimeToolResult>;
 	readonly autoResizeImages?: boolean;
 	readonly operations?: ReadOperations;
 	readonly imageProcessor?: ReadImageProcessor;
@@ -87,12 +109,6 @@ export interface ReadToolOptions {
 	/** 读 PDF 的临时目录根；缺省为系统临时目录。 */
 	readonly pdfTempDirectory?: string;
 }
-
-const defaultReadOperations: ReadOperations = {
-	readFile: (path) => fsReadFile(path),
-	access: (path) => fsAccess(path, constants.R_OK),
-	detectImageMimeType: detectSupportedImageMimeTypeFromFile,
-};
 
 const defaultImageProcessor: ReadImageProcessor = {
 	resize: (buffer, mimeType, options) => resizeImageBuffer(buffer, mimeType, options),
@@ -133,7 +149,10 @@ const KNOWN_BINARY_EXTENSIONS = new Set([
 
 export function createReadTool(cwd: string, options: ReadToolOptions = {}): RuntimeToolDefinition<ReadToolInput> {
 	const autoResizeImages = options.autoResizeImages ?? true;
-	const operations = options.operations ?? defaultReadOperations;
+	const { readSource, resolveSourcePath, readSignal } = options;
+	if ((resolveSourcePath || readSignal || options.processRead) && !readSource)
+		throw new Error("Host read configuration requires a read source");
+	const operations = readSource ? undefined : options.operations;
 	const imageProcessor = options.imageProcessor ?? defaultImageProcessor;
 	const imageResizeOptions = options.imageResizeOptions;
 	const preserveFullText = options.preserveFullText;
@@ -147,7 +166,8 @@ export function createReadTool(cwd: string, options: ReadToolOptions = {}): Runt
 		supportsParallelToolCalls: true,
 		execute(request) {
 			const { path, offset, limit, pages } = request.input;
-			const absolutePath = resolveReadPath(path, cwd, options?.pathHost ?? localToolPathHost);
+			const signal = readSignal ? AbortSignal.any([request.signal, readSignal]) : request.signal;
+			const sourceRequest: ReadSourceRequest = { sessionId: request.sessionId, signal, requestedPath: path };
 
 			return new Promise<RuntimeToolResult>((resolve, reject) => {
 				if (request.signal.aborted) {
@@ -155,77 +175,108 @@ export function createReadTool(cwd: string, options: ReadToolOptions = {}): Runt
 					return;
 				}
 
+				const absolutePath = resolveSourcePath
+					? resolveSourcePath(path, sourceRequest)
+					: resolveReadPath(path, cwd, options.pathHost ?? localToolPathHost);
+				if (signal.aborted) {
+					reject(new Error("Operation aborted"));
+					return;
+				}
 				let aborted = false;
 				const onAbort = () => {
 					aborted = true;
 					reject(new Error("Operation aborted"));
 				};
-				request.signal.addEventListener("abort", onAbort, { once: true });
+				signal.addEventListener("abort", onAbort, { once: true });
 
 				(async () => {
 					try {
-						await operations.access(absolutePath);
-						if (aborted) {
-							return;
-						}
-
 						const isPdfPath = extname(absolutePath).toLowerCase() === ".pdf";
-						const mimeType =
-							!isPdfPath && operations.detectImageMimeType
-								? await operations.detectImageMimeType(absolutePath)
-								: undefined;
-						let result: RuntimeToolResult;
-
-						if (mimeType) {
-							rejectPagesForNonPdf(pages);
-							result = await readImage(
-								absolutePath,
-								mimeType,
-								autoResizeImages,
-								operations,
-								imageProcessor,
-								imageResizeOptions,
-							);
+						const fullText = preserveFullText?.(absolutePath) === true;
+						const range =
+							KNOWN_BINARY_EXTENSIONS.has(extname(absolutePath).toLowerCase()) || fullText
+								? undefined
+								: { offset, limit };
+						let source: Buffer | TextWindow;
+						let mimeType: string | null | undefined;
+						if (operations) {
+							await operations.access(absolutePath);
+							if (aborted) return;
+							if (!isPdfPath) mimeType = await operations.detectImageMimeType?.(absolutePath);
+							if (aborted) return;
+							if (mimeType) rejectPagesForNonPdf(pages);
+							source = await operations.readFile(absolutePath);
 						} else {
-							const buffer = await operations.readFile(absolutePath);
-							if (isPdfPath || hasPdfMagic(buffer)) {
-								rejectOffsetLimitForPdf(offset, limit);
-								result = await readPdf(buffer, pages, request.signal, {
-									desktop: options.desktop,
-									tempDirectory: options.pdfTempDirectory,
-									readPageImage: async (imagePath) =>
-										(
-											await readImage(
-												imagePath,
-												"image/png",
-												autoResizeImages,
-												defaultReadOperations,
-												imageProcessor,
-												imageResizeOptions,
-											)
-										).content.flatMap(stripImageReadNote),
-								});
-							} else {
-								rejectPagesForNonPdf(pages);
-								result = await readText(
-									absolutePath,
-									path,
-									offset,
-									limit,
-									buffer,
-									preserveFullText,
-									binaryContentHint,
-								);
-							}
+							source = readSource
+								? await readSource(absolutePath, { ...sourceRequest, range })
+								: await readDefaultSource(absolutePath, signal, range);
 						}
-
+						if (aborted) return;
+						if (Buffer.isBuffer(source) && source.length > MAX_WHOLE_FILE_BYTES) {
+							if (!range || mimeType) throw fileTooLarge();
+							const reader = new ReadWindow(range);
+							reader.push(source);
+							source = await reader.finish();
+						}
+						const window = Buffer.isBuffer(source) ? undefined : source;
+						const buffer = Buffer.isBuffer(source) ? source : source.bytes;
+						if (!operations && !window && !isPdfPath)
+							mimeType = await detectSupportedImageMimeTypeFromBuffer(buffer.subarray(0, IMAGE_SNIFF_BYTES));
+						if (aborted) return;
+						const process = async (processingSignal: AbortSignal): Promise<RuntimeToolResult> => {
+							if (mimeType) {
+								rejectPagesForNonPdf(pages);
+								return readImage(
+									absolutePath,
+									mimeType,
+									autoResizeImages,
+									buffer,
+									imageProcessor,
+									imageResizeOptions,
+								);
+							} else {
+								if (!window && (isPdfPath || hasPdfMagic(buffer))) {
+									rejectOffsetLimitForPdf(offset, limit);
+									return readPdf(buffer, pages, processingSignal, {
+										desktop: options.desktop,
+										tempDirectory: options.pdfTempDirectory,
+										readPageImage: async (imagePath, bytes) =>
+											(
+												await readImage(
+													imagePath,
+													"image/png",
+													autoResizeImages,
+													bytes,
+													imageProcessor,
+													imageResizeOptions,
+												)
+											).content.flatMap(stripImageReadNote),
+									});
+								} else {
+									rejectPagesForNonPdf(pages);
+									return readText(
+										absolutePath,
+										path,
+										offset,
+										limit,
+										buffer,
+										fullText,
+										binaryContentHint,
+										window,
+									);
+								}
+							}
+						};
+						const result = options.processRead
+							? await options.processRead(sourceRequest, process)
+							: await process(signal);
 						if (aborted) {
 							return;
 						}
-						request.signal.removeEventListener("abort", onAbort);
+						signal.removeEventListener("abort", onAbort);
 						resolve(result);
 					} catch (error) {
-						request.signal.removeEventListener("abort", onAbort);
+						signal.removeEventListener("abort", onAbort);
 						if (!aborted) {
 							reject(classifyReadError(error, path, absolutePath));
 						}
@@ -240,11 +291,10 @@ async function readImage(
 	absolutePath: string,
 	mimeType: string,
 	autoResizeImages: boolean,
-	operations: ReadOperations,
+	buffer: Buffer,
 	imageProcessor: ReadImageProcessor,
 	imageResizeOptions: ImageResizeOptions | undefined,
 ): Promise<RuntimeToolResult> {
-	const buffer = await operations.readFile(absolutePath);
 	if (!autoResizeImages) {
 		return {
 			content: [
@@ -318,17 +368,24 @@ function stripImageReadNote(part: RuntimeToolResult["content"][number]): Runtime
 	return remainder ? [{ type: "text", text: remainder }] : [];
 }
 
+async function readDefaultSource(path: string, signal: AbortSignal, range?: TextRange) {
+	const reader = new ReadWindow(range);
+	for await (const chunk of createReadStream(path, { signal, highWaterMark: 256 * 1024 })) reader.push(chunk);
+	return reader.finish();
+}
+
 async function readText(
 	absolutePath: string,
 	requestedPath: string,
 	offset: number | undefined,
 	limit: number | undefined,
 	buffer: Buffer,
-	preserveFullText: ReadToolOptions["preserveFullText"],
+	fullText: boolean,
 	binaryContentHint: ReadToolOptions["binaryContentHint"],
+	window?: TextWindow,
 ): Promise<RuntimeToolResult> {
 	const extension = extname(absolutePath).toLowerCase();
-	if (KNOWN_BINARY_EXTENSIONS.has(extension) || isLikelyBinaryContent(buffer)) {
+	if (!window && (KNOWN_BINARY_EXTENSIONS.has(extension) || countControlBytes(buffer) > buffer.length * 0.3)) {
 		const extensionLabel = extension || "(no extension)";
 		return {
 			content: [
@@ -343,7 +400,7 @@ async function readText(
 
 	const textContent = decodeTextBuffer(buffer);
 	const allLines = textContent.split("\n");
-	const totalLines = allLines.length;
+	const totalLines = window?.totalLines ?? allLines.length;
 	const startLine = offset ? Math.max(0, offset - 1) : 0;
 	const startLineDisplay = startLine + 1;
 	if (startLine >= totalLines) {
@@ -356,7 +413,10 @@ async function readText(
 
 	let selectedContent: string;
 	let userLimitedLines: number | undefined;
-	if (limit !== undefined) {
+	if (window) {
+		selectedContent = textContent;
+		if (limit !== undefined) userLimitedLines = Math.min(limit, totalLines - startLine);
+	} else if (limit !== undefined) {
 		const endLine = Math.min(startLine + limit, totalLines);
 		selectedContent = allLines.slice(startLine, endLine).join("\n");
 		userLimitedLines = endLine - startLine;
@@ -376,19 +436,22 @@ async function readText(
 
 	// The caller may mark domain-owned documents as atomic so partial content is never
 	// mistaken for a complete document.
-	if (preserveFullText?.(absolutePath) === true) {
+	if (fullText) {
 		return {
 			content: [{ type: "text", text: numberedContent(selectedContent) + remainingNote() }],
 			details: { totalLines } satisfies ReadToolDetails,
 		};
 	}
 
-	const truncation = truncateHead(selectedContent);
+	const prefix = truncateHead(selectedContent);
+	const truncation = window
+		? { ...prefix, totalLines: userLimitedLines ?? totalLines - startLine, totalBytes: window.selectedBytes }
+		: prefix;
 	let outputText: string;
 	let details: ReadToolDetails;
 
 	if (truncation.firstLineExceedsLimit) {
-		const firstLineSize = formatSize(Buffer.byteLength(allLines[startLine], "utf-8"));
+		const firstLineSize = formatSize(window?.firstLineBytes ?? Buffer.byteLength(allLines[startLine], "utf-8"));
 		outputText = `[Line ${startLineDisplay} is ${firstLineSize}, exceeds ${formatSize(DEFAULT_MAX_BYTES)} limit. Use bash: sed -n '${startLineDisplay}p' ${requestedPath} | head -c ${DEFAULT_MAX_BYTES}]`;
 		details = { totalLines, truncation };
 	} else if (truncation.truncated) {
@@ -416,7 +479,7 @@ async function readText(
  * Maps filesystem errno values onto distinct, actionable tool errors. Without this every
  * failure reaches the model as one undifferentiated error and it retries the same read.
  */
-function classifyReadError(error: unknown, requestedPath: string, absolutePath: string): unknown {
+export function classifyReadError(error: unknown, requestedPath: string, absolutePath: string): unknown {
 	if (error instanceof RuntimeToolExecutionError) {
 		return error;
 	}
@@ -458,22 +521,6 @@ function errnoCode(error: unknown): string | undefined {
 	}
 	const code = (error as { readonly code?: unknown }).code;
 	return typeof code === "string" ? code : undefined;
-}
-
-function isLikelyBinaryContent(buffer: Buffer): boolean {
-	if (buffer.length === 0) {
-		return false;
-	}
-	let nonPrintable = 0;
-	for (const byte of buffer) {
-		if (byte === 0) {
-			return true;
-		}
-		if (byte < 9 || (byte > 13 && byte < 32) || byte === 127) {
-			nonPrintable++;
-		}
-	}
-	return nonPrintable / buffer.length > 0.3;
 }
 
 function formatBinaryContentHint(hint: string | undefined): string {

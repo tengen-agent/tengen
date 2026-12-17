@@ -24,6 +24,7 @@ import {
 } from "../../runtime-contracts/index.js";
 import { AssistantTurnTimingParticipant } from "../../sessions/timing/assistant-turn-timing-participant.js";
 import type { TurnFileChangesParticipant } from "../../sessions/turn-changes/turn-file-changes-participant.js";
+import { isHostFileMutation } from "../../tool-policy/platform-tool-declarations.js";
 import type { CodingAgentSubagentRuntime } from "../subagent/runtime.js";
 import type { CodingToolsRuntimeComposition } from "../tool-surface/runtime-tools-composition.js";
 import type { CodingAgentTurnCapabilitySessionAssembly } from "../turn/capability-session-assembly.js";
@@ -115,6 +116,7 @@ export function createCodingAgentSessionRuntimeResources(
 				if (override) {
 					return override.filter((toolName) => options.turnCapabilityAssembly.readAvailableTools().has(toolName));
 				}
+				const executionTools = options.executionRuntime.readAvailableTools();
 				const base = [
 					...readActiveToolNames(
 						options.codingTools,
@@ -122,7 +124,7 @@ export function createCodingAgentSessionRuntimeResources(
 						options.knowledgeAvailable,
 						options.activation,
 						options.toolDisclosure,
-					),
+					).filter((name) => !isHostFileMutation(name) || executionTools.has(name)),
 					...(options.extensionToolRuntime?.readActiveToolNames(
 						stateActivation,
 						options.session.readSessionId(),
@@ -176,7 +178,9 @@ function readSessionState(
 	const executionTools = options.executionRuntime.readAvailableTools();
 	const activeToolNames = [
 		...baseToolNames.filter(
-			(toolName) => !options.executionRuntime.ownsTool(toolName) || executionTools.has(toolName),
+			(toolName) =>
+				executionTools.has(toolName) ||
+				(!isHostFileMutation(toolName) && !options.executionRuntime.ownsTool(toolName)),
 		),
 		...selectCodingAgentToolRegistrations(options.specializedToolRegistrations, stateActivation).map(
 			({ tool }) => tool.name,

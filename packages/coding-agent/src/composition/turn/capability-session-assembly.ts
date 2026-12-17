@@ -24,7 +24,10 @@ import {
 	selectAgentSkillSource,
 } from "../../agent-configuration/resource-selection.js";
 import type { AgentSessionConfiguration } from "../../agent-configuration/session-configuration.js";
-import type { CodingAgentSessionExecutionRuntime } from "../../execution/session/runtime.js";
+import {
+	type CodingAgentSessionExecutionRuntime,
+	isCodingAgentSessionExecutionToolName,
+} from "../../execution/session/runtime.js";
 import type { CodingAgentExtensionRunBridge } from "../../extensions/runtime/extension-run-bridge.js";
 import type { CodingAgentExtensionToolRuntime } from "../../extensions/runtime/extension-tool-runtime.js";
 import { CodingAgentStopHookContinuationSource } from "../../extensions/runtime/stop-hook-continuation-source.js";
@@ -343,7 +346,11 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 		new Map([
 			...options.codingTools.registry
 				.snapshot()
-				.entries.filter((entry) => !options.executionRuntime.ownsTool(entry.registration.tool.name))
+				// 可用工具与模型候选共用会话执行入口；源定义换代不授权共享实现接管。
+				.entries.filter(
+					({ registration: { tool } }) =>
+						!isCodingAgentSessionExecutionToolName(tool.name) && !options.executionRuntime.ownsTool(tool.name),
+				)
 				.map(
 					(entry) =>
 						[

@@ -236,6 +236,26 @@ export function buildListDirectoryCommand(remotePath: string, flavor: RemoteStat
 	].join(" && ");
 }
 
+export const REMOTE_REVISION_CONFLICT = 73;
+
+// helper 的 stat 不含设备号和 inode。建目录后最近存在的祖先会改变，因此另传原锚点核对身份。
+export function buildMutationTargetCommand(path: string, flavor: RemoteStatFlavor, originalAnchor?: string): string {
+	const probe = `p=$1
+while [ ! -e "$p" ]; do
+	[ ! -L "$p" ] && [ "$p" != / ] || exit ${REMOTE_REVISION_CONFLICT}
+	p=\${p%/*}
+	p=\${p:-/}
+done
+if [ "$p" = "$1" ]; then [ -f "$p" ]; else [ -d "$p" ]; fi || exit ${REMOTE_REVISION_CONFLICT}
+printf '\\0%s\\0' "$p"
+item=\${3:-$p}
+if [ "$2" = bsd ]; then stat -L -f '%d:%i' "$item"; else stat -L -c '%d:%i' "$item"; fi || exit ${REMOTE_REVISION_CONFLICT}
+readlink -f -- "$p" 2>/dev/null || realpath "$p" || exit ${REMOTE_REVISION_CONFLICT}`;
+	return ["/bin/sh", "-c", probe, "tengen-mutation-target", path, flavor, originalAnchor ?? ""]
+		.map(quoteShellArgument)
+		.join(" ");
+}
+
 /**
  * 原子写文件：内容从 stdin 进来，先落到目标同目录的临时文件，再 `mv` 过去。
  *
@@ -250,17 +270,38 @@ export function buildListDirectoryCommand(remotePath: string, flavor: RemoteStat
  *
  * 整段交给 `/bin/sh`：sshd 用账号的登录 shell 解释命令串，而 fish 之类不认 POSIX 语法。
  */
-export function buildWriteFileCommand(remotePath: string, temporarySuffix: string): string {
+export function buildWriteFileCommand(
+	remotePath: string,
+	temporarySuffix: string,
+	expectedRevision?: string | null,
+	byteLength?: number,
+): string {
+	// 已读目标必须匹配原始字节摘要；不存在的目标只能独占发布，不跟随新出现的链接。
+	const create = expectedRevision === null;
+	const verify =
+		typeof expectedRevision !== "string"
+			? []
+			: [
+					`[ -f "$t" ] || exit ${REMOTE_REVISION_CONFLICT}`,
+					`sum=$(sha256sum < "$t" 2>/dev/null || shasum -a 256 < "$t") || exit 1`,
+					`[ "\${sum%% *}" = ${quoteShellArgument(expectedRevision)} ] || exit ${REMOTE_REVISION_CONFLICT}`,
+				];
 	const script = [
 		`p=${quoteShellArgument(remotePath)}`,
-		// readlink -f 在 GNU 与 macOS 12.3+ 都有；更老的 BSD 上失败就退回原路径。
-		`t=$(readlink -f -- "$p" 2>/dev/null) || t=$p`,
-		`[ -n "$t" ] || t=$p`,
+		create ? `t=$p` : `t=$(readlink -f -- "$p" 2>/dev/null) || t=$p`,
+		`[ -n "$t" ] || exit 1`,
+		create ? `if [ -e "$t" ] || [ -L "$t" ]; then exit ${REMOTE_REVISION_CONFLICT}; fi` : `[ ! -d "$t" ] || exit 1`,
 		`tmp="$t"${quoteShellArgument(temporarySuffix)}`,
-		`if [ -f "$t" ]; then cp -p -- "$t" "$tmp" || exit 1; fi`,
-		`if cat > "$tmp" && mv -f -- "$tmp" "$t"; then exit 0; fi`,
-		`rm -f -- "$tmp"`,
-		"exit 1",
+		`(set -C; : > "$tmp") || exit 1`,
+		`trap 'rm -f -- "$tmp"' EXIT`,
+		...(create ? [] : [`if [ -f "$t" ]; then cp -p -- "$t" "$tmp" || exit 1; fi`]),
+		`cat > "$tmp" || exit 1`,
+		// 断线也可能表现为正常 EOF；不能把收到的前缀发布成完整文件。
+		...(byteLength === undefined
+			? []
+			: [`[ "$(wc -c < "$tmp")" -eq ${quoteShellArgument(String(byteLength))} ] || exit 1`]),
+		...verify,
+		create ? `ln -- "$tmp" "$t" || exit ${REMOTE_REVISION_CONFLICT}` : `mv -f -- "$tmp" "$t"`,
 	].join("\n");
 	return `/bin/sh -c ${quoteShellArgument(script)}`;
 }

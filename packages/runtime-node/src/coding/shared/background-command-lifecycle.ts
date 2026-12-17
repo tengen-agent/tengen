@@ -17,7 +17,10 @@ import type {
 } from "./background-command-service.js";
 import { sliceTerminalOutputTail } from "./text-decoding.js";
 
+type TaskOwner = Pick<BackgroundCommandHost, "taskStore" | "detachedProcessRegistry">;
+
 interface BackgroundCommandTask {
+	readonly owner: TaskOwner;
 	snapshot: BackgroundCommandSnapshot;
 	process: BackgroundCommandProcess;
 	output: BackgroundCommandOutput;
@@ -61,7 +64,7 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 	let disposed = false;
 	const nextTaskId = (): string => `b${++counter}`;
 
-	const persistSnapshot = (snapshot: BackgroundCommandSnapshot): void => {
+	const persistSnapshot = (snapshot: BackgroundCommandSnapshot, { taskStore }: TaskOwner): void => {
 		if (!taskStore) return;
 		try {
 			taskStore.save(snapshot);
@@ -71,7 +74,7 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 	};
 
 	/** Output of a task that is visible as a background task from the start. */
-	const createTaskOutput = (taskId: string): BackgroundCommandOutput => {
+	const createTaskOutput = (taskId: string, { taskStore }: TaskOwner): BackgroundCommandOutput => {
 		if (taskStore) {
 			try {
 				return taskStore.createOutput(taskId);
@@ -93,11 +96,12 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 		} catch (error) {
 			console.warn(`Failed to reopen background task output ${path}.`, error);
 		}
-		return createTaskOutput(taskId);
+		return createTaskOutput(taskId, host);
 	};
 
 	/** A promoted foreground command becomes a background task: its temporary log moves into the store. */
 	const moveOutputIntoTaskStore = (task: BackgroundCommandTask): void => {
+		const { taskStore } = task.owner;
 		if (!taskStore) return;
 		const temporary = task.output;
 		try {
@@ -152,7 +156,7 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 				snapshot.status === "running" && !reattachable.has(snapshot.id)
 					? endInterruptedSnapshot(snapshot)
 					: snapshot;
-			if (restored !== snapshot) persistSnapshot(restored);
+			if (restored !== snapshot) persistSnapshot(restored, host);
 			archiveRecorded(taskStore, restored);
 		}
 	};
@@ -199,7 +203,7 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 			task.outputTimer = undefined;
 		}
 		task.output.close();
-		if (task.detachedGroup) forgetDetachedGroup(task.detachedGroup.processGroupId);
+		if (task.detachedGroup) forgetDetachedGroup(task.detachedGroup.processGroupId, task.owner);
 		task.snapshot = {
 			...task.snapshot,
 			status: task.stopReason ? "killed" : status,
@@ -207,7 +211,7 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 			endedAt: Date.now(),
 			...(task.stopReason ? { endedBy: task.stopReason } : {}),
 		};
-		if (!task.foreground) persistSnapshot(task.snapshot);
+		if (!task.foreground) persistSnapshot(task.snapshot, task.owner);
 
 		const waiters = task.waiters.splice(0, task.waiters.length);
 		for (const waiter of waiters) {
@@ -241,7 +245,7 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 		scheduleOutputEvent(task);
 	};
 
-	const forgetDetachedGroup = (processGroupId: number): void => {
+	const forgetDetachedGroup = (processGroupId: number, { detachedProcessRegistry: registry }: TaskOwner): void => {
 		try {
 			registry?.remove(processGroupId);
 		} catch (error) {
@@ -254,9 +258,10 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 		id: string,
 		group: DetachedProcessGroup,
 		source: Pick<DetachedProcessRecord, "command" | "cwd" | "toolCallId">,
-		options: { readonly output: BackgroundCommandOutput; readonly notify: boolean },
+		options: { readonly output: BackgroundCommandOutput; readonly notify: boolean; readonly owner: TaskOwner },
 	): BackgroundCommandTask => {
 		const task: BackgroundCommandTask = {
+			owner: options.owner,
 			snapshot: {
 				id,
 				command: source.command,
@@ -283,7 +288,7 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 			detachedGroup: group,
 		};
 		tasks.set(id, task);
-		persistSnapshot(task.snapshot);
+		persistSnapshot(task.snapshot, task.owner);
 		emit({ type: "task_started", task: { ...task.snapshot } });
 		group.attach({
 			onOutput: (text) => appendOutput(task, text),
@@ -298,12 +303,12 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 			return;
 		}
 		const id = nextTaskId();
-		const output = createTaskOutput(id);
-		const adopted = trackDetachedGroup(id, group, origin.snapshot, { output, notify: true });
+		const output = createTaskOutput(id, origin.owner);
+		const adopted = trackDetachedGroup(id, group, origin.snapshot, { output, notify: true, owner: origin.owner });
 		origin.snapshot = { ...origin.snapshot, detachedTaskId: adopted.snapshot.id };
-		if (!origin.foreground) persistSnapshot(origin.snapshot);
+		if (!origin.foreground) persistSnapshot(origin.snapshot, origin.owner);
 		try {
-			registry?.record({
+			origin.owner.detachedProcessRegistry?.record({
 				processGroupId: group.processGroupId,
 				adoptedAt: group.adoptedAt,
 				command: origin.snapshot.command,
@@ -338,10 +343,10 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 				// The group keeps the id the conversation already knows when the task store recorded it.
 				const recorded = record.taskId ? archived.get(record.taskId) : undefined;
 				if (!group) {
-					forgetDetachedGroup(record.processGroupId);
+					forgetDetachedGroup(record.processGroupId, host);
 					if (recorded?.snapshot.status === "running") {
 						recorded.snapshot = endInterruptedSnapshot(recorded.snapshot);
-						persistSnapshot(recorded.snapshot);
+						persistSnapshot(recorded.snapshot, host);
 					}
 					return;
 				}
@@ -359,7 +364,7 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 					}
 				}
 				const output = reopenRecordedOutput(record.outputFile, id);
-				trackDetachedGroup(id, group, record, { output, notify: false });
+				trackDetachedGroup(id, group, record, { output, notify: false, owner: host });
 			}),
 		);
 	};
@@ -380,7 +385,11 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 			const id = nextTaskId();
 			const foreground = options.notifyOnlyIfPromoted ?? false;
 			// Foreground output stays temporary: the tool result already carries what the model sees.
-			const output = foreground ? host.outputStore.create(id) : createTaskOutput(id);
+			const owner: TaskOwner = {
+				taskStore: taskStore?.bindCurrent?.() ?? taskStore,
+				detachedProcessRegistry: registry?.bindCurrent?.() ?? registry,
+			};
+			const output = foreground ? host.outputStore.create(id) : createTaskOutput(id, owner);
 			const initialSnapshot: BackgroundCommandSnapshot = {
 				id,
 				command: options.command,
@@ -415,6 +424,7 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 				},
 			});
 			task = {
+				owner,
 				snapshot: initialSnapshot,
 				process,
 				output,
@@ -429,7 +439,7 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 			};
 			tasks.set(id, task);
 			if (!task.foreground) {
-				persistSnapshot(task.snapshot);
+				persistSnapshot(task.snapshot, task.owner);
 				emit({ type: "task_started", task: { ...initialSnapshot } });
 			}
 			return { ...initialSnapshot };
@@ -507,7 +517,7 @@ export function createBackgroundCommandService(host: BackgroundCommandHost): Bac
 				task.foreground = false;
 				task.onForegroundUpdate = undefined;
 				moveOutputIntoTaskStore(task);
-				persistSnapshot(task.snapshot);
+				persistSnapshot(task.snapshot, task.owner);
 				// 即使后续没有输出，也要在交接时立即发布已有的输出和原始启动时间。
 				emit({ type: "task_started", task: { ...task.snapshot } });
 			}

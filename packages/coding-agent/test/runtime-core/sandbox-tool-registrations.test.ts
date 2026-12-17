@@ -1,6 +1,11 @@
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import {
+	RuntimeConfigurationCenter,
+	RuntimeConfigurationSnapshotCoordinator,
+	type RuntimeConfigurationSnapshotSource,
+} from "@tengen/runtime-core/configuration";
 import type { RuntimeToolDefinition } from "@tengen/runtime-core/kernel";
 import type {
 	SandboxPermissionDecision,
@@ -9,6 +14,7 @@ import type {
 } from "@tengen/runtime-core/sandbox";
 import {
 	type CodingToolRegistration,
+	createNodeFileReadSession,
 	createNodeSandboxCodingToolEnvironment,
 	type ForegroundCommandOperations,
 } from "@tengen/runtime-node/coding";
@@ -18,7 +24,8 @@ import {
 	type NodeSandboxPlatform,
 	setSandboxSessionReadRootResolver,
 } from "@tengen/runtime-node/sandbox";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CODING_IMAGE_CONFIGURATION, InMemoryCodingToolRegistry } from "@tengen/runtime-tools";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { CodingAgentSandboxAuthorizationPort } from "../../src/execution/sandbox/authorization-contract.js";
 import { createCodingAgentSandboxTools } from "../../src/execution/sandbox/tool-registrations.js";
 import { ALL_SCENARIOS } from "../../src/profiles/index.js";
@@ -103,6 +110,65 @@ describe("Coding Agent sandbox tool registrations", () => {
 		}
 	});
 
+	it("配置重绑后实际执行的 read 依旧受沙箱约束，允许工作区内文件并拒绝越界", async () => {
+		const dir = await mkdtemp(join(import.meta.dirname, ".sandbox-bound-"));
+		const cwd = join(dir, "workspace");
+		const center = new RuntimeConfigurationCenter();
+		try {
+			await mkdir(cwd);
+			await writeFile(join(cwd, "inside.txt"), "inside");
+			const outside = join(dir, "outside.txt");
+			await writeFile(outside, "outside");
+			center.definitions.upsert({
+				source: { id: "runtime-tools", revision: "1" },
+				definition: CODING_IMAGE_CONFIGURATION,
+			});
+			const prompts: RecordedAuthorizationRequest[] = [];
+			const sessionId = "sandbox-deny-session";
+			const readSession = createNodeFileReadSession({ cwd, sessionId });
+			onTestFinished(() => readSession.dispose());
+			const registry = new InMemoryCodingToolRegistry(
+				createRegistrations({
+					cwd,
+					platform: "linux",
+					decision: "deny",
+					sessionId,
+					prompts,
+					readSession,
+					configurationSource: new RuntimeConfigurationSnapshotCoordinator(center),
+				}),
+			);
+			const lease = registry.acquireSnapshot({
+				sessionId,
+				operationId: "turn-1",
+				reason: "turn",
+				signal: new AbortController().signal,
+			});
+			try {
+				const read = requireTool(lease.snapshot.registrations, "read");
+				expect((await read.execute(createRequest(sessionId, { path: "inside.txt" }))).content).toEqual([
+					{ type: "text", text: "1:inside" },
+				]);
+				await expect(read.execute(createRequest(sessionId, { path: outside }))).rejects.toThrow(
+					"outside workspace root",
+				);
+				await expect(read.execute(createRequest(sessionId, { path: "missing.txt" }))).rejects.toMatchObject({
+					details: { code: "read_file_not_found", retryable: false },
+				});
+				await expect(read.execute(createRequest(sessionId, { path: "../missing.txt" }))).rejects.toMatchObject({
+					message: expect.stringContaining("outside workspace root"),
+					details: { code: "read_permission_denied", retryable: false },
+				});
+				expect(prompts).toMatchObject([{ sessionId, capability: "file.read", target: outside }]);
+			} finally {
+				await lease.release();
+			}
+		} finally {
+			await center.close();
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	it("preserves the existing outside-workspace denial error", async () => {
 		const cwd = await mkdtemp(join(tmpdir(), "tengen-sandbox-deny-workspace-"));
 		const outsideRoot = await mkdtemp(join(tmpdir(), "tengen-sandbox-deny-outside-"));
@@ -184,7 +250,15 @@ describe("Coding Agent sandbox tool registrations", () => {
 });
 
 describe("session read roots (sibling projects, ADR-0159)", () => {
-	async function setup() {
+	function deferred<T>() {
+		let resolve!: (value: T) => void;
+		const promise = new Promise<T>((done) => {
+			resolve = done;
+		});
+		return { promise, resolve };
+	}
+
+	async function setup(withReadSession = false) {
 		const cwd = await mkdtemp(join(tmpdir(), "tengen-sibling-cwd-"));
 		const sibling = await mkdtemp(join(tmpdir(), "tengen-sibling-project-"));
 		const outside = await mkdtemp(join(tmpdir(), "tengen-sibling-outside-"));
@@ -192,14 +266,18 @@ describe("session read roots (sibling projects, ADR-0159)", () => {
 		await writeFile(join(sibling, "docs", "guide.md"), "sibling guide", "utf8");
 		await writeFile(join(outside, "secret.txt"), "outside secret", "utf8");
 		const prompts: RecordedAuthorizationRequest[] = [];
+		const sessionId = "sandbox-sibling-session";
+		const readSession = withReadSession ? createNodeFileReadSession({ cwd, sessionId }) : undefined;
 		const registrations = createRegistrations({
 			cwd,
 			platform: "win32",
 			decision: "deny",
-			sessionId: "sandbox-sibling-session",
+			sessionId,
+			readSession,
 			prompts,
 		});
 		const cleanup = async () => {
+			readSession?.dispose();
 			await Promise.all([cwd, sibling, outside].map((path) => rm(path, { recursive: true, force: true })));
 		};
 		return { cwd, sibling, outside, prompts, registrations, cleanup };
@@ -321,6 +399,97 @@ describe("session read roots (sibling projects, ADR-0159)", () => {
 		}
 	});
 
+	it("首次查询额外可读根时可立即取消，查询迟到不触发审批", async () => {
+		const ctx = await setup(true);
+		onTestFinished(ctx.cleanup);
+		const read = requireTool(ctx.registrations, "read");
+		const started = deferred<void>();
+		const roots = deferred<readonly string[]>();
+		setSandboxSessionReadRootResolver(() => {
+			started.resolve();
+			return roots.promise;
+		});
+		const controller = new AbortController();
+		const path = join(ctx.sibling, "docs", "guide.md");
+		const result = read
+			.execute(createRequest("sandbox-sibling-session", { path }, controller.signal))
+			.catch((error: unknown) => error);
+		await started.promise;
+		controller.abort();
+		try {
+			const nextTurn = new Promise<string>((resolve) => setImmediate(() => resolve("pending")));
+			expect(await Promise.race([result, nextTurn])).toBe(controller.signal.reason);
+		} finally {
+			roots.resolve([]);
+			await result;
+		}
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		expect(ctx.prompts).toEqual([]);
+	});
+
+	it("等待同会话审批的读取可立即取消，后续读取仍串行复核授权和撤权", async () => {
+		const dir = await mkdtemp(join(import.meta.dirname, ".sandbox-queue-"));
+		onTestFinished(() => rm(dir, { recursive: true, force: true }));
+		const cwd = join(dir, "workspace");
+		await mkdir(cwd);
+		const path = join(dir, "shared.txt");
+		await writeFile(path, "shared");
+		const sessionId = "sandbox-concurrent-read-session";
+		const readSession = createNodeFileReadSession({ cwd, sessionId });
+		onTestFinished(() => readSession.dispose());
+		const started = deferred<void>();
+		const approval = deferred<SandboxPermissionDecision>();
+		const prompts: RecordedAuthorizationRequest[] = [];
+		const read = requireTool(
+			createRegistrations({
+				cwd,
+				platform: "linux",
+				sessionId,
+				readSession,
+				prompts,
+				decision: () => {
+					started.resolve();
+					return prompts.length === 1 ? approval.promise : Promise.resolve("deny");
+				},
+			}),
+			"read",
+		);
+		const execute = (signal?: AbortSignal) => read.execute(createRequest(sessionId, { path }, signal));
+		const first = execute();
+		await started.promise;
+		const queued = async (signal?: AbortSignal) => {
+			const checked = deferred<void>();
+			setSandboxSessionReadRootResolver(() => {
+				checked.resolve();
+				return [];
+			});
+			const result = execute(signal);
+			// 空根检查后只有微任务，下一轮事件循环时请求已进入审批等待。
+			await checked.promise;
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			return { result };
+		};
+		const controller = new AbortController();
+		const second = await queued(controller.signal);
+		const cancelled = second.result.catch((error: unknown) => error);
+		controller.abort();
+		const third = await queued();
+		const results = Promise.all([first, third.result]);
+		try {
+			expect(await Promise.race([cancelled, Promise.resolve("pending")])).toMatchObject({ name: "AbortError" });
+			expect(prompts).toHaveLength(1);
+		} finally {
+			approval.resolve("allow_session");
+			await results;
+		}
+		const [initial, resumed] = await results;
+		expect(resumed.content).toEqual(initial.content);
+		expect(prompts).toHaveLength(1);
+		clearSessionGrants(sessionId);
+		await expect(execute()).rejects.toThrow("outside workspace root");
+		expect(prompts).toHaveLength(2);
+	});
+
 	it("preserves supportsParallelToolCalls across sandbox wrappers and deduplicates concurrent session grants", async () => {
 		const cwd = await mkdtemp(join(tmpdir(), "tengen-sandbox-concurrent-workspace-"));
 		const outsideRoot = await mkdtemp(join(tmpdir(), "tengen-sandbox-concurrent-outside-"));
@@ -346,6 +515,8 @@ describe("session read roots (sibling projects, ADR-0159)", () => {
 					return "allow_session";
 				},
 			};
+			const readSession = createNodeFileReadSession({ cwd, sessionId: "sandbox-concurrent-read-session" });
+			onTestFinished(() => readSession.dispose());
 			const sandboxTools = createCodingAgentSandboxTools({
 				cwd,
 				authorization,
@@ -355,6 +526,7 @@ describe("session read roots (sibling projects, ADR-0159)", () => {
 						createNodeSandboxCodingToolEnvironment({
 							cwd,
 							platform: "linux",
+							readSession,
 							commandOperations: {
 								async exec(_command, _cwd, execOptions) {
 									execOptions.onData(Buffer.from("ok"));
@@ -395,10 +567,12 @@ describe("session read roots (sibling projects, ADR-0159)", () => {
 interface CreateRegistrationsOptions {
 	readonly cwd: string;
 	readonly platform: NodeSandboxPlatform;
-	readonly decision: SandboxPermissionDecision;
+	readonly decision: SandboxPermissionDecision | (() => Promise<SandboxPermissionDecision>);
 	readonly sessionId?: string;
 	readonly prompts?: RecordedAuthorizationRequest[];
 	readonly commandOperations?: ForegroundCommandOperations;
+	readonly configurationSource?: RuntimeConfigurationSnapshotSource;
+	readonly readSession?: ReturnType<typeof createNodeFileReadSession>;
 	readonly sessionReadOnlyRoots?: readonly string[];
 }
 
@@ -413,7 +587,7 @@ function createRegistrations(options: CreateRegistrationsOptions): readonly Codi
 		isAvailable: () => true,
 		request: async (sessionId, request, sensitive) => {
 			options.prompts?.push({ ...request, sessionId, sensitive });
-			return options.decision;
+			return typeof options.decision === "function" ? options.decision() : options.decision;
 		},
 	};
 	const sandboxTools = createCodingAgentSandboxTools({
@@ -426,6 +600,8 @@ function createRegistrations(options: CreateRegistrationsOptions): readonly Codi
 					cwd: options.cwd,
 					platform: options.platform,
 					commandOperations: options.commandOperations ?? defaultOperations,
+					configurationSource: options.configurationSource,
+					readSession: options.readSession,
 					editPathPolicy: { getRejectionReason: () => undefined },
 					writePathPolicy: { getRejectionReason: () => undefined },
 					sessionReadOnlyRoots: options.sessionReadOnlyRoots,

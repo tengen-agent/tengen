@@ -19,6 +19,7 @@ import {
 	CODING_AGENT_SANDBOX_AUTHORIZATION_RUNTIME,
 	createCodingAgentSandboxAuthorizationSessionExtension,
 } from "../../execution/sandbox/authorization-session-extension.js";
+import { confirmSandboxPermission } from "../../execution/sandbox/permission-policy.js";
 import { CodingAgentSessionExecutionRuntime } from "../../execution/session/runtime.js";
 import {
 	CODING_AGENT_ASK_USER_QUESTION_RUNTIME,
@@ -56,6 +57,7 @@ import type {
 	CodingAgentToolActivation,
 } from "../../runtime-contracts/index.js";
 import { TurnFileChangesParticipant } from "../../sessions/turn-changes/turn-file-changes-participant.js";
+import { isHostFileMutation } from "../../tool-policy/platform-tool-declarations.js";
 import type { CodingAgentRuntimeSessionOptions } from "../contracts/index.js";
 import type { CodingAgentSessionResourceIndexes } from "../session-lifecycle/resource-lifecycle.js";
 import { createCodingAgentSubagentSessionExtension } from "../subagent/subagent-session-extension.js";
@@ -122,11 +124,12 @@ export async function createCodingAgentSessionPeripheralAssembly(
 	const configurationState = new CodingAgentSessionConfigurationState(sessionOptions.agentMode, () =>
 		pluginRuntime?.readAgentPlugins(),
 	);
+	const sessionTools = (sessionOptions.sessionRuntimeTools ?? []).filter(({ tool }) => !isHostFileMutation(tool.name));
 	const specializedToolRegistrations = [
 		...createCodingAgentSpecializedToolRegistrations({
 			knowledgePageWriter: sessionOptions.knowledgePageWriter ?? profile.knowledgeRuntime?.write,
 		}),
-		...(sessionOptions.sessionRuntimeTools ?? []),
+		...sessionTools,
 	];
 	const specializedToolFeature = createCodingAgentSpecializedToolFeature({
 		registrations: specializedToolRegistrations,
@@ -192,8 +195,10 @@ export async function createCodingAgentSessionPeripheralAssembly(
 				readConfiguredMode: () => profile.resolveToolDisclosure?.() ?? profile.toolDisclosure ?? "progressive",
 				readMcpCatalog: () => options.mcpCoordinator.readSessionCatalog(options.readSessionId()),
 				sessionToolNames: [
-					...(sessionOptions.sessionRuntimeTools ?? []).map(({ tool }) => tool.name),
-					...(sessionOptions.sessionTools ?? []).map(({ definition }) => definition.name),
+					...sessionTools.map(({ tool }) => tool.name),
+					...(sessionOptions.sessionTools ?? [])
+						.map(({ definition }) => definition.name)
+						.filter((name) => !isHostFileMutation(name)),
 				],
 				readPluginTools: () => pluginRuntime?.readAgentPlugins()?.toolContributions ?? [],
 				isExtensionTool: (toolName) => options.isExtensionTool?.(toolName, options.readSessionId()) === true,
@@ -247,6 +252,25 @@ export async function createCodingAgentSessionPeripheralAssembly(
 	});
 
 	const executionEnvironment = await profile.createSessionExecutionEnvironment({
+		readPluginSkillRoots: () =>
+			configurationState.readAgentPlugins()?.skillPathContributions?.flatMap(({ paths }) => paths) ?? [],
+		async confirmLocalRead(path, signal) {
+			const decision = await confirmSandboxPermission(
+				{ authorization: sandboxAuthorization },
+				options.readSessionId(),
+				{
+					capability: "file.read",
+					toolName: "read",
+					target: path,
+					resolvedTarget: path,
+					reason: "远程会话请求读取本机文件，无法核实旧引用的归属。仅本次允许。",
+				},
+				() => true, // 沿用只显示单次确认的交互。
+				signal,
+			);
+			return decision === "allow_once";
+		},
+		readSessionId: options.readSessionId,
 		sessionId: options.readSessionId(),
 		cwd: options.sessionCwd,
 		agentDir: profile.agentDir,
@@ -267,6 +291,7 @@ export async function createCodingAgentSessionPeripheralAssembly(
 			linuxBubblewrapPath: sessionOptions.linuxBubblewrapPath,
 			macosSandboxExecPath: sessionOptions.macosSandboxExecPath,
 			readSessionId: options.readSessionId,
+			sourceRegistry: options.codingTools.registry,
 			resolveToolEntry: (toolName) => options.codingTools.registry.resolve(toolName),
 			resourceContext: options.resourceContext,
 			sandboxAuthorization,

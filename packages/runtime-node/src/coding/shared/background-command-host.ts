@@ -69,6 +69,8 @@ export interface BackgroundCommandOutputStore {
  * unless they are promoted to background tasks.
  */
 export interface BackgroundCommandTaskStore {
+	/** 在启动时固定归属，续接后旧任务的输出和快照仍写回原会话。 */
+	bindCurrent?(): BackgroundCommandTaskStore;
 	/** Creates the durable output log of a task that starts in the background. */
 	createOutput(taskId: string): BackgroundCommandOutput;
 	/**
@@ -99,6 +101,7 @@ export interface DetachedProcessRecord {
 
 /** Durable list of the adopted process groups that belong to one session. */
 export interface DetachedProcessRegistry {
+	bindCurrent?(): DetachedProcessRegistry;
 	list(): readonly DetachedProcessRecord[];
 	record(entry: DetachedProcessRecord): void;
 	remove(processGroupId: number): void;

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { connect as connectTcp } from "node:net";
+import { posix } from "node:path";
 import { parseRemoteDirectoryListing, type RemoteDirectoryEntry } from "./directory-listing.js";
 import { SshOperationAbortedError, SshRemoteCommandError, SshTransportError } from "./errors.js";
 import { type SshHelperClient, SshHelperClosedError, SshHelperError } from "./helper-client.js";
@@ -16,6 +17,7 @@ import {
 	buildKillCommand,
 	buildListDirectoryCommand,
 	buildListFilesRecursiveCommand,
+	buildMutationTargetCommand,
 	buildRealPathCommand,
 	buildRemoteCommand,
 	buildStatCommand,
@@ -24,6 +26,7 @@ import {
 	parseListFilesRecursiveOutput,
 	quoteShellArgument,
 	REMOTE_ENTRY_EXISTS_EXIT_CODE,
+	REMOTE_REVISION_CONFLICT,
 	type RemoteStatFlavor,
 	wrapForLoginShell,
 } from "./remote-command.js";
@@ -63,6 +66,11 @@ import type { SshHost } from "./ssh-host.js";
  */
 const FIRST_COMMAND_TIMEOUT_MS = 4 * 60 * 1000;
 
+// 已握手的 helper 不再等待首次认证；超时不会让远端请求消失。
+const MANAGED_HELPER_READ_TIMEOUT_MS = 60_000;
+const MAX_PENDING_READS_PER_HELPER = 16;
+const HELPER_FILE_CHUNK_BYTES = 1024 * 1024;
+
 /** 终止远端进程组的那条命令自己的超时：TERM 后最多等 2 秒再 KILL，留足余量。 */
 const REMOTE_KILL_TIMEOUT_MS = 15_000;
 
@@ -72,6 +80,15 @@ export interface RemotePlatform {
 	/** `uname -m`，例如 `x86_64`、`arm64`。 */
 	readonly arch: string;
 	readonly statFlavor: RemoteStatFlavor;
+}
+
+/** 仅限原连接使用；存在时锚定文件本身，否则锚定最近的已有目录。 */
+export interface SshMutationTarget {
+	readonly path: string;
+	readonly target: string;
+	readonly exists: boolean;
+	readonly anchor: string;
+	readonly identity: string;
 }
 
 export interface SshExecOptions {
@@ -156,6 +173,9 @@ export class SshConnection {
 	private helperClient: Promise<SshHelperClient | undefined> | undefined;
 	/** 已经握手成功、可以直接用的 helper。部署过程中为空，那时文件操作走 `ssh exec`。 */
 	private readyHelper: SshHelperClient | undefined;
+	private readonly managedReads = new WeakMap<SshHelperClient, Set<Promise<unknown>>>();
+	private readonly mutationTargets = new WeakSet<SshMutationTarget>();
+	private readonly pendingWrites = new Set<string>();
 	/** 不复用连接时承载各条端口转发的 `ssh -N` 进程，键为 `本机端口:远端端口`。 */
 	private readonly forwardProcesses = new Map<string, SshProcessChannel>();
 
@@ -218,7 +238,10 @@ export class SshConnection {
 	async resolveHomeDirectory(signal?: AbortSignal): Promise<string> {
 		if (this.homeDirectory !== undefined) return this.homeDirectory;
 		// 模板串里写 `\${`：普通字符串里的 `${` 会被 lint 当成写漏的模板插值。
-		const result = await this.runChecked(`printf %s "\${HOME:?no home}"`, { signal });
+		const result = await this.runChecked(`printf %s "\${HOME:?no home}"`, {
+			signal,
+			timeoutMs: FIRST_COMMAND_TIMEOUT_MS,
+		});
 		this.homeDirectory = decode(result.stdout).trim();
 		return this.homeDirectory;
 	}
@@ -256,7 +279,7 @@ export class SshConnection {
 			options.timeoutMs === undefined ? undefined : setTimeout(() => interrupt("timeout"), options.timeoutMs);
 		timer?.unref?.();
 
-		let result: SshProcessResult;
+		let result: SshExecResult;
 		try {
 			result = await this.run(buildRemoteCommand(command, { cwd: options.cwd, env: options.env, processToken }), {
 				onStdout: options.onStdout,
@@ -283,34 +306,106 @@ export class SshConnection {
 			if (timer !== undefined) clearTimeout(timer);
 			options.signal?.removeEventListener("abort", onAbort);
 		}
-		if (result.exitCode === null) {
-			// 本地 ssh 被外部信号杀掉：远端命令的结局不可知，不能报成 0。
-			throw new SshTransportError(
-				`Lost the connection to ${this.host.label} while the command was running.`,
-				this.host.id,
-				result.stderr,
-			);
-		}
-		return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
+		return result;
 	}
 
-	async readFile(remotePath: string, signal?: AbortSignal): Promise<Uint8Array> {
-		const viaHelper = await this.viaHelper((helper) =>
-			helper.call<{ data: string }>("fs.readFile", { path: remotePath, offset: 0, length: -1 }),
-		);
+	/**
+	 * 受管读取等待回执、断连或超时。不把取消或超时当成远端已经停止的证据，
+	 * 不交付迟到的内容，也不因宿主释放并发槽而无限增加 helper 的未决调用。
+	 */
+	async readFile(
+		remotePath: string,
+		signal?: AbortSignal,
+		options: { readonly waitForHelperSettlement?: boolean } = {},
+	): Promise<Uint8Array> {
+		const managed = options.waitForHelperSettlement === true;
+		const viaHelper = await this.readViaHelper(signal, (helper) => {
+			const params = { path: remotePath, offset: 0, length: -1 };
+			const read = (cancel?: AbortSignal) => helper.call<{ data: string }>("fs.readFile", params, cancel);
+			return managed ? this.managedHelperRead(helper, read) : read(signal);
+		});
+		this.assertNotAborted(signal);
 		if (viaHelper) return Buffer.from(viaHelper.value.data, "base64");
-		const result = await this.runChecked(`cat -- ${quoteShellArgument(remotePath)}`, { signal });
+		const result = await this.runChecked(`cat -- ${quoteShellArgument(remotePath)}`, {
+			signal,
+			timeoutMs: managed ? FIRST_COMMAND_TIMEOUT_MS : undefined,
+		});
+		this.assertNotAborted(signal);
 		return result.stdout;
+	}
+
+	/** 受管分段读取，只有正常结束才表示全部内容已交付；失败时调用方应丢弃已消费的前缀。 */
+	async streamFile(remotePath: string, signal: AbortSignal, consume: (chunk: Uint8Array) => void): Promise<void> {
+		// 整个文件只选一次通道，不能在两段之间换连接或改用 ssh exec。
+		const viaHelper = await this.readViaHelper(signal, async (helper) => {
+			let offset = 0;
+			let size: number | undefined;
+			const incomplete = () =>
+				new SshTransportError(
+					`Remote file changed or returned incomplete data on ${this.host.label}.`,
+					this.host.id,
+					"",
+				);
+			do {
+				this.assertNotAborted(signal);
+				const length =
+					size === undefined ? HELPER_FILE_CHUNK_BYTES : Math.min(HELPER_FILE_CHUNK_BYTES, size - offset);
+				const part = await this.managedHelperRead(helper, () =>
+					helper.call<{ size: number; data: string }>("fs.readFile", { path: remotePath, offset, length }),
+				);
+				this.assertNotAborted(signal);
+				if (!Number.isSafeInteger(part?.size) || part.size < 0 || typeof part.data !== "string") throw incomplete();
+				size ??= part.size;
+				const expected = Math.min(length, size - offset);
+				if (part.size !== size || part.data.length !== 4 * Math.ceil(expected / 3)) throw incomplete();
+				const bytes = Buffer.from(part.data, "base64");
+				if (bytes.length !== expected) throw incomplete();
+				if (bytes.length) consume(bytes);
+				offset += bytes.length;
+			} while (offset < size);
+		});
+		if (viaHelper) return;
+		this.assertNotAborted(signal);
+		const stop = new AbortController();
+		const combined = AbortSignal.any([signal, stop.signal]);
+		let streamed = false;
+		let failure: unknown;
+		const onStdout = (chunk: Uint8Array) => {
+			if (combined.aborted || !chunk.byteLength) return;
+			streamed = true;
+			try {
+				consume(chunk);
+			} catch (error) {
+				// 不在子进程的 data 事件里抛错。等待执行器收尾，再把原错误交给调用方。
+				failure = error;
+				stop.abort();
+			}
+		};
+		try {
+			const result = await this.runChecked(`cat -- ${quoteShellArgument(remotePath)}`, {
+				signal: combined,
+				timeoutMs: FIRST_COMMAND_TIMEOUT_MS,
+				onStdout,
+			});
+			if (!streamed) onStdout(result.stdout);
+			this.assertNotAborted(combined);
+		} catch (error) {
+			throw stop.signal.aborted ? failure : error;
+		}
 	}
 
 	/** 只取文件开头若干字节，用于判断类型：不必为了看一眼文件头把整份文件拖过网络。 */
 	async readFileHead(remotePath: string, byteCount: number, signal?: AbortSignal): Promise<Uint8Array> {
-		const viaHelper = await this.viaHelper((helper) =>
-			helper.call<{ data: string }>("fs.readFile", {
-				path: remotePath,
-				offset: 0,
-				length: Math.max(0, Math.floor(byteCount)),
-			}),
+		const viaHelper = await this.readViaHelper(signal, (helper) =>
+			helper.call<{ data: string }>(
+				"fs.readFile",
+				{
+					path: remotePath,
+					offset: 0,
+					length: Math.max(0, Math.floor(byteCount)),
+				},
+				signal,
+			),
 		);
 		if (viaHelper) return Buffer.from(viaHelper.value.data, "base64");
 		const count = Math.max(0, Math.floor(byteCount));
@@ -323,29 +418,142 @@ export class SshConnection {
 	 * 把整份文件拖过网络。`tail -c +N` 从第 N 个字节起（从 1 计数），GNU 与 BSD 同义。
 	 */
 	async readFileRange(remotePath: string, start: number, length: number, signal?: AbortSignal): Promise<Uint8Array> {
-		const viaHelper = await this.viaHelper((helper) =>
-			helper.call<{ data: string }>("fs.readFile", {
-				path: remotePath,
-				offset: Math.max(0, Math.floor(start)),
-				length: Math.max(0, Math.floor(length)),
-			}),
+		const offset = Math.max(0, Math.floor(start));
+		const count = Math.max(0, Math.floor(length));
+		const viaHelper = await this.readViaHelper(signal, (helper) =>
+			helper.call<{ data: string }>("fs.readFile", { path: remotePath, offset, length: count }, signal),
 		);
 		if (viaHelper) return Buffer.from(viaHelper.value.data, "base64");
-		const from = Math.max(0, Math.floor(start)) + 1;
-		const count = Math.max(0, Math.floor(length));
+		const from = offset + 1;
 		const quoted = quoteShellArgument(remotePath);
 		const result = await this.runChecked(`tail -c +${from} -- ${quoted} | head -c ${count}`, { signal });
 		return result.stdout;
 	}
 
-	/** 原子写，保留原文件的权限位并穿透符号链接，见 {@link buildWriteFileCommand}。 */
-	async writeFile(remotePath: string, content: Uint8Array, signal?: AbortSignal): Promise<void> {
-		const viaHelper = await this.viaHelper((helper) =>
-			helper.call("fs.writeFile", { path: remotePath, data: Buffer.from(content).toString("base64") }),
+	private revisionConflict(remotePath: string): SshRemoteCommandError {
+		return new SshRemoteCommandError(
+			`${remotePath} was modified on the remote host after it was read. Read the file again before editing.`,
+			this.host.id,
+			REMOTE_REVISION_CONFLICT,
+			"ECONFLICT",
 		);
-		if (viaHelper) return;
-		const command = buildWriteFileCommand(remotePath, `.tengen-tmp-${Date.now().toString(36)}`);
-		await this.runChecked(command, { signal, stdin: content });
+	}
+
+	private async probeMutationTarget(
+		path: string,
+		signal: AbortSignal,
+		originalAnchor?: string,
+	): Promise<SshMutationTarget> {
+		this.assertNotAborted(signal);
+		if (!posix.isAbsolute(path) || path.includes("\0")) throw this.revisionConflict(path);
+		const { statFlavor } = await this.probePlatform(signal);
+		this.assertNotAborted(signal);
+		let output: string;
+		try {
+			const command = buildMutationTargetCommand(path, statFlavor, originalAnchor);
+			const { stdout } = await this.runChecked(command, { signal });
+			this.assertNotAborted(signal);
+			output = new TextDecoder("utf-8", { fatal: true }).decode(stdout);
+		} catch (error) {
+			if (error instanceof SshRemoteCommandError && error.exitCode === REMOTE_REVISION_CONFLICT)
+				throw this.revisionConflict(path);
+			throw error;
+		}
+		const [prefix, anchor, details, extra] = output.split("\0");
+		const match = /^(\d+:[1-9]\d*)\n(\/.*)\n$/.exec(details);
+		if (prefix || extra !== undefined || !anchor || !match) throw this.revisionConflict(path);
+		const exists = anchor === path;
+		if (!exists && !path.startsWith(anchor === "/" ? "/" : `${anchor}/`)) throw this.revisionConflict(path);
+		const suffix = path.slice(anchor.length);
+		if (suffix.split("/").includes("..")) throw this.revisionConflict(path);
+		return { path, target: posix.join(match[2], suffix), exists, anchor, identity: match[1] };
+	}
+
+	async captureMutationTarget(path: string, signal: AbortSignal): Promise<SshMutationTarget> {
+		const snapshot = Object.freeze(await this.probeMutationTarget(path, signal));
+		this.mutationTargets.add(snapshot);
+		return snapshot;
+	}
+
+	async commitMutation(
+		original: SshMutationTarget,
+		bytes: Uint8Array,
+		expectedRevision: string | null,
+		signal: AbortSignal,
+		revalidate: () => void,
+	): Promise<void> {
+		this.assertNotAborted(signal);
+		const { path, target, exists, anchor, identity } = original;
+		if (
+			!this.mutationTargets.has(original) ||
+			(exists ? typeof expectedRevision !== "string" : expectedRevision !== null)
+		)
+			throw this.revisionConflict(path);
+		const verify = async (expectedAnchor: string) => {
+			const current = await this.probeMutationTarget(path, signal, anchor);
+			if (
+				current.target !== target ||
+				current.exists !== exists ||
+				current.anchor !== expectedAnchor ||
+				current.identity !== identity
+			)
+				throw this.revisionConflict(path);
+		};
+		await verify(anchor);
+		if (!exists && anchor !== posix.dirname(path)) {
+			revalidate();
+			this.assertNotAborted(signal);
+			await this.makeDirectory(posix.dirname(target), signal);
+			await verify(posix.dirname(path));
+		}
+		revalidate();
+		this.assertNotAborted(signal);
+		await this.writeFile(target, bytes, signal, expectedRevision);
+	}
+
+	/** 原子写，保留原文件的权限位并穿透符号链接，见 {@link buildWriteFileCommand}。 */
+	async writeFile(
+		remotePath: string,
+		content: Uint8Array,
+		signal?: AbortSignal,
+		expectedRevision?: string | null,
+	): Promise<void> {
+		if (typeof expectedRevision === "string" && !/^[a-f0-9]{64}$/.test(expectedRevision))
+			throw new Error("Invalid file revision");
+		this.assertNotAborted(signal);
+		const conflict = () => this.revisionConflict(remotePath);
+		const key = normalizeRemotePath(remotePath);
+		if (this.pendingWrites.has(key)) throw conflict();
+		this.pendingWrites.add(key);
+		try {
+			// helper 协议没有“仅新建且写入内容”，派发前就选择支持独占发布的路径。
+			if (expectedRevision !== null) {
+				const sent = await this.viaHelper(async (helper) => {
+					try {
+						const data = Buffer.from(content).toString("base64");
+						this.assertNotAborted(signal);
+						await helper.call("fs.writeFile", { path: remotePath, data, expectedRevision });
+					} catch (error) {
+						if (error instanceof SshHelperError && error.code === "ECONFLICT") throw conflict();
+						throw error;
+					}
+				});
+				if (sent) return;
+			}
+			this.assertNotAborted(signal);
+			const command = buildWriteFileCommand(
+				remotePath,
+				`.tengen-tmp-${randomBytes(8).toString("hex")}`,
+				expectedRevision,
+				content.byteLength,
+			);
+			await this.runChecked(command, { signal, stdin: content });
+		} catch (error) {
+			if (error instanceof SshRemoteCommandError && error.exitCode === REMOTE_REVISION_CONFLICT) throw conflict();
+			throw error;
+		} finally {
+			this.pendingWrites.delete(key);
+		}
 	}
 
 	/** 同一文件系统内是原子改名；跨文件系统时 `mv` 自己退化成复制加删除。目标已存在则覆盖。 */
@@ -411,7 +619,13 @@ export class SshConnection {
 	}
 
 	async makeDirectory(remotePath: string, signal?: AbortSignal): Promise<void> {
-		if (await this.viaHelper((helper) => helper.call("fs.mkdir", { path: remotePath }))) return;
+		this.assertNotAborted(signal);
+		const sent = await this.viaHelper((helper) => {
+			this.assertNotAborted(signal);
+			return helper.call("fs.mkdir", { path: remotePath });
+		});
+		if (sent) return;
+		this.assertNotAborted(signal);
 		await this.runChecked(`mkdir -p -- ${quoteShellArgument(remotePath)}`, { signal });
 	}
 
@@ -439,14 +653,19 @@ export class SshConnection {
 		signal?: AbortSignal,
 		options: { readonly followSymlinks?: boolean } = {},
 	): Promise<RemoteDirectoryEntry | null> {
-		const viaHelper = await this.viaHelper((helper) =>
-			helper.call<{ entry: HelperEntry | null }>("fs.stat", {
-				path: remotePath,
-				followSymlinks: options.followSymlinks === true,
-			}),
+		const viaHelper = await this.readViaHelper(signal, (helper) =>
+			helper.call<{ entry: HelperEntry | null }>(
+				"fs.stat",
+				{
+					path: remotePath,
+					followSymlinks: options.followSymlinks === true,
+				},
+				signal,
+			),
 		);
 		if (viaHelper) return viaHelper.value.entry ? fromHelperEntry(viaHelper.value.entry) : null;
 		const platform = await this.probePlatform(signal);
+		this.assertNotAborted(signal);
 		const result = await this.runChecked(buildStatCommand(remotePath, platform.statFlavor, options), { signal });
 		const entries = parseRemoteDirectoryListing(decode(result.stdout));
 		const entry = entries[0];
@@ -824,12 +1043,60 @@ export class SshConnection {
 		};
 	}
 
+	private async managedHelperRead<Value>(helper: SshHelperClient, dispatch: () => Promise<Value>): Promise<Value> {
+		const pending = this.managedReads.get(helper) ?? new Set<Promise<unknown>>();
+		if (pending.size >= MAX_PENDING_READS_PER_HELPER) {
+			throw new SshTransportError(`Too many unconfirmed reads on ${this.host.label}.`, this.host.id, "");
+		}
+		this.managedReads.set(helper, pending);
+		const request = dispatch();
+		pending.add(request);
+		// 旧协议无法取消单个请求。只在原回执或通道关闭后释放该 helper 的名额，
+		// 不把超时传给 client.call，也不关闭其他会话和 PTY 共用的通道。
+		const settled = request.finally(() => pending.delete(request));
+		let timer: NodeJS.Timeout | undefined;
+		const timeout = new Promise<never>((_, reject) => {
+			timer = setTimeout(() => {
+				reject(
+					new SshOperationAbortedError(`Remote read on ${this.host.label} timed out.`, this.host.id, "timeout"),
+				);
+			}, MANAGED_HELPER_READ_TIMEOUT_MS);
+			timer.unref?.();
+		});
+		try {
+			return await Promise.race([settled, timeout]);
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+
+	private assertNotAborted(signal?: AbortSignal): void {
+		if (signal?.aborted) {
+			throw new SshOperationAbortedError(
+				`Remote operation on ${this.host.label} was cancelled.`,
+				this.host.id,
+				"aborted",
+			);
+		}
+	}
+
+	private async readViaHelper<Value>(
+		signal: AbortSignal | undefined,
+		operation: (helper: SshHelperClient) => Promise<Value>,
+	) {
+		this.assertNotAborted(signal);
+		try {
+			return await this.viaHelper(operation);
+		} finally {
+			// 通道释放和本地取消可能同时发生，不能在已取消的调用上再启动 ssh exec。
+			this.assertNotAborted(signal);
+		}
+	}
+
 	/**
 	 * helper 就绪时经它完成一次操作；返回 undefined 表示「这次没走成，请用 `ssh exec`」。
 	 *
-	 * 两种失败要分开：helper **明确回答了不行**（文件不存在、没权限）是远端的答复，换一条路
-	 * 再问一遍只会得到同样的结果，直接按远端命令失败上报；而**通道断了**说明没问到，这时
-	 * 退回 `ssh exec` 才有意义。
+	 * 仅在派发前不可用时选择普通通道。派发后失联无法核实结果，不能换通道重做。
 	 */
 	private async viaHelper<Value>(
 		operation: (helper: SshHelperClient) => Promise<Value>,
@@ -839,7 +1106,13 @@ export class SshConnection {
 		try {
 			return { value: await operation(helper) };
 		} catch (error) {
-			if (error instanceof SshHelperClosedError) return undefined;
+			if (error instanceof SshHelperClosedError) {
+				throw new SshTransportError(
+					`Lost the helper connection to ${this.host.label} before receiving the operation result.`,
+					this.host.id,
+					error.message,
+				);
+			}
 			if (error instanceof SshHelperError) {
 				throw new SshRemoteCommandError(
 					`Remote operation failed on ${this.host.label} (${error.code}): ${error.message}`,
@@ -855,14 +1128,14 @@ export class SshConnection {
 	/** 退出码非零即抛。内部操作都用它——它们没有「失败也算正常」的分支。 */
 	private async runChecked(
 		remoteCommand: string,
-		options: { signal?: AbortSignal; timeoutMs?: number; stdin?: Uint8Array },
-	): Promise<SshProcessResult> {
+		options: { signal?: AbortSignal; timeoutMs?: number; stdin?: Uint8Array; onStdout?: (chunk: Uint8Array) => void },
+	): Promise<SshExecResult> {
 		const result = await this.run(remoteCommand, options);
 		if (result.exitCode !== 0) {
 			throw new SshRemoteCommandError(
 				`Remote command failed on ${this.host.label} (exit ${result.exitCode}): ${result.stderr.trim()}`,
 				this.host.id,
-				result.exitCode ?? -1,
+				result.exitCode,
 				result.stderr,
 			);
 		}
@@ -878,17 +1151,22 @@ export class SshConnection {
 			onStdout?: (chunk: Uint8Array) => void;
 			onStderr?: (chunk: Uint8Array) => void;
 		},
-	): Promise<SshProcessResult> {
+	): Promise<SshExecResult> {
 		const argv = this.buildArgv(remoteCommand);
-		const result = await this.options.runner.run({
-			argv,
-			stdin: options.stdin,
-			onStdout: options.onStdout,
-			onStderr: options.onStderr,
-			signal: options.signal,
-			timeoutMs: options.timeoutMs,
-			env: this.options.env,
-		});
+		let result: SshProcessResult;
+		try {
+			result = await this.options.runner.run({ ...options, argv, env: this.options.env });
+		} catch (error) {
+			this.assertNotAborted(options.signal);
+			// 本地 spawn 失败的 ENOENT 等不是远端文件的 errno，不向上层透传为文件故障。
+			if (!error || typeof error !== "object" || !("code" in error) || typeof error.code !== "string") throw error;
+			const code = error.code;
+			throw new SshTransportError(
+				`Cannot run the local transport for ${this.host.label} (${code}).`,
+				this.host.id,
+				code,
+			);
+		}
 		if (result.aborted) {
 			throw new SshOperationAbortedError(
 				result.timedOut
@@ -896,6 +1174,13 @@ export class SshConnection {
 					: `Remote operation on ${this.host.label} was cancelled.`,
 				this.host.id,
 				result.timedOut ? "timeout" : "aborted",
+			);
+		}
+		if (result.exitCode === null) {
+			throw new SshTransportError(
+				`Lost the connection to ${this.host.label} while the command was running.`,
+				this.host.id,
+				result.stderr,
 			);
 		}
 		// 255 是 OpenSSH 表示连接层失败的保留码。远端命令本身也可能返回 255，两者无法
@@ -908,7 +1193,7 @@ export class SshConnection {
 				result.stderr,
 			);
 		}
-		return result;
+		return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
 	}
 }
 

@@ -47,6 +47,11 @@ const PLATFORM_TOOL_DECLARATIONS: Readonly<Record<string, PlatformToolDeclaratio
 	find: EXPLICIT_ONLY_CORE,
 });
 
+/** 插件可以调整激活策略，但即便宿主不可用，也不能用同名实现代替受管写入。 */
+export function isHostFileMutation(name: string): boolean {
+	return name === "edit" || name === "write";
+}
+
 export function declareCodingAgentPlatformTool(
 	registration: CodingToolRegistration,
 ): CodingAgentRuntimeToolRegistration {

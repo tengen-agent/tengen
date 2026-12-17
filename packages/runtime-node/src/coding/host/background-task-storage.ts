@@ -25,14 +25,19 @@ export interface NodeBackgroundTaskStorageOptions {
 
 /** 后台任务持久存储：按会话分目录，删除会话时由会话产物清理器一并删除。 */
 export interface NodeBackgroundTaskStorage extends NodeSessionArtifactStore {
-	forSession(sessionId: string): BackgroundCommandTaskStore;
+	/** 初始记录固定在 sessionId；支持续接的宿主在启动新任务时用 bindCurrent 固定当时的会话。 */
+	forSession(sessionId: string, readSessionId?: () => string): BackgroundCommandTaskStore;
 	sessionDirectory(sessionId: string): string;
 }
 
 export function createNodeBackgroundTaskStorage(options: NodeBackgroundTaskStorageOptions): NodeBackgroundTaskStorage {
 	const sessionDirectory = (sessionId: string) => resolveSessionArtifactDirectory(options.root, sessionId);
 	return {
-		forSession: (sessionId) => createSessionTaskStore(sessionDirectory(sessionId)),
+		forSession(sessionId, readSessionId) {
+			const initial = createSessionTaskStore(sessionDirectory(sessionId));
+			if (!readSessionId) return initial;
+			return { ...initial, bindCurrent: () => createSessionTaskStore(sessionDirectory(readSessionId())) };
+		},
 		sessionDirectory,
 		deleteSessionArtifacts: (sessionId) => rm(sessionDirectory(sessionId), { recursive: true, force: true }),
 	};

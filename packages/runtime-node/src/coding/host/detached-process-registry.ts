@@ -11,6 +11,7 @@ interface StoredDetachedProcess extends DetachedProcessRecord {
 export interface NodeDetachedProcessRegistryOptions {
 	/** Shared by every session of the host; entries carry their session id. */
 	readonly filePath: string;
+	readonly readSessionId?: () => string;
 	readonly sessionId: string;
 }
 
@@ -27,6 +28,13 @@ export function createNodeDetachedProcessRegistry(
 		writeEntries(options.filePath, change(readEntries(options.filePath)));
 	};
 	return {
+		bindCurrent:
+			options.readSessionId &&
+			(() =>
+				createNodeDetachedProcessRegistry({
+					filePath: options.filePath,
+					sessionId: options.readSessionId?.() ?? options.sessionId,
+				})),
 		list() {
 			return readEntries(options.filePath)
 				.filter((entry) => entry.sessionId === options.sessionId)

@@ -1,4 +1,5 @@
 import {
+	createNodeFileReadSession,
 	createNodeFileToolRegistrations,
 	createNodeHostSessionCommandEnvironment,
 	createNodeSandboxCodingToolEnvironment,
@@ -26,9 +27,15 @@ export function createCodingAgentNodeSessionExecutionEnvironment(
 		sessionEnvironment: createCodingAgentSessionCommandEnvironment(context.sessionId, context.env),
 		protectedDirectories: pathPolicy.protectedCommandDirectories,
 	});
+	const readSession = createNodeFileReadSession({
+		cwd: context.cwd,
+		sessionId: context.sessionId,
+		readSessionId: context.readSessionId,
+	});
 	return {
 		registrations: [
 			...createNodeFileToolRegistrations({
+				readSession,
 				cwd: context.cwd,
 				editPathPolicy: createCodingAgentEditPathPolicy(pathPolicy.boundaries),
 				writePathPolicy: createCodingAgentWritePathPolicy(pathPolicy.boundaries),
@@ -41,6 +48,7 @@ export function createCodingAgentNodeSessionExecutionEnvironment(
 		sandbox: {
 			createToolSet: (options) =>
 				createNodeSandboxCodingToolEnvironment({
+					readSession,
 					...options,
 					cwd: context.cwd,
 					resolveShell: () => resolveHostCommandShell(true),
@@ -52,6 +60,9 @@ export function createCodingAgentNodeSessionExecutionEnvironment(
 					onFileMutated: context.onFileMutated,
 				}),
 		},
-		dispose: () => command.dispose(),
+		dispose() {
+			readSession.dispose();
+			command.dispose();
+		},
 	};
 }

@@ -51,6 +51,7 @@ export interface CodingAgentSessionExecutionRuntimeOptions {
 	readonly linuxBubblewrapPath?: string;
 	readonly macosSandboxExecPath?: string;
 	readonly readSessionId: () => string;
+	readonly sourceRegistry?: InMemoryCodingToolRegistry;
 	readonly resolveToolEntry?: (toolName: string) => CodingToolCatalogEntry | undefined;
 	readonly resourceContext: RuntimeResourceContext;
 	readonly sandboxAuthorization: CodingAgentSandboxAuthorizationPort;
@@ -216,7 +217,8 @@ export class CodingAgentSessionExecutionRuntime {
 	}
 
 	ownsTool(toolName: string): boolean {
-		if (!this.catalog.resolve(toolName)) return false;
+		// 即使当前平台无法构造沙箱，执行工具也不能回落到组合层的直连实现。
+		if (!this.catalog.resolve(toolName)) return isCodingAgentSessionExecutionToolName(toolName);
 		if (!this.options.resolveToolEntry) return true;
 		const sourceToolName = this.resolveSourceToolName(toolName);
 		const sourceBinding = this.sourceBindings.get(sourceToolName);
@@ -310,6 +312,8 @@ export class CodingAgentSessionExecutionRuntime {
 		this.nextCatalogGeneration += 1;
 		return new InMemoryCodingToolRegistry(registrations.map(toRuntimeExecutionRegistration), {
 			sourceId: `coding-session-execution-tools:${this.nextCatalogGeneration}`,
+			revocationSource: this.options.sourceRegistry,
+			sourceBinding: (name) => this.sourceBindings.get(this.resolveSourceToolName(name)),
 		});
 	}
 }

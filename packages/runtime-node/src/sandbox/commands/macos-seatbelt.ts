@@ -263,6 +263,8 @@ export function createMacosSeatbeltCommandOperations(
 			new Promise<{ exitCode: number | null }>((resolve, reject) => {
 				void (async () => {
 					if (!existsSync(cwd)) return reject(new Error(`Working directory does not exist: ${cwd}`));
+					// 异步准备期间可能发生会话续接，旧命令不能借用新会话的只读根。
+					const readOnlyRoots = options.readOnlyRoots?.slice();
 					const tempRoot = await mkdtemp(join(tmpdir(), "tengen-macos-sandbox-"));
 					const toolchain = resolveHostToolchain({ platform: "darwin", env, cwd });
 					const [prepared, , tengenShimDir] = await Promise.all([
@@ -280,13 +282,7 @@ export function createMacosSeatbeltCommandOperations(
 					const actionServer = tengenShimDir ? resolveMacosSandboxActionServer(env) : undefined;
 					await writeFile(
 						profilePath,
-						buildMacosSandboxProfile(
-							cwd,
-							tempRoot,
-							getSandboxShellGrant(cwd),
-							actionServer,
-							options.readOnlyRoots,
-						),
+						buildMacosSandboxProfile(cwd, tempRoot, getSandboxShellGrant(cwd), actionServer, readOnlyRoots),
 						"utf8",
 					);
 					const child = spawn(sandboxExecPath, ["-f", profilePath, shell.executable, ...shell.args, command], {

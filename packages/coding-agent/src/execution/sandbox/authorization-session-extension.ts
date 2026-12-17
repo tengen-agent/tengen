@@ -62,6 +62,7 @@ function formatSandboxAuthorizationMessage(
 	sensitive: boolean,
 ): string {
 	return [
+		sensitive && !request.grantRoot ? request.reason : undefined,
 		`工具：${request.toolName}`,
 		`权限：${request.capability}`,
 		`目标：${request.target}`,
@@ -70,7 +71,9 @@ function formatSandboxAuthorizationMessage(
 		request.command ? `命令：${request.command}` : undefined,
 		"",
 		sensitive
-			? "该路径为敏感路径，仅支持本次允许（不可缓存到本会话）。"
+			? request.grantRoot
+				? "该路径为敏感路径，仅支持本次允许（不可缓存到本会话）。"
+				: undefined
 			: '"允许本次"仅对当前工具调用生效；"本会话不再询问"会缓存到本会话内同 grantRoot 的后续请求。',
 	]
 		.filter((line): line is string => typeof line === "string")

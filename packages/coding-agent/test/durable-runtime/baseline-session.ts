@@ -4,6 +4,7 @@ import { type Api, type AssistantMessage, AssistantMessageEventStream, type Cont
 import { RuntimeHost, type RuntimeSessionExecutionObservation, type SessionEvent } from "@tengen/runtime-core";
 import { FileConversationRepository } from "@tengen/runtime-node/conversation";
 import { nodeRuntimeHostPathServices, nodeRuntimeQueueSidecarStore } from "@tengen/runtime-node/host";
+import { nodeSandboxGrantStore } from "@tengen/runtime-node/sandbox";
 import type {
 	CodingAgentRuntimeCompositionOptions,
 	CodingAgentRuntimeSessionOptions,
@@ -149,6 +150,7 @@ export async function createBaselineSession(options: BaselineOptions) {
 			sessionBackend: composition.runtimeHostBackend,
 			observationPublisher: composition.observations.publisher(),
 			queueSidecarStore: nodeRuntimeQueueSidecarStore,
+			sandboxGrantStore: nodeSandboxGrantStore,
 			pathServices: nodeRuntimeHostPathServices,
 		});
 		async function dispose() {
@@ -170,7 +172,7 @@ export async function createBaselineSession(options: BaselineOptions) {
 			session.subscribeExecutionObservations((observation) => {
 				observations.push(observation);
 			});
-			return { host, session, dispose };
+			return { host, session, dispose, registry: composition.tools.registry };
 		} catch (error) {
 			await dispose();
 			throw error;
@@ -181,6 +183,9 @@ export async function createBaselineSession(options: BaselineOptions) {
 		for (const directory of [workspace, conversationDir, agentDir]) await mkdir(directory);
 		let current = await open();
 		return {
+			get registry() {
+				return current.registry;
+			},
 			get host() {
 				return current.host;
 			},

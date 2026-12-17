@@ -7,6 +7,7 @@ import {
 	type BackgroundCommandService,
 	createBackgroundCommandService,
 	createNodeBackgroundTaskStorage,
+	createNodeDetachedProcessRegistry,
 	createNodeTemporaryBackgroundCommandOutputStore,
 	type SpawnBackgroundCommandProcessOptions,
 } from "../../../src/coding/index.js";
@@ -61,6 +62,57 @@ function startHost(storage: ReturnType<typeof createStorage>, sessionId = "sessi
 }
 
 describe("durable background tasks", () => {
+	it("续接后新任务进入新目录，旧前台提升和进程组仍归启动会话", async () => {
+		const storage = createStorage();
+		let current = "a";
+		const processes = new ControlledProcessOperations();
+		const filePath = join(storage.sessionDirectory("a"), "registry");
+		const registry = (sessionId: string) => createNodeDetachedProcessRegistry({ filePath, sessionId });
+		const service = createBackgroundCommandService({
+			processOperations: processes,
+			outputStore: createNodeTemporaryBackgroundCommandOutputStore("tengen-task-test"),
+			taskStore: storage.forSession(current, () => current),
+			detachedProcessRegistry: createNodeDetachedProcessRegistry({
+				filePath,
+				sessionId: current,
+				readSessionId: () => current,
+			}),
+		});
+		services.push(service);
+		const old = service.spawn({ command: "first", cwd: "/repo", env: {}, notifyOnlyIfPromoted: true });
+		current = "b";
+		const next = service.spawn({ command: "second", cwd: "/repo", env: {} });
+		processes.output("second", "new output");
+		const promoted = await service.wait(old.id, { maxMs: 0 });
+		expect(promoted.snapshot.outputFile).toBe(join(storage.sessionDirectory("a"), "b1.log"));
+		const exits: Array<() => void> = [];
+		const detach = (command: string, processGroupId: number) => {
+			processes.processes.get(command)?.onDetached?.({
+				processGroupId,
+				adoptedAt: 1,
+				attach(listener) {
+					exits.push(listener.onExit);
+				},
+				release() {},
+				stop() {},
+			});
+			processes.exit(command, 0);
+		};
+		current = "c";
+		detach("first", 101);
+		detach("second", 102);
+		expect(next.outputFile).toBe(join(storage.sessionDirectory("b"), "b2.log"));
+		expect(readFileSync(next.outputFile, "utf8")).toBe("new output");
+		expect(storage.forSession("a").list()).toMatchObject([{ id: "b1", status: "completed" }, { id: "b3" }]);
+		expect(storage.forSession("b").list()).toMatchObject([{ id: "b2", status: "completed" }, { id: "b4" }]);
+		expect(registry("a").list()).toMatchObject([{ taskId: "b3", processGroupId: 101 }]);
+		expect(registry("b").list()).toMatchObject([{ taskId: "b4", processGroupId: 102 }]);
+		for (const exit of exits) exit();
+		expect(registry("a").list()).toEqual([]);
+		expect(registry("b").list()).toEqual([]);
+		expect(storage.forSession("c").list()).toEqual([]);
+	});
+
 	it("keeps a finished task readable by its id after the host restarts", async () => {
 		const storage = createStorage();
 		const first = startHost(storage);

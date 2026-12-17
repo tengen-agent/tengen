@@ -11,6 +11,7 @@ import {
 import { collectToolProcess, spawnLocalToolProcess, type ToolProcessSpawner } from "../../shared/tool-process.js";
 import { DEFAULT_MAX_BYTES, formatSize, type TruncationResult, truncateHead } from "../../shared/truncation.js";
 import { TREE_TOOL_DESCRIPTION } from "./description.js";
+import { takeTreeScan } from "./tree-access.js";
 import { buildFdArgs, parseFdOutput, renderTreeOutput } from "./tree-model.js";
 
 const DEFAULT_MAX_DEPTH = 4;
@@ -53,6 +54,7 @@ export interface TreeOperations {
 	readonly runFd: (
 		fdPath: string,
 		args: readonly string[],
+		signal?: AbortSignal,
 	) => Promise<{ readonly status: number | null; readonly stdout: string; readonly stderr: string }>;
 }
 
@@ -69,15 +71,16 @@ export interface TreeToolOptions {
 const defaultTreeOperations: TreeOperations = {
 	exists: existsSync,
 	stat: statSync,
-	runFd: (fdPath, args) => runFdWith(spawnLocalToolProcess, fdPath, args),
+	runFd: (fdPath, args, signal) => runFdWith(spawnLocalToolProcess, fdPath, args, signal),
 };
 
 async function runFdWith(
 	spawnProcess: ToolProcessSpawner,
 	fdPath: string,
 	args: readonly string[],
+	signal?: AbortSignal,
 ): Promise<{ readonly status: number | null; readonly stdout: string; readonly stderr: string }> {
-	const result = await collectToolProcess(spawnProcess, fdPath, args);
+	const result = await collectToolProcess(spawnProcess, fdPath, args, signal);
 	return { status: result.code, stdout: result.stdout, stderr: result.stderr };
 }
 
@@ -87,7 +90,7 @@ export function createTreeTool(cwd: string, options: TreeToolOptions = {}): Runt
 	const operations: TreeOperations =
 		options.operations ??
 		(spawnProcess
-			? { ...defaultTreeOperations, runFd: (fdPath, args) => runFdWith(spawnProcess, fdPath, args) }
+			? { ...defaultTreeOperations, runFd: (fdPath, args, signal) => runFdWith(spawnProcess, fdPath, args, signal) }
 			: defaultTreeOperations);
 	const fdPath = options.fdPath ?? "fd";
 	return {
@@ -98,7 +101,8 @@ export function createTreeTool(cwd: string, options: TreeToolOptions = {}): Runt
 		supportsParallelToolCalls: true,
 		async execute(request) {
 			if (request.signal.aborted) throw new Error("Operation aborted");
-			const searchPath = resolveExistingPath(request.input.path ?? ".", cwd, pathHost);
+			const scan = takeTreeScan(cwd, request.input.path || ".");
+			const searchPath = scan?.path ?? resolveExistingPath(request.input.path ?? ".", cwd, pathHost);
 			const maxDepth = Math.max(0, Math.floor(request.input.maxDepth ?? DEFAULT_MAX_DEPTH));
 			const limit = Math.max(1, Math.floor(request.input.limit ?? DEFAULT_LIMIT));
 			const includeFiles = request.input.includeFiles ?? true;
@@ -112,18 +116,23 @@ export function createTreeTool(cwd: string, options: TreeToolOptions = {}): Runt
 			const resolvedFdPath = options.executableResolver ? await options.executableResolver.resolve("fd") : fdPath;
 			if (!resolvedFdPath) throw new Error("fd is not available and could not be downloaded");
 
-			const directoryResult = await operations.runFd(
-				resolvedFdPath,
-				buildFdArgs("dir", searchPath, maxDepth, scanLimit, includeHidden, ignore),
-			);
-			assertSuccessfulScan(directoryResult);
+			const run = async (type: "dir" | "file") => {
+				if (scan) await scan.check();
+				request.signal.throwIfAborted();
+				const result = await operations.runFd(
+					resolvedFdPath,
+					buildFdArgs(type, searchPath, maxDepth, scanLimit, includeHidden, ignore),
+					request.signal,
+				);
+				if (scan) await scan.check();
+				request.signal.throwIfAborted();
+				assertSuccessfulScan(result);
+				return result;
+			};
+			const directoryResult = await run("dir");
 			let filePaths: string[] = [];
 			if (includeFiles) {
-				const fileResult = await operations.runFd(
-					resolvedFdPath,
-					buildFdArgs("file", searchPath, maxDepth, scanLimit, includeHidden, ignore),
-				);
-				assertSuccessfulScan(fileResult);
+				const fileResult = await run("file");
 				filePaths = parseFdOutput(fileResult.stdout, searchPath, pathHost.path);
 			}
 

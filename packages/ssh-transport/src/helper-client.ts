@@ -84,12 +84,19 @@ export class SshHelperClient {
 		return this.closed !== undefined;
 	}
 
-	call<Result>(method: string, params?: unknown): Promise<Result> {
+	// 取消只撤销本地等待；旧版协议不能确认远端停止。迟到回执按原 id 丢弃，不关闭共享通道。
+	call<Result>(method: string, params?: unknown, signal?: AbortSignal): Promise<Result> {
+		if (signal?.aborted) return Promise.reject(signal.reason);
 		if (this.closed) return Promise.reject(this.closed);
 		const id = this.nextId++;
+		const abort = () => this.pending.get(id)?.reject(signal?.reason);
 		return new Promise<Result>((resolve, reject) => {
 			this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
+			signal?.addEventListener("abort", abort, { once: true });
 			this.channel.write(new TextEncoder().encode(`${JSON.stringify({ id, method, params })}\n`));
+		}).finally(() => {
+			this.pending.delete(id);
+			signal?.removeEventListener("abort", abort);
 		});
 	}
 

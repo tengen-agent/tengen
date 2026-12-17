@@ -1,8 +1,8 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { type Static, Type } from "@sinclair/typebox";
 import type { RuntimeToolDefinition } from "@tengen/runtime-core/kernel";
 import type { CodingToolFileMutationListener } from "@tengen/runtime-tools";
 import { computeWriteLineStats, emitFileMutation } from "../../shared/file-mutation.js";
+import { createLocalMutationHost } from "../../shared/local-file-mutation.js";
 import {
 	localToolPathHost,
 	resolveToCwd,
@@ -30,10 +30,16 @@ export interface WriteToolDetails {
 }
 
 export interface WriteOperations {
-	readonly writeFile: (absolutePath: string, content: string) => Promise<void>;
+	/** null 表示仅新建，未提供表示既有自定义端口没有原始文件探测。 */
+	readonly writeFile: (
+		absolutePath: string,
+		content: string,
+		before?: Uint8Array | null,
+		signal?: AbortSignal,
+	) => Promise<void>;
 	readonly mkdir: (directory: string) => Promise<void>;
 	/**
-	 * Optional pre-write reader used for file-mutation tracking and line-diff stats.
+	 * Optional pre-write reader used for revision checks, mutation tracking and line-diff stats.
 	 * Returns `null` when the target path does not yet exist.
 	 */
 	readonly tryReadFile?: (absolutePath: string) => Promise<Buffer | null>;
@@ -45,6 +51,10 @@ export interface WritePathPolicy {
 
 export interface WriteToolOptions {
 	readonly operations?: WriteOperations;
+	readonly bindOperations?: (
+		request: { sessionId: string; signal: AbortSignal },
+		policy: WritePathPolicy,
+	) => WriteOperations;
 	readonly pathPolicy: WritePathPolicy;
 	/** 路径在哪台机器上解析；缺省为本机。远端项目必须换掉，见 {@link ToolPathHost}。 */
 	readonly pathHost?: ToolPathHost;
@@ -52,31 +62,9 @@ export interface WriteToolOptions {
 	readonly onFileMutated?: CodingToolFileMutationListener;
 }
 
-async function defaultTryReadFile(absolutePath: string): Promise<Buffer | null> {
-	try {
-		return await readFile(absolutePath);
-	} catch (error: unknown) {
-		if (
-			typeof error === "object" &&
-			error !== null &&
-			"code" in error &&
-			(error as { code?: unknown }).code === "ENOENT"
-		) {
-			return null;
-		}
-		return null;
-	}
-}
-
-const defaultWriteOperations: WriteOperations = {
-	writeFile: (path, content) => writeFile(path, content, "utf-8"),
-	mkdir: (directory) => mkdir(directory, { recursive: true }).then(() => {}),
-	tryReadFile: defaultTryReadFile,
-};
-
 export function createWriteTool(cwd: string, options: WriteToolOptions): RuntimeToolDefinition<WriteToolInput> {
-	const operations = options.operations ?? defaultWriteOperations;
 	const pathPolicy = options.pathPolicy;
+	const bind = options.bindOperations ?? createLocalMutationHost(cwd).bindOperations;
 	const pathHost = options.pathHost ?? localToolPathHost;
 	return {
 		name: "write",
@@ -105,7 +93,7 @@ export function createWriteTool(cwd: string, options: WriteToolOptions): Runtime
 			const pathRetargeted = requestedPath !== absolutePath;
 			const notes = pathRetargeted ? [`[Auto-corrected output path: "${path}" -> "${absolutePath}"]`] : [];
 			return executeWrite({
-				operations,
+				operations: options.operations ?? bind(request, pathPolicy),
 				cwd,
 				directory,
 				absolutePath,
@@ -149,19 +137,13 @@ function executeWrite(options: ExecuteWriteOptions): Promise<{
 
 		void (async () => {
 			try {
-				let beforeBytes: Uint8Array | null = null;
-				const hasBeforeProbe = options.operations.tryReadFile !== undefined;
-				if (options.operations.tryReadFile) {
-					try {
-						beforeBytes = await options.operations.tryReadFile(options.absolutePath);
-					} catch {
-						beforeBytes = null;
-					}
-					if (aborted) return;
-				}
+				const beforeBytes = options.operations.tryReadFile
+					? await options.operations.tryReadFile(options.absolutePath)
+					: undefined;
+				if (aborted) return;
 				await options.operations.mkdir(options.directory);
 				if (aborted) return;
-				await options.operations.writeFile(options.absolutePath, options.content);
+				await options.operations.writeFile(options.absolutePath, options.content, beforeBytes, options.signal);
 				if (aborted) return;
 				const afterBytes = Buffer.from(options.content, "utf-8");
 				await emitFileMutation({
@@ -170,13 +152,12 @@ function executeWrite(options: ExecuteWriteOptions): Promise<{
 					cwd: options.cwd,
 					absolutePath: options.absolutePath,
 					pathHost: options.pathHost,
-					beforeBytes,
+					beforeBytes: beforeBytes ?? null,
 					afterBytes,
 				});
 				if (aborted) return;
-				const details = hasBeforeProbe
-					? computeWriteLineStats(beforeBytes, options.content, afterBytes)
-					: undefined;
+				const details =
+					beforeBytes !== undefined ? computeWriteLineStats(beforeBytes, options.content, afterBytes) : undefined;
 				options.signal.removeEventListener("abort", onAbort);
 				resolve({
 					content: [

@@ -12,7 +12,6 @@ import {
 	type BackgroundCommandService,
 	type CodingToolCatalogRefresher,
 	type CodingToolRegistration,
-	type CodingToolRegistry,
 	type CodingToolResultPolicy,
 	createCodingToolsFeature,
 	InMemoryCodingToolRegistry,
@@ -54,7 +53,7 @@ export interface CodingToolsRuntimeCompositionOptions {
 export interface CodingToolsRuntimeComposition {
 	readonly cwd: string;
 	readonly backgroundService?: BackgroundCommandService;
-	readonly registry: CodingToolRegistry;
+	readonly registry: InMemoryCodingToolRegistry;
 	readonly registerTool: (registration: CodingAgentRuntimeToolRegistration) => void;
 	readonly unregisterTool: (toolName: string) => boolean;
 	readonly readToolDeclaration: (toolName: string) => CodingAgentRuntimeToolRegistration | undefined;

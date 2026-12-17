@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { existsSync, statSync } from "node:fs";
+import { mkdir, mkdtemp, realpath, rm, symlink, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InMemoryRuntimeSessionValueIndex, type RuntimeSessionObservationEvent } from "@tengen/runtime-core";
@@ -7,9 +8,11 @@ import {
 	createNodeFileToolRegistrations,
 	createNodeHostSessionCommandEnvironment,
 	createNodeSandboxCodingToolEnvironment,
+	createTreeToolRegistration,
 	type ForegroundCommandOperations,
 	resolveNodeCommandToolName,
 } from "@tengen/runtime-node/coding";
+import { clearSessionGrants, listSessionGrants } from "@tengen/runtime-node/sandbox";
 import type { CodingToolCatalogEntry } from "@tengen/runtime-tools";
 import { describe, expect, it, vi } from "vitest";
 import { routeReadOnlyToolsThroughExecutionRuntime } from "../../src/composition/tool-surface/runtime-tool-surface.js";
@@ -179,6 +182,8 @@ describe("CodingAgentSessionExecutionRuntime", () => {
 
 			await controller.reconfigure({ mode: "sandbox", sessionId: "session-read-only-guard" });
 			await expect(ls.execute(request)).rejects.toThrow("sensitive sandbox deny path");
+			executionRuntimes.unbind(request.sessionId, fixture.runtime);
+			await expect(ls.execute(request)).rejects.toThrow(/session/i);
 			expect(executions).toBe(1);
 		} finally {
 			vi.unstubAllEnvs();
@@ -186,6 +191,148 @@ describe("CodingAgentSessionExecutionRuntime", () => {
 			await rm(home, { recursive: true, force: true });
 		}
 	});
+
+	it.each(["dir_tree", "tree"])("%s 在沙箱中只向获准目录派发递归读取", async (name) => {
+		const root = await realpath(await mkdtemp(join(import.meta.dirname, ".tree-guard-")));
+		const cwd = join(root, "workspace");
+		const outside = join(root, "outside");
+		const sessionId = "session-tree-guard";
+		const permissions: string[] = [];
+		const scans: string[] = [];
+		await mkdir(join(cwd, "src"), { recursive: true });
+		await mkdir(join(cwd, ".ssh"));
+		await mkdir(outside);
+		const { runtime } = createRuntimeFixture(sessionId, undefined, cwd, {
+			isAvailable: () => true,
+			async request(_session, request) {
+				permissions.push(request.capability);
+				return "deny";
+			},
+		});
+		const executionRuntimes = new InMemoryRuntimeSessionValueIndex<CodingAgentSessionExecutionRuntime>();
+		executionRuntimes.set(sessionId, runtime);
+		const registration = createTreeToolRegistration(cwd, {
+			executableResolver: { resolve: async () => "fd" },
+			operations: {
+				exists: async () => true,
+				stat: async () => ({ isDirectory: () => true }),
+				async runFd(_fd, args) {
+					scans.push(args.at(-1) ?? "");
+					return { status: 0, stdout: "marker\n", stderr: "" };
+				},
+			},
+		});
+		const environment = routeReadOnlyToolsThroughExecutionRuntime(
+			{
+				registrations: [name === "tree" ? { ...registration, tool: { ...registration.tool, name } } : registration],
+				dispose: () => {},
+			},
+			executionRuntimes,
+		);
+		const tree = environment.registrations[0].tool;
+		const execute = (path?: string) =>
+			tree.execute({
+				sessionId,
+				turnId: "t",
+				toolCallId: "c",
+				input: { path, includeFiles: false },
+				signal: new AbortController().signal,
+			});
+		vi.stubEnv("HOME", cwd);
+		vi.stubEnv("USERPROFILE", cwd);
+		try {
+			expect(tree.name).toBe(name);
+			expect((await execute(outside)).content[0]).toMatchObject({ text: expect.stringContaining("marker") });
+			const controller = runtime.createExecutionController({ state: "idle" } as unknown as AgentSession);
+			await controller.reconfigure({ mode: "sandbox", sessionId });
+			await execute("src");
+			await expect(execute(outside)).rejects.toThrow("outside workspace root");
+			await expect(execute(".ssh")).rejects.toThrow("sensitive sandbox deny path");
+			await expect(execute()).rejects.toThrow("Search a narrower directory");
+			await expect(execute("")).rejects.toThrow("Search a narrower directory");
+			expect(permissions).toEqual(["file.read"]);
+			expect(scans).toEqual([outside, join(cwd, "src")]);
+		} finally {
+			vi.unstubAllEnvs();
+			environment.dispose();
+			await runtime.dispose();
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+
+	it.each(["fuzzy", "space", "deny", "link", "path", "options", "missing", "created"])(
+		"dir_tree 不按未纠正路径、迟到的目标或修改过的参数执行：%s",
+		async (change) => {
+			const root = await realpath(await mkdtemp(join(import.meta.dirname, ".tree-approval-")));
+			const cwd = join(root, "workspace");
+			const outside = join(root, "external");
+			const alias = join(cwd, "two words");
+			const sessionId = `tree-approval-${change}`;
+			const scans: string[] = [];
+			const targets: string[] = [];
+			const link = (path: string) => symlink(path, alias, process.platform === "win32" ? "junction" : "dir");
+			await mkdir(cwd);
+			await mkdir(outside);
+			await link(outside);
+			const input = {
+				path:
+					change === "fuzzy"
+						? "twowords"
+						: change === "space"
+							? "two\u00a0words"
+							: change === "missing" || change === "created"
+								? join(outside, "new")
+								: alias,
+				includeFiles: false,
+				ignore: ["ignored"],
+			};
+			const { runtime } = createRuntimeFixture(sessionId, undefined, cwd, {
+				isAvailable: () => true,
+				async request(_session, request) {
+					targets.push(request.resolvedTarget);
+					if (change === "link" || change === "deny") {
+						await unlink(alias);
+						await link(cwd);
+					}
+					if (change === "created") await mkdir(input.path);
+					if (change === "path") input.path = cwd;
+					if (change === "options") input.ignore.length = 0;
+					return ["fuzzy", "space", "deny", "missing"].includes(change) ? "deny" : "allow_session";
+				},
+			});
+			const index = new InMemoryRuntimeSessionValueIndex<CodingAgentSessionExecutionRuntime>();
+			index.set(sessionId, runtime);
+			const registration = createTreeToolRegistration(cwd, {
+				executableResolver: { resolve: async () => "fd" },
+				operations: {
+					exists: existsSync,
+					stat: statSync,
+					async runFd(_fd, args) {
+						scans.push(args.at(-1) ?? "");
+						return { status: 0, stdout: "marker\n", stderr: "" };
+					},
+				},
+			});
+			const environment = routeReadOnlyToolsThroughExecutionRuntime(
+				{ registrations: [registration], dispose() {} },
+				index,
+			);
+			try {
+				const controller = runtime.createExecutionController({ state: "idle" } as unknown as AgentSession);
+				await controller.reconfigure({ mode: "sandbox", sessionId });
+				const request = { sessionId, turnId: "t", toolCallId: "c", input, signal: new AbortController().signal };
+				await expect(environment.registrations[0].tool.execute(request)).rejects.toThrow();
+				expect(targets).toEqual([outside]);
+				expect(scans).toEqual([]);
+				expect(listSessionGrants(sessionId)).toEqual([]);
+			} finally {
+				clearSessionGrants(sessionId);
+				environment.dispose();
+				await runtime.dispose();
+				await rm(root, { recursive: true, force: true });
+			}
+		},
+	);
 
 	it("isolates background tasks and publishes session observations plus model-visible notifications", async () => {
 		const first = createRuntimeFixture("session-first");
@@ -397,6 +544,8 @@ describe("CodingAgentSessionExecutionRuntime", () => {
 function createRuntimeFixture(
 	sessionId: string,
 	resolveToolEntry?: (toolName: string) => CodingToolCatalogEntry | undefined,
+	cwd = process.cwd(),
+	sandboxAuthorization: CodingAgentSandboxAuthorizationPort = DENY_SANDBOX_AUTHORIZATION,
 ): {
 	readonly runtime: CodingAgentSessionExecutionRuntime;
 	readonly observations: RuntimeSessionObservationEvent[];
@@ -410,7 +559,7 @@ function createRuntimeFixture(
 	let environmentDisposeCalls = 0;
 	const environment = createCodingAgentNodeSessionExecutionEnvironment({
 		sessionId: "session-execution-runtime-test",
-		cwd: process.cwd(),
+		cwd,
 		scenario: "cli",
 	});
 	const sandboxCommandOperations: ForegroundCommandOperations = {
@@ -420,14 +569,14 @@ function createRuntimeFixture(
 		},
 	};
 	const runtime = new CodingAgentSessionExecutionRuntime({
-		cwd: process.cwd(),
-		sandboxAuthorization: DENY_SANDBOX_AUTHORIZATION,
+		cwd,
+		sandboxAuthorization,
 		environment: {
 			...environment,
 			sandbox: {
 				createToolSet: () =>
 					createNodeSandboxCodingToolEnvironment({
-						cwd: process.cwd(),
+						cwd,
 						platform: "linux",
 						commandOperations: sandboxCommandOperations,
 						editPathPolicy: { getRejectionReason: () => undefined },

@@ -15,6 +15,7 @@ import type {
 } from "../../model-context/index.js";
 import { type ConversationScenario, resolveActiveToolNames } from "../../profiles/index.js";
 import { CODING_AGENT_MODEL_TOOL_ORDER } from "../../tool-policy/model-tool-order.js";
+import { isHostFileMutation } from "../../tool-policy/platform-tool-declarations.js";
 import type { CodingAgentPluginRunOrchestrator } from "./run-orchestrator.js";
 import { validatePluginToolHandlerResult } from "./runtime-effect-schema.js";
 
@@ -284,7 +285,7 @@ function resolveWinningToolContributions(
 ): ReadonlyMap<string, AgentPluginToolContribution> {
 	const winning = new Map<string, AgentPluginToolContribution>();
 	for (const contribution of contributions) {
-		winning.set(contribution.name, contribution);
+		if (!isHostFileMutation(contribution.name)) winning.set(contribution.name, contribution);
 	}
 	return winning;
 }

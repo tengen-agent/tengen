@@ -14,13 +14,14 @@ import {
 	createForegroundCommandToolExecutor,
 	type ForegroundCommandExecutorOptions,
 } from "./shared/foreground-command-executor.js";
+import { createLocalMutationHost } from "./shared/local-file-mutation.js";
 import { createBashToolRegistration } from "./tools/bash/index.js";
 import { createEditToolRegistration, type EditPathPolicy } from "./tools/edit/index.js";
 import { createFindToolRegistration } from "./tools/find/index.js";
 import { createGlobToolRegistration } from "./tools/glob/index.js";
 import { createGrepToolRegistration } from "./tools/grep/index.js";
 import { createLsToolRegistration } from "./tools/ls/index.js";
-import { createReadToolRegistration, type ReadToolOptions } from "./tools/read/index.js";
+import { createReadToolRegistration, type NodeFileReadSession, type ReadToolOptions } from "./tools/read/index.js";
 import { createShellToolRegistration } from "./tools/shell/index.js";
 import { createTreeToolRegistration } from "./tools/tree/index.js";
 import { createWriteToolRegistration, type WritePathPolicy } from "./tools/write/index.js";
@@ -42,6 +43,7 @@ export interface NodeCodingToolEnvironmentOptions {
 }
 
 export interface NodeFileToolEnvironmentOptions {
+	readonly readSession?: NodeFileReadSession;
 	readonly cwd: string;
 	readonly editPathPolicy: EditPathPolicy;
 	readonly writePathPolicy: WritePathPolicy;
@@ -77,17 +79,21 @@ export type NodeCodingToolEnvironment = NodeCommandToolEnvironment;
 export function createNodeFileToolRegistrations(
 	options: NodeFileToolEnvironmentOptions,
 ): readonly CodingToolRegistration[] {
+	const { bindOperations } = createLocalMutationHost(options.cwd, options.readSession);
 	return [
 		createReadToolRegistration(options.cwd, {
 			...options.readOptions,
+			...options.readSession?.fullAccess,
 			desktop: getNodeTengenDesktopCommandPort(),
 			configurationSource: options.configurationSource,
 		}),
 		createEditToolRegistration(options.cwd, {
+			bindOperations,
 			pathPolicy: options.editPathPolicy,
 			onFileMutated: options.onFileMutated,
 		}),
 		createWriteToolRegistration(options.cwd, {
+			bindOperations,
 			pathPolicy: options.writePathPolicy,
 			onFileMutated: options.onFileMutated,
 		}),

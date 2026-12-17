@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"tengen-ssh-helper/internal/protocol"
 )
@@ -201,26 +202,46 @@ func fsWriteFile(p writeFileParams) (any, *protocol.Error) {
 	if err != nil {
 		return nil, protocol.Errorf(protocol.CodeInvalid, "data is not valid base64")
 	}
-	target := p.Path
-	if resolved, err := filepath.EvalSymlinks(p.Path); err == nil {
-		target = resolved
+	write, e := stageFileWrite(p, data)
+	if e != nil {
+		return nil, e
+	}
+	if e := write.publish(); e != nil {
+		return nil, e
+	}
+	return map[string]any{"revision": revisionOf(data), "size": len(data)}, nil
+}
+
+type stagedFileWrite struct {
+	path, target, tempPath string
+	expectedRevision       string
+	original               fs.FileInfo
+}
+
+func stageFileWrite(p writeFileParams, data []byte) (*stagedFileWrite, *protocol.Error) {
+	target, err := filepath.EvalSymlinks(p.Path)
+	if err != nil {
+		if p.ExpectedRevision != "" {
+			return nil, writeTargetError(err)
+		}
+		target = p.Path
 	}
 	mode := fs.FileMode(0o644)
 	existing, statErr := os.Stat(target)
+	write := &stagedFileWrite{path: p.Path, target: target, expectedRevision: p.ExpectedRevision, original: existing}
+	if p.ExpectedRevision != "" {
+		if statErr != nil {
+			return nil, writeTargetError(statErr)
+		}
+		if e := write.checkRevision(); e != nil {
+			return nil, e
+		}
+	}
 	if statErr == nil {
 		if existing.IsDir() {
 			return nil, protocol.Errorf(protocol.CodeInvalid, "is a directory: "+p.Path)
 		}
 		mode = existing.Mode().Perm()
-	}
-	if p.ExpectedRevision != "" {
-		current, err := os.ReadFile(target)
-		if err != nil {
-			return nil, mapFsError(err)
-		}
-		if actual := revisionOf(current); actual != p.ExpectedRevision {
-			return nil, protocol.Errorf(protocol.CodeConflict, "file changed since it was read; current revision "+actual)
-		}
 	}
 	if p.CreateParents {
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
@@ -247,11 +268,64 @@ func fsWriteFile(p writeFileParams) (any, *protocol.Error) {
 		cleanup()
 		return nil, mapFsError(err)
 	}
-	if err := os.Rename(tempPath, target); err != nil {
-		cleanup()
-		return nil, mapFsError(err)
+	write.tempPath = tempPath
+	return write, nil
+}
+
+func writeTargetError(err error) *protocol.Error {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) && !errors.Is(err, syscall.ELOOP) {
+		return mapFsError(err)
 	}
-	return map[string]any{"revision": revisionOf(data), "size": len(data)}, nil
+	return protocol.Errorf(protocol.CodeConflict, "file changed since it was read")
+}
+
+func (w *stagedFileWrite) sameTarget(info fs.FileInfo) bool {
+	return info.Mode().IsRegular() && os.SameFile(w.original, info) &&
+		info.Mode() == w.original.Mode() && info.Size() == w.original.Size() && info.ModTime().Equal(w.original.ModTime())
+}
+
+// Hash the opened file, then verify that both the requested and resolved
+// paths still refer to it. A content hash alone cannot detect replacement.
+func (w *stagedFileWrite) checkRevision() *protocol.Error {
+	if info, err := os.Lstat(w.target); err != nil || !w.sameTarget(info) {
+		return writeTargetError(err)
+	}
+	file, err := os.Open(w.target)
+	if err != nil {
+		return writeTargetError(err)
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err != nil || !w.sameTarget(info) {
+		return writeTargetError(err)
+	}
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return mapFsError(err)
+	}
+	if actual := hex.EncodeToString(hash.Sum(nil)); actual != w.expectedRevision {
+		return protocol.Errorf(protocol.CodeConflict, "file changed since it was read; current revision "+actual)
+	}
+	if target, err := filepath.EvalSymlinks(w.path); err != nil || target != w.target {
+		return writeTargetError(err)
+	}
+	if info, err := os.Lstat(w.target); err != nil || !w.sameTarget(info) {
+		return writeTargetError(err)
+	}
+	return nil
+}
+
+func (w *stagedFileWrite) publish() *protocol.Error {
+	if w.expectedRevision != "" {
+		if e := w.checkRevision(); e != nil {
+			_ = os.Remove(w.tempPath)
+			return e
+		}
+	}
+	if err := os.Rename(w.tempPath, w.target); err != nil {
+		_ = os.Remove(w.tempPath)
+		return mapFsError(err)
+	}
+	return nil
 }
 
 func fsMkdir(p pathParams) (any, *protocol.Error) {

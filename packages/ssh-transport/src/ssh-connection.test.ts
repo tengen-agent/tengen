@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { type AddressInfo, createServer, type Server } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { SshOperationAbortedError, SshRemoteCommandError, SshTransportError } from "./errors.js";
@@ -77,12 +79,59 @@ describe("远端文件读写", () => {
 		expect(remoteCommand).not.toContain("SHELL");
 	});
 
+	it("无 helper 的受管读取交由执行器限时收尾，超时不重发，普通读取不变", async () => {
+		const calls: SshProcessInvocation[] = [];
+		const connection = new SshConnection(host, {
+			runner: {
+				async run(request) {
+					calls.push(request);
+					if (!request.timeoutMs) return ok("ordinary");
+					return { ...ok("partial"), exitCode: null, aborted: true, timedOut: true };
+				},
+			},
+		});
+		await expect(connection.readFile("/slow", undefined, { waitForHelperSettlement: true })).rejects.toMatchObject({
+			name: "SshOperationAbortedError",
+			verdict: "unverifiable",
+			reason: "timeout",
+		});
+		await expect(connection.readFile("/ordinary")).resolves.toEqual(encode("ordinary"));
+		expect(calls.map(commandOf)).toEqual(["cat -- '/slow'", "cat -- '/ordinary'"]);
+		expect(calls[0].timeoutMs).toBeGreaterThan(0);
+		expect(calls[0].timeoutMs).toBeLessThanOrEqual(240_000);
+		expect(calls[1].timeoutMs).toBeUndefined();
+	});
+
+	it("首次解析 ~ 等待认证有时限，超时不缓存，下一次成功后才复用家目录", async () => {
+		const { connection, calls } = connect(() => {
+			if (calls.length === 1) return { ...ok("/partial"), exitCode: null, aborted: true, timedOut: true };
+			return ok("/home/test");
+		});
+		await expect(connection.expandRemotePath("~/file")).rejects.toMatchObject({
+			verdict: "unverifiable",
+			reason: "timeout",
+		});
+		expect(calls.map((call) => call.timeoutMs)).toEqual([240_000]);
+		await expect(connection.expandRemotePath("~/file")).resolves.toBe("/home/test/file");
+		await expect(connection.expandRemotePath("~/next")).resolves.toBe("/home/test/next");
+		expect(calls.map((call) => call.timeoutMs)).toEqual([240_000, 240_000]);
+	});
+
+	it("无 helper 时在派发前取消，不发起 ssh exec", async () => {
+		const { connection, calls } = connect(() => ok("unexpected"));
+		const controller = new AbortController();
+		const read = connection.readFile("/cancelled", controller.signal, { waitForHelperSettlement: true });
+		queueMicrotask(() => controller.abort());
+		await expect(read).rejects.toMatchObject({ verdict: "unverifiable", reason: "aborted" });
+		expect(calls).toHaveLength(0);
+	});
+
 	it("写文件先写同目录临时文件再 mv，内容走 stdin 而不是命令行", async () => {
 		const { connection, calls } = connect(() => ok(""));
 		await connection.writeFile("/srv/a.txt", encode("hello"));
 		const remoteCommand = commandOf(calls[0]);
 		expect(remoteCommand).toBe(
-			buildWriteFileCommand("/srv/a.txt", remoteCommand.match(/\.tengen-tmp-[a-z0-9]+/)?.[0] ?? ""),
+			buildWriteFileCommand("/srv/a.txt", remoteCommand.match(/\.tengen-tmp-[a-z0-9]+/)?.[0] ?? "", undefined, 5),
 		);
 		expect(calls[0].stdin).toEqual(encode("hello"));
 	});
@@ -95,6 +144,363 @@ describe("远端文件读写", () => {
 			aborted: false,
 		}));
 		await expect(connection.readFile("/srv/x")).rejects.toBeInstanceOf(SshRemoteCommandError);
+	});
+});
+
+describe("streamFile 普通通道", () => {
+	it("只发一次原始字节读取，按块交付且不重复追加 runner 的 stdout", async () => {
+		const requests: SshProcessInvocation[] = [];
+		const connection = new SshConnection(host, {
+			runner: {
+				async run(request) {
+					requests.push(request);
+					request.onStdout?.(Uint8Array.of(0, 255));
+					request.onStdout?.(encode("尾"));
+					return ok("duplicate");
+				},
+			},
+		});
+		const chunks: Uint8Array[] = [];
+		await connection.streamFile("/a b", new AbortController().signal, (chunk) => chunks.push(chunk));
+		expect(chunks).toEqual([Uint8Array.of(0, 255), encode("尾")]);
+		expect(requests.map(commandOf)).toEqual(["cat -- '/a b'"]);
+		expect(requests[0].timeoutMs).toBe(240_000);
+	});
+
+	it("仅返回 stdout 的替身仍可读取；超时不交付部分结果", async () => {
+		const { connection, calls } = connect(() =>
+			calls.length === 1 ? ok("whole") : { ...ok("partial"), aborted: true, timedOut: true },
+		);
+		const chunks: Uint8Array[] = [];
+		const read = () => connection.streamFile("/test", new AbortController().signal, (chunk) => chunks.push(chunk));
+		await read();
+		await expect(read()).rejects.toMatchObject({ verdict: "unverifiable", reason: "timeout" });
+		expect(chunks).toEqual([encode("whole")]);
+	});
+
+	it("消费失败取消执行器，忽略后续输出并保留原错", async () => {
+		let stopped = false;
+		const connection = new SshConnection(host, {
+			runner: {
+				async run(request) {
+					request.onStdout?.(encode("first"));
+					stopped = request.signal?.aborted === true;
+					request.onStdout?.(encode("late"));
+					return { ...ok(""), aborted: stopped };
+				},
+			},
+		});
+		const error = new Error("too large");
+		const chunks: Uint8Array[] = [];
+		await expect(
+			connection.streamFile("/test", new AbortController().signal, (chunk) => {
+				chunks.push(chunk);
+				throw error;
+			}),
+		).rejects.toBe(error);
+		expect(stopped).toBe(true);
+		expect(chunks).toEqual([encode("first")]);
+	});
+});
+
+describe("helper 文件操作", () => {
+	async function connectHelper(answer?: (range: { offset: number; length: number }) => unknown) {
+		const digest = createHash("sha256")
+			.update(await readFile(import.meta.filename))
+			.digest("hex");
+		const commands: string[] = [];
+		let reply!: (id: number, result: unknown) => void;
+		const reads: number[] = [];
+		const connection = new SshConnection(host, {
+			helper: { resolveBinary: () => import.meta.filename },
+			runner: {
+				async run(request) {
+					const cmd = commandOf(request);
+					commands.push(cmd);
+					if (cmd.includes("sha256sum")) request.onStdout?.(encode(digest));
+					return ok(cmd.startsWith("uname") ? "Linux\nx86_64\n" : "/home/test");
+				},
+				open(request) {
+					reply = (id, result) => request.onStdout(encode(`${JSON.stringify({ id, result })}\n`));
+					return {
+						write(bytes) {
+							const frame = JSON.parse(new TextDecoder().decode(bytes));
+							if (frame.method === "hello") reply(frame.id, { protocolVersion: "1.1.0" });
+							else if (frame.method === "pty.open") reply(frame.id, { id: "terminal" });
+							else if (frame.method === "pty.close") reply(frame.id, {});
+							else {
+								reads.push(frame.id);
+								if (answer && frame.method === "fs.readFile") reply(frame.id, answer(frame.params));
+							}
+						},
+						end() {},
+						kill() {},
+						exited: new Promise(() => {}),
+					};
+				},
+			},
+		});
+		const helper = await connection.helper();
+		if (!helper) throw new Error("Missing test helper");
+		commands.length = 0;
+		return { connection, helper, commands, reads, reply };
+	}
+
+	describe("streamFile 受管 helper", () => {
+		const block = 1024 * 1024;
+		const data = Buffer.alloc(block, 255).toString("base64");
+		it("正长度分段消费，最后一段不越过文件大小", async () => {
+			const ranges: number[][] = [];
+			const { connection, helper, commands } = await connectHelper(({ offset, length }) => {
+				ranges.push([offset, length]);
+				return { size: block + 1, data: offset ? "QQ==" : data };
+			});
+			const chunks: Uint8Array[] = [];
+			await connection.streamFile("/test", new AbortController().signal, (chunk) => chunks.push(chunk));
+			expect(ranges).toEqual([
+				[0, block],
+				[block, 1],
+			]);
+			expect(chunks.map((chunk) => [chunk.length, chunk[0]])).toEqual([
+				[block, 255],
+				[1, 65],
+			]);
+			expect(commands).toEqual([]);
+			helper.close();
+		});
+
+		it.each(["short", "changed", "closed"])("第二段 %s 不交付、不改走普通通道", async (failure) => {
+			const { connection, helper, commands } = await connectHelper(({ offset }) => {
+				if (!offset) return { size: block + 2, data };
+				return { size: block + (failure === "changed" ? 1 : 2), data: "QQ==" };
+			});
+			const sizes: number[] = [];
+			const stream = connection.streamFile("/test", new AbortController().signal, (chunk) => {
+				sizes.push(chunk.length);
+				if (failure === "closed") helper.close();
+			});
+			await expect(stream).rejects.toMatchObject({ name: "SshTransportError", verdict: "unverifiable" });
+			expect(sizes).toEqual([block]);
+			expect(commands).toEqual([]);
+			helper.close();
+		});
+
+		it("空文件正常结束，消费中断后同一 helper 仍可用", async () => {
+			const { connection, helper, reads, commands } = await connectHelper(() =>
+				reads.length === 1 ? { size: block + 1, data } : { size: 0, data: "" },
+			);
+			const signal = new AbortController().signal;
+			const error = new Error("consumer stopped");
+			await expect(
+				connection.streamFile("/large", signal, () => {
+					throw error;
+				}),
+			).rejects.toBe(error);
+			const chunks: Uint8Array[] = [];
+			await connection.streamFile("/empty", signal, (chunk) => chunks.push(chunk));
+			expect(chunks).toEqual([]);
+			expect(reads).toHaveLength(2);
+			expect(commands).toEqual([]);
+			helper.close();
+		});
+
+		it("分段读取和整文件受管读取共享未决额度，超时后迟到数据不交付", async () => {
+			const { connection, helper, reads, reply, commands } = await connectHelper();
+			const signal = new AbortController().signal;
+			const chunks: Uint8Array[] = [];
+			const stream = () => connection.streamFile("/test", signal, (chunk) => chunks.push(chunk));
+			vi.useFakeTimers();
+			try {
+				const fileReads = Array.from({ length: 15 }, () =>
+					connection.readFile("/slow", signal, { waitForHelperSettlement: true }),
+				);
+				const batch = Promise.allSettled([stream(), ...fileReads]);
+				await vi.advanceTimersByTimeAsync(60_000);
+				expect((await batch)[0]).toMatchObject({ status: "rejected", reason: { reason: "timeout" } });
+				await expect(stream()).rejects.toBeInstanceOf(SshTransportError);
+				reply(reads[15], { size: 1, data: "QQ==" });
+				await vi.advanceTimersByTimeAsync(0);
+				const next = stream();
+				reply(reads[16], { size: 1, data: "Qg==" });
+				await next;
+				expect(chunks).toEqual([Buffer.from("B")]);
+				expect(commands).toEqual([]);
+			} finally {
+				helper.close();
+				vi.useRealTimers();
+			}
+		});
+
+		it("在途取消等待原回执，取消后不发送下一段", async () => {
+			const { connection, helper, reads, reply, commands } = await connectHelper();
+			const controller = new AbortController();
+			const chunks: Uint8Array[] = [];
+			const stream = connection.streamFile("/test", controller.signal, (chunk) => chunks.push(chunk));
+			controller.abort();
+			const settled = Promise.allSettled([stream]);
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			expect(await Promise.race([settled, Promise.resolve("pending")])).toBe("pending");
+			reply(reads[0], { size: block + 1, data });
+			await expect(stream).rejects.toMatchObject({ reason: "aborted" });
+			expect(reads).toHaveLength(1);
+			expect(chunks).toEqual([]);
+			expect(commands).toEqual([]);
+			helper.close();
+		});
+	});
+
+	it.each([
+		["readFile", (c: SshConnection) => c.readFile("/test")],
+		["readFileHead", (c: SshConnection) => c.readFileHead("/test", 8)],
+		["readFileRange", (c: SshConnection) => c.readFileRange("/test", 2, 8)],
+		["stat", (c: SshConnection) => c.stat("/test")],
+		["writeFile", (c: SshConnection) => c.writeFile("/test", encode("data"))],
+		["makeDirectory", (c: SshConnection) => c.makeDirectory("/test")],
+		["rename", (c: SshConnection) => c.rename("/test", "/new")],
+		["remove", (c: SshConnection) => c.remove("/test")],
+		["createEntry", (c: SshConnection) => c.createEntry("/test", "file")],
+	] as const)("%s 已派发但回执前断连，结果不可核实且不再执行第二次", async (_, invoke) => {
+		const { connection, helper, commands, reads } = await connectHelper();
+		const pending = invoke(connection);
+		expect(reads).toHaveLength(1);
+		helper.close();
+		const [result] = await Promise.allSettled([pending]);
+		expect(commands).toEqual([]);
+		expect(result).toMatchObject({
+			status: "rejected",
+			reason: { name: "SshTransportError", hostId: host.id, verdict: "unverifiable" },
+		});
+	});
+
+	it.each(["writeFile", "makeDirectory"])("%s 选择 helper 时取消，不派发也不切换通道重试", async (name) => {
+		const { connection, helper, commands, reads } = await connectHelper();
+		const controller = new AbortController();
+		vi.spyOn(helper, "isClosed", "get").mockImplementationOnce(() => {
+			controller.abort();
+			return false;
+		});
+		const pending =
+			name === "writeFile"
+				? connection.writeFile("/test", encode("data"), controller.signal, "a".repeat(64))
+				: connection.makeDirectory("/test", controller.signal);
+		helper.close();
+		await expect(pending).rejects.toMatchObject({ verdict: "unverifiable", reason: "aborted" });
+		expect(reads).toEqual([]);
+		expect(commands).toEqual([]);
+	});
+
+	it("同一目标已有写入未结算时，另一个旧修订不能同时提交", async () => {
+		const { connection, helper, reads, reply, commands } = await connectHelper();
+		const revision = createHash("sha256").update("before").digest("hex");
+		const first = connection.writeFile("/test", encode("one"), undefined, revision);
+		const second = connection.writeFile("/test", encode("two"), undefined, revision);
+		const results = Promise.allSettled([first, second]);
+		for (const id of reads) reply(id, {});
+		expect(await results).toMatchObject([
+			{ status: "fulfilled" },
+			{ status: "rejected", reason: { stderr: "ECONFLICT" } },
+		]);
+		const retry = connection.writeFile("/test", encode("third"));
+		reply(reads.at(-1)!, {});
+		await retry;
+		expect(commands).toEqual([]);
+		helper.close();
+	});
+
+	it("派发前 helper 已关闭，新读取仍通过 ssh exec 执行一次", async () => {
+		const { connection, helper, commands, reads } = await connectHelper();
+		helper.close();
+		await expect(connection.readFile("/test")).resolves.toEqual(encode("/home/test"));
+		expect(reads).toEqual([]);
+		expect(commands).toEqual(["cat -- '/test'"]);
+	});
+
+	it.each(["reply", "close"])("受管读取取消后，等到真实回执或通道关闭才结算（%s）", async (mode) => {
+		const { connection, helper, commands, reads, reply } = await connectHelper();
+		const controller = new AbortController();
+		const options = { waitForHelperSettlement: true };
+		const pending = connection.readFile("/managed", controller.signal, options);
+		const outcome = Promise.allSettled([pending]);
+		controller.abort();
+		// 同通道的直接调用必须立即取消；此时受管请求尚未收到自己的回执。
+		const direct = new AbortController();
+		const other = connection.readFile("/other", direct.signal);
+		direct.abort();
+		await expect(other).rejects.toBeInstanceOf(SshOperationAbortedError);
+		await expect(connection.readFile("/never", controller.signal, options)).rejects.toBeInstanceOf(
+			SshOperationAbortedError,
+		);
+		expect(reads).toHaveLength(2);
+		expect(await Promise.race([outcome, Promise.resolve("pending")])).toBe("pending");
+		if (mode === "reply") reply(reads[0], { data: "QQ==" });
+		else helper.close();
+		await expect(outcome).resolves.toEqual([{ status: "rejected", reason: expect.any(SshOperationAbortedError) }]);
+		expect(commands).toEqual([]);
+		helper.close();
+	});
+
+	it("受管读取无回执时限时结算，未决配额只由真实回执释放，且不阻断 PTY", async () => {
+		const { connection, helper, commands, reads, reply } = await connectHelper();
+		const controller = new AbortController();
+		const read = (signal?: AbortSignal) => connection.readFile("/slow", signal, { waitForHelperSettlement: true });
+		vi.useFakeTimers();
+		try {
+			const batch = Promise.allSettled(
+				Array.from({ length: 16 }, (_, i) => read(i === 0 ? controller.signal : undefined)),
+			);
+			controller.abort();
+			await vi.advanceTimersByTimeAsync(60_000);
+			const results = await Promise.race([batch, Promise.resolve("pending" as const)]);
+			if (results === "pending") throw new Error("Managed reads never settled");
+			for (const [i, result] of results.entries()) {
+				expect(result).toMatchObject({
+					status: "rejected",
+					reason: {
+						name: "SshOperationAbortedError",
+						verdict: "unverifiable",
+						reason: i === 0 ? "aborted" : "timeout",
+					},
+				});
+			}
+			await expect(read()).rejects.toMatchObject({ name: "SshTransportError", verdict: "unverifiable" });
+			expect(reads).toHaveLength(16);
+			const pty = await connection.openPty({ cwd: "/srv", cols: 80, rows: 24 });
+			expect(pty.backend).toBe("helper");
+			const direct = connection.readFile("/direct");
+			reply(reads[16], { data: "Qg==" });
+			await expect(direct).resolves.toEqual(Buffer.from("B"));
+			reply(reads[0], { data: "QQ==" });
+			await vi.advanceTimersByTimeAsync(0);
+			const next = read();
+			reply(reads[17], { data: "Qw==" });
+			await expect(next).resolves.toEqual(Buffer.from("C"));
+			expect(vi.getTimerCount()).toBe(0);
+			expect(commands).toEqual([]);
+			pty.close();
+		} finally {
+			helper.close();
+			vi.useRealTimers();
+		}
+	});
+
+	it.each(["late", "closed", "range"])("取消后不接收迟到内容或改走另一条通道（%s）", async (mode) => {
+		const { connection, helper, commands, reads, reply } = await connectHelper();
+		const controller = new AbortController();
+		const pending =
+			mode === "range"
+				? connection.readFileRange("/test", 2, 8, controller.signal)
+				: connection.readFile("/test", controller.signal);
+		controller.abort();
+		if (mode !== "closed") {
+			const other = connection.readFile("/other");
+			reply(reads[0], { data: "QQ==" });
+			reply(reads[1], { data: "Qg==" });
+			expect(Buffer.from(await other).toString()).toBe("B");
+		}
+		helper.close();
+		await expect(pending).rejects.toBeInstanceOf(SshOperationAbortedError);
+		await expect(connection.readFile("/never", controller.signal)).rejects.toBeInstanceOf(SshOperationAbortedError);
+		expect(commands).toEqual([]);
 	});
 });
 
@@ -120,6 +526,19 @@ describe("目录列举", () => {
 });
 
 describe("失败分类（ADR-0124 执行边界）", () => {
+	it.each(["ENOENT", "no-exit-code"])("读文件时本机进程异常 %s 不能冒充远端答复", async (failure) => {
+		const { connection, calls } = connect(() => {
+			if (failure === "ENOENT") throw Object.assign(new Error("spawn ssh ENOENT"), { code: "ENOENT" });
+			return { ...ok("partial"), exitCode: null };
+		});
+		await expect(connection.readFile("/file", undefined, { waitForHelperSettlement: true })).rejects.toMatchObject({
+			name: "SshTransportError",
+			hostId: host.id,
+			verdict: "unverifiable",
+		});
+		expect(calls.map(commandOf)).toEqual(["cat -- '/file'"]);
+	});
+
 	it("ssh 退出 255 判为传输故障，判定是 unverifiable 而不是 exited", async () => {
 		const { connection } = connect(() => ({
 			exitCode: 255,

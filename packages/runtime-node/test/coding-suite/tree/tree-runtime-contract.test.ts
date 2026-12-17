@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { describe, expect, it, onTestFinished } from "vitest";
 import {
+	createNodeSandboxCodingToolEnvironment,
 	createTreeTool,
 	createTreeToolRegistration,
 	TREE_TOOL_DESCRIPTION,
@@ -65,6 +69,75 @@ function runtimeRequest(input: {
 }
 
 describe("runtime tree tool", () => {
+	it.each(["replace", "parameters", "revoke"])("沙箱 %s 后不派发后续扫描或交付旧结果", async (change) => {
+		const cwd = await mkdtemp(join(import.meta.dirname, ".tree-"));
+		onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+		const root = join(cwd, "two words");
+		await mkdir(root);
+		const policy = { getRejectionReason: () => undefined };
+		const host = createNodeSandboxCodingToolEnvironment({
+			cwd,
+			commandOperations: {
+				async exec() {
+					return { exitCode: 0 };
+				},
+			},
+			writePathPolicy: policy,
+			editPathPolicy: policy,
+		})?.hostServices;
+		if (!host?.prepareTree) throw new Error("Missing sandbox directory binding");
+		const request = runtimeRequest({ path: "twowords" });
+		const ticket = await host.prepareTree("twowords", cwd, request.signal);
+		expect(ticket.access.targetPath).toBe(root);
+		let granted = true;
+		const scans: string[] = [];
+		const tool = createTreeTool(cwd, {
+			operations: {
+				...createOperations().runtime,
+				async runFd(_fd, args) {
+					scans.push(args.at(-1) ?? "");
+					if (change === "replace") {
+						await rename(root, `${root}.old`);
+						await mkdir(root);
+					} else granted = false;
+					return { status: 0, stdout: "private", stderr: "" };
+				},
+			},
+		});
+		if (change === "parameters") request.input = { path: "." };
+		await expect(
+			ticket.run(
+				() => tool.execute(request),
+				() => granted,
+			),
+		).rejects.toThrow();
+		expect(scans).toEqual(change === "parameters" ? [] : [root]);
+	});
+
+	it("沙箱内不存在的目录保留原有工作区和相似项目提示", async () => {
+		const cwd = await mkdtemp(join(import.meta.dirname, ".tree-missing-"));
+		onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+		await mkdir(join(cwd, "examples"));
+		const policy = { getRejectionReason: () => undefined };
+		const host = createNodeSandboxCodingToolEnvironment({
+			cwd,
+			commandOperations: {
+				async exec() {
+					return { exitCode: 0 };
+				},
+			},
+			writePathPolicy: policy,
+			editPathPolicy: policy,
+		})?.hostServices;
+		if (!host) throw new Error("Missing sandbox");
+		const tool = createTreeTool(cwd);
+		const request = runtimeRequest({ path: "example" });
+		const expected = await tool.execute(request).catch((error: Error) => error.message);
+		expect(expected).toContain("examples");
+		const prepared = await host.prepareTree("example", cwd, request.signal);
+		await expect(prepared.run(() => tool.execute(request))).rejects.toMatchObject({ message: expected });
+	});
+
 	it("keeps the public runtime definition", () => {
 		const runtime = createTreeToolRegistration(process.cwd(), { operations: createOperations().runtime });
 		expect(runtime.tool).toMatchObject({
@@ -175,6 +248,40 @@ describe("runtime tree tool", () => {
 			await expect(runtime.execute(runtimeRequest({}))).rejects.toThrow(expected);
 		},
 	);
+
+	it("取消已启动的目录扫描会请求进程退出，未收到关闭前不启动后续扫描", async () => {
+		const controller = new AbortController();
+		let close!: (code: number | null) => void;
+		let ready!: () => void;
+		const started = new Promise<void>((resolve) => {
+			ready = resolve;
+		});
+		const events: string[] = [];
+		const runtime = createTreeTool(import.meta.dirname, {
+			spawnProcess: () => {
+				events.push("start");
+				return {
+					stdout: new PassThrough(),
+					stderr: new PassThrough(),
+					kill: () => events.push("kill"),
+					onClose(listener) {
+						close = listener;
+						ready();
+					},
+					onError() {},
+				};
+			},
+		});
+		const result = runtime
+			.execute({ ...runtimeRequest({}), signal: controller.signal })
+			.catch((error: unknown) => error);
+		await started;
+		controller.abort();
+		expect(await Promise.race([result, Promise.resolve("pending")])).toBe("pending");
+		close(null);
+		expect(events).toEqual(["start", "kill"]);
+		expect(await result).toMatchObject({ message: "Operation aborted" });
+	});
 
 	it("preserves early cancellation", async () => {
 		const controller = new AbortController();

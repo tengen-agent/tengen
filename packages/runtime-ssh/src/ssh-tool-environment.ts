@@ -29,17 +29,13 @@ import type {
 import type { SshConnection } from "@tengen/ssh-transport";
 import { createSshBackgroundCommandHost } from "./ssh-background-command-host.js";
 import { createSshForegroundCommandOperations } from "./ssh-command-operations.js";
-import {
-	createSshEditOperations,
-	createSshLsOperations,
-	createSshReadOperations,
-	createSshWriteOperations,
-	type SshReadOperationsOptions,
-} from "./ssh-file-operations.js";
+import { createSshLsOperations, createSshReadSource, type SshReadOperationsOptions } from "./ssh-file-operations.js";
 import { createSshExecutableResolver, createSshToolProcessSpawner } from "./ssh-tool-process.js";
 
-export interface SshCodingToolEnvironmentOptions {
+export interface SshCodingToolEnvironmentOptions extends SshReadOperationsOptions {
 	readonly connection: SshConnection;
+	readonly sessionId?: string;
+	readonly readSessionId?: () => string;
 	/**
 	 * 远端工作目录的**绝对路径**，不是 `ssh://…` 标识。
 	 *
@@ -52,8 +48,6 @@ export interface SshCodingToolEnvironmentOptions {
 	readonly writePathPolicy: WritePathPolicy;
 	readonly readOptions?: Pick<ReadToolOptions, "binaryContentHint" | "preserveFullText">;
 	readonly blockUntilSec?: number;
-	/** 见 {@link SshReadOperationsOptions.localReadRoots}。 */
-	readonly localReadRoots?: readonly string[];
 	/** Committed file-mutation observer; errors are isolated from tool results. */
 	readonly onFileMutated?: CodingToolFileMutationListener;
 	/** 本机的持久后台任务存储；不给时后台任务输出只写本机临时文件。 */
@@ -80,7 +74,7 @@ export function createSshCodingToolEnvironment(options: SshCodingToolEnvironment
 	// 路径一律按远端解析：不探本机磁盘、不按本机家目录展开 `~`、固定 POSIX 语义。
 	const pathHost = remotePosixToolPathHost;
 	// 仅在配置了本机只读目录时，允许 read 保留本机绝对路径（例如 Windows 盘符路径），
-	// 避免先被 POSIX pathHost 拼到 remoteCwd 下，再交由 createSshReadOperations 做白名单校验。
+	// 避免先被 POSIX pathHost 拼到 remoteCwd 下，再交由宿主读源校验。
 	const readPathHost: ToolPathHost =
 		options.localReadRoots && options.localReadRoots.length > 0
 			? {
@@ -91,6 +85,7 @@ export function createSshCodingToolEnvironment(options: SshCodingToolEnvironment
 					},
 				}
 			: pathHost;
+	const reads = createSshReadSource(connection, options);
 	const lsOperations = createSshLsOperations(connection);
 	const isDirectory = async (absolutePath: string): Promise<boolean> =>
 		(await lsOperations.stat(absolutePath)).isDirectory();
@@ -124,18 +119,20 @@ export function createSshCodingToolEnvironment(options: SshCodingToolEnvironment
 				pathHost: readPathHost,
 				// 远端 PDF 的字节经 SSH 取回后，交给本机 Tengen Desktop 解析与渲染。
 				desktop: getNodeTengenDesktopCommandPort(),
-				operations: createSshReadOperations(connection, { localReadRoots: options.localReadRoots }),
+				readSource: reads.readSource,
+				readSignal: reads.readSignal,
+				processRead: reads.processRead,
 			}),
 			createEditToolRegistration(remoteCwd, {
 				pathPolicy: options.editPathPolicy,
 				pathHost,
-				operations: createSshEditOperations(connection),
+				bindOperations: reads.bindMutation,
 				onFileMutated: options.onFileMutated,
 			}),
 			createWriteToolRegistration(remoteCwd, {
 				pathPolicy: options.writePathPolicy,
 				pathHost,
-				operations: createSshWriteOperations(connection),
+				bindOperations: reads.bindMutation,
 				onFileMutated: options.onFileMutated,
 			}),
 			createLsToolRegistration(remoteCwd, { pathHost, operations: lsOperations }),
@@ -148,8 +145,8 @@ export function createSshCodingToolEnvironment(options: SshCodingToolEnvironment
 				operations: {
 					exists: lsOperations.exists,
 					stat: lsOperations.stat,
-					runFd: async (fdPath, args) => {
-						const result = await collectToolProcess(search.spawnProcess, fdPath, args);
+					runFd: async (fdPath, args, signal) => {
+						const result = await collectToolProcess(search.spawnProcess, fdPath, args, signal);
 						return { status: result.code, stdout: result.stdout, stderr: result.stderr };
 					},
 				},
@@ -159,6 +156,9 @@ export function createSshCodingToolEnvironment(options: SshCodingToolEnvironment
 		backgroundService,
 		// 连接的生命周期由连接管理器按主机持有，会话结束不该把它关掉——同一台主机上
 		// 的其它会话还在用同一条 ControlMaster。这里只收掉本会话自己的后台任务。
-		dispose: () => backgroundService.dispose(),
+		dispose() {
+			reads.dispose();
+			backgroundService.dispose();
+		},
 	};
 }

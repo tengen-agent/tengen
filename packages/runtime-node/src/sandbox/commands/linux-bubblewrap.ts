@@ -371,6 +371,7 @@ export function createLinuxBubblewrapCommandOperations(
 		exec: (command, cwd, { onData, signal, timeout, env }) =>
 			new Promise<{ exitCode: number | null }>((resolve, reject) => {
 				if (!existsSync(cwd)) return reject(new Error(`Working directory does not exist: ${cwd}`));
+				const readOnlyRoots = existingSessionReadOnlyRoots(options.readOnlyRoots);
 				const tengenCliShim = createTengenCliShim(env);
 				const args = buildLinuxSandboxArgs(
 					command,
@@ -379,7 +380,7 @@ export function createLinuxBubblewrapCommandOperations(
 					env,
 					getSandboxShellGrant(cwd),
 					tengenCliShim?.hostPath,
-					{ readOnlyRoots: existingSessionReadOnlyRoots(options.readOnlyRoots) },
+					{ readOnlyRoots },
 				);
 				const child = spawn(bubblewrapPath, args, { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
 				let timedOut = false;

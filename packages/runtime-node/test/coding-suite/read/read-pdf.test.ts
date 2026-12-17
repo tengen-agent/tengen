@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { link, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+	createNodeFileReadSession,
 	createReadTool,
 	type DesktopCommandPort,
 	type DesktopCommandResult,
@@ -112,6 +113,70 @@ describe("read PDF branch", () => {
 	const textOf = (result: Awaited<ReturnType<typeof run>>) =>
 		result.content.map((part) => (part.type === "text" ? part.text : `<${part.type}>`)).join("\n");
 
+	it("PDF 渲染占用本会话资源直到清理结束，排队的读取可取消", async () => {
+		const session = createNodeFileReadSession({ cwd: dir, sessionId: "s" });
+		let markStarted!: () => void;
+		let release!: () => void;
+		const started = new Promise<void>((resolve) => {
+			markStarted = resolve;
+		});
+		const finish = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const desktop = createFakeDesktop({
+			totalPages: 1,
+			async onRun() {
+				if (desktop.calls.length === 4) markStarted();
+				await finish;
+			},
+		});
+		const tool = createReadTool(dir, { ...session.fullAccess, desktop, pdfTempDirectory: tempRoot });
+		const active = Promise.all(Array.from({ length: 4 }, () => run(tool, {})));
+		const controller = new AbortController();
+		try {
+			await started;
+			const queued = Array.from({ length: 17 }, () => session.prepareRead(pdfPath, dir, "s", controller.signal));
+			try {
+				await expect(Promise.race(queued)).rejects.toMatchObject({ details: { code: "read_busy" } });
+			} finally {
+				controller.abort();
+				await Promise.allSettled(queued);
+			}
+		} finally {
+			release();
+			await active;
+			session.dispose();
+		}
+		expect(readdirSync(tempRoot)).toEqual([]);
+	});
+
+	it("渲染期间失去沙箱许可时不交付页面", async () => {
+		const session = createNodeFileReadSession({ cwd: dir, sessionId: "s" });
+		let allowed = true;
+		const desktop = createFakeDesktop({
+			totalPages: 1,
+			async onRun() {
+				allowed = false;
+			},
+		});
+		const tool = createReadTool(dir, { ...session.sandbox, desktop, pdfTempDirectory: tempRoot });
+		try {
+			const prepared = await session.prepareRead(pdfPath, dir, "s", new AbortController().signal);
+			await expect(
+				prepared.run(
+					() => run(tool, {}),
+					() => allowed,
+				),
+			).rejects.toMatchObject({
+				details: { code: "read_permission_denied" },
+			});
+			expect(desktop.calls).toHaveLength(1);
+			expect(readdirSync(tempRoot)).toEqual([]);
+		} finally {
+			session.dispose();
+		}
+	});
+
 	it("returns the first 10 pages by default with a footer for the rest", async () => {
 		const desktop = createFakeDesktop({ totalPages: 25 });
 		const text = textOf(await run(createTool(desktop), {}));
@@ -150,6 +215,40 @@ describe("read PDF branch", () => {
 		const image = result.content.find((part) => part.type === "image");
 		expect(image).toMatchObject({ mimeType: "image/png", data: PNG_BYTES.toString("base64") });
 	});
+
+	it.each(["output", "page", "symlink", "hardlink"])(
+		"refuses a PDF %s outside the invocation's private outputs",
+		async (kind) => {
+			const foreign = join(dir, "unrelated.png");
+			await writeFile(foreign, PNG_BYTES);
+			const desktop: DesktopCommandPort = {
+				locate: async () => ({ path: "/fake/Tengen" }),
+				async run(_executable, args) {
+					const output = kind === "output" ? join(dir, "other.json") : args[args.indexOf("--output") + 1];
+					const pages = args[args.indexOf("--render-scanned") + 1];
+					mkdirSync(pages, { recursive: true });
+					const image = kind === "page" ? foreign : join(pages, "page-1.png");
+					if (kind === "symlink") await symlink(foreign, image);
+					if (kind === "hardlink") await link(foreign, image);
+					if (kind === "output") await writeFile(image, PNG_BYTES);
+					await writeFile(
+						output,
+						JSON.stringify({
+							version: 1,
+							meta: { totalPages: 1 },
+							pages: [{ page: 1, source: "image", text: "", width: 1, height: 1, image }],
+						}),
+					);
+					return { code: 0, stderr: "", stdout: JSON.stringify({ ok: true, output }) };
+				},
+			};
+			await expect(run(createTool(desktop), {})).rejects.toMatchObject({
+				details: { code: "read_pdf_failed", retryable: false },
+			});
+			expect(readdirSync(tempRoot)).toEqual([]);
+			expect(await readFile(foreign)).toEqual(PNG_BYTES);
+		},
+	);
 
 	it("rejects bad or oversized pages arguments with actionable errors", async () => {
 		const desktop = createFakeDesktop({ totalPages: 50 });

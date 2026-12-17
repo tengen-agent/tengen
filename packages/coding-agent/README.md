@@ -113,6 +113,8 @@ Host request
 同一 Turn 的后续模型调用只观察该 Turn 自己产生的消息、工具结果与局部激活状态，不重新读取外部最新目录。
 运行时注册或移除能力不会要求重建整个 Session，也不会改变已经开始的 Turn；新状态从下一 Turn 生效。
 
+`write`、`edit` 由会话执行宿主独占。插件可以按原策略激活或禁用它们，但插件、Extension、SDK 或会话私有工具的同名定义不会接管执行，宿主不可用时也不例外。自定义写工具需使用独立名称，并通过已授权的文件能力提交。会话写许可只适用于本次授权的文件对象；同名文件被替换后需重新确认。
+
 ## 多主 Agent 基座接入
 
 生产 `createCodingAgentRuntimeComposition()` 已通过 `RuntimeHost.agents` 创建真正的 Coding Agent

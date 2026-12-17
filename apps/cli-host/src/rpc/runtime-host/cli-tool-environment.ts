@@ -11,6 +11,7 @@ import { CONFIG_DIR_NAME, getKnowledgeDir, getUserSkillsDir } from "@tengen/codi
 import { CODING_AGENT_READ_TOOL_OPTIONS } from "@tengen/coding-agent/host";
 import type { SettingsRuntime } from "@tengen/coding-agent/settings";
 import {
+	createNodeFileReadSession,
 	createNodeFileToolRegistrations,
 	createNodeHostCodingToolEnvironment,
 	createNodeHostSessionCommandEnvironment,
@@ -57,14 +58,20 @@ export function createCliCodingAgentSessionExecutionEnvironmentFactory(
 			cwd: context.cwd,
 			resolveShell: host.resolveShell,
 			environment: host.environment,
-			sessionEnvironment: createCodingAgentSessionCommandEnvironment(context.sessionId, context.env),
+			get sessionEnvironment() {
+				return createCodingAgentSessionCommandEnvironment(
+					context.readSessionId?.() ?? context.sessionId,
+					context.env,
+				);
+			},
 			protectedDirectories: host.protectedCommandDirectories,
-			taskStore: createCliBackgroundTaskStorage(host.agentDir).forSession(context.sessionId),
+			taskStore: createCliBackgroundTaskStorage(host.agentDir).forSession(context.sessionId, context.readSessionId),
 		});
-		const sessionReadOnlyRoots = resolveCliSessionReadOnlyRoots(host.agentDir, context.sessionId);
+		const readSession = createNodeFileReadSession(context);
 		return {
 			registrations: [
 				...createNodeFileToolRegistrations({
+					readSession,
 					cwd: context.cwd,
 					editPathPolicy: host.editPathPolicy,
 					writePathPolicy: host.writePathPolicy,
@@ -78,6 +85,7 @@ export function createCliCodingAgentSessionExecutionEnvironmentFactory(
 				createToolSet: (sandboxOptions) =>
 					createNodeSandboxCodingToolEnvironment({
 						...sandboxOptions,
+						readSession,
 						cwd: context.cwd,
 						resolveShell: () => host.resolveShell(true),
 						environment: command.commandEnvironment,
@@ -86,10 +94,18 @@ export function createCliCodingAgentSessionExecutionEnvironmentFactory(
 						writePathPolicy: host.writePathPolicy,
 						configurationSource: context.configurationSource,
 						readOptions: CODING_AGENT_READ_TOOL_OPTIONS,
-						sessionReadOnlyRoots,
+						get sessionReadOnlyRoots() {
+							return resolveCliSessionReadOnlyRoots(
+								host.agentDir,
+								context.readSessionId?.() ?? context.sessionId,
+							);
+						},
 					}),
 			},
-			dispose: () => command.dispose(),
+			dispose() {
+				readSession.dispose();
+				command.dispose();
+			},
 		};
 	};
 }
@@ -99,6 +115,7 @@ function createCliNodeToolHost(
 	configuredAgentDir: string | undefined,
 	options: CliCodingAgentToolEnvironmentOptions,
 ) {
+	if (/^ssh:\/\//i.test(cwd)) throw new Error("CLI does not support SSH workspaces");
 	const agentDir = configuredAgentDir ?? options.agentDir;
 	const settingsPath = join(agentDir, "settings.json");
 	const toolsDirectory = join(agentDir, "bin");
