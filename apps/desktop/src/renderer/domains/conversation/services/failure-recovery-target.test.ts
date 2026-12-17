@@ -9,16 +9,31 @@ const user = (id: string, deliveryPhase: "pending" | "completed" | "failed" = "c
 const reply = (id: string, blocks: ContentBlock[]) => createConversationAgentMessage({ id, blocks, phase: "failed" });
 
 describe("resolveFailureRecoveryTarget", () => {
-	it("offers the failed-send mark on the prompt when the request failed before any reply", () => {
-		expect(resolveFailureRecoveryTarget([user("u1"), reply("a1", [error("e1")])])).toEqual({
-			kind: "user-message",
-			id: "u1",
+	it.each([
+		"server",
+		"network",
+		"rate_limit",
+		"auth",
+		"quota",
+		"gateway",
+		"gateway_timeout",
+		"upstream",
+		"timeout",
+		"protocol",
+		"unknown",
+	] as const)("首个响应前 %s 错误同时提供卡片与消息入口，不以自动重试资格为限", (kind) => {
+		const failure = { ...error("e1"), kind, details: { retryable: false } };
+		expect(resolveFailureRecoveryTarget([user("u1"), reply("a1", [failure])])).toEqual({
+			errorBlockId: "e1",
+			promptId: "u1",
+			showPromptMark: true,
+			action: "resume",
 		});
 	});
 
 	it("offers resume on the error card when the reply did work before failing", () => {
 		const items = [user("u1"), reply("a1", [{ type: "text", id: "t1", text: "Reading files" }, error("e1")])];
-		expect(resolveFailureRecoveryTarget(items)).toEqual({ kind: "error-block", id: "e1" });
+		expect(resolveFailureRecoveryTarget(items)).toMatchObject({ errorBlockId: "e1", showPromptMark: false });
 	});
 
 	it("counts work in an earlier segment of the same reply", () => {
@@ -27,12 +42,12 @@ describe("resolveFailureRecoveryTarget", () => {
 			reply("a1", [{ type: "text", id: "t1", text: "Step one" }]),
 			reply("a2", [error("e2")]),
 		];
-		expect(resolveFailureRecoveryTarget(items)).toEqual({ kind: "error-block", id: "e2" });
+		expect(resolveFailureRecoveryTarget(items)).toMatchObject({ errorBlockId: "e2", showPromptMark: false });
 	});
 
 	it("offers only the last of several error cards", () => {
 		const items = [user("u1"), reply("a1", [{ type: "text", id: "t1", text: "x" }, error("e1"), error("e2")])];
-		expect(resolveFailureRecoveryTarget(items)).toEqual({ kind: "error-block", id: "e2" });
+		expect(resolveFailureRecoveryTarget(items)).toMatchObject({ errorBlockId: "e2", showPromptMark: false });
 	});
 
 	it("offers nothing once the conversation moved on or the reply was stopped", () => {
@@ -58,13 +73,25 @@ describe("resolveFailureRecoveryTarget", () => {
 		expect(resolveFailureRecoveryTarget([reply("a1", [error("e1")])])).toBeNull();
 	});
 
-	it("compares targets by kind and id", () => {
-		expect(sameFailureRecoveryTarget({ kind: "error-block", id: "e1" }, { kind: "error-block", id: "e1" })).toBe(
-			true,
-		);
-		expect(sameFailureRecoveryTarget({ kind: "error-block", id: "u1" }, { kind: "user-message", id: "u1" })).toBe(
-			false,
-		);
+	it("未投递的输入只能重发与错误关联的原消息，不可恢复上一轮", () => {
+		const failure = { ...error("e1"), localFailure: { failedPromptId: "u1" } };
+		const failed = reply("a1", [failure]);
+		expect(resolveFailureRecoveryTarget([user("u1", "failed"), failed])).toMatchObject({
+			promptId: "u1",
+			errorBlockId: "e1",
+			action: "resend",
+			showPromptMark: false,
+		});
+		expect(resolveFailureRecoveryTarget([user("u2", "failed"), failed])).toBeNull();
+		expect(resolveFailureRecoveryTarget([user("u1"), failed])).toBeNull();
+	});
+
+	it("比较恢复目标时区分不同消息和同一消息上的不同失败", () => {
+		const target = resolveFailureRecoveryTarget([user("u1"), reply("a1", [error("e1")])]);
+		if (!target) throw new Error("missing target");
+		expect(sameFailureRecoveryTarget(target, { ...target })).toBe(true);
+		expect(sameFailureRecoveryTarget(target, { ...target, errorBlockId: "e2" })).toBe(false);
+		expect(sameFailureRecoveryTarget(target, { ...target, promptId: "u2" })).toBe(false);
 		expect(sameFailureRecoveryTarget(null, null)).toBe(true);
 	});
 });

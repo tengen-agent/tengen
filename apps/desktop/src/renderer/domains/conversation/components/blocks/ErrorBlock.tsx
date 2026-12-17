@@ -71,7 +71,10 @@ export function ErrorBlockView({ block, exportMode = false }: ErrorBlockProps): 
 					? {
 							label: t("messageList.errorBlock.resume"),
 							pendingLabel: t("messageList.errorBlock.resuming"),
-							title: t("messageList.errorBlock.resumeTitle"),
+							title: recovery.disabled
+								? t(recovery.busy ? "messageList.errorBlock.resumeBusy" : "messageList.errorBlock.resumeUnavailable")
+								: t("messageList.errorBlock.resumeTitle"),
+							disabled: recovery.disabled,
 							pending: recovery.pending,
 							onClick: recovery.run,
 						}

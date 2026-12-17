@@ -79,6 +79,7 @@ import {
 	takeStagedPendingSessionSend,
 } from "../services/staged-new-session-send";
 import { stopConversationTurn } from "../services/stop-conversation-turn";
+import { reportUndeliveredPrompt } from "./failed-prompt-resend";
 
 interface SessionMessageSenderOptions {
 	bumpSuggestionToken: (runtimeId: string) => void;
@@ -596,39 +597,33 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 					}
 					return { status: "failed", error: { message } };
 				}
-				try {
-					// The batch resume contract accepts text only, so captures cannot be resumed safely.
-					const legacyText = attachments.length
-						? `${attachments.map((attachment) => pathTokenText(attachment.path)).join("\n")}\n${text}`
-						: text;
-					await window.tengen.batchTasks.resumeTaskWithText(pausedBatch.projectId, pausedBatch.taskId, legacyText);
-					// The resumed Turn appends this text under its own message id; the bubble
-					// is shown again from that durable message instead of being matched by text.
-					if (optimisticUserMsgId) {
-						dispatchConversationFeed({
-							type: "user.discarded",
-							runtimeId: session.runtimeId,
-							id: optimisticUserMsgId,
-						});
+				const legacyText = attachments.length
+					? `${attachments.map((attachment) => pathTokenText(attachment.path)).join("\n")}\n${text}`
+					: text;
+				const resumeBatch = async (): Promise<void> => {
+					try {
+						await window.tengen.batchTasks.resumeTaskWithText(
+							pausedBatch.projectId,
+							pausedBatch.taskId,
+							legacyText,
+						);
+						// The resumed Turn appends this text under its own message id; the bubble
+						// is shown again from that durable message instead of being matched by text.
+						if (optimisticUserMsgId) {
+							dispatchConversationFeed({
+								type: "user.discarded",
+								runtimeId: session.runtimeId,
+								id: optimisticUserMsgId,
+							});
+						}
+					} catch (err) {
+						const message = err instanceof Error ? err.message : String(err);
+						console.error("[useSessionManager.sendMessage] resumeTaskWithText rejected:", err);
+						reportUndeliveredPrompt(session.runtimeId, optimisticUserMsgId, message, resumeBatch);
 					}
-				} catch (err) {
-					const message = err instanceof Error ? err.message : String(err);
-					console.error("[useSessionManager.sendMessage] resumeTaskWithText rejected:", err);
-					if (optimisticUserMsgId) {
-						dispatchConversationFeed({
-							type: "user.failed",
-							runtimeId: session.runtimeId,
-							id: optimisticUserMsgId,
-						});
-					}
-					dispatchConversationFeed({
-						type: "error.appended",
-						runtimeId: session.runtimeId,
-						message,
-						timestamp: Date.now(),
-					});
-				}
-				await loadSessions(session.cwd);
+					await loadSessions(session.cwd);
+				};
+				await resumeBatch();
 				return;
 			}
 
@@ -783,123 +778,126 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 			// 空闲时 kernel 忽略该字段直接开 turn。即便 isStreamingAtom 与主进程真实状态
 			// 失步，最坏结果也是入队而非 SESSION_BUSY 丢消息。
 			promptReq.streamingBehavior = options?.streamingBehavior ?? "followUp";
-			let sendResult: SendMessageResult | undefined;
-			try {
-				if (prePromptAbort.signal.aborted) return;
-				if (stagedInput) {
-					getDefaultStore().set(pendingSessionSendAtom, null);
-					dispatchConversationFeed({ type: "turn.pending", startedAt: Date.now() });
-					didSetStreamingForSend = true;
-					setActiveSessionStreaming(true);
-				}
-				perfSendMark("await-plugin-host", interactionId);
-				// 只等首次激活：热重载期间旧工具注册仍有效（last-known-good），
-				// 不再让插件集合变化把每次发送挡住最长 5 秒。
-				await waitForPluginHostReadyOrAbort(prePromptAbort.signal);
-				if (prePromptAbort.signal.aborted) return;
-				unregisterPrePromptAbort();
-				perfSendMark("prompt-ipc-start", interactionId);
-				capturePreparation?.[Symbol.dispose]();
-				const promptPromise = window.tengen.session.prompt(
-					session.runtimeId,
-					promptReq,
-					interactionId ? { interactionId } : undefined,
-				);
-				perfSendComplete("prompt-dispatched", interactionId);
-				const outcome = await promptPromise;
-				perfSendMark("prompt-ipc-end", interactionId);
-				if (outcome?.status === "queued") {
-					if (optimisticUserMsgId) {
-						// 以为空闲实则已在跑：消息已入 kernel 队列，撤掉抢先的乐观气泡，
-						// 待 Kernel 追加同一 id 的消息时重新上屏，保证顺序与模型可见一致。
+			// 重发只复用已封装的请求与回执处理，不再消费编辑器、图片缓存或一次性插件附件。
+			const submit = async (resending = false): Promise<SendMessageResult | undefined> => {
+				let sendResult: SendMessageResult | undefined;
+				try {
+					if (!resending) {
+						if (prePromptAbort.signal.aborted) return;
+						if (stagedInput) {
+							getDefaultStore().set(pendingSessionSendAtom, null);
+							dispatchConversationFeed({ type: "turn.pending", startedAt: Date.now() });
+							didSetStreamingForSend = true;
+							setActiveSessionStreaming(true);
+						}
+						perfSendMark("await-plugin-host", interactionId);
+						// 只等首次激活：热重载期间旧工具注册仍有效（last-known-good），
+						// 不再让插件集合变化把每次发送挡住最长 5 秒。
+						await waitForPluginHostReadyOrAbort(prePromptAbort.signal);
+						if (prePromptAbort.signal.aborted) return;
+						unregisterPrePromptAbort();
+						perfSendMark("prompt-ipc-start", interactionId);
+						capturePreparation?.[Symbol.dispose]();
+					}
+					const promptPromise = window.tengen.session.prompt(
+						session.runtimeId,
+						promptReq,
+						!resending && interactionId ? { interactionId } : undefined,
+					);
+					if (!resending) perfSendComplete("prompt-dispatched", interactionId);
+					const outcome = await promptPromise;
+					if (!resending) perfSendMark("prompt-ipc-end", interactionId);
+					if (
+						outcome &&
+						(outcome.status === "failed" || (resending && outcome.status === "completed")) &&
+						outcome.turnId &&
+						optimisticUserMsgId &&
+						!store.get(conversationFeedAtom).durableIds.has(optimisticUserMsgId)
+					) {
+						// 服务端已接收原输入，即使确认事件延迟，也不能再次作为未送达重发。
 						dispatchConversationFeed({
-							type: "user.deferred",
+							type: "user.updated",
 							runtimeId: session.runtimeId,
 							id: optimisticUserMsgId,
+							patch: { deliveryPhase: "completed" },
 						});
 					}
-					sendResult = { status: "queued", queueItemId: outcome.queueItemId };
-				} else if (outcome?.status === "cancelled") {
-					// 未携带 turnId 说明在 Turn 真正落盘开始前即被停止，既不会有 conversation.turn.cancelled
-					// 事件，消息也不在持久化历史中；立即撤下未落盘气泡/草稿、结束流式态，并在输入框为空时还原原文。
-					if (!outcome.turnId) {
-						const cancelledMessageId = optimisticUserMsgId ?? hiddenOptimisticMessageId;
-						activeOptimisticMessageId = cancelledMessageId;
-						cleanupPreCommitCancellation(cancelledMessageId ? createUserSnapshot(cancelledMessageId) : undefined);
+					if (outcome?.status === "queued") {
+						if (optimisticUserMsgId) {
+							// 以为空闲实则已在跑：消息已入 kernel 队列，撤掉抢先的乐观气泡，
+							// 待 Kernel 追加同一 id 的消息时重新上屏，保证顺序与模型可见一致。
+							dispatchConversationFeed({
+								type: "user.deferred",
+								runtimeId: session.runtimeId,
+								id: optimisticUserMsgId,
+							});
+						}
+						sendResult = { status: "queued", queueItemId: outcome.queueItemId };
+					} else if (outcome?.status === "cancelled") {
+						// 未携带 turnId 说明在 Turn 真正落盘开始前即被停止，既不会有 conversation.turn.cancelled
+						// 事件，消息也不在持久化历史中；立即撤下未落盘气泡/草稿、结束流式态，并在输入框为空时还原原文。
+						if (!outcome.turnId) {
+							const cancelledMessageId = optimisticUserMsgId ?? hiddenOptimisticMessageId;
+							activeOptimisticMessageId = cancelledMessageId;
+							cleanupPreCommitCancellation(
+								cancelledMessageId ? createUserSnapshot(cancelledMessageId) : undefined,
+							);
+						}
+						return undefined;
+					} else if (outcome?.status === "failed") {
+						// 已开启 Turn 的排队输入会留在历史里，只有确认未投递的拒绝才交回编辑器。
+						if (hiddenOptimisticMessageId && !outcome.turnId) recoverQueuedSend(hiddenOptimisticMessageId);
+						const message =
+							outcome.error?.message?.trim() || i18n.t("chat:messageList.errorBlock.kinds.unknown.title");
+						const details = toChatErrorDetails(outcome.error);
+						if (outcome.turnId) {
+							// 即使终态事件延迟或丢失，也需展示回执中的错误；事件到达后按 turnId 合并。
+							dispatchConversationFeed({
+								type: "error.appended",
+								runtimeId: session.runtimeId,
+								message,
+								timestamp: Date.now(),
+								turnId: outcome.turnId,
+								details,
+							});
+						} else {
+							reportUndeliveredPrompt(
+								session.runtimeId,
+								optimisticUserMsgId,
+								message,
+								() => submit(true),
+								details,
+							);
+						}
+						if (store.get(activeSessionAtom)?.runtimeId === session.runtimeId) {
+							setActiveSessionStreaming(false);
+							setRetryProgress(null);
+						}
+						sendResult = { status: "failed", error: { message } };
+					} else {
+						sendResult = { status: "sent" };
 					}
-					return undefined;
-				} else if (outcome?.status === "failed") {
-					// 带 turnId 说明这一轮已收下这条消息、它会留在历史里（同下方 user.failed 的判断）；
-					// 再还原回输入框会让用户重发出第二条。只有没开成一轮的拒绝才找回。
-					if (hiddenOptimisticMessageId && !outcome.turnId) recoverQueuedSend(hiddenOptimisticMessageId);
-					if (optimisticUserMsgId && !outcome.turnId) {
-						dispatchConversationFeed({
-							type: "user.failed",
-							runtimeId: session.runtimeId,
-							id: optimisticUserMsgId,
-						});
+				} catch (err) {
+					if (hiddenOptimisticMessageId) recoverQueuedSend(hiddenOptimisticMessageId);
+					const message = err instanceof Error ? err.message : String(err);
+					console.error("[useSessionManager.sendMessage] prompt rejected:", err);
+					// IPC 拒绝没有 Turn 收尾事件，和 Runtime 上报的同一错误合并后保留原始请求。
+					reportUndeliveredPrompt(session.runtimeId, optimisticUserMsgId, message, () => submit(true));
+					if (!streaming && store.get(activeSessionAtom)?.runtimeId === session.runtimeId) {
+						setActiveSessionStreaming(false);
+						setRetryProgress(null);
 					}
-					// A terminal failure is a normal prompt receipt, not a rejected IPC call.
-					// Render it here as the authoritative fallback when the event stream is
-					// delayed or lost. The feed merges the later error event by turnId.
-					const message =
-						outcome.error?.message?.trim() || i18n.t("chat:messageList.errorBlock.kinds.unknown.title");
-					dispatchConversationFeed({
-						type: "error.appended",
-						runtimeId: session.runtimeId,
-						message,
-						timestamp: Date.now(),
-						...(outcome.turnId ? { turnId: outcome.turnId } : {}),
-						details: toChatErrorDetails(outcome.error),
-					});
-					setActiveSessionStreaming(false);
-					setRetryProgress(null);
 					sendResult = { status: "failed", error: { message } };
-				} else {
-					sendResult = { status: "sent" };
 				}
-			} catch (err) {
-				if (hiddenOptimisticMessageId) recoverQueuedSend(hiddenOptimisticMessageId);
-				// The rejected send never reached the Runtime; it must not come back as unconfirmed.
-				if (optimisticUserMsgId) {
-					dispatchConversationFeed({
-						type: "user.failed",
-						runtimeId: session.runtimeId,
-						id: optimisticUserMsgId,
-					});
-				}
-				// RuntimeHost.prompt 现在会先把 prompt 期同步抛错（"No model
-				// selected" / "No API key found" / "Agent is already processing"
-				// 等）转换成 error 事件广播给所有订阅者，再把异常向上抛——所以
-				// 正常情况下这里 catch 到的时候 chat 里已经多了一条 error block。
-				// 但保留这层兜底是因为：(1) 旧版 RuntimeHost 或其它 host 实现未
-				// 必有合成事件机制；(2) IPC 链路自身（preload / electron）出错
-				// 时不会经过 RuntimeHost。任何 reject 在这里直接落成一条 error
-				// 气泡，杜绝「按了发送但屏幕完全没反应」的死寂体验。
-				const message = err instanceof Error ? err.message : String(err);
-				console.error("[useSessionManager.sendMessage] prompt rejected:", err);
-				// The feed shows a failure reported by both this rejection and its error event once.
-				dispatchConversationFeed({
-					type: "error.appended",
-					runtimeId: session.runtimeId,
-					message,
-					timestamp: Date.now(),
+				// ADR-0007：归一回项目根 bucket，否则「对话」session 刷的是没用的子目录桶，
+				// 侧边栏默认列表（挂在根 bucket）拿不到这一轮的对账更新。
+				void loadSessions(conversationBucketCwd(session.cwd, defaultConversationCwdRef.current)).catch((err) => {
+					console.warn("[useSessionManager.sendMessage] background session list refresh failed", err);
 				});
-				// 被拒绝的 prompt 没有开启 turn，也就不会有 agent_end 来收尾。本次发送开启的
-				// 流式态（新会话暂存发送会抢先置为 true）必须在这里退出，否则界面一直“处理中”，
-				// 停止按钮对着一个并不存在的 turn 调 abort，永远停不下来。
-				if (!streaming) {
-					setActiveSessionStreaming(false);
-					setRetryProgress(null);
-				}
-				sendResult = { status: "failed", error: { message } };
-			}
-			// ADR-0007：归一回项目根 bucket，否则「对话」session 刷的是没用的子目录桶，
-			// 侧边栏默认列表（挂在根 bucket）拿不到这一轮的对账更新。
-			void loadSessions(conversationBucketCwd(session.cwd, defaultConversationCwdRef.current)).catch((err) => {
-				console.warn("[useSessionManager.sendMessage] background session list refresh failed", err);
-			});
-			return sendResult;
+				return sendResult;
+			};
+			// 在 using 清理发送取消句柄前等待首次投递（可能尚在等插件就绪）。
+			return await submit();
 		},
 		[
 			// 输入文本调用时读 store，其余输入相关值读 ref，不再入依赖，保证

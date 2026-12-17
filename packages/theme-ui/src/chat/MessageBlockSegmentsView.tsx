@@ -130,6 +130,8 @@ export interface ErrorBlockViewProps {
 		label: string;
 		pendingLabel: string;
 		title?: string;
+		/** 不可用时仍显示正常文案，title 可说明禁用原因。 */
+		disabled?: boolean;
 		pending: boolean;
 		onClick: () => void;
 	};
@@ -202,11 +204,11 @@ export function ErrorBlockView({
 					<button
 						type="button"
 						onClick={primaryAction.onClick}
-						disabled={primaryAction.pending}
+						disabled={primaryAction.pending || primaryAction.disabled}
 						aria-busy={primaryAction.pending || undefined}
 						title={primaryAction.title}
 						data-error-primary-action=""
-						className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-border/60 bg-background/60 px-2.5 text-[12px] font-medium text-foreground/80 transition-colors hover:border-border hover:bg-muted/70 hover:text-foreground disabled:pointer-events-none disabled:opacity-60"
+						className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-border/60 bg-background/60 px-2.5 text-[12px] font-medium text-foreground/80 transition-colors enabled:hover:border-border enabled:hover:bg-muted/70 enabled:hover:text-foreground disabled:opacity-60"
 					>
 						<span
 							className={`h-3.5 w-3.5 ${primaryAction.pending ? "icon-[mdi--loading] animate-spin" : "icon-[mdi--play-outline]"}`}

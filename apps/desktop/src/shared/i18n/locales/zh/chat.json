@@ -941,6 +941,8 @@
 			"resume": "恢复",
 			"resuming": "正在恢复…",
 			"resumeTitle": "从中断的位置继续",
+			"resumeBusy": "当前任务尚未结束，请稍后再试。",
+			"resumeUnavailable": "只能恢复当前会话中最近一次未完成的请求。",
 			"retriedNote": "已自动重试 {{count}} 次",
 			"repeatedNote": "重复出现 {{count}} 次",
 			"diagnostic": {
@@ -957,8 +959,8 @@
 				"transport": "请求传输方式：{{value}}",
 				"duration": "本次请求耗时：{{value}} ms",
 				"firstEvent": "首个流事件等待时间：{{value}} ms",
-				"retryable": "可重试：是",
-				"notRetryable": "可重试：否",
+				"retryable": "适合自动重试：是",
+				"notRetryable": "适合自动重试：否",
 				"attempts": "实际自动重试次数：{{value}}",
 				"location": {
 					"gateway": "故障位置：模型网关",
@@ -978,7 +980,7 @@
 			"kinds": {
 				"rate_limit": {
 					"title": "请求太频繁了",
-					"hint": "稍等片刻再发一次就好。"
+					"hint": "请稍等片刻后重试。"
 				},
 				"quota": {
 					"title": "当前额度已用完",
@@ -987,7 +989,7 @@
 				},
 				"network": {
 					"title": "网络没连上",
-					"hint": "检查一下网络或代理，然后重新发送。"
+					"hint": "检查网络或代理后，点击「恢复」继续。"
 				},
 				"auth": {
 					"title": "模型密钥无效或已过期",
@@ -1020,7 +1022,7 @@
 				},
 				"unknown": {
 					"title": "本次回复中断了",
-					"hint": "可以重新发送试试；反复出现的话把详情复制给我们。"
+					"hint": "请重试。如果问题持续，请复制错误详情反馈。"
 				}
 			}
 		},
