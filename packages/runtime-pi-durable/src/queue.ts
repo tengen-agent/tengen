@@ -13,6 +13,7 @@ import { type InputModes, unsupported } from "./ports.js";
 import { turn } from "./projection.js";
 
 export class Queue implements RuntimeSessionQueueController {
+	readonly queuePersistence = "backend";
 	intent?: Intent;
 	private paused = false;
 	private items: { id: SubmissionId; behavior: "steer" | "followUp"; displayText: string }[] = [];

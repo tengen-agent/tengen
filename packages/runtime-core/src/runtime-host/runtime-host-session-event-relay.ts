@@ -63,7 +63,7 @@ export class RuntimeHostSessionEventRelay {
 			this.options.synchronizeSessionIdentity(sessionKey, handle);
 			this.observeSessionError(event);
 			this.observeSessionCompaction(event);
-			if (event.type === "queue.changed") {
+			if (event.type === "queue.changed" && handle.queueController?.queuePersistence !== "backend") {
 				this.options.queueSidecar.persist(handle.lifecycle.sessionPath, event);
 			}
 			recordTurnReplay(buffer, event);

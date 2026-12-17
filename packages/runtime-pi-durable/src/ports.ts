@@ -54,7 +54,12 @@ export function assemble(session: DurableSession, dispose: () => Promise<void>):
 			},
 		},
 		modelView: model,
-		modelController: model,
+		modelController: {
+			modelRestoration: "backend",
+			selectModel: (key, strategy) => session.selectModel(key, strategy),
+			setThinkingLevel: (level) => model.setThinkingLevel(level),
+			refreshAuth: (token) => model.refreshAuth(token),
+		},
 		executionController: {
 			isBusy: () => session.busy,
 			reconfigure(update) {

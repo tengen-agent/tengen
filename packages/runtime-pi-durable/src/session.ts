@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import {
+	type RuntimeModelSelectionStrategy,
 	type RuntimeSessionTurnControl,
 	type RuntimeTurnPrompt,
 	type RuntimeTurnPromptOutcome,
@@ -56,6 +57,7 @@ export class DurableSession implements RuntimeSessionTurnControl {
 	private storage?: Storage;
 	private observer?: CommitObservation;
 	private closing = false;
+	private retryStorageClose = false;
 	private failure?: Error;
 	private idlePriority?: SubmissionId;
 
@@ -74,7 +76,7 @@ export class DurableSession implements RuntimeSessionTurnControl {
 		this.compaction = new Compaction(this);
 	}
 
-	async open(existing: boolean) {
+	async open(existing: boolean, requestedModel?: string) {
 		const { binding, bridge } = this;
 		const storage = await openNodeSqliteStorage(this.path);
 		this.storage = storage;
@@ -103,7 +105,14 @@ export class DurableSession implements RuntimeSessionTurnControl {
 			init: async (tx, id) => {
 				if (existing) throw new Error("Missing Durable root");
 				const { sessionId, agentId, cwd, revision } = binding;
-				Object.assign(await tx.doc(owner, id), { sessionId, agentId, cwd, revision, createdAt: Date.now() });
+				Object.assign(await tx.doc(owner, id), {
+					sessionId,
+					agentId,
+					cwd,
+					revision,
+					createdAt: Date.now(),
+					defaultModelKey: this.currentModelKey(),
+				});
 				await tx.doc(controls, id);
 			},
 		});
@@ -116,6 +125,15 @@ export class DurableSession implements RuntimeSessionTurnControl {
 			() => bridge.contextWindow,
 		);
 		await verifyRecovery(this.root, records);
+		// 临时模型只出现在执行记录中；恢复时不从最后一条助手消息猜测默认模型。
+		if (requestedModel !== undefined) {
+			await this.selectModel(requestedModel, "if-changed");
+		} else if (existing) {
+			const saved = await this.harness.snapshot(owner, this.root.id, ctx);
+			if (saved?.defaultModelKey !== undefined && saved.defaultModelKey !== this.currentModelKey()) {
+				await this.applyModel(saved.defaultModelKey, "if-changed");
+			}
+		}
 		await this.queue.refresh(this.harness, this.root);
 		this.observer = this.harness.observeCommits({
 			advance: (publication) => {
@@ -141,6 +159,32 @@ export class DurableSession implements RuntimeSessionTurnControl {
 				if (!this.closing) this.fail("storage_failed");
 			},
 		});
+	}
+
+	private currentModelKey(): string {
+		const model = this.binding.model.readCurrentModel();
+		if (!model) throw new Error("Missing Durable session model");
+		return `${model.provider}/${model.id}`;
+	}
+
+	private async applyModel(key: string, strategy: RuntimeModelSelectionStrategy) {
+		try {
+			await this.binding.model.selectModel(key, strategy);
+		} catch {
+			// 目录与凭证解析器的原始异常可能携带认证材料，不越过宿主边界。
+			throw new Error("Durable model or credential unavailable");
+		}
+	}
+
+	async selectModel(key: string, strategy: RuntimeModelSelectionStrategy) {
+		this.assertOpen();
+		await this.applyModel(key, strategy);
+		this.assertOpen();
+		await this.root.commit(async (tx) => {
+			// 目录解析可能乱序返回；只保存 RuntimeModel 最终接受的选择。
+			const state = await tx.doc(owner, this.root.id);
+			state.defaultModelKey = this.currentModelKey();
+		}, ctx);
 	}
 
 	private fail(code: string) {
@@ -177,7 +221,9 @@ export class DurableSession implements RuntimeSessionTurnControl {
 		return "requested" as const;
 	}
 
-	async close() {
+	/** 只执行一次取消和退订。即使取消报错，仍需独立确认存储关闭。 */
+	async stop() {
+		if (this.closing) return;
 		this.closing = true;
 		this.bridge.cancelPreparation();
 		try {
@@ -190,10 +236,22 @@ export class DurableSession implements RuntimeSessionTurnControl {
 			this.observer?.detach();
 			this.events.close();
 			this.bridge.end(true);
-			if (this.harness) {
-				await this.harness.close(ctx);
-				await this.harness.closed;
-			} else await this.storage?.close(ctx);
+		}
+	}
+
+	async closeStorage() {
+		if (!this.harness || this.retryStorageClose) return this.storage?.close(ctx);
+		try {
+			await this.harness.close(ctx);
+			await this.harness.closed;
+		} catch (error) {
+			// Pi 缓存首次 close 的拒绝。只有 Harness 确已终止，下一次清理才可直接
+			// 请求原 Storage 确认关闭；它若仍拒绝，写者锁继续保留。
+			void this.harness.closed.then((end) => {
+				// Pi 保留首次故障，早于关闭的写入错误可能遮住后续关闭错误。
+				this.retryStorageClose = end.kind === "failed";
+			});
+			throw error;
 		}
 	}
 

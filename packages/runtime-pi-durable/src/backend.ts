@@ -14,18 +14,36 @@ export function createDurableSessionBackend(options: DurableBackendOptions): Run
 			let session: DurableSession | undefined;
 			let closing: Promise<void> | undefined;
 			async function close() {
-				// 只有确认存储关闭后才可交锁；失败可重试尚未完成的释放步骤。
+				const errors: unknown[] = [];
 				if (session) {
-					await session.close();
-					session = undefined;
+					try {
+						await session.stop();
+					} catch (error) {
+						errors.push(error);
+					}
+					try {
+						await session.closeStorage();
+						session = undefined;
+					} catch (error) {
+						// 未确认关闭时保留宿主绑定和排他权，重试只做未完成的关闭步骤。
+						if (errors.length)
+							throw new AggregateError([...errors, error], "Durable stop and storage close failed");
+						throw error;
+					}
 				}
 				try {
 					await binding?.dispose();
 					binding = undefined;
-				} finally {
-					// 宿主资源释放失败仍要报告，但此时已无执行存储写者。
-					await family.release();
+				} catch (error) {
+					errors.push(error);
 				}
+				try {
+					await family.release();
+				} catch (error) {
+					errors.push(error);
+				}
+				if (errors.length === 1) throw errors[0];
+				if (errors.length > 1) throw new AggregateError(errors, "Durable session cleanup failed");
 			}
 			const dispose = () => {
 				closing ??= close().catch((error) => {
@@ -46,14 +64,26 @@ export function createDurableSessionBackend(options: DurableBackendOptions): Run
 					throw new Error("Invalid Durable host binding");
 				}
 				session = new DurableSession(family.path, binding);
-				await session.open(request.sessionPath !== undefined);
+				const requestedModel = request.model && `${request.model.provider}/${request.model.id}`;
+				await session.open(request.sessionPath !== undefined, requestedModel);
 				if (request.sessionPath === undefined) await family.publish();
 				return assemble(session, dispose);
 			} catch (error) {
 				try {
 					await dispose();
 				} catch (cleanup) {
-					throw new AggregateError([error, cleanup], "Durable assembly rollback failed");
+					const failures = [error, cleanup];
+					// 装配尚未返回，宿主无从重试 dispose。仅补一次未确认的存储关闭，
+					// 不重新准入、取消或启动工作，仍向调用者报告原始故障。
+					if (session) {
+						try {
+							await dispose();
+						} catch (retryError) {
+							failures.push(retryError);
+							if (session) family.retainRollback(dispose);
+						}
+					}
+					throw new AggregateError(failures, "Durable assembly rollback failed");
 				}
 				throw error;
 			}

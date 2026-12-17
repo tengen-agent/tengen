@@ -253,10 +253,10 @@ export class RuntimeHostSessionLifecycle {
 		this.options.directory.register(sessionId, handle);
 		try {
 			this.options.events.attach(sessionId, handle, handle.eventStream);
-			if (handle.queueController && sessionPath) {
+			if (handle.queueController && handle.queueController.queuePersistence !== "backend" && sessionPath) {
 				await this.options.queueSidecar.restore(handle.queueController, handle.lifecycle.sessionPath);
 			}
-			if (sessionPath && !config.model) {
+			if (sessionPath && !config.model && handle.modelController.modelRestoration !== "backend") {
 				await this.restoreModelFromHistory(handle);
 			}
 			this.options.sharedModelController?.refreshInBackground();

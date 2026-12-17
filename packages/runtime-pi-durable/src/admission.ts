@@ -23,6 +23,8 @@ export const owner = defineDoc<{
 	cwd: string;
 	revision: string;
 	createdAt: number;
+	/** 仅记录会话选择。旧隔离库缺失此字段时使用受信宿主初始值。 */
+	defaultModelKey?: string;
 }>({
 	kind: "tengen.owner",
 	version: 1,

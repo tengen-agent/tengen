@@ -129,6 +129,8 @@ export type RuntimeModelSelectionStrategy = "if-changed" | "always";
 
 /** 模型与思考等级的写配置边界；不提供外围推理任务所需的模型只读视图。 */
 export interface RuntimeSessionModelController {
+	/** 缺省沿用历史推断；后端已恢复会话默认值时，宿主不得用单轮回复覆盖。 */
+	readonly modelRestoration?: "history" | "backend";
 	selectModel(modelKey: string, strategy: RuntimeModelSelectionStrategy): Promise<void>;
 	setThinkingLevel(level: ThinkingLevel): void;
 	refreshAuth(token: string | undefined): Promise<void>;
@@ -204,6 +206,8 @@ export interface RuntimeRecalledQueuedMessage {
 }
 
 export interface RuntimeSessionQueueController extends RuntimeSessionQueueView {
+	/** 缺省沿用宿主旁路；自持久化的队列仅向宿主发布视图。 */
+	readonly queuePersistence?: "sidecar" | "backend";
 	readSteeringMode(): RuntimeSessionInputQueueMode;
 	readFollowUpMode(): RuntimeSessionInputQueueMode;
 	readSteeringMessages(): readonly string[];

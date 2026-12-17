@@ -7,6 +7,9 @@ import { CURRENT_SQLITE_SCHEMA_VERSION } from "@earendil-works/pi-durable/storag
 const FORMAT = "tengen.pi-durable/1";
 const SCHEMA = 3;
 
+// 装配回滚没有可供宿主重试的会话句柄。只保留关闭未确认的原租约，直到同族重试或进程退出。
+const pendingRollbacks = new Map<string, () => Promise<void>>();
+
 async function ensureDirectory(directory: string, create: boolean): Promise<void> {
 	try {
 		if ((await realpath(directory)) !== directory) throw new Error("Durable directory alias rejected");
@@ -70,6 +73,8 @@ export async function acquireFamily(directory: string, sessionId: string, sessio
 	const lock = join(family, "writer.lock");
 	const fresh = sessionPath === undefined;
 	if (!fresh && sessionPath !== path) throw new Error("Unowned Durable session path");
+	const rollback = pendingRollbacks.get(path);
+	if (rollback) await rollback();
 	await ensureDirectory(root, fresh);
 	if (fresh) {
 		// 目录本身是独占预留。创建或首次提交中断时保留现场，不接管未发布的半成品。
@@ -140,8 +145,14 @@ export async function acquireFamily(directory: string, sessionId: string, sessio
 					return read(target);
 				});
 			}),
+		retainRollback(dispose: () => Promise<void>) {
+			pendingRollbacks.set(path, dispose);
+		},
 		release() {
-			releasing ??= Promise.allSettled([active]).then(() => control.close());
+			releasing ??= Promise.allSettled([active]).then(() => {
+				control.close();
+				pendingRollbacks.delete(path);
+			});
 			return releasing;
 		},
 	};

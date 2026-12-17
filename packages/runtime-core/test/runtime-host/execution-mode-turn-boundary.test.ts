@@ -117,6 +117,67 @@ describe("RuntimeHost execution mode Turn boundary", () => {
 		expect(write).toHaveBeenCalledWith("/workspace/session.jsonl", nextSnapshot);
 	});
 
+	it("同一宿主按会话区分后端自持久化和原有队列旁路，事件仍正常投递", async () => {
+		const touched: string[] = [];
+		const publish = new Map<string, (event: SessionEvent) => void>();
+		const restored: string[] = [];
+		const events: string[] = [];
+		const host = new RuntimeHost({
+			queueSidecarStore: {
+				async read(path) {
+					touched.push(`read:${path}`);
+					return { paused: true };
+				},
+				async write(path) {
+					touched.push(`write:${path}`);
+				},
+				async remove(path) {
+					touched.push(`remove:${path}`);
+				},
+			},
+			sessionBackend: {
+				async createAssembly({ sessionId, sessionPath }) {
+					if (!sessionId) throw new Error("Missing session ID");
+					const queue = createQueueController(() => restored.push(sessionId));
+					return assembly(sessionId, {
+						isBusy: () => false,
+						reconfigure: async () => {},
+						sessionPath,
+						queueController: sessionId === "self" ? { ...queue, queuePersistence: "backend" } : queue,
+						subscribe: (listener) => publish.set(sessionId, listener),
+					});
+				},
+			},
+		});
+		try {
+			for (const sessionId of ["self", "original"]) {
+				await host.createSession({ sessionId, sessionPath: `/workspace/${sessionId}` });
+				host.subscribe(sessionId, (event) => {
+					if (event.type === "queue.changed") events.push(event.sessionId);
+				});
+				for (const paused of [true, false])
+					publish.get(sessionId)?.({
+						type: "queue.changed",
+						schemaVersion: 1,
+						eventId: String(paused),
+						sessionId,
+						timestamp: 1,
+						source: "runtime-core",
+						paused,
+						entries: [],
+						snapshot: { paused },
+					});
+			}
+			await expect
+				.poll(() => touched)
+				.toEqual(["read:/workspace/original", "write:/workspace/original", "remove:/workspace/original"]);
+			expect(restored).toEqual(["original"]);
+			expect(events).toEqual(["self", "self", "original", "original"]);
+		} finally {
+			await host.close();
+		}
+	});
+
 	it("keeps a running Turn on its admitted mode and applies the update before the next Turn", async () => {
 		let busy = true;
 		const order: string[] = [];
