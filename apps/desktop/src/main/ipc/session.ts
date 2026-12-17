@@ -162,6 +162,7 @@ const CHANNELS = {
 	CREATE: "tengen:session:create",
 	LIST_PROJECTS: "tengen:session:list-projects",
 	LIST_SESSIONS: "tengen:session:list-sessions",
+	RESOLVE_ACCESS: "tengen:session:resolve-access",
 	SESSIONS_CHANGED: "tengen:session:sessions-changed",
 	PROMPT: "tengen:session:prompt",
 	CONTINUE: "tengen:session:continue",
@@ -1024,6 +1025,13 @@ export function registerSessionIpc(webContents: WebContents): () => void {
 	ipcMain.handle(CHANNELS.LIST_SESSIONS, async (_event, cwd: unknown) => {
 		assertNonEmptyString(cwd, "cwd");
 		return listSessionHistory(cwd);
+	});
+
+	ipcMain.handle(CHANNELS.RESOLVE_ACCESS, async (event, cwd: unknown, sessionPath: unknown) => {
+		if (event.sender !== webContents) throw new Error("Invalid session access request owner");
+		assertNonEmptyString(cwd, "cwd");
+		assertNonEmptyString(sessionPath, "sessionPath");
+		return conversationService.resolveSessionAccess(cwd, sessionPath);
 	});
 
 	ipcMain.handle(SESSION_SEARCH_CHANNELS.start, (event, requestId: unknown, request: unknown) => {
@@ -1894,8 +1902,8 @@ export function registerSessionIpc(webContents: WebContents): () => void {
 	// ----- read-only viewer (no lock) -----------------------------------
 	ipcMain.handle(CHANNELS.VIEWER_OPEN, async (_event, path: unknown, mode?: unknown) => {
 		assertNonEmptyString(path, "path");
-		const read = () => viewer.open(resolve(path));
-		return mode === "preview" ? preview.open(read) : read();
+		const source = resolve(path);
+		return mode === "preview" ? preview.open(() => viewer.open(source, "preview")) : viewer.open(source);
 	});
 
 	ipcMain.handle(CHANNELS.VIEWER_SUBSCRIBE, async (_event, path: unknown) => {

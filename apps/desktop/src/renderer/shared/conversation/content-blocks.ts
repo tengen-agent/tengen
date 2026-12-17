@@ -161,6 +161,8 @@ export interface ErrorBlock {
 	turnId?: string;
 	text: string;
 	kind: ChatErrorKind;
+	/** 本地操作不能触发 Runtime 重试；未投递的输入只能按原消息身份重发。 */
+	localFailure?: "operation" | { readonly failedPromptId: string };
 	attempts?: number;
 	repeated?: number;
 	details?: ChatErrorDetails;

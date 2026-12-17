@@ -38,6 +38,7 @@ export {
 	type FileConversationRuntimeSessionCatalogOptions,
 	FileConversationRuntimeSessionFileHistoryReader,
 	type RuntimeConversationSessionRoot,
+	readSessionHistoryInfo,
 } from "./file-conversation-session-services.js";
 export { InMemoryConversationRepository } from "./in-memory-conversation-repository.js";
 export { type IndexedHistory, type IndexedHistoryRecord, openIndexedHistory } from "./indexed-history.js";

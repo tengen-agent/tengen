@@ -7,7 +7,10 @@ import {
 } from "@tengen/runtime-node/conversation";
 
 export interface DesktopRuntimeSessionCatalogOptions
-	extends Pick<FileConversationRuntimeSessionCatalogOptions, "artifactCleaner" | "ownershipManager"> {
+	extends Pick<
+		FileConversationRuntimeSessionCatalogOptions,
+		"artifactCleaner" | "ownershipManager" | "summaryCache" | "readColdSummary"
+	> {
 	readonly resolveRoots: () => readonly RuntimeConversationSessionRoot[];
 }
 
@@ -58,6 +61,8 @@ export class DesktopRuntimeSessionCatalog implements RuntimeSessionCatalog {
 	private catalogForCurrentRoots(): FileConversationRuntimeSessionCatalog {
 		return new FileConversationRuntimeSessionCatalog({
 			roots: deduplicateRoots(this.options.resolveRoots()),
+			summaryCache: this.options.summaryCache,
+			readColdSummary: this.options.readColdSummary,
 			artifactCleaner: this.options.artifactCleaner,
 			ownershipManager: this.options.ownershipManager,
 		});

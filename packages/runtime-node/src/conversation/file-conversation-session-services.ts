@@ -1,5 +1,5 @@
 import { closeSync, type Dirent, openSync, readFileSync, readSync, type Stats, statSync } from "node:fs";
-import { type FileHandle, open, readdir, readFile, rm, stat } from "node:fs/promises";
+import { type FileHandle, open, readdir, readFile, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type {
 	HistoryEntry,
@@ -26,48 +26,37 @@ import { FileConversationOwnershipManager } from "./conversation-ownership-lease
 import { FileConversationRepository } from "./file-conversation-repository.js";
 import { nodeErrorCode } from "./node-error-code.js";
 
+import { recentConversationDocument } from "./parsed-conversation-file-cache.js";
+import { readCachedSummary, type SessionSummaryCache } from "./session-summary-cache.js";
+
 const CONVERSATION_FILE_SUFFIX = ".conversation.jsonl";
 const CONVERSATION_HEADER_READ_BYTES = 64 * 1024;
 const LAST_MESSAGE_PREVIEW_LENGTH = 120;
-/** 会话摘要缓存的条数上限；每条只是一份小摘要，上限只防止极端目录把内存撑大。 */
-const HISTORY_INFO_CACHE_LIMIT = 20_000;
 
-interface CachedHistoryInfo {
-	readonly mtimeMs: number;
-	readonly size: number;
-	readonly info: SessionHistoryInfo;
-}
-
-/**
- * 会话摘要（标题、首条消息、活跃时间）按文件缓存，模块级共享。
- *
- * 列目录原本要把目录下每个会话文件完整读入并解析，会话一多就是数秒，而侧栏加载项目、
- * 命令面板的每次搜索都要列目录。会话文件只追加写，内容变了大小必变，所以用
- * （修改时间, 大小）判定是否还能复用：没变的文件只做一次 stat。Catalog 实例按调用新建
- * （见 runtime-desktop 的 catalogForCurrentRoots），缓存因此放在模块级而不是实例上。
- * 以 Map 的插入顺序做 LRU。
- */
-const historyInfoCache = new Map<string, CachedHistoryInfo>();
-
-async function readCachedSessionHistoryInfo(sessionPath: string, fallbackCwd: string): Promise<SessionHistoryInfo> {
-	const stats = await stat(sessionPath);
-	// fallbackCwd 会进入结果（文件里没有 cwd 时兜底），所以也是键的一部分。
-	const key = `${resolve(sessionPath)}\0${fallbackCwd}`;
-	const cached = historyInfoCache.get(key);
-	if (cached && cached.mtimeMs === stats.mtimeMs && cached.size === stats.size) {
-		historyInfoCache.delete(key);
-		historyInfoCache.set(key, cached);
-		return { ...cached.info };
-	}
-	const info = await readSessionHistoryInfo(sessionPath, fallbackCwd, stats.mtimeMs);
-	historyInfoCache.delete(key);
-	historyInfoCache.set(key, { mtimeMs: stats.mtimeMs, size: stats.size, info });
-	while (historyInfoCache.size > HISTORY_INFO_CACHE_LIMIT) {
-		const oldest = historyInfoCache.keys().next().value;
-		if (oldest === undefined) break;
-		historyInfoCache.delete(oldest);
-	}
-	return { ...info };
+async function readCachedSessionHistoryInfo(
+	sessionPath: string,
+	fallbackCwd: string,
+	options: FileConversationRuntimeSessionCatalogOptions,
+): Promise<SessionHistoryInfo> {
+	const path = resolve(sessionPath);
+	return readCachedSummary(path, fallbackCwd, options.summaryCache, async (stats) => {
+		const document = recentConversationDocument(path, stats);
+		if (document && isCanonicalConversationPath(path, document.identity.sessionId)) {
+			return projectSessionInfo(path, fallbackCwd, stats.mtimeMs, document);
+		}
+		if (options.readColdSummary && stats.size >= 256 * 1024) {
+			let info: SessionHistoryInfo | undefined;
+			try {
+				info = await options.readColdSummary(path, fallbackCwd, stats.mtimeMs);
+			} catch {
+				// 仅在线程不可用时本地回退，文件自身校验失败不在主进程重复重放。
+				return readSessionHistoryInfo(path, fallbackCwd, stats.mtimeMs);
+			}
+			if (!info) throw new Error("Invalid conversation summary");
+			return info;
+		}
+		return readSessionHistoryInfo(path, fallbackCwd, stats.mtimeMs);
+	});
 }
 
 export interface RuntimeConversationSessionRoot {
@@ -76,6 +65,13 @@ export interface RuntimeConversationSessionRoot {
 }
 
 export interface FileConversationRuntimeSessionCatalogOptions {
+	readonly summaryCache?: SessionSummaryCache;
+	/** 文件格式不支持或校验失败返回 undefined；仅通道故障抛错以允许本地重试。 */
+	readonly readColdSummary?: (
+		path: string,
+		cwd: string,
+		fileModifiedAt: number,
+	) => Promise<SessionHistoryInfo | undefined>;
 	readonly roots?: readonly RuntimeConversationSessionRoot[];
 	readonly ownershipManager?: ConversationOwnershipManager;
 	readonly artifactCleaner?: ConversationSessionArtifactCleaner;
@@ -91,7 +87,7 @@ export class FileConversationRuntimeSessionCatalog implements RuntimeSessionCata
 	private readonly ownershipManager: ConversationOwnershipManager;
 	private readonly artifactCleaner: ConversationSessionArtifactCleaner | undefined;
 
-	constructor(options: FileConversationRuntimeSessionCatalogOptions = {}) {
+	constructor(private readonly options: FileConversationRuntimeSessionCatalogOptions = {}) {
 		this.roots = options.roots ?? [];
 		this.ownershipManager = options.ownershipManager ?? new FileConversationOwnershipManager();
 		this.artifactCleaner = options.artifactCleaner;
@@ -183,7 +179,7 @@ export class FileConversationRuntimeSessionCatalog implements RuntimeSessionCata
 				.filter((entry) => entry.isFile() && entry.name.endsWith(CONVERSATION_FILE_SUFFIX))
 				.map(async (entry) => {
 					try {
-						return await readCachedSessionHistoryInfo(join(sessionDir, entry.name), cwd);
+						return await readCachedSessionHistoryInfo(join(sessionDir, entry.name), cwd, this.options);
 					} catch {
 						return undefined;
 					}
@@ -338,7 +334,7 @@ function extendFileHistory(
 	}
 }
 
-async function readSessionHistoryInfo(
+export async function readSessionHistoryInfo(
 	sessionPath: string,
 	fallbackCwd: string,
 	fileModifiedAt: number,
@@ -349,36 +345,41 @@ async function readSessionHistoryInfo(
 		throw new Error(`Unsupported native conversation file: ${sessionPath}`);
 	}
 	const document = documentFromFile(header.sessionId, parseConversationFile(text, header.sessionId));
+	return projectSessionInfo(sessionPath, fallbackCwd, fileModifiedAt, document);
+}
+
+function projectSessionInfo(
+	sessionPath: string,
+	fallbackCwd: string,
+	fileModifiedAt: number,
+	document: ConversationDocument,
+): SessionHistoryInfo {
 	const history = projectConversationDocumentHistory(document);
-	const conversationMessages = history.flatMap((entry) => {
-		if (entry.type !== "message" || (entry.message.role !== "user" && entry.message.role !== "assistant")) {
-			return [];
-		}
-		return [entry.message];
-	});
-	const messageTexts = conversationMessages.flatMap((message) => {
-		const text = extractMessageText(message.content);
-		return text ? [{ role: message.role, text }] : [];
-	});
-	const firstMessage = messageTexts.find(({ role }) => role === "user")?.text ?? "(no messages)";
-	const lastMessagePreview = messageTexts.at(-1)?.text.slice(0, LAST_MESSAGE_PREVIEW_LENGTH);
-	// File mtime is a storage implementation detail: importing/resuming an existing
-	// conversation may rewrite or recover the JSONL without any new user activity.
-	// Use the already validated history projection so previews, branches and activity
-	// time share one source of truth instead of inspecting opaque document entries here.
-	const lastMessageActivityAt = conversationMessages.reduce<number | undefined>((latest, message) => {
-		if (!Number.isFinite(message.timestamp) || message.timestamp <= 0) return latest;
-		return Math.max(latest ?? 0, message.timestamp);
-	}, undefined);
-	const modifiedAt = lastMessageActivityAt ?? fileModifiedAt;
+	// 只规范化首条用户文本和末条非空文本；排序仍按活动分支上全部有效消息的最大时间。
+	let firstMessage: string | undefined;
+	let lastMessagePreview: string | undefined;
+	let lastMessageActivityAt: number | undefined;
+	for (const entry of history) {
+		if (entry.type !== "message" || entry.message.role === "toolResult") continue;
+		const { role, timestamp, content } = entry.message;
+		if (role === "user") firstMessage ??= extractMessageText(content);
+		if (Number.isFinite(timestamp) && timestamp > 0)
+			lastMessageActivityAt = Math.max(lastMessageActivityAt ?? 0, timestamp);
+	}
+	for (let i = history.length - 1; i >= 0; i--) {
+		const entry = history[i];
+		if (entry.type !== "message" || entry.message.role === "toolResult") continue;
+		lastMessagePreview = extractMessageText(entry.message.content)?.slice(0, LAST_MESSAGE_PREVIEW_LENGTH);
+		if (lastMessagePreview) break;
+	}
 	return {
-		id: header.sessionId,
+		id: document.identity.sessionId,
 		path: resolve(sessionPath),
 		agentId: document.identity.agentId,
 		cwd: document.identity.cwd ?? fallbackCwd,
 		name: document.name,
-		firstMessage,
-		modifiedAt,
+		firstMessage: firstMessage ?? "(no messages)",
+		modifiedAt: lastMessageActivityAt ?? fileModifiedAt,
 		createdAt: document.identity.createdAt,
 		lastMessagePreview,
 		parentSessionPath: document.identity.parentSessionPath,

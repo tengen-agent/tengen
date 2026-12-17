@@ -236,10 +236,24 @@ export class CodingAgentSubagentStatePersistence implements RuntimeDocumentParti
 		this.context = undefined;
 	}
 
+	private recoveredEntries: ConversationDocument["entries"] = [];
+	private readonly recoveredAgents = new Map<string, CodingAgentSubagentSnapshot>();
+	private readonly recoveredDeliveries = new Map<string, SubagentDeliveryMarker>();
+
 	private readRecoveryState(document: ConversationDocument, index = false): CodingAgentSubagentRecoveryState {
-		const agents = new Map<string, CodingAgentSubagentSnapshot>();
-		const delivered = new Map<string, SubagentDeliveryMarker>();
-		for (const entry of document.entries) {
+		const agents = this.recoveredAgents;
+		const delivered = this.recoveredDeliveries;
+		// 历史可能被重写。只有完整前缀仍是同一批不可变节点，才跳过已校验记录。
+		const previous = this.recoveredEntries;
+		const appended =
+			previous.length <= document.entries.length &&
+			(previous === document.entries || previous.every((entry, i) => entry === document.entries[i]));
+		if (!appended) {
+			agents.clear();
+			delivered.clear();
+		}
+		for (let i = appended ? previous.length : 0; i < document.entries.length; i++) {
+			const entry = document.entries[i];
 			if (
 				entry.type !== "custom" ||
 				(entry.customType !== CODING_AGENT_SUBAGENT_STATE_CUSTOM_TYPE && entry.customType !== MANAGED_STATE)
@@ -260,7 +274,7 @@ export class CodingAgentSubagentStatePersistence implements RuntimeDocumentParti
 					this.indexResult(event.snapshot);
 					if (event.grant) this.options.restoreGrant?.(event.snapshot.id, event.grant);
 				}
-				agents.set(event.snapshot.id, cloneSnapshot(event.snapshot));
+				agents.set(event.snapshot.id, event.snapshot);
 			}
 			if (event.event === "remove") agents.delete(event.id);
 			if (event.event === "delivery_claimed") {
@@ -268,8 +282,9 @@ export class CodingAgentSubagentStatePersistence implements RuntimeDocumentParti
 				delivered.set(deliveryKey(marker), marker);
 			}
 		}
+		this.recoveredEntries = document.entries;
 		return {
-			agents: [...agents.values()],
+			agents: [...agents.values()].map(cloneSnapshot),
 			delivered: [...delivered.values()],
 		};
 	}
@@ -316,6 +331,17 @@ function cloneSnapshot(snapshot: CodingAgentSubagentSnapshot): CodingAgentSubage
 	};
 }
 
+const snapshotKeys = SubagentSnapshotSchema.keyof().options;
+const usageKeys = SubagentUsageSchema.keyof().options;
+
 function snapshotsEqual(left: CodingAgentSubagentSnapshot, right: CodingAgentSubagentSnapshot): boolean {
-	return JSON.stringify(left) === JSON.stringify(right);
+	// Zod 和调度器构造属性的顺序不同，缺省字段与显式 undefined 落盘后也没有区别。
+	for (const key of snapshotKeys) {
+		if (key !== "usage" && key !== "todoProgress" && left[key] !== right[key]) return false;
+	}
+	return (
+		usageKeys.every((key) => left.usage[key] === right.usage[key]) &&
+		left.todoProgress?.done === right.todoProgress?.done &&
+		left.todoProgress?.total === right.todoProgress?.total
+	);
 }

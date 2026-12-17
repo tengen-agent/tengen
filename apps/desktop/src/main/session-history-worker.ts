@@ -2,13 +2,22 @@ import { randomUUID } from "node:crypto";
 import { parentPort } from "node:worker_threads";
 import { gzipSync } from "node:zlib";
 import type { TodoItem } from "@tengen/coding-agent/session-extensions";
-import type { ConversationDocument, HistoryEntry, RuntimeSessionFileHistoryReader } from "@tengen/runtime-core";
-import { FileConversationRuntimeSessionFileHistoryReader } from "@tengen/runtime-node/conversation";
+import type {
+	ConversationDocument,
+	HistoryEntry,
+	RuntimeSessionFileHistoryReader,
+	SessionHistoryInfo,
+} from "@tengen/runtime-core";
+import {
+	FileConversationRuntimeSessionFileHistoryReader,
+	readSessionHistoryInfo,
+} from "@tengen/runtime-node/conversation";
 
 import type { HistoryWindowOpen, HistoryWindowPage, HistoryWindowWire } from "../shared/history-window.js";
 import { type HistoryPages, openHistoryPages } from "./conversations/indexed-window.js";
 
 export type HistoryWindowQuery =
+	| { kind: "summary"; path: string; fallbackCwd: string; fileModifiedAt: number }
 	| { kind: "open"; path: string; cacheDir: string }
 	| { kind: "page"; handleId: string; page: number }
 	| { kind: "detail"; handleId: string; toolCallId: string }
@@ -18,12 +27,15 @@ export interface HistoryReadRequest {
 	readonly requestId: number;
 	readonly path: string;
 	readonly previousRevision?: string;
+	readonly preview?: boolean;
 }
 
 export type HistoryReadResponse = { readonly requestId: number } & (
 	| {
 			readonly revision: string;
 			readonly history?: HistoryEntry[];
+			readonly summary?: SessionHistoryInfo;
+			readonly summaryReadFailed?: true;
 			readonly todoItems?: readonly TodoItem[];
 			readonly todoReadFailed?: true;
 			readonly window?: HistoryWindowWire;
@@ -90,11 +102,36 @@ if (parentPort) {
 	const port = parentPort;
 	const windows = new Map<string, HistoryPages>();
 	let generation = 0;
+	let unpaged: { path: string; read: () => Promise<HistoryEntry[]> } | undefined;
+	const readHistory = async (request: HistoryReadRequest): Promise<HistoryReadResponse> => {
+		if (request.preview && unpaged?.path === request.path) {
+			const candidate = unpaged;
+			unpaged = undefined;
+			try {
+				return { requestId: request.requestId, revision: randomUUID(), history: await candidate.read() };
+			} catch {
+				// 预览前发生追加、替换或索引损坏时，重新读取当前完整快照。
+			}
+		}
+		return readViewerHistory(request);
+	};
 	const query = async (requestId: number, input: HistoryWindowQuery): Promise<HistoryReadResponse> => {
 		try {
+			if (input.kind === "summary") {
+				try {
+					const summary = await readSessionHistoryInfo(input.path, input.fallbackCwd, input.fileModifiedAt);
+					return { requestId, revision: "", summary };
+				} catch {
+					// 文件缺失或内容损坏不属于传输失败，主线程无需再解析一次。
+					return { requestId, revision: "", summaryReadFailed: true };
+				}
+			}
 			if (input.kind === "open") {
 				const token = ++generation;
-				const pages = await openHistoryPages(input.path, input.cacheDir);
+				unpaged = undefined;
+				const pages = await openHistoryPages(input.path, input.cacheDir, (read) => {
+					if (token === generation) unpaged = { path: input.path, read };
+				});
 				if (!pages || token !== generation) return { requestId, revision: "" };
 				const { handleId } = pages.initial;
 				// 新旧快照交接期间允许并存；关闭消息即使迟到也只能释放自己的句柄。
@@ -116,7 +153,7 @@ if (parentPort) {
 		}
 	};
 	port.on("message", async (request: HistoryReadRequest | (HistoryWindowQuery & { requestId: number })) => {
-		const response = "kind" in request ? await query(request.requestId, request) : await readViewerHistory(request);
+		const response = "kind" in request ? await query(request.requestId, request) : await readHistory(request);
 		port.postMessage(response);
 	});
 }

@@ -39,6 +39,14 @@ interface CacheEntry extends ParsedConversationState {
 	projectedDocument(): ConversationDocument | undefined;
 }
 
+// 目录摘要与在线仓库使用不同的缓存；只借用已算出的、仍然存活且对应同一版文件的文档。
+const recentFiles = new Map<string, WeakRef<CacheEntry>>();
+
+export function recentConversationDocument(path: string, stats: Stats): ConversationDocument | undefined {
+	const entry = recentFiles.get(path)?.deref();
+	return entry && sameIdentity(entry.identity, stats) ? entry.projectedDocument() : undefined;
+}
+
 const DEFAULT_MAX_ENTRIES = 16;
 // 以磁盘字节衡量规模，不是展开后的 JS 堆内存。单个超限的活跃文件可独占缓存，
 // 否则每次追加一条事件都要重新读取整个大文件。
@@ -66,7 +74,7 @@ export class ParsedConversationFileCache {
 		const before = fileIdentity(await stat(path));
 		const cached = this.entries.get(sessionId);
 		if (cached && sameIdentity(cached.identity, before)) {
-			this.touch(sessionId, cached);
+			this.touch(path, sessionId, cached);
 			return cached;
 		}
 		this.forget(sessionId);
@@ -77,7 +85,7 @@ export class ParsedConversationFileCache {
 		const entry = createEntry(sessionId, after, file);
 		// 读的过程中文件被改写时，内容与身份对不上，不缓存，下次重新读。
 		if (sameIdentity(before, after) && Buffer.byteLength(text, "utf8") === after.size) {
-			this.touch(sessionId, entry);
+			this.touch(path, sessionId, entry);
 		}
 		return entry;
 	}
@@ -132,7 +140,7 @@ export class ParsedConversationFileCache {
 				return;
 			}
 		}
-		this.touch(sessionId, createEntry(sessionId, identity, file, document));
+		this.touch(path, sessionId, createEntry(sessionId, identity, file, document));
 	}
 
 	/** 文件被本缓存之外的路径改写时调用。 */
@@ -148,10 +156,16 @@ export class ParsedConversationFileCache {
 		this.cachedBytes = 0;
 	}
 
-	private touch(sessionId: string, entry: CacheEntry): void {
+	private touch(path: string, sessionId: string, entry: CacheEntry): void {
 		this.forget(sessionId);
 		if (this.maxEntries <= 0 || this.maxBytes <= 0) return;
 		this.entries.set(sessionId, entry);
+		recentFiles.delete(path);
+		recentFiles.set(path, new WeakRef(entry));
+		if (recentFiles.size > 64) {
+			const oldest = recentFiles.keys().next().value;
+			if (oldest !== undefined) recentFiles.delete(oldest);
+		}
 		this.cachedBytes += entry.identity.size;
 		while (this.entries.size > this.maxEntries || (this.entries.size > 1 && this.cachedBytes > this.maxBytes)) {
 			const oldest = this.entries.keys().next().value;

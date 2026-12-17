@@ -73,6 +73,30 @@ describe("ErrorBlockView primary action", () => {
 		expect(clicks).toBe(1);
 	});
 
+	it("keeps the idle label and disabled reason without allowing resume or announcing progress", async () => {
+		let clicks = 0;
+		const card = await renderCard({
+			primaryAction: {
+				label: "Resume",
+				pendingLabel: "Resuming",
+				title: "A newer reply is available",
+				disabled: true,
+				pending: false,
+				onClick: () => {
+					clicks += 1;
+				},
+			},
+		});
+
+		const button = card.querySelector<HTMLButtonElement>("[data-error-primary-action]");
+		expect(button?.disabled).toBe(true);
+		expect(button?.title).toBe("A newer reply is available");
+		expect(button?.textContent).toBe("Resume");
+		expect(button?.hasAttribute("aria-busy")).toBe(false);
+		await act(async () => button?.click());
+		expect(clicks).toBe(0);
+	});
+
 	it("is disabled and busy while pending", async () => {
 		const card = await renderCard({
 			primaryAction: { label: "Resume", pendingLabel: "Resuming", pending: true, onClick: () => {} },

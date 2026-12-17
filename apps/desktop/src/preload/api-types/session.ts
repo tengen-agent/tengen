@@ -20,6 +20,7 @@ import type {
 	PromptRequest,
 	RuntimeRecalledQueuedMessage,
 	RuntimeSandboxGrantInfo,
+	RuntimeSessionAccess,
 	RuntimeSessionQueueStateView,
 	RuntimeTurnPromptOutcome,
 	SessionConfig,
@@ -162,6 +163,7 @@ export interface DesktopSessionApi {
 	): Promise<{ sessionId: string; sessionPath: string; cwd?: string; agentProfileId?: string }>;
 	listProjects(): Promise<ProjectInfo[]>;
 	listSessions(cwd: string): Promise<DesktopSessionHistoryInfo[]>;
+	resolveSessionAccess(cwd: string, sessionPath: string): Promise<RuntimeSessionAccess | undefined>;
 	searchSessions(
 		request: DesktopSessionSearchRequest,
 		onEvent: (event: DesktopSessionSearchEvent) => void,

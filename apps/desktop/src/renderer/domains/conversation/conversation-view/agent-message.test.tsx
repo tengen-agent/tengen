@@ -273,6 +273,59 @@ describe("AgentMessage parts", () => {
 		expect(screen.queryByText("完成")).toBeNull();
 	});
 
+	it("长回复流式放字和滚回时复用已有阶段，工具更新后按新快照渲染", () => {
+		const store = createStore();
+		store.set(chatDisplayPreferencesAtom, { smoothStreaming: false, showThinking: true });
+		let reads = 0;
+		const process = Array.from({ length: 32 }, (_, index) => [
+			{
+				type: "tool_call" as const, toolName: "progress", toolCallId: `p${index}`, status: "success" as const,
+				args: { get label() { reads++; return `阶段 ${index}`; } },
+			},
+			{
+				type: "tool_call" as const, toolName: "read", toolCallId: `r${index}`, status: "success" as const,
+				args: { path: `item${index}.ts` },
+			},
+		]).flat();
+		const view = (blocks: typeof reply.blocks) => (
+			<Provider store={store}>
+				<Row streaming message={{ ...reply, id: "long-stream", phase: "streaming", blocks }}>
+					<AgentMessage.Root><AgentMessage.Fold /><AgentMessage.Content /></AgentMessage.Root>
+				</Row>
+			</Provider>
+		);
+		const thinking = { type: "thinking" as const, id: "thought", text: "继续分析" };
+		const { rerender } = render(view([...process, thinking]));
+		const stage = screen.getByText("阶段 0");
+		const initialReads = reads;
+		rerender(view([...process, { ...thinking, text: "继续分析调用方" }]));
+		expect(screen.getByText("阶段 0")).toBe(stage);
+		expect(reads).toBe(initialReads);
+
+		const text = { type: "text" as const, id: "answer", text: "核对结果" };
+		rerender(view([...process, text]));
+		const beforeText = reads;
+		const next = [...process, { ...text, text: "核对结果如下" }];
+		rerender(view(next));
+		expect(screen.getByText("核对结果如下")).toBeTruthy();
+		expect(screen.getByText("阶段 0")).toBe(stage);
+		expect(reads).toBe(beforeText);
+		rerender(<></>);
+		rerender(view(next));
+		expect(screen.getByText("阶段 31")).toBeTruthy();
+		expect(reads).toBe(beforeText);
+		rerender(view([process[0], process[1], { ...process[2], args: { label: "改为重试" } }, ...next.slice(3)]));
+		expect(screen.getByText("改为重试")).toBeTruthy();
+		expect(screen.queryByText("阶段 1")).toBeNull();
+		rerender(<></>);
+		store.set(chatDisplayPreferencesAtom, { processDisplayMode: "flat", smoothStreaming: false });
+		rerender(view(next));
+		expect(screen.queryByText("阶段 0")).toBeNull();
+		expect(screen.getByText("核对结果如下")).toBeTruthy();
+		rerender(view([...process, { ...text, text: "  " }]));
+		expect(screen.queryByText("核对结果如下")).toBeNull();
+	});
+
 	it("已完成的长回复滚回视口不重读折叠阶段，展开和同 ID 的新内容仍正确", async () => {
 		const store = createStore();
 		let reads = 0;
@@ -312,6 +365,7 @@ describe("AgentMessage parts", () => {
 		expect(reads).toBe(firstReads);
 		await userEvent.click(screen.getByRole("button", { name: /运行完成/ }));
 		expect(screen.getByText("检查第 24 项")).toBeTruthy();
+		expect(reads).toBe(firstReads);
 		rerender(view(message(2)));
 		expect(screen.queryByText("检查第 24 项")).toBeNull();
 		expect(screen.getByText("已核对 2 项")).toBeTruthy();

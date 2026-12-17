@@ -942,6 +942,8 @@
 			"resume": "Resume",
 			"resuming": "Resuming…",
 			"resumeTitle": "Continue from where it stopped",
+			"resumeBusy": "Wait for the current task to finish before trying again.",
+			"resumeUnavailable": "Only the latest unfinished request in this conversation can be resumed.",
 			"retriedNote": "Retried {{count}} time(s) automatically",
 			"repeatedNote": "Happened {{count}} times",
 			"diagnostic": {
@@ -958,8 +960,8 @@
 				"transport": "Request transport: {{value}}",
 				"duration": "Request duration: {{value}} ms",
 				"firstEvent": "Time to first stream event: {{value}} ms",
-				"retryable": "Retryable: yes",
-				"notRetryable": "Retryable: no",
+				"retryable": "Eligible for automatic retry: yes",
+				"notRetryable": "Eligible for automatic retry: no",
 				"attempts": "Automatic retries made: {{value}}",
 				"location": {
 					"gateway": "Failure location: model gateway",
@@ -979,7 +981,7 @@
 			"kinds": {
 				"rate_limit": {
 					"title": "Too many requests",
-					"hint": "Wait a moment, then send again."
+					"hint": "Wait a moment, then try again."
 				},
 				"quota": {
 					"title": "You're out of quota",
@@ -988,7 +990,7 @@
 				},
 				"network": {
 					"title": "No network connection",
-					"hint": "Check your network or proxy, then send again."
+					"hint": "Check your network or proxy, then click Resume to continue."
 				},
 				"auth": {
 					"title": "Model key is invalid or expired",
@@ -1021,7 +1023,7 @@
 				},
 				"unknown": {
 					"title": "This reply was interrupted",
-					"hint": "Try sending again; if it keeps happening, copy the details to us."
+					"hint": "Try again. If this continues, copy the error details and send them to us."
 				}
 			}
 		},

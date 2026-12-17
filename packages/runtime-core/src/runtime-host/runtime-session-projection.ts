@@ -84,7 +84,18 @@ export class RuntimeSessionProjection {
 				`Document journal ${document.journalVersion} is behind projection ${this.document.journalVersion}`,
 			);
 		}
+		const previous = this.document;
 		this.document = document;
+		// 自定义条目虽会推进活动叶，但不产生标准消息。仅对完整共享前缀且沿原叶追加的情况复用。
+		const last = document.entries.at(-1);
+		if (
+			last?.type === "custom" &&
+			last.parentId === previous.activeLeafId &&
+			last.id === document.activeLeafId &&
+			document.entries.length === previous.entries.length + 1 &&
+			previous.entries.every((entry, i) => entry === document.entries[i])
+		)
+			return;
 		this.messages.splice(0, this.messages.length, ...selectConversationDocumentMessages(document));
 	}
 

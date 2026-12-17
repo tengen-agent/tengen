@@ -127,6 +127,70 @@ describe("CodingAgentSubagentStatePersistence", () => {
 		await runtime.dispose();
 	});
 
+	it("托管代理完成后提交工具和计时不重复写入，恢复后只提交真实变化", async () => {
+		const context = recordingContext();
+		const agents = Array.from({ length: 26 }, (_, i) => ({
+			...snapshot(`child-${i}`, "completed"),
+			deliveryMode: "batch" as const,
+			batchId: "batch",
+			modelKey: "model",
+			resultCount: 1,
+			todoProgress: { total: 2, done: 2 },
+		}));
+		const runtime = new CodingAgentSubagentStatePersistence({ restore: () => {} });
+		await runtime.initialize(conversationDocument([]), context.value);
+		runtime.recordSnapshots(agents);
+		await runtime.flush();
+		const entries = context.entries.map(({ entryId, customType, data }) => ({
+			...customEntry(entryId, JSON.parse(JSON.stringify(data))),
+			customType,
+		}));
+		const history = [...entries, { ...customEntry("tool", {}), customType: "other" }];
+		await runtime.onDocumentChanged(conversationDocument(history));
+		await runtime.onDocumentChanged(
+			conversationDocument([...history, { ...customEntry("timing", {}), customType: "timing" }]),
+		);
+		expect(context.entries).toHaveLength(agents.length);
+		await runtime.dispose();
+
+		const resumed = new CodingAgentSubagentStatePersistence({ restore: () => {} });
+		await resumed.initialize(conversationDocument(entries), context.value);
+		resumed.recordSnapshots(agents);
+		resumed.recordSnapshots(
+			agents.map((agent, i) => (i ? agent : { ...agent, usage: { ...agent.usage, input: 42 } })),
+		);
+		await resumed.flush();
+		expect(context.entries.slice(agents.length)).toMatchObject([
+			{ data: { snapshot: { id: "child-0", usage: { input: 42 } } } },
+		]);
+		expect(resumed.readResults("child-0")).toEqual(["done"]);
+		await resumed.dispose();
+	});
+
+	it("复用已校验的节点，前缀被外部替换时仍恢复原有代理", async () => {
+		const runtime = new CodingAgentSubagentStatePersistence({ restore: () => {} });
+		const context = recordingContext();
+		const initial = snapshot("child", "completed");
+		let reads = 0;
+		const entry = {
+			...customEntry("state", {}),
+			get data() {
+				reads++;
+				return { version: 1, event: "upsert", snapshot: initial };
+			},
+		};
+		await runtime.initialize(conversationDocument([entry]), context.value);
+		const before = reads;
+		const other = { ...customEntry("other", {}), customType: "other" };
+		await runtime.onDocumentChanged(conversationDocument([entry, other]));
+		expect(reads).toBe(before);
+		await runtime.onDocumentChanged(
+			conversationDocument([customEntry("state", { version: 1, event: "remove", id: initial.id }), other]),
+		);
+		expect(context.entries).toMatchObject([{ data: { event: "upsert", snapshot: initial } }]);
+		await runtime.dispose();
+	});
+
 	it("reasserts session-level state after an external document rewrite removes its entries", async () => {
 		let sequence = 0;
 		const initial = snapshot("child-1", "completed");

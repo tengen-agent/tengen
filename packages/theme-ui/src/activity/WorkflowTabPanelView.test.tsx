@@ -8,13 +8,14 @@ it("按选择状态切换任务、终止操作和宿主提供的记录入口", (
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	const host = document.createElement("div");
 	const root = createRoot(host);
+	const names = ["检查", "调研", "设计", "开发", "审查", "修订", "复核", "验证"];
 	let selected = "检查";
 	const stopped = new Set<string>();
 	function render() {
 		act(() =>
 			root.render(
 				<WorkflowTabPanelView
-					items={["检查", "验证"].map((id, index) => ({
+					items={names.map((id, index) => ({
 						id,
 						name: id,
 						role: index ? "worker" : "workflow",
@@ -51,8 +52,13 @@ it("按选择状态切换任务、终止操作和宿主提供的记录入口", (
 		render();
 		expect(host.querySelector('[aria-label="停止"]')).toBeNull();
 		expect(host.textContent).toContain("检查目标");
-		act(() => host.querySelector<HTMLButtonElement>('[aria-pressed="false"]')?.click());
+		const rows = host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]");
+		expect(rows).toHaveLength(names.length);
+		const last = rows[rows.length - 1]!;
+		act(() => last.click());
 		render();
+		expect(last.getAttribute("aria-pressed")).toBe("true");
+		expect(host.querySelectorAll('[aria-pressed="true"]')).toHaveLength(1);
 		expect(host.textContent).toContain("验证目标");
 		expect(host.textContent).toContain("记录内容");
 		expect(host.querySelector("a")?.textContent).toBe("完整记录");

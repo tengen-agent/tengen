@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
+import type { HistoryEntry } from "@tengen/runtime-core";
 import { type IndexedHistory, openIndexedHistory } from "@tengen/runtime-node/conversation";
 import {
 	conversationAssistantMessageId,
@@ -233,8 +234,16 @@ export async function planHistoryPages(index: IndexedHistory): Promise<HistoryPa
 	};
 }
 
-export async function openHistoryPages(path: string, cacheDir: string): Promise<HistoryPages | undefined> {
+export async function openHistoryPages(
+	path: string,
+	cacheDir: string,
+	onUnpaged?: (read: () => Promise<HistoryEntry[]>) => void,
+): Promise<HistoryPages | undefined> {
 	if (!path.endsWith(".conversation.jsonl") || (await stat(path)).size < PAGE_BYTES) return;
 	const index = await openIndexedHistory(path, cacheDir);
-	return index && planHistoryPages(index);
+	if (!index) return;
+	const pages = await planHistoryPages(index);
+	// 不按轮次切开歧义记录；保留完整可见历史，按原文件身份与摘要校验，不延迟任何工具详情。
+	if (!pages) onUnpaged?.(() => index.read(0, index.count));
+	return pages;
 }

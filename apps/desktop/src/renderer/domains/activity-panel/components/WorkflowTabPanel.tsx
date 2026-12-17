@@ -42,8 +42,12 @@ export function WorkflowTabPanel(): JSX.Element {
 			onStop={model.onStop}
 		>
 			{transcript.todoItems?.length ? (
-				<details key={file} open className="min-w-0 basis-full border-b border-border/50 pb-1">
-					<summary className="cursor-pointer py-1 text-[12px] font-medium text-muted-foreground hover:text-foreground">
+				<details key={file} open className="group/todos min-w-0 basis-full border-b border-border/50 pb-1">
+					<summary className="flex cursor-pointer list-none items-center gap-1 py-1 text-[12px] font-medium text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+						<span
+							aria-hidden="true"
+							className="icon-[solar--alt-arrow-down-linear] size-3.5 shrink-0 -rotate-90 group-open/todos:rotate-0"
+						/>
 						{t("activityPanel.tabs.todo")}
 					</summary>
 					<TodoTimeline

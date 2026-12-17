@@ -187,10 +187,11 @@ it("详情展示所选子会话自己的待办，状态更新和切换不残留�
 	expect(disclosure?.open).toBe(true);
 	fireEvent.click(summary);
 	expect(disclosure?.open).toBe(false);
-	fireEvent.click(summary);
-	expect(disclosure?.open).toBe(true);
 	const first = watchers.get("first")!;
 	act(() => first({ history: [], todoItems: [{ id: 1, content: "整理检查结果", status: "done" }] }));
+	expect(disclosure?.open).toBe(false);
+	fireEvent.click(summary);
+	expect(disclosure?.open).toBe(true);
 	expect(screen.getByRole("listitem").textContent).toContain(chat.activityPanel.todo.statusDone);
 	fireEvent.click(screen.getByRole("button", { name: /测试/ }));
 	expect(screen.queryByText("整理检查结果")).toBeNull();

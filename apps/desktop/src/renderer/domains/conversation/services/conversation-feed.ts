@@ -78,6 +78,9 @@ export type ConversationFeedAction =
 	  })
 	| (RuntimeScoped & {
 			readonly type: "error.appended";
+			readonly failedPromptId?: string;
+			/** 运行时终态错误和恢复拒绝可能没有持久化 Turn，区别于普通本地操作。 */
+			readonly requestFailure?: boolean;
 			readonly message: string;
 			readonly timestamp: number;
 			readonly attempts?: number;
@@ -330,6 +333,7 @@ function applyRuntimeEvent(state: ConversationFeedState, event: SessionEvent): C
 			// The terminal error of a retry operation: no further attempt continues the reply.
 			return appendFeedError(endRetry(state), {
 				type: "error.appended",
+				requestFailure: true,
 				message: event.error.message,
 				timestamp: event.timestamp,
 				...(event.retryAttempts ? { attempts: event.retryAttempts } : {}),
@@ -753,12 +757,19 @@ function appendFeedError(
 		};
 	} else {
 		const last = blocks.at(-1);
-		// The same local failure reported twice (IPC rejection and its error event) shows once.
+		const localFailure = action.failedPromptId
+			? { failedPromptId: action.failedPromptId }
+			: action.turnId || action.requestFailure
+				? undefined
+				: "operation";
+		// IPC 拒绝与错误事件可能先后到达，补齐原消息身份时不能因文案相同而丢弃。
 		if (!action.turnId && last?.type === "error" && !last.turnId && last.text === action.message) {
-			if (!action.details) return next;
-			const mergedDetails = { ...last.details, ...action.details };
+			const updateSource = action.failedPromptId || (action.requestFailure && last.localFailure === "operation");
+			if (!action.details && !updateSource) return next;
+			const mergedDetails = action.details ? { ...last.details, ...action.details } : last.details;
 			blocks[blocks.length - 1] = {
 				...last,
+				localFailure: updateSource ? localFailure : last.localFailure,
 				kind: classifyChatError(action.message, mergedDetails),
 				details: mergedDetails,
 			};
@@ -766,6 +777,7 @@ function appendFeedError(
 			blocks.push({
 				type: "error",
 				id: `${target.id}:error:${blocks.length}`,
+				...(localFailure ? { localFailure } : {}),
 				...(action.turnId ? { turnId: action.turnId } : {}),
 				text: action.message,
 				kind: classifyChatError(action.message, action.details),

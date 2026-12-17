@@ -58,8 +58,10 @@ export interface ConversationCapabilities {
 export interface FailureRecoveryCapability {
 	/** Where the conversation offers continuing after its newest request failed, or null. */
 	readonly target: Atom<FailureRecoveryTarget | null>;
-	/** Run the failed request again from its last valid step. Rejects when no Turn was started. */
-	readonly resume: () => Promise<void>;
+	/** 卡片和用户消息共享进行中的请求，确认弹窗返回后仍需校验原目标。 */
+	readonly pending: Atom<FailureRecoveryTarget | null>;
+	readonly busy: Atom<boolean>;
+	readonly resume: (target: FailureRecoveryTarget) => void;
 	/** Ask before sending a failed prompt again; `onConfirm` runs once the user agrees. */
 	readonly confirmResend: (onConfirm: () => void) => void;
 }
