@@ -4,6 +4,16 @@ import { findDurablePackageBoundaryViolations } from "./check-package-boundaries
 const findPackageBoundaryViolations = findDurablePackageBoundaryViolations;
 
 describe("platform Runtime package boundary", () => {
+	it.each([
+		["runtime-pi-durable", "@tengen/desktop/config"],
+		["runtime-pi-durable", "electron"],
+		["runtime-core", "@tengen/runtime-pi-durable"],
+		["plugins/plugin-sdk", "@earendil-works/pi-durable/storage/sqlite"],
+	])("keeps %s independent of %s", (pkg, specifier) => {
+		const path = `packages/${pkg}/src/interface.ts`;
+		expect(findPackageBoundaryViolations(path, `import "${specifier}";`)).toHaveLength(1);
+	});
+
 	it("rejects Node imports and globals in runtime-core", () => {
 		const importFindings = findPackageBoundaryViolations(
 			"packages/runtime-core/src/runtime-host/file-store.ts",

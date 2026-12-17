@@ -117,6 +117,8 @@ export class RuntimeModel implements RuntimeModelRuntime {
 
 	async bind(context?: RuntimeSnapshotAcquireContext): Promise<RuntimeTurnModelBinding> {
 		const requested = context?.request?.model;
+		// 在异步解析前固定代次，避免等待期间的撤权被迟到的凭证覆盖。
+		const credentialRevision = this.credentialRevocationRevision;
 		if (!requested?.key) {
 			// 目录刷新会替换同名模型。只在新快照同步捕获同端点的传输偏好和思考协议，
 			// 不覆盖会话专属参数，也不修改在途 Turn 已持有的模型。
@@ -142,10 +144,12 @@ export class RuntimeModel implements RuntimeModelRuntime {
 		if (!requested?.key && requested?.reasoning === undefined) {
 			const model = this.currentModel;
 			const thinkingLevel = this.thinkingLevel;
-			return createModelBinding(model, thinkingLevel, await this.bindCredential(model));
+			const apiKey = await this.credentials.resolve(model);
+			return createModelBinding(model, thinkingLevel, this.createCredentialBinding(apiKey, credentialRevision));
 		}
 
-		const revision = ++this.configurationRevision;
+		// 预览只取得快照，不参与显式模型选择之间的代次仲裁。
+		const revision = context?.reason === "preview" ? this.configurationRevision : ++this.configurationRevision;
 		let model = this.currentModel;
 		if (requested.key) {
 			model =
@@ -163,19 +167,19 @@ export class RuntimeModel implements RuntimeModelRuntime {
 			}
 		}
 		const thinkingLevel = resolveModelThinkingLevel(model, requestedThinkingLevel);
-		if (revision === this.configurationRevision) {
+		if (
+			revision === this.configurationRevision &&
+			!context?.signal.aborted &&
+			context?.reason !== "preview" &&
+			credentialRevision === this.credentialRevocationRevision
+		) {
 			this.currentModel = model;
 			this.thinkingLevel = thinkingLevel;
 		}
-		return createModelBinding(model, thinkingLevel, this.createCredentialBinding(apiKey));
+		return createModelBinding(model, thinkingLevel, this.createCredentialBinding(apiKey, credentialRevision));
 	}
 
-	private async bindCredential(model: Model<Api>): Promise<RuntimeTurnCredentialBinding> {
-		return this.createCredentialBinding(await this.credentials.resolve(model));
-	}
-
-	private createCredentialBinding(apiKey: string | undefined): RuntimeTurnCredentialBinding {
-		const revision = this.credentialRevocationRevision;
+	private createCredentialBinding(apiKey: string | undefined, revision: number): RuntimeTurnCredentialBinding {
 		return Object.freeze({
 			resolve: () => (revision === this.credentialRevocationRevision ? apiKey : undefined),
 		});

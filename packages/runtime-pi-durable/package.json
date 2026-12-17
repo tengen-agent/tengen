@@ -1,0 +1,27 @@
+{
+	"name": "@tengen/runtime-pi-durable",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" }
+	},
+	"scripts": {
+		"build": "tsc -p tsconfig.build.json",
+		"test": "node ../../scripts/quality/run-vitest.mjs --run"
+	},
+	"dependencies": {
+		"@earendil-works/chord": "1.10.0",
+		"@earendil-works/pi-ai": "1.10.0",
+		"@earendil-works/pi-durable": "1.10.0",
+		"@earendil-works/pi-schema": "1.10.0",
+		"@tengen/ai": "workspace:*",
+		"@tengen/runtime-core": "workspace:*"
+	},
+	"devDependencies": {
+		"@types/node": "catalog:",
+		"typescript": "catalog:"
+	}
+}

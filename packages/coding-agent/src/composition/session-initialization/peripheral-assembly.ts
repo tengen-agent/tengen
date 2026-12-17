@@ -19,8 +19,7 @@ import {
 	CODING_AGENT_SANDBOX_AUTHORIZATION_RUNTIME,
 	createCodingAgentSandboxAuthorizationSessionExtension,
 } from "../../execution/sandbox/authorization-session-extension.js";
-import { confirmSandboxPermission } from "../../execution/sandbox/permission-policy.js";
-import { CodingAgentSessionExecutionRuntime } from "../../execution/session/runtime.js";
+import type { CodingAgentSessionExecutionRuntime } from "../../execution/session/runtime.js";
 import {
 	CODING_AGENT_ASK_USER_QUESTION_RUNTIME,
 	type CodingAgentAskUserQuestionExtensionRuntime,
@@ -67,6 +66,7 @@ import {
 	createCodingAgentSpecializedToolFeature,
 	createCodingAgentSpecializedToolRegistrations,
 } from "../tool-surface/specialized-tools.js";
+import { bindCodingAgentSessionExecution } from "./execution-binding.js";
 import type { CodingAgentSessionInitializationProfile } from "./profile.js";
 
 export interface CodingAgentSessionPeripheralAssemblyOptions {
@@ -256,56 +256,22 @@ export async function createCodingAgentSessionPeripheralAssembly(
 		},
 	});
 
-	const executionEnvironment = await profile.createSessionExecutionEnvironment({
-		enableBackgroundTasks: sessionOptions.enableBackgroundTasks,
+	const executionRuntime = await bindCodingAgentSessionExecution({
+		createSessionExecutionEnvironment: profile.createSessionExecutionEnvironment,
+		sessionOptions,
 		readPluginSkillRoots: () =>
 			configurationState.readAgentPlugins()?.skillPathContributions?.flatMap(({ paths }) => paths) ?? [],
-		async confirmLocalRead(path, signal) {
-			const decision = await confirmSandboxPermission(
-				{ authorization: sandboxAuthorization },
-				options.readSessionId(),
-				{
-					capability: "file.read",
-					toolName: "read",
-					target: path,
-					resolvedTarget: path,
-					reason: "远程会话请求读取本机文件，无法核实旧引用的归属。仅本次允许。",
-				},
-				() => true, // 沿用只显示单次确认的交互。
-				signal,
-			);
-			return decision === "allow_once";
-		},
 		readSessionId: options.readSessionId,
-		sessionId: options.readSessionId(),
 		cwd: options.sessionCwd,
 		agentDir: profile.agentDir,
 		scenario: options.scenario,
-		env: sessionOptions.env,
 		configurationSource: options.configurationSource,
 		onFileMutated: (mutation) => turnFileChangesParticipant.recordMutation(mutation),
+		activation: options.activation,
+		sourceRegistry: options.codingTools.registry,
+		resourceContext: options.resourceContext,
+		sandboxAuthorization,
 	});
-	let executionRuntime: CodingAgentSessionExecutionRuntime;
-	try {
-		executionRuntime = new CodingAgentSessionExecutionRuntime({
-			cwd: options.sessionCwd,
-			activation: options.activation,
-			environment: executionEnvironment,
-			enableBackgroundTasks: sessionOptions.enableBackgroundTasks,
-			initialMode: sessionOptions.executionMode,
-			sandboxHostPath: sessionOptions.sandboxHostPath,
-			linuxBubblewrapPath: sessionOptions.linuxBubblewrapPath,
-			macosSandboxExecPath: sessionOptions.macosSandboxExecPath,
-			readSessionId: options.readSessionId,
-			sourceRegistry: options.codingTools.registry,
-			resolveToolEntry: (toolName) => options.codingTools.registry.resolve(toolName),
-			resourceContext: options.resourceContext,
-			sandboxAuthorization,
-		});
-	} catch (error) {
-		await executionEnvironment.dispose();
-		throw error;
-	}
 	options.indexes.executionRuntimes.set(options.readSessionId(), executionRuntime);
 	options.deferRollback({
 		id: "execution-runtime",

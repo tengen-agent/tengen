@@ -334,6 +334,45 @@ describe("CatalogRoutedRuntimeHostSessionBackend", () => {
 		expect(() => session.readState()).toThrow("Session not found");
 	});
 
+	it.each([true, false])("忙时只核对后端已知的请求，不准入新输入（支持回执=%s）", async (enabled) => {
+		const base = assembly("busy");
+		const host = new RuntimeHost({
+			sessionBackend: {
+				createAssembly: async () => ({
+					...base,
+					corePorts: {
+						...base.corePorts,
+						stateReader: {
+							...base.corePorts.stateReader,
+							readState: () => ({ ...base.corePorts.stateReader.readState(), isStreaming: true }),
+						},
+						turnControl: {
+							...base.corePorts.turnControl,
+							prompt: async () => {
+								throw new Error("Unexpected new admission");
+							},
+							replayPrompt: enabled
+								? async (request) =>
+										request.messageId === "known" ? { status: "completed", turnId: "original" } : undefined
+								: undefined,
+						},
+					},
+				}),
+			},
+		});
+		try {
+			const { sessionId } = await host.createSession();
+			const previous = host.prompt(sessionId, { text: "question", messageId: "known" });
+			if (enabled) await expect(previous).resolves.toMatchObject({ status: "completed", turnId: "original" });
+			else await expect(previous).rejects.toMatchObject({ code: "SESSION_BUSY" });
+			await expect(host.prompt(sessionId, { text: "new", messageId: "unknown" })).rejects.toMatchObject({
+				code: "SESSION_BUSY",
+			});
+		} finally {
+			await host.close();
+		}
+	});
+
 	it("forwards waiting prompt admission with its context and cancellation owner", async () => {
 		const promptWhenAvailable = vi.fn(async () => ({ status: "completed" as const, turnId: "turn-1" }));
 		const base = assembly("session-waiting-prompt");

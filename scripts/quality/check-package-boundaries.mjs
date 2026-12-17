@@ -26,6 +26,7 @@ const LIB_PREFIXES = [
 	"packages/coding-agent/",
 	"packages/ecosystem-adapter/",
 	"packages/runtime-core/",
+	"packages/runtime-pi-durable/",
 	"packages/runtime-knowledge/",
 	"packages/runtime-tools/",
 	"packages/runtime-storage/",
@@ -46,6 +47,7 @@ const LIB_PREFIXES = [
 const MANIFEST_TRUTH_PACKAGE_NAMES = new Set([
 	"@tengen/coding-agent",
 	"@tengen/runtime-knowledge",
+	"@tengen/runtime-pi-durable",
 	"@tengen/runtime-storage",
 	"@tengen/runtime-node",
 	"@tengen/runtime-tools",
@@ -599,6 +601,20 @@ export function findDurablePackageBoundaryViolations(posixPath, text, options = 
 	checkToolsProtocolImports(posixPath, specifiers, findings);
 	checkMcpProtocolImports(posixPath, specifiers, findings);
 	checkRuntimeCorePlatformImports(posixPath, text, specifiers, findings);
+	for (const specifier of specifiers) {
+		if (
+			posixPath.startsWith("packages/runtime-pi-durable/") &&
+			/^(electron|@tengen\/runtime-desktop)(\/|$)/.test(specifier)
+		) {
+			findings.push(`${posixPath}: Durable backend must not import desktop host (${specifier})`);
+		}
+		if (
+			(posixPath.startsWith("packages/runtime-core/") || posixPath.startsWith("packages/plugins/plugin-sdk/")) &&
+			/^(?:@tengen\/runtime-pi-durable|@earendil-works\/pi-durable)(\/|$)/.test(specifier)
+		) {
+			findings.push(`${posixPath}: contracts must not import Durable implementation (${specifier})`);
+		}
+	}
 	checkRuntimeProductSemanticBoundary(posixPath, text, findings);
 	checkCodingAgentRootImports(posixPath, specifiers, findings);
 	checkCodingAgentToolPublicSurfaceBoundary(posixPath, text, findings);
@@ -634,6 +650,7 @@ const roots = [
 	join(repoRoot, "packages/coding-agent"),
 	join(repoRoot, "packages/ecosystem-adapter"),
 	join(repoRoot, "packages/runtime-core"),
+	join(repoRoot, "packages/runtime-pi-durable"),
 	join(repoRoot, "packages/runtime-knowledge"),
 	join(repoRoot, "packages/runtime-tools"),
 	join(repoRoot, "packages/runtime-storage"),

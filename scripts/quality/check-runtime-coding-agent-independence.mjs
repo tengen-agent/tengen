@@ -12,6 +12,7 @@ export const INDEPENDENT_RUNTIME_PACKAGES = Object.freeze([
 	"packages/runtime-core",
 	"packages/runtime-knowledge",
 	"packages/runtime-mcp",
+	"packages/runtime-pi-durable",
 	"packages/runtime-storage",
 	"packages/runtime-subagents",
 	"packages/runtime-telemetry",

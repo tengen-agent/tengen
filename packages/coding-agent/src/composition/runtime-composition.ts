@@ -7,15 +7,9 @@ import { selectConversationDocumentModelMessages } from "@tengen/runtime-core/co
 import type { McpRuntimeToolView } from "@tengen/runtime-mcp";
 import { CodingAgentRuntimeModelAdapter } from "../adapters/runtime-core/model-runtime-adapter.js";
 import { CodingAgentExtensionToolRuntime } from "../extensions/runtime/extension-tool-runtime.js";
-import { DEFAULT_SCENARIO } from "../profiles/index.js";
 import { CodingAgentConversationContextOverlay } from "../sessions/projection/conversation-context-overlay.js";
 import { CodingAgentConversationContextProjector } from "../sessions/projection/conversation-context-projector.js";
-import type {
-	CodingAgentRuntimeComposition,
-	CodingAgentRuntimeCompositionOptions,
-	CodingAgentRuntimeSessionOptions,
-} from "./contracts/index.js";
-import { requireCodingAgentRuntimeSessionOptions } from "./contracts/index.js";
+import type { CodingAgentRuntimeComposition, CodingAgentRuntimeCompositionOptions } from "./contracts/index.js";
 
 export {
 	CODING_AGENT_BUILTIN_SOURCE,
@@ -74,6 +68,7 @@ import { createCodingAgentCompositionShutdown } from "./session-lifecycle/compos
 import { createCodingAgentRuntimeExtensionControls } from "./session-lifecycle/extension-controls.js";
 import { CodingAgentCompositionResourceRegistry } from "./session-lifecycle/resource-registry.js";
 import { createCodingAgentRuntimeSessionControls } from "./session-lifecycle/session-controls.js";
+import { readCodingAgentSessionOptions, selectCodingAgentSession } from "./session-selection.js";
 import { createCodingAgentRuntimeToolSurface } from "./tool-surface/runtime-tool-surface.js";
 import { CodingAgentImageSettingsSnapshotRouter } from "./turn/image-settings-snapshot-router.js";
 
@@ -264,17 +259,7 @@ async function assembleCodingAgentRuntimeComposition(
 	});
 	const runtimeHostBackend = {
 		createAssembly: (request: RuntimeSessionCreateRequest) => {
-			if (request.agent && request.agent.id !== agentRuntimeScope.agentId) {
-				throw new Error(
-					`Coding Agent Composition cannot execute Agent ${request.agent.id}; expected ${agentRuntimeScope.agentId}`,
-				);
-			}
-			const sessionOptions = readCodingAgentSessionOptions(request);
-			if ((sessionOptions.scenario ?? DEFAULT_SCENARIO) !== scenario) {
-				throw new Error(
-					`Coding Agent Composition scenario mismatch: expected ${scenario}, received ${sessionOptions.scenario ?? DEFAULT_SCENARIO}`,
-				);
-			}
+			selectCodingAgentSession(request, agentRuntimeScope.agentId, scenario);
 			return runtimeAgentBackend.createAssembly({
 				...request,
 				agent: {
@@ -329,23 +314,3 @@ async function assembleCodingAgentRuntimeComposition(
 }
 
 const EMPTY_MCP_TOOL_VIEW: McpRuntimeToolView = Object.freeze({ tools: Object.freeze([]) });
-
-function readCodingAgentSessionOptions(request: RuntimeSessionCreateRequest): CodingAgentRuntimeSessionOptions {
-	const options = requireCodingAgentRuntimeSessionOptions(request.agent?.sessionConfiguration);
-	if (request.sessionId !== undefined && request.sessionId !== options.sessionId) {
-		throw new Error(
-			`Coding Agent Runtime Session identity mismatch: expected ${options.sessionId}, received ${request.sessionId}`,
-		);
-	}
-	return {
-		...options,
-		cwd: request.cwd ?? options.cwd,
-		model: request.model ?? options.model,
-		thinkingLevel: request.thinkingLevel ?? options.thinkingLevel,
-		executionMode: request.executionMode,
-		env: request.env ?? options.env,
-		sandboxHostPath: request.sandboxHostPath ?? options.sandboxHostPath,
-		linuxBubblewrapPath: request.linuxBubblewrapPath ?? options.linuxBubblewrapPath,
-		macosSandboxExecPath: request.macosSandboxExecPath ?? options.macosSandboxExecPath,
-	};
-}

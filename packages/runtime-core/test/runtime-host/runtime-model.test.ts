@@ -258,6 +258,36 @@ describe("RuntimeModel", () => {
 		expect(await bound.credential?.resolve()).toBe("test-key");
 	});
 
+	it("取消发生在凭证解析期间时不发布该次临时的模型选择", async () => {
+		const alternate = model("test", "alternate", true);
+		const runtime = createRuntime({ catalog: catalog([INITIAL_MODEL, alternate]) });
+		const controller = new AbortController();
+		const pending = runtime.bind({
+			sessionId: "session-1",
+			operationId: "cancelled",
+			reason: "turn",
+			signal: controller.signal,
+			request: { payload: "hello", displayText: "hello", model: { key: "test/alternate", reasoning: "high" } },
+		});
+		controller.abort();
+		await pending;
+		expect(runtime.readCurrentModel()).toBe(INITIAL_MODEL);
+		expect(runtime.readThinkingLevel()).toBe("off");
+	});
+
+	it.each([false, true])("凭证解析期间发生的撤销对该绑定生效（指定模型=%s）", async (override) => {
+		const runtime = createRuntime();
+		const pending = runtime.bind({
+			sessionId: "session-1",
+			operationId: "turn-1",
+			reason: "turn",
+			signal: new AbortController().signal,
+			request: override ? { payload: "hello", displayText: "hello", model: { key: "test/initial" } } : undefined,
+		});
+		await runtime.refreshAuth(undefined);
+		expect(await (await pending).credential?.resolve()).toBeUndefined();
+	});
+
 	it("invalidates admitted credentials when authentication is explicitly revoked", async () => {
 		const runtime = createRuntime();
 		const binding = await runtime.bind();

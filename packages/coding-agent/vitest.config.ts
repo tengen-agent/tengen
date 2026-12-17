@@ -13,6 +13,7 @@ export default defineConfig({
 				new URL("../ecosystem-adapter/src/hooks/index.ts", import.meta.url),
 			),
 			"@tengen/ecosystem-adapter": fileURLToPath(new URL("../ecosystem-adapter/src/index.ts", import.meta.url)),
+			"@tengen/runtime-pi-durable": fileURLToPath(new URL("../runtime-pi-durable/src/index.ts", import.meta.url)),
 			"@tengen/runtime-knowledge": fileURLToPath(new URL("../runtime-knowledge/src/index.ts", import.meta.url)),
 			"@tengen/runtime-subagents": fileURLToPath(new URL("../runtime-subagents/src/index.ts", import.meta.url)),
 			"@tengen/runtime-storage/conversation": fileURLToPath(

@@ -45,11 +45,10 @@ import { type CodingAgentSandboxTools, createCodingAgentSandboxTools } from "../
 
 const SESSION_EXECUTION_FEATURE_ID = "coding-session-execution-tools";
 
-export interface CodingAgentSessionExecutionRuntimeOptions {
+export type CodingAgentSessionExecutionRuntimeOptions = {
 	readonly cwd: string;
 	readonly activation: CodingAgentToolActivation;
 	readonly environment: CodingAgentSessionExecutionEnvironment;
-	readonly enableBackgroundTasks?: boolean;
 	readonly initialMode?: SessionExecutionMode;
 	readonly sandboxHostPath?: string;
 	readonly linuxBubblewrapPath?: string;
@@ -57,9 +56,11 @@ export interface CodingAgentSessionExecutionRuntimeOptions {
 	readonly readSessionId: () => string;
 	readonly sourceRegistry?: InMemoryCodingToolRegistry;
 	readonly resolveToolEntry?: (toolName: string) => CodingToolCatalogEntry | undefined;
-	readonly resourceContext: RuntimeResourceContext;
 	readonly sandboxAuthorization: CodingAgentSandboxAuthorizationPort;
-}
+} & (
+	| { readonly resourceContext: RuntimeResourceContext; readonly enableBackgroundTasks?: boolean }
+	| { readonly resourceContext?: never; readonly enableBackgroundTasks: false; readonly initialMode: "sandbox" }
+);
 
 /** Session-local 的命令、后台任务与 sandbox 执行组合。 */
 export class CodingAgentSessionExecutionRuntime {
@@ -172,8 +173,10 @@ export class CodingAgentSessionExecutionRuntime {
 	}
 
 	private bindBackgroundTaskObservers(): void {
+		const { resourceContext } = this.options;
+		if (!resourceContext) return;
 		this.disposeTaskEvents = this.backgroundService.subscribe(() => {
-			void this.options.resourceContext
+			void resourceContext
 				.reportObservation({
 					...sessionExtensionObservation(CODING_AGENT_BACKGROUND_TASKS_OBSERVATION, this.backgroundService.list()),
 					source: "tool",
@@ -183,7 +186,7 @@ export class CodingAgentSessionExecutionRuntime {
 				});
 		});
 		this.disposeTaskNotifications = this.backgroundService.subscribeNotifications((task) => {
-			void this.options.resourceContext
+			void resourceContext
 				.deliverAsyncContext([
 					{
 						type: "task-notification",

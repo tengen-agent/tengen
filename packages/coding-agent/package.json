@@ -159,6 +159,7 @@
 		"@earendil-works/pi-ai": "1.10.0",
 		"@earendil-works/pi-durable": "1.10.0",
 		"@earendil-works/pi-schema": "1.10.0",
+		"@tengen/runtime-pi-durable": "workspace:*",
 		"@types/diff": "^7.0.2",
 		"@types/hosted-git-info": "^3.0.5",
 		"@types/ms": "^2.1.0",

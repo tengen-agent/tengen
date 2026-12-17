@@ -15,6 +15,7 @@ packages:
   - packages/ui
   - packages/markdown
   - packages/runtime-core
+  - packages/runtime-pi-durable
   - packages/action-rpc
   - packages/remote-control
   - packages/remote-desktop

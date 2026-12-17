@@ -106,6 +106,10 @@ export class RuntimeHostSessionOperations {
 
 		try {
 			if (handle.stateReader.readState().isStreaming && !request.streamingBehavior) {
+				if (request.messageId && handle.turnControl.replayPrompt) {
+					const previous = await handle.turnControl.replayPrompt(request);
+					if (previous) return previous;
+				}
 				throw runtimeError("SESSION_BUSY", "Session is already processing another turn.", true, "runtime");
 			}
 			const outcome = await handle.turnControl.prompt({

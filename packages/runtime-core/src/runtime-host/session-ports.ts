@@ -46,6 +46,8 @@ export type CheckpointStopResult = "requested" | "already_requested" | "idle" | 
 
 /** 只负责启动、继续和中止 Turn。 */
 export interface RuntimeSessionTurnControl {
+	/** 忙时仅核对已有提交；未命中返回 undefined，不得准入新输入或改变队列。 */
+	replayPrompt?(request: RuntimeTurnPrompt): Promise<RuntimeTurnPromptOutcome | undefined>;
 	prompt(request: RuntimeTurnPrompt): Promise<RuntimeTurnPromptOutcome | undefined>;
 	promptWhenAvailable(request: RuntimeTurnPrompt, signal?: AbortSignal): Promise<RuntimeTurnPromptOutcome | undefined>;
 	queuePromptIfRunning?(request: RuntimeTurnPrompt): Promise<RuntimeQueuePromptIfRunningOutcome>;
