@@ -35,6 +35,8 @@ createCodingToolsFeature({
 普通 Registry 变化只影响后续 Turn，活动 Turn 使用已租赁的稳定 Binding；显式 hard revoke
 会使旧 Binding 失效并协作取消在途执行。会话实现通过 `revocationSource` 和 `sourceBinding` 关联源目录捕获的原始绑定对象（含工具别名），不再调用源实现或重复投影。硬撤销后，即使同名重注册，原绑定也不能恢复执行；新绑定和其他目录不受影响。
 
+后台操作的拥有者可通过源 Registry 的 `revocationSignal(binding)` 订阅原绑定的硬撤销。操作结束或会话释放时须解绑，不把普通 Turn 结束当成后台停止。`ForegroundCommandOperations.exec` 的 `beforeSpawn` 是宿主内部的同步复核点；异步准备结束后须先复核取消和许可，再创建进程，不能在异步准备前提前消耗授权。
+
 需要整体替换一组 Tool（例如执行模式切换）时，将各代 Registry 包装进 `GenerationalCodingToolCatalog` 并调用
 `publish()`。仍有 lease 时，新旧 Catalog 不得复用相同 binding identity；实现会 fail-fast，避免旧 Turn 意外执行新 handler。
 

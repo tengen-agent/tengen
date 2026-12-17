@@ -31,6 +31,7 @@ export interface TaskOutputToolDetails {
 
 export interface TaskOutputToolOptions {
 	readonly backgroundService: BackgroundCommandService;
+	readonly readSessionId?: () => string;
 }
 
 export function createTaskOutputTool(options: TaskOutputToolOptions): RuntimeToolDefinition<TaskOutputToolInput> {
@@ -40,6 +41,9 @@ export function createTaskOutputTool(options: TaskOutputToolOptions): RuntimeToo
 		description: TASK_OUTPUT_TOOL_DESCRIPTION,
 		inputSchema: TaskOutputToolInputSchema,
 		async execute(request) {
+			request.signal.throwIfAborted();
+			if (options.readSessionId && request.sessionId !== options.readSessionId())
+				throw new Error("Background task session mismatch");
 			const task = options.backgroundService.get(request.input.task_id);
 			if (!task) {
 				throw new Error(`Background task "${request.input.task_id}" not found.`);

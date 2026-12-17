@@ -11,6 +11,7 @@ import {
 	createGlobToolRegistration,
 	createGrepToolRegistration,
 	createLsToolRegistration,
+	createNodeCommandSession,
 	createReadToolRegistration,
 	createTreeToolRegistration,
 	createWriteToolRegistration,
@@ -35,6 +36,7 @@ import { createSshExecutableResolver, createSshToolProcessSpawner } from "./ssh-
 export interface SshCodingToolEnvironmentOptions extends SshReadOperationsOptions {
 	readonly connection: SshConnection;
 	readonly sessionId?: string;
+	readonly enableBackgroundTasks?: boolean;
 	readonly readSessionId?: () => string;
 	/**
 	 * 远端工作目录的**绝对路径**，不是 `ssh://…` 标识。
@@ -96,16 +98,27 @@ export function createSshCodingToolEnvironment(options: SshCodingToolEnvironment
 	};
 	// 本机环境变量不进远端。远端自己的 PATH 由登录 shell 提供。
 	const environment = () => ({});
-	const backgroundService = createBackgroundCommandService(
-		createSshBackgroundCommandHost(connection, options.backgroundTaskStore),
-	);
+	const commandSession = createNodeCommandSession({
+		cwd: remoteCwd,
+		sessionId: options.sessionId,
+		enableBackgroundTasks: options.enableBackgroundTasks,
+		readSessionId: options.readSessionId,
+		remote: true,
+	});
+	const backgroundService = createBackgroundCommandService({
+		commandSession,
+		...createSshBackgroundCommandHost(connection, options.backgroundTaskStore),
+	});
 	const foregroundExecutor = createForegroundCommandToolExecutor({
+		commandSession,
 		operations: createSshForegroundCommandOperations(connection),
 		environment,
 		pathHost,
 		blockUntilSec: options.blockUntilSec,
 	});
 	const commandExecutor = createBackgroundCommandToolExecutor({
+		commandSession,
+		blockUntilSec: options.blockUntilSec,
 		environment,
 		pathHost,
 		foregroundExecutor,
@@ -157,6 +170,7 @@ export function createSshCodingToolEnvironment(options: SshCodingToolEnvironment
 		// 连接的生命周期由连接管理器按主机持有，会话结束不该把它关掉——同一台主机上
 		// 的其它会话还在用同一条 ControlMaster。这里只收掉本会话自己的后台任务。
 		dispose() {
+			commandSession.dispose();
 			reads.dispose();
 			backgroundService.dispose();
 		},

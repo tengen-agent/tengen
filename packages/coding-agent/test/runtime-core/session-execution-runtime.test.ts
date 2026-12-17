@@ -340,13 +340,29 @@ describe("CodingAgentSessionExecutionRuntime", () => {
 		const command = usesPowerShell ? "Write-Output done" : "true";
 
 		try {
-			const task = first.runtime.backgroundService.spawn({
-				command,
-				cwd: process.cwd(),
-				env: { ...process.env },
-			});
-
+			const tools = first.runtime.readAvailableTools();
+			const launch = tools.get(commandToolName);
+			if (!launch) throw new Error("Missing command");
+			const request = {
+				sessionId: "session-first",
+				turnId: "t",
+				toolCallId: "c",
+				signal: new AbortController().signal,
+			};
+			expect(() => first.runtime.backgroundService.spawn({ command, cwd: process.cwd(), env: {} })).toThrow(
+				/denied/,
+			);
+			const launched = await launch.execute({ ...request, input: { command, run_in_background: true } });
+			expect(launched.details).toMatchObject({ backgroundTaskId: "b1" });
+			const [task] = first.runtime.backgroundService.list();
 			expect(task.id).toBe("b1");
+			for (const name of ["task_output", "task_stop"]) {
+				const control = tools.get(name);
+				if (!control) throw new Error(`Missing ${name}`);
+				await expect(
+					control.execute({ ...request, sessionId: "session-second", input: { task_id: task.id } }),
+				).rejects.toThrow(/session/i);
+			}
 			expect(first.runtime.backgroundService.list()).toHaveLength(1);
 			expect(second.runtime.backgroundService.list()).toEqual([]);
 
@@ -375,109 +391,115 @@ describe("CodingAgentSessionExecutionRuntime", () => {
 		}
 	});
 
-	it("keeps the command tool slot across full-access (bash) and Windows sandbox (shell) mode switches", async () => {
-		const states = new Map<string, CodingToolCatalogEntry["state"]>();
-		const executedSandboxCommands: string[] = [];
-		const commandEnvironment = createNodeHostSessionCommandEnvironment({
-			cwd: process.cwd(),
-			resolveShell: () => ({ executable: "C:\\Program Files\\Git\\bin\\bash.exe", args: ["-c"] }),
-		});
-		const runtime = new CodingAgentSessionExecutionRuntime({
-			cwd: process.cwd(),
-			sandboxAuthorization: DENY_SANDBOX_AUTHORIZATION,
-			environment: {
-				registrations: [
-					...createNodeFileToolRegistrations({
-						cwd: process.cwd(),
-						editPathPolicy: { getRejectionReason: () => undefined },
-						writePathPolicy: { getRejectionReason: () => undefined },
-					}),
-					...commandEnvironment.registrations,
-				],
-				backgroundService: commandEnvironment.backgroundService,
-				sandbox: {
-					createToolSet: () =>
-						createNodeSandboxCodingToolEnvironment({
+	it.each(["bash", "shell"])(
+		"keeps the command slot selected as %s across full-access and sandbox switches",
+		async (selected) => {
+			const states = new Map<string, CodingToolCatalogEntry["state"]>();
+			const executedSandboxCommands: string[] = [];
+			const commandEnvironment = createNodeHostSessionCommandEnvironment({
+				cwd: process.cwd(),
+				resolveShell: () => ({ executable: "C:\\Program Files\\Git\\bin\\bash.exe", args: ["-c"] }),
+			});
+			const runtime = new CodingAgentSessionExecutionRuntime({
+				cwd: process.cwd(),
+				sandboxAuthorization: DENY_SANDBOX_AUTHORIZATION,
+				environment: {
+					registrations: [
+						...createNodeFileToolRegistrations({
 							cwd: process.cwd(),
-							platform: "win32",
-							commandOperations: {
-								async exec(command, _cwd, options) {
-									executedSandboxCommands.push(command);
-									options.onData(Buffer.from("sandbox-ok"));
-									return { exitCode: 0 };
-								},
-							},
 							editPathPolicy: { getRejectionReason: () => undefined },
 							writePathPolicy: { getRejectionReason: () => undefined },
 						}),
+						...commandEnvironment.registrations,
+					],
+					backgroundService: commandEnvironment.backgroundService,
+					sandbox: {
+						createToolSet: () =>
+							createNodeSandboxCodingToolEnvironment({
+								cwd: process.cwd(),
+								platform: "win32",
+								commandOperations: {
+									async exec(command, _cwd, options) {
+										executedSandboxCommands.push(command);
+										options.onData(Buffer.from("sandbox-ok"));
+										return { exitCode: 0 };
+									},
+								},
+								editPathPolicy: { getRejectionReason: () => undefined },
+								writePathPolicy: { getRejectionReason: () => undefined },
+							}),
+					},
+					dispose: () => commandEnvironment.dispose(),
 				},
-				dispose: () => commandEnvironment.dispose(),
-			},
-			activation: { mode: "explicit", toolNames: ["bash", "read", "write", "edit", "task_output", "task_stop"] },
-			readSessionId: () => "session-win-switch",
-			resolveToolEntry: (toolName) =>
-				toolName === "shell"
-					? undefined
-					: createSourceToolEntry(
-							toolName,
-							states.get(toolName) ?? "active",
-							"1",
-							toolName === "bash" ? 200 : undefined,
-						),
-			resourceContext: {
-				operation: "create",
-				contextAppender: { append() {} },
-				async deliverAsyncContext() {},
-				abortCurrentRun() {},
-				async reportObservation() {},
-			},
-		});
-		const controller = runtime.createExecutionController({ state: "idle" } as unknown as AgentSession);
-		const signal = new AbortController().signal;
-		const prepared = await runtime.feature.prepare({ signal });
-		const contribution = await prepared.contribute({ signal });
-		const provider = contribution.modelCallProviders?.[0];
-		if (!provider) throw new Error("Expected session execution model-call provider");
+				activation: {
+					mode: "explicit",
+					toolNames: [selected, "read", "write", "edit", "task_output", "task_stop"],
+				},
+				readSessionId: () => "session-win-switch",
+				resolveToolEntry: (toolName) =>
+					toolName === "shell"
+						? undefined
+						: createSourceToolEntry(
+								toolName,
+								states.get(toolName) ?? "active",
+								"1",
+								toolName === "bash" ? 200 : undefined,
+							),
+				resourceContext: {
+					operation: "create",
+					contextAppender: { append() {} },
+					async deliverAsyncContext() {},
+					abortCurrentRun() {},
+					async reportObservation() {},
+				},
+			});
+			const controller = runtime.createExecutionController({ state: "idle" } as unknown as AgentSession);
+			const signal = new AbortController().signal;
+			const prepared = await runtime.feature.prepare({ signal });
+			const contribution = await prepared.contribute({ signal });
+			const provider = contribution.modelCallProviders?.[0];
+			if (!provider) throw new Error("Expected session execution model-call provider");
 
-		try {
-			const fullAccessTools = (await provider.contribute(modelCallContext(signal))).tools ?? [];
-			expect(fullAccessTools.map(({ name }) => name)).toContain("bash");
-			expect(fullAccessTools.map(({ name }) => name)).not.toContain("shell");
+			try {
+				const fullAccessTools = (await provider.contribute(modelCallContext(signal))).tools ?? [];
+				expect(fullAccessTools.map(({ name }) => name)).toContain("bash");
+				expect(fullAccessTools.map(({ name }) => name)).not.toContain("shell");
 
-			await controller.reconfigure({ mode: "sandbox", sessionId: "session-win-switch" });
+				await controller.reconfigure({ mode: "sandbox", sessionId: "session-win-switch" });
 
-			const sandboxTools = (await provider.contribute(modelCallContext(signal))).tools ?? [];
-			const sandboxShell = sandboxTools.find(({ name }) => name === "shell");
-			expect(sandboxShell).toBeDefined();
-			expect(sandboxShell?.modelOrder).toBe(200);
-			expect(sandboxTools.map(({ name }) => name)).not.toContain("bash");
-			expect(runtime.ownsTool("shell")).toBe(true);
-			await expect(
-				sandboxShell!.execute({
-					sessionId: "session-win-switch",
-					turnId: "turn-sandbox",
-					toolCallId: "tool-shell",
-					input: { command: "Write-Output sandbox-ok" },
-					signal,
-				}),
-			).resolves.toMatchObject({ content: [{ type: "text", text: "sandbox-ok" }] });
-			expect(executedSandboxCommands).toEqual(["Write-Output sandbox-ok"]);
+				const sandboxTools = (await provider.contribute(modelCallContext(signal))).tools ?? [];
+				const sandboxShell = sandboxTools.find(({ name }) => name === "shell");
+				expect(sandboxShell).toBeDefined();
+				expect(sandboxShell?.modelOrder).toBe(200);
+				expect(sandboxTools.map(({ name }) => name)).not.toContain("bash");
+				expect(runtime.ownsTool("shell")).toBe(true);
+				await expect(
+					sandboxShell!.execute({
+						sessionId: "session-win-switch",
+						turnId: "turn-sandbox",
+						toolCallId: "tool-shell",
+						input: { command: "Write-Output sandbox-ok" },
+						signal,
+					}),
+				).resolves.toMatchObject({ content: [{ type: "text", text: "sandbox-ok" }] });
+				expect(executedSandboxCommands).toEqual(["Write-Output sandbox-ok"]);
 
-			states.set("bash", "deactivated");
-			expect((await provider.contribute(modelCallContext(signal))).tools?.map(({ name }) => name)).not.toContain(
-				"shell",
-			);
+				states.set("bash", "deactivated");
+				expect((await provider.contribute(modelCallContext(signal))).tools?.map(({ name }) => name)).not.toContain(
+					"shell",
+				);
 
-			states.set("bash", "active");
-			await controller.reconfigure({ mode: "full-access", sessionId: "session-win-switch" });
-			const restoredTools = (await provider.contribute(modelCallContext(signal))).tools ?? [];
-			expect(restoredTools.map(({ name }) => name)).toContain("bash");
-			expect(restoredTools.map(({ name }) => name)).not.toContain("shell");
-		} finally {
-			await prepared.dispose();
-			await runtime.dispose();
-		}
-	});
+				states.set("bash", "active");
+				await controller.reconfigure({ mode: "full-access", sessionId: "session-win-switch" });
+				const restoredTools = (await provider.contribute(modelCallContext(signal))).tools ?? [];
+				expect(restoredTools.map(({ name }) => name)).toContain("bash");
+				expect(restoredTools.map(({ name }) => name)).not.toContain("shell");
+			} finally {
+				await prepared.dispose();
+				await runtime.dispose();
+			}
+		},
+	);
 
 	it("does not expose sandbox shell when explicit activation omits command tools", async () => {
 		const commandEnvironment = createNodeHostSessionCommandEnvironment({
@@ -558,7 +580,7 @@ function createRuntimeFixture(
 	let asyncDeliveries = 0;
 	let environmentDisposeCalls = 0;
 	const environment = createCodingAgentNodeSessionExecutionEnvironment({
-		sessionId: "session-execution-runtime-test",
+		sessionId,
 		cwd,
 		scenario: "cli",
 	});

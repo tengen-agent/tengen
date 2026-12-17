@@ -18,7 +18,7 @@ export function isSensitiveSandboxRequest(
 }
 
 // 与 Desktop 操作确认采用相同的两分钟窗口。Hook 与宿主共享期限，不能逐段续期。
-const APPROVAL_TIMEOUT_MS = 2 * 60 * 1000;
+export const APPROVAL_TIMEOUT_MS = 2 * 60 * 1000;
 
 export async function confirmSandboxPermission(
 	context: CodingAgentSandboxPermissionContext,
@@ -26,12 +26,14 @@ export async function confirmSandboxPermission(
 	request: SandboxPermissionRequest,
 	isDeniedPath: (targetPath: string) => boolean,
 	signal: AbortSignal,
+	deadline = Date.now() + APPROVAL_TIMEOUT_MS,
 ): Promise<SandboxPermissionDecision> {
 	signal.throwIfAborted();
-	const deadline = Date.now() + APPROVAL_TIMEOUT_MS;
+	const remaining = deadline - Date.now();
+	if (remaining <= 0) return "deny";
 	const expiry = new AbortController();
 	const active = AbortSignal.any([signal, expiry.signal]);
-	const timer = setTimeout(() => expiry.abort(), APPROVAL_TIMEOUT_MS);
+	const timer = setTimeout(() => expiry.abort(), remaining);
 	let retire!: () => void;
 	const cancelled = new Promise<"deny">((resolve) => {
 		retire = () => resolve("deny");

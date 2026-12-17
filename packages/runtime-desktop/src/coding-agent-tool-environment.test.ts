@@ -52,7 +52,20 @@ it("Desktop 会话读取保留路径纠正和行号，取消、无沙箱准入�
 			expect(access("next")).toEqual([true, true]);
 			const service = environment.backgroundService;
 			if (!service) throw new Error("Missing background service");
-			const task = service.spawn({ command: "echo continued", cwd, env: {} });
+			expect(() => service.spawn({ command: "echo continued", cwd, env: {} })).toThrow(/denied/);
+			const command = environment.registrations.find(({ tool }) => ["shell", "bash"].includes(tool.name))?.tool;
+			if (!command) throw new Error("Missing command");
+			const launch = (sessionId: string) =>
+				command.execute({
+					sessionId,
+					turnId: "turn",
+					toolCallId: "cmd",
+					input: { command: "echo continued", run_in_background: true },
+					signal: new AbortController().signal,
+				});
+			await expect(launch("other")).rejects.toMatchObject({ details: { code: "command_permission_denied" } });
+			expect((await launch(current)).details).toMatchObject({ backgroundTaskId: "b1" });
+			const [task] = service.list();
 			const finished = await service.wait(task.id, { maxMs: 10_000 });
 			expect(finished.snapshot.status).toBe("completed");
 			expect(sandbox.hostServices.isSessionReadOnlyPath?.(task.outputFile)).toBe(true);

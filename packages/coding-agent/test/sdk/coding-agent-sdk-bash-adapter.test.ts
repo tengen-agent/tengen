@@ -4,6 +4,19 @@ import { CodingAgentSdkBashAdapter } from "../../src/host/coding-agent-sdk-bash-
 import { createHostBashExecutor } from "../../src/host/command-execution/index.js";
 
 describe("CodingAgentSdkBashAdapter", () => {
+	it("用户命令使用会话工作目录，不回落到进程工作目录", async () => {
+		const fixture = createSession(false);
+		const adapter = new CodingAgentSdkBashAdapter({
+			executor: {
+				...createHostBashExecutor(),
+				async execute(_command, options) {
+					return { output: options?.cwd ?? "missing", exitCode: 0, cancelled: false, truncated: false };
+				},
+			},
+			readShellCommandPrefix: () => undefined,
+		});
+		expect((await adapter.execute(fixture.session, "pwd")).output).toBe("C:/workspace");
+	});
 	it("streams custom Bash operations and persists the result through Session context delivery", async () => {
 		const fixture = createSession(false);
 		const adapter = new CodingAgentSdkBashAdapter({

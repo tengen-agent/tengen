@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -85,10 +87,19 @@ type spawnParams struct {
 // csh and tcsh accounts get /bin/sh instead: tcsh rejects "-l -c" outright, and
 // the command is POSIX syntax anyway. Same rule as SELECT_LOGIN_SHELL in
 // packages/ssh-transport/src/remote-command.ts; change both together.
-const wrapperScript = `case "x${SHELL##*/}" in x | xcsh | xtcsh) l=/bin/sh ;; *) l=$SHELL ;; esac
+// A caught TERM is reset to the default in the exec'd shell; ignoring TERM
+// here would also make the user's command ignore it. If the login shell dies
+// before its children, keep our identity through procKill's two-second grace.
+// The finite delay also lets the wrapper finish if the helper disconnects.
+const wrapperScript = `stopping=0
+trap 'stopping=1' TERM
+case "x${SHELL##*/}" in x | xcsh | xtcsh) l=/bin/sh ;; *) l=$SHELL ;; esac
 "$l" -l -c "$1"
 code=$?
-printf %s "$code" > "$2.tmp" && mv -f "$2.tmp" "$2"
+if printf '%s\n' "$code" > "$2.tmp"; then
+    if [ "$stopping" = 1 ]; then trap '' TERM; /bin/sleep 3; fi
+    mv -f "$2.tmp" "$2"
+fi
 exit "$code"`
 
 func (s *Server) procSpawn(p spawnParams) (any, *protocol.Error) {
@@ -170,36 +181,96 @@ func readMeta(dir string) (taskMeta, error) {
 	if err != nil {
 		return meta, err
 	}
-	return meta, json.Unmarshal(data, &meta)
+	if err := json.Unmarshal(data, &meta); err != nil {
+		return meta, err
+	}
+	if meta.ID != filepath.Base(dir) || !taskIDPattern.MatchString(meta.ID) {
+		return meta, fs.ErrInvalid
+	}
+	return meta, nil
 }
 
 func (s *Server) statusOf(meta taskMeta) taskStatus {
 	dir := filepath.Join(s.tasksDir(), meta.ID)
 	status := taskStatus{taskMeta: meta, State: stateUnverifiable}
+	// The wrapper publishes exit just before exiting. Allow it to be reaped
+	// without treating an ordinary short command as an unverified task.
+	for attempt := 0; ; attempt++ {
+		probe := probeGroup(meta.Pid)
+		if errors.Is(probe, syscall.ESRCH) {
+			if data, err := os.ReadFile(filepath.Join(dir, "exit")); err == nil {
+				if code, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && code >= 0 && code <= 255 {
+					status.State = stateExited
+					status.ExitCode = &code
+				}
+			}
+			break
+		}
+		if probe != nil {
+			break
+		}
+		if wrapperActive(dir, meta.Pid) {
+			status.State = stateLive
+			break
+		}
+		// A surviving group alone proves neither task ownership nor completion.
+		if attempt == 5 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Include writes that raced with the last proc.read before group exit.
 	if info, err := os.Stat(filepath.Join(dir, "output.log")); err == nil {
 		status.OutputSize = info.Size()
-	}
-	if data, err := os.ReadFile(filepath.Join(dir, "exit")); err == nil {
-		if code, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
-			status.State = stateExited
-			status.ExitCode = &code
-			return status
-		}
-	}
-	if processGroupAlive(meta.Pid) {
-		status.State = stateLive
 	}
 	return status
 }
 
-// processGroupAlive reports whether anything is left in the task's group.
-// EPERM means "exists but not ours", which for a pid we created can only be a
-// recycled pid — treat that as not alive rather than claim a stranger's process.
-func processGroupAlive(pid int) bool {
-	if pid <= 1 {
+// Only ESRCH confirms absence. Invalid pids and EPERM are not proof of exit.
+func probeGroup(pid int) error {
+	if pid <= 1 || pid > 1<<31-1 {
+		return syscall.EINVAL
+	}
+	return syscall.Kill(-pid, 0)
+}
+
+// Once the wrapper has written its exit file the pgid might already have
+// been recycled. Never signal it or adopt a stranger as a live task.
+func wrapperActive(dir string, pid int) bool {
+	if _, err := os.Lstat(filepath.Join(dir, "exit")); !errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
-	return syscall.Kill(-pid, 0) == nil
+	if pgid, err := syscall.Getpgid(pid); err != nil || pgid != pid {
+		return false
+	}
+	if runtime.GOOS == "linux" {
+		// The wrapper inherits this task's log even if the user redirects stdout.
+		log, err := os.Lstat(filepath.Join(dir, "output.log"))
+		if err != nil || !log.Mode().IsRegular() {
+			return false
+		}
+		out, err := os.Stat(filepath.Join("/proc", strconv.Itoa(pid), "fd", "1"))
+		return err == nil && os.SameFile(log, out)
+	}
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	// Darwin has no procfs. Request only this leader's untruncated argv;
+	// neither the command nor diagnostics from ps may be logged.
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	argv, err := exec.CommandContext(ctx, "/bin/ps", "-ww", "-p", strconv.Itoa(pid), "-o", "command=").Output()
+	return err == nil && matchesWrapperArgv(string(argv), filepath.Join(dir, "exit"))
+}
+
+func matchesWrapperArgv(argv, exitPath string) bool {
+	// Newlines in the script may be escaped by ps. Check stable fragments
+	// common to both wrappers rather than matching the user's command.
+	script, args, ok := strings.Cut(strings.TrimSpace(argv), " tengen-task ")
+	return ok && strings.HasPrefix(script, "/bin/sh -c ") &&
+		strings.Contains(script, `case "x${SHELL##*/}" in x | xcsh | xtcsh)`) &&
+		strings.Contains(script, `"$l" -l -c "$1"`) && strings.HasSuffix(script, `exit "$code"`) &&
+		strings.HasSuffix(args, " "+exitPath)
 }
 
 type taskIDParams struct {
@@ -296,8 +367,7 @@ func readLogChunk(path string, offset int64, maxBytes int) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(file, int64(maxBytes)))
 }
 
-// procKill stops the whole tree: TERM first so a dev server can release its
-// port, then KILL for whatever ignored it.
+// Signal the verified task group, escalating only while we still know its owner.
 func (s *Server) procKill(p taskIDParams) (any, *protocol.Error) {
 	dir, perr := s.taskDir(p.ID)
 	if perr != nil {
@@ -307,13 +377,42 @@ func (s *Server) procKill(p taskIDParams) (any, *protocol.Error) {
 	if err != nil {
 		return nil, mapFsError(err)
 	}
-	if processGroupAlive(meta.Pid) {
-		_ = syscall.Kill(-meta.Pid, syscall.SIGTERM)
-		for i := 0; i < 20 && processGroupAlive(meta.Pid); i++ {
+	if probeGroup(meta.Pid) == nil && wrapperActive(dir, meta.Pid) {
+		if err := syscall.Kill(-meta.Pid, syscall.SIGTERM); err != nil {
+			if errors.Is(err, syscall.ESRCH) {
+				return s.statusOf(meta), nil
+			}
+			return nil, mapFsError(err)
+		}
+		for i := 0; i < 20; i++ {
+			if probeGroup(meta.Pid) != nil {
+				// Once lost, a later group at this id cannot inherit the original grant.
+				return s.statusOf(meta), nil
+			}
 			time.Sleep(100 * time.Millisecond)
 		}
-		if processGroupAlive(meta.Pid) {
-			_ = syscall.Kill(-meta.Pid, syscall.SIGKILL)
+		// Do not escalate if the wrapper exited during the grace period.
+		if probeGroup(meta.Pid) == nil && wrapperActive(dir, meta.Pid) {
+			if err := syscall.Kill(-meta.Pid, syscall.SIGKILL); err != nil {
+				if errors.Is(err, syscall.ESRCH) {
+					return s.statusOf(meta), nil
+				}
+				return nil, mapFsError(err)
+			}
+			// SIGKILL is asynchronous. Only publish the user's completed
+			// receipt after the entire group has gone. An interrupted printf
+			// or a shell that never returned provides no exit evidence.
+			for i := 0; i < 50 && probeGroup(meta.Pid) == nil; i++ {
+				time.Sleep(10 * time.Millisecond)
+			}
+			if errors.Is(probeGroup(meta.Pid), syscall.ESRCH) {
+				path := filepath.Join(dir, "exit")
+				if data, err := os.ReadFile(path + ".tmp"); err == nil && strings.HasSuffix(string(data), "\n") {
+					if err := os.Rename(path+".tmp", path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+						return nil, mapFsError(err)
+					}
+				}
+			}
 		}
 	}
 	return s.statusOf(meta), nil
@@ -330,8 +429,8 @@ func (s *Server) procRemove(p taskIDParams) (any, *protocol.Error) {
 	if err != nil {
 		return nil, mapFsError(err)
 	}
-	if s.statusOf(meta).State == stateLive {
-		return nil, protocol.Errorf(protocol.CodeConflict, "task is still running; kill it first")
+	if !errors.Is(probeGroup(meta.Pid), syscall.ESRCH) {
+		return nil, protocol.Errorf(protocol.CodeConflict, "cannot verify the task process group has stopped")
 	}
 	if err := os.RemoveAll(dir); err != nil {
 		return nil, mapFsError(err)

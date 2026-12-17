@@ -51,6 +51,7 @@ export function createForegroundCommandToolExecutor(options: ForegroundCommandEx
 	const blockUntilSec = options.blockUntilSec ?? DEFAULT_COMMAND_BLOCK_UNTIL_SEC;
 	return {
 		async execute(request) {
+			request.signal.throwIfAborted();
 			if (request.input.run_in_background) {
 				throw new Error(
 					"Background execution is not available in this session. Run the command without run_in_background.",
@@ -62,20 +63,24 @@ export function createForegroundCommandToolExecutor(options: ForegroundCommandEx
 				request.cwd,
 				options,
 			);
-			const protectedSnapshot = snapshotDirectories(options.protectedDirectories ?? []);
+
 			const timeout = request.input.timeout ?? blockUntilSec;
-			return executeForegroundCommand({
-				operations: options.operations,
-				spawnContext,
-				timeout,
-				usingDefaultTimeout: request.input.timeout === undefined,
-				blockUntilSec,
-				protectedDirectories: options.protectedDirectories ?? [],
-				protectedSnapshot,
-				pathCorrections,
-				signal: request.signal,
-				onUpdate: request.onUpdate,
-			});
+			const execute = (signal: AbortSignal) =>
+				executeForegroundCommand({
+					operations: options.operations,
+					spawnContext,
+					timeout,
+					usingDefaultTimeout: request.input.timeout === undefined,
+					blockUntilSec,
+					protectedDirectories: options.protectedDirectories ?? [],
+					protectedSnapshot: snapshotDirectories(options.protectedDirectories ?? []),
+					pathCorrections,
+					signal,
+					onUpdate: request.onUpdate,
+				});
+			return options.commandSession
+				? options.commandSession.invoke(request, spawnContext, timeout, execute)
+				: execute(request.signal);
 		},
 	};
 }
@@ -215,7 +220,18 @@ function executeForegroundCommand(options: ExecuteForegroundCommandOptions): Pro
 				}
 
 				const details = createCommandDetails(truncation, tempFilePath, options.pathCorrections, ansiOutput);
-				if (exitCode !== 0 && exitCode !== null) {
+				if (exitCode === null) {
+					reject(
+						new CommandExecutionError(
+							`${outputText}
+
+Command interrupted without an exit code`,
+							details,
+						),
+					);
+					return;
+				}
+				if (exitCode !== 0) {
 					const errorMessage = `${outputText}\n\nCommand exited with code ${exitCode}`;
 					const errorDetails = ansiOutput
 						? { ...details, ansiOutput: `${ansiOutput}\n\nCommand exited with code ${exitCode}` }

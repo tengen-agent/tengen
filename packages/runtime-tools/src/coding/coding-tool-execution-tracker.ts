@@ -35,6 +35,10 @@ export class CodingToolExecutionTracker {
 		}
 	}
 
+	signal(binding: CapabilityBinding): AbortSignal {
+		return this.controller(binding).signal;
+	}
+
 	revoke(binding: CapabilityBinding, reason: string): void {
 		this.controller(binding).abort(reason);
 	}

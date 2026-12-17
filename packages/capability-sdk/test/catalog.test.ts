@@ -47,9 +47,9 @@ describe("capability catalog", () => {
 	it("publishes complete layer catalogs with unique ids", () => {
 		const catalog = [...FOUNDATION_CAPABILITY_CATALOG, ...DOMAIN_CAPABILITY_CATALOG];
 
-		expect(FOUNDATION_CAPABILITY_CATALOG).toHaveLength(39);
+		expect(FOUNDATION_CAPABILITY_CATALOG).toHaveLength(40);
 		expect(DOMAIN_CAPABILITY_CATALOG).toHaveLength(111);
-		expect(new Set(catalog.map(({ id }) => id)).size).toBe(150);
+		expect(new Set(catalog.map(({ id }) => id)).size).toBe(151);
 		expect(() => JSON.stringify(catalog)).not.toThrow();
 	});
 });

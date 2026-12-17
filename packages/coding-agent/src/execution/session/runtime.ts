@@ -33,7 +33,11 @@ import {
 	type CodingAgentToolActivation,
 	selectCodingAgentToolRegistrations,
 } from "../../runtime-contracts/index.js";
-import { declareCodingAgentPlatformTools } from "../../tool-policy/platform-tool-declarations.js";
+import {
+	declareCodingAgentPlatformTools,
+	isCodingAgentSessionExecutionToolName,
+	SESSION_EXECUTION_TOOL_NAMES,
+} from "../../tool-policy/platform-tool-declarations.js";
 import { CODING_AGENT_BACKGROUND_TASKS_OBSERVATION } from "../background/background-work-session-extension-contract.js";
 import { buildCodingAgentBackgroundCommandNotification } from "../background/notification.js";
 import type { CodingAgentSandboxAuthorizationPort } from "../sandbox/authorization-contract.js";
@@ -62,6 +66,7 @@ export class CodingAgentSessionExecutionRuntime {
 	readonly backgroundService: BackgroundCommandService;
 	readonly feature: AgentFeatureDefinition;
 	private readonly catalog: GenerationalCodingToolCatalog;
+	private unbindCommandRevocation?: () => void;
 	private disposeTaskEvents: (() => void) | undefined;
 	private disposeTaskNotifications: (() => void) | undefined;
 	private readonly fullAccessRegistrations: readonly CodingAgentRuntimeToolRegistration[];
@@ -78,8 +83,14 @@ export class CodingAgentSessionExecutionRuntime {
 			...declareCodingAgentPlatformTools(
 				options.environment.registrations.filter(({ tool }) => !BACKGROUND_TASK_TOOL_NAMES.has(tool.name)),
 			),
-			createTaskOutputToolRegistration({ backgroundService: this.backgroundService }),
-			createTaskStopToolRegistration({ backgroundService: this.backgroundService }),
+			createTaskOutputToolRegistration({
+				backgroundService: this.backgroundService,
+				readSessionId: options.readSessionId,
+			}),
+			createTaskStopToolRegistration({
+				backgroundService: this.backgroundService,
+				readSessionId: options.readSessionId,
+			}),
 		].map((registration) => inheritModelOrder(registration, options.resolveToolEntry?.(registration.tool.name)));
 		this.fullAccessCommandToolName = this.fullAccessRegistrations.find(({ tool }) =>
 			COMMAND_TOOL_NAMES.has(tool.name),
@@ -109,7 +120,10 @@ export class CodingAgentSessionExecutionRuntime {
 						withBackgroundTaskCapability(options.activation, options.enableBackgroundTasks !== false),
 					).map(({ tool }) => tool.name),
 				);
-				const hasSelectedCommandTool = selectedNames.has("bash") || selectedNames.has("shell");
+				const hasSelectedCommandTool =
+					options.activation.mode === "explicit"
+						? options.activation.toolNames.some((name) => COMMAND_TOOL_NAMES.has(name))
+						: selectedNames.has("bash") || selectedNames.has("shell");
 				return registrations.filter(
 					({ tool }) =>
 						selectedNames.has(tool.name) || (hasSelectedCommandTool && COMMAND_TOOL_NAMES.has(tool.name)),
@@ -120,6 +134,18 @@ export class CodingAgentSessionExecutionRuntime {
 				this.resolveAvailabilityErrorCode(registration.tool.name) === undefined,
 		});
 		this.bindBackgroundTaskObservers();
+		const binding = this.fullAccessCommandToolName && this.sourceBindings.get(this.fullAccessCommandToolName);
+		if (binding && options.sourceRegistry) {
+			const signal = options.sourceRegistry.revocationSignal(binding);
+			const terminate = () => {
+				for (const task of this.backgroundService.list()) {
+					if (task.status === "running") this.backgroundService.stop(task.id, "dispose");
+				}
+			};
+			if (signal.aborted) terminate();
+			else signal.addEventListener("abort", terminate, { once: true });
+			this.unbindCommandRevocation = () => signal.removeEventListener("abort", terminate);
+		}
 	}
 
 	createExecutionController(session: AgentSession): RuntimeSessionExecutionController {
@@ -195,6 +221,26 @@ export class CodingAgentSessionExecutionRuntime {
 		return this.sandboxTools.guardReadOnlyTool(tool).execute(request);
 	}
 
+	/** 命令只有一个宿主槽，空闲视图与当前平台实际注册名保持一致。 */
+	projectExecutionNames(names: readonly string[], activation: CodingAgentToolActivation): string[] {
+		const available = this.readAvailableTools();
+		const command = [...COMMAND_TOOL_NAMES].find((name) => available.has(name));
+		const result = new Set<string>();
+		for (const name of names) {
+			if (COMMAND_TOOL_NAMES.has(name)) {
+				if (command) result.add(command);
+			} else if (available.has(name) || (!isCodingAgentSessionExecutionToolName(name) && !this.ownsTool(name)))
+				result.add(name);
+		}
+		if (
+			command &&
+			activation.mode === "explicit" &&
+			activation.toolNames.some((name) => COMMAND_TOOL_NAMES.has(name))
+		)
+			result.add(command);
+		return [...result];
+	}
+
 	readMode(): SessionExecutionMode {
 		return this.mode;
 	}
@@ -228,6 +274,7 @@ export class CodingAgentSessionExecutionRuntime {
 	}
 
 	async dispose(): Promise<void> {
+		this.unbindCommandRevocation?.();
 		this.unbindBackgroundTaskObservers();
 		try {
 			await this.backgroundService.shutdown();
@@ -318,14 +365,10 @@ export class CodingAgentSessionExecutionRuntime {
 	}
 }
 
-const SESSION_EXECUTION_TOOL_NAMES = ["bash", "shell", "read", "write", "edit", "task_output", "task_stop"] as const;
 const COMMAND_TOOL_NAMES = new Set<string>(["bash", "shell"]);
 const BACKGROUND_TASK_TOOL_NAMES = new Set<string>(["task_output", "task_stop"]);
 
-/** Session execution owns these base tool names whenever its runtime is active. */
-export function isCodingAgentSessionExecutionToolName(toolName: string): boolean {
-	return (SESSION_EXECUTION_TOOL_NAMES as readonly string[]).includes(toolName);
-}
+export { isCodingAgentSessionExecutionToolName } from "../../tool-policy/platform-tool-declarations.js";
 
 function inheritModelOrder(
 	registration: CodingAgentRuntimeToolRegistration,

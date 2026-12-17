@@ -49,6 +49,10 @@ export interface CodingAgentSandboxHostServices {
 	assertPathNotDenied(targetPath: string, toolName: string): void;
 	/** 递归搜索的根覆盖了敏感目录时拒绝：搜索会进入它，与直接访问它等价。 */
 	assertSearchRootNotDenied(rootPath: string, toolName: string): void;
+	prepareCommand?(command: string): {
+		readonly command: string;
+		run<T>(execute: () => Promise<T>, revalidate: () => boolean): Promise<T>;
+	};
 	collectShellWritePermissionRequests(command: string, cwd: string): SandboxPermissionRequest[];
 	isDeniedPath(targetPath: string): boolean;
 	/**
@@ -85,6 +89,7 @@ export interface CodingAgentSandboxEnvironment {
 }
 
 export interface CodingAgentSessionExecutionEnvironmentContext {
+	readonly enableBackgroundTasks?: boolean;
 	/** 远程会话旧本机引用：只确认当前文件一次，缺少交互端不授权。 */
 	readonly confirmLocalRead?: (path: string, signal: AbortSignal) => Promise<boolean>;
 	readonly readPluginSkillRoots?: () => readonly string[];

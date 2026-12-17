@@ -1,10 +1,13 @@
 import type { BackgroundCommandSnapshot } from "./background-command-service.js";
+import type { NodeCommandSession } from "./command-session.js";
 
 export interface BackgroundCommandProcess {
 	stop(): void;
 }
 
 export interface DetachedProcessGroupListener {
+	/** 终止超限等无法确认已退出的情况不触发 onExit。 */
+	onError?(error: Error): void;
 	onOutput(text: string): void;
 	/** Every process of the group has exited (or the group was stopped). */
 	onExit(): void;
@@ -108,6 +111,7 @@ export interface DetachedProcessRegistry {
 }
 
 export interface BackgroundCommandHost {
+	readonly commandSession?: NodeCommandSession;
 	readonly processOperations: BackgroundCommandProcessOperations;
 	/** Temporary outputs: every foreground command, and background tasks when there is no task store. */
 	readonly outputStore: BackgroundCommandOutputStore;

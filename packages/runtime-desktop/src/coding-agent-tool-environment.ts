@@ -30,7 +30,7 @@ import {
 	resolveNodeShellCommandPrefix,
 } from "@tengen/runtime-node/coding";
 import { NodeScopedTextStorage, resolveSessionArtifactDirectory } from "@tengen/runtime-node/host";
-import { isDeniedSandboxPath, isPathInsideRoot } from "@tengen/runtime-node/sandbox";
+import { clearSessionGrants, isDeniedSandboxPath, isPathInsideRoot } from "@tengen/runtime-node/sandbox";
 import { createSshCodingToolEnvironment, createSshPathPolicies } from "@tengen/runtime-ssh";
 import { parseProjectLocation } from "@tengen/ssh-transport";
 import { resolveProjectSettingsPath } from "./project-settings-path.js";
@@ -86,6 +86,7 @@ export const createDesktopCodingAgentSessionExecutionEnvironment: CodingAgentSes
 	if (location.kind === "ssh") {
 		const policies = createSshPathPolicies(location.remotePath);
 		const environment = createSshCodingToolEnvironment({
+			enableBackgroundTasks: context.enableBackgroundTasks,
 			sessionId: context.sessionId,
 			readSessionId: context.readSessionId,
 			connection: resolveDesktopSshConnection(location.hostId),
@@ -111,6 +112,9 @@ export const createDesktopCodingAgentSessionExecutionEnvironment: CodingAgentSes
 	}
 	const host = createDesktopNodeToolHost(context.cwd, context.agentDir);
 	const command = createNodeHostSessionCommandEnvironment({
+		enableBackgroundTasks: context.enableBackgroundTasks,
+		sessionId: context.sessionId,
+		readSessionId: context.readSessionId,
 		cwd: context.cwd,
 		resolveShell: host.resolveShell,
 		environment: host.environment,
@@ -150,6 +154,7 @@ export const createDesktopCodingAgentSessionExecutionEnvironment: CodingAgentSes
 					cwd: context.cwd,
 					resolveShell: () => host.resolveShell(true),
 					environment: command.commandEnvironment,
+					commandSession: command.commandSession,
 					protectedDirectories: host.protectedCommandDirectories,
 					editPathPolicy: host.editPathPolicy,
 					writePathPolicy: host.writePathPolicy,
@@ -166,6 +171,8 @@ export const createDesktopCodingAgentSessionExecutionEnvironment: CodingAgentSes
 		},
 		dispose() {
 			readSession.dispose();
+			// 独立子宿主不一定另有 RuntimeHost 授权存储，不能让许可随同名会话复活。
+			clearSessionGrants(context.readSessionId?.() ?? context.sessionId);
 			command.dispose();
 		},
 	};

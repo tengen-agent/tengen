@@ -133,6 +133,7 @@ describe("Coding Agent Subagent session assembly", () => {
 			readModel: () => MODEL,
 			readThinkingLevel: () => "off",
 			readInheritedMcpView: async () => inheritedMcpView,
+			readExecutionMode: () => "sandbox",
 			readParentToolActivation: () => ({ mode: "explicit", toolNames: ["read", "write"] }),
 			createChildComposition: async (request) => {
 				compositionRequests.push(request);
@@ -186,6 +187,7 @@ describe("Coding Agent Subagent session assembly", () => {
 			inheritedMcpView,
 		});
 		expect(childSessionOptions[0]).toMatchObject({
+			executionMode: "sandbox",
 			cwd: "C:\\workspace",
 			parentSessionPath,
 		});

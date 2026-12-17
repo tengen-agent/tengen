@@ -215,7 +215,9 @@ describe("Runtime composition contract", () => {
 		await session.prompt({ text: "third" });
 
 		expect(toolLists).toEqual([["read", commandToolName], [], []]);
-		expect(session.readState().activeToolNames).toEqual([commandToolName]);
+		// 绑定换代后，空闲列表不能把同名替换物显示成该会话的可用命令。
+		expect(session.readState().activeToolNames).toEqual([]);
+		expect(session.readAvailableTools().has(commandToolName)).toBe(false);
 		await session.dispose();
 	});
 

@@ -205,6 +205,11 @@ export class InMemoryCodingToolRegistry implements CodingToolRegistry {
 		};
 	}
 
+	/** 工具返回后仍存活的宿主操作只随原绑定硬撤销，不随 Turn 结束取消。 */
+	revocationSignal(binding: CapabilityBinding): AbortSignal {
+		return this.executionTracker.signal(binding);
+	}
+
 	resolve(toolName: string): CodingToolCatalogEntry | undefined {
 		return this.entriesByName.get(toolName);
 	}

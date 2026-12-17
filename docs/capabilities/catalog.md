@@ -17,6 +17,7 @@
 | `cap.foundation.tengen.browser.read-text` | foundation | query | 1 |
 | `cap.foundation.tengen.browser.screenshot` | foundation | query | 1 |
 | `cap.foundation.tengen.browser.act` | foundation | command | 1 |
+| `cap.foundation.tengen.command.run` | foundation | command | 1 |
 | `cap.foundation.tengen.fs.read-directory` | foundation | query | 1 |
 | `cap.foundation.tengen.fs.read-file` | foundation | query | 1 |
 | `cap.foundation.tengen.fs.read-binary-file` | foundation | query | 1 |

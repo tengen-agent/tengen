@@ -22,6 +22,7 @@ export interface TaskStopToolDetails {
 
 export interface TaskStopToolOptions {
 	readonly backgroundService: BackgroundCommandService;
+	readonly readSessionId?: () => string;
 }
 
 export function createTaskStopTool(options: TaskStopToolOptions): RuntimeToolDefinition<TaskStopToolInput> {
@@ -31,6 +32,9 @@ export function createTaskStopTool(options: TaskStopToolOptions): RuntimeToolDef
 		description: TASK_STOP_TOOL_DESCRIPTION,
 		inputSchema: TaskStopToolInputSchema,
 		async execute(request) {
+			request.signal.throwIfAborted();
+			if (options.readSessionId && request.sessionId !== options.readSessionId())
+				throw new Error("Background task session mismatch");
 			const task = options.backgroundService.get(request.input.task_id);
 			if (!task) {
 				throw new Error(`Background task "${request.input.task_id}" not found.`);

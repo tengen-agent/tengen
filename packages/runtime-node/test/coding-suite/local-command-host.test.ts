@@ -5,6 +5,41 @@ import { createBackgroundCommandService } from "../../src/coding/shared/backgrou
 const nodeShell = () => ({ executable: process.execPath, args: ["-e"] });
 
 describe("Node local command host", () => {
+	it("does not return an abort until the command and its child have stopped", async () => {
+		const host = createNodeForegroundCommandHost({ resolveShell: nodeShell });
+		const controller = new AbortController();
+		let output = "";
+		const result = host.operations.exec(treeCommand, process.cwd(), {
+			onData(chunk) {
+				output += Buffer.from(chunk).toString();
+				if (output.includes("\n")) controller.abort();
+			},
+			signal: controller.signal,
+			timeout: 5,
+		});
+		await expect(result).rejects.toThrow("aborted");
+		expectTreeStopped(output);
+	});
+
+	it("does not report a stopped background task while its child is still running", async () => {
+		const host = createNodeBackgroundCommandHost({ resolveShell: nodeShell });
+		let output = "";
+		await new Promise<void>((resolve, reject) => {
+			const task = host.processOperations.spawn({
+				command: treeCommand,
+				cwd: process.cwd(),
+				env: { ...process.env },
+				onOutput(chunk) {
+					output += chunk;
+					if (output.includes("\n")) task.stop();
+				},
+				onExit: () => resolve(),
+				onError: reject,
+			});
+		});
+		expectTreeStopped(output);
+	});
+
 	it("executes a foreground command through the injected shell", async () => {
 		const host = createNodeForegroundCommandHost({ resolveShell: nodeShell });
 		let output = "";
@@ -86,6 +121,19 @@ describe("Node local command host", () => {
 		}
 	});
 });
+
+// 由同组子进程发出就绪帧，避免按启动耗时猜测取消时机；即使测试中断它也会自行退出。
+const treeCommand = `
+	const { spawn } = require('node:child_process');
+	spawn(process.execPath, ['-e', 'console.log(process.ppid, process.pid); setTimeout(() => process.exit(), 8000)'], { stdio: 'inherit' });
+`;
+
+function expectTreeStopped(output: string): void {
+	expect(output.trim()).toMatch(/^\d+ \d+$/);
+	for (const pid of output.trim().split(" ").map(Number)) {
+		expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+	}
+}
 
 function createDaemonCommand(keepParentAlive: boolean): string {
 	const daemonScript = "setTimeout(() => process.exit(0), 5000)";

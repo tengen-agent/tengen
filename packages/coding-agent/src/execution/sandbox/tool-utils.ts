@@ -6,6 +6,7 @@ import type { CodingAgentSandboxToolSet } from "../../composition/contracts/sess
 import { isHostFileMutation } from "../../tool-policy/platform-tool-declarations.js";
 import type { CodingAgentSandboxAuthorizationPort } from "./authorization-contract.js";
 import {
+	APPROVAL_TIMEOUT_MS,
 	type CodingAgentSandboxPermissionContext,
 	confirmSandboxPermission,
 	isSensitiveSandboxRequest,
@@ -62,17 +63,14 @@ function globPatternRoot(pattern: string | undefined): string | undefined {
 	return dirname(`${literalPrefix}*`);
 }
 
-/** 工具实际会访问的路径；递归工具省略 path 时访问的是工作区根。 */
+/** ls 和递归搜索工具省略路径或传入空路径时均访问工作区根。 */
 function resolveGuardedPath(toolName: string, params: unknown): string | undefined {
 	if (toolName === "glob") {
 		const patternRoot = globPatternRoot(readStringParam(params, "pattern"));
 		if (patternRoot) return patternRoot;
 	}
 	const path = readStringParam(params, "path");
-	// dir_tree 也将空字符串解析为工作区根，不能在守卫里当作无目标调用。
-	if (path === "" && RECURSIVE_TOOL_NAMES.has(toolName)) return ".";
-	if (path !== undefined) return path;
-	return RECURSIVE_TOOL_NAMES.has(toolName) ? "." : undefined;
+	return isCompositionReadOnlyTool(toolName) ? path || "." : path;
 }
 
 const sandboxPermissionWaiters = new Map<string, Set<() => void>>();
@@ -151,16 +149,24 @@ export function wrapWorkspaceGuard<TInput extends object>(
 		...tool,
 		...guardTurnBinding(tool, (bound) => wrapWorkspaceGuard(bound, options)),
 		async execute(request) {
-			const sessionId = options.getSessionId?.() ?? request.sessionId;
+			const current = () => (options.getSessionId ? options.getSessionId() : request.sessionId);
+			const sessionId = current();
+			request.signal.throwIfAborted();
+			if (!sessionId || request.sessionId !== sessionId)
+				throw new Error("Access denied by sandbox: invalid session");
 			const requestedPath = resolveGuardedPath(tool.name, request.input);
 			const host = options.toolSet.hostServices;
 			const mutation = isHostFileMutation(tool.name);
-			if (mutation && (!requestedPath || !host.prepareWrite || request.sessionId !== sessionId)) {
+			if (mutation && (!requestedPath || !host.prepareWrite)) {
 				throw new Error("Access denied by sandbox: cannot verify file mutation");
 			}
 			if (!requestedPath) return tool.execute(request);
 			const tree = tool.name === "dir_tree" || tool.name === "tree";
-			const originalInput = tree || mutation ? JSON.stringify(request.input) : undefined;
+			const originalInput = JSON.stringify(request.input);
+			const sameRequest = () =>
+				current() === sessionId &&
+				request.sessionId === sessionId &&
+				JSON.stringify(request.input) === originalInput;
 			const prepared =
 				tool.name === "read" && host.prepareRead
 					? await host.prepareRead(requestedPath, options.cwd, request.sessionId, request.signal)
@@ -171,16 +177,24 @@ export function wrapWorkspaceGuard<TInput extends object>(
 							: undefined;
 			const access = prepared?.access ?? (await host.resolveWorkspacePathAccess(requestedPath, options.cwd));
 			const execute = () => tool.execute(request);
-			const run = (check?: () => boolean | Promise<boolean>) => {
-				if (!prepared) return execute();
-				return prepared.run(execute, async () => {
-					if (check && !(await check())) return false;
-					return (
-						(options.getSessionId?.() ?? request.sessionId) === sessionId &&
-						(originalInput === undefined ||
-							(request.sessionId === sessionId && JSON.stringify(request.input) === originalInput))
-					);
-				});
+			const run = async (check?: () => boolean | Promise<boolean>) => {
+				if (prepared) return prepared.run(execute, async () => (!check || (await check())) && sameRequest());
+				// 没有宿主预备端口的只读工具也可能等过审批，不能沿用等待前解析的链接和许可。
+				const fresh = await host.resolveWorkspacePathAccess(requestedPath, options.cwd);
+				const checked = check?.() ?? true;
+				const allowed = typeof checked === "boolean" ? checked : await checked;
+				request.signal.throwIfAborted();
+				if (
+					!allowed ||
+					!sameRequest() ||
+					fresh.workspaceRoot !== access.workspaceRoot ||
+					fresh.allowed !== access.allowed ||
+					fresh.targetBoundary !== access.targetBoundary ||
+					fresh.targetPath !== access.targetPath
+				) {
+					throw new Error("Access denied by sandbox: read request changed or permission revoked");
+				}
+				return execute();
 			};
 			const artifact = () => isSessionReadOnlyTarget(tool.name, access, host);
 			if (artifact()) return run(artifact);
@@ -230,19 +244,15 @@ export function wrapWorkspaceGuard<TInput extends object>(
 					sessionId &&
 					!isSensitiveSandboxRequest(permission, host.isDeniedPath)
 				) {
-					if (prepared) {
-						// 在确认同一目标之前不发布可被其他调用复用的许可。
-						const result = await run();
-						request.signal.throwIfAborted();
-						if ((options.getSessionId?.() ?? request.sessionId) !== sessionId)
-							throw new Error("Sandbox session changed");
-						if (!mutation || prepared.committed) {
-							const entry = host.addSessionGrant(sessionId, permission);
-							prepared.bindGrant?.(entry);
-						}
-						return { result };
+					// 在确认同一目标之前不发布可被其他调用复用的许可。
+					const result = await run();
+					request.signal.throwIfAborted();
+					if (current() !== sessionId) throw new Error("Sandbox session changed");
+					if (!mutation || prepared?.committed) {
+						const entry = host.addSessionGrant(sessionId, permission);
+						prepared?.bindGrant?.(entry);
 					}
-					return host.addSessionGrant(sessionId, permission);
+					return { result };
 				}
 				return true;
 			});
@@ -303,6 +313,26 @@ async function sessionReadRoot(
 	return root;
 }
 
+function sameShellTargets(
+	before: readonly SandboxPermissionRequest[],
+	after: readonly SandboxPermissionRequest[],
+): boolean {
+	return (
+		before.length === after.length &&
+		before.every((permission, index) => {
+			const target = after[index];
+			return (
+				target.target === permission.target &&
+				target.resolvedTarget === permission.resolvedTarget &&
+				target.grantRoot === permission.grantRoot &&
+				target.capability === permission.capability &&
+				target.toolName === permission.toolName &&
+				target.command === permission.command
+			);
+		})
+	);
+}
+
 export function wrapShellPermissionGuard<TInput extends object>(
 	tool: RuntimeToolDefinition<TInput>,
 	options: SandboxRuntimeToolOptions,
@@ -311,63 +341,91 @@ export function wrapShellPermissionGuard<TInput extends object>(
 		...tool,
 		...guardTurnBinding(tool, (bound) => wrapShellPermissionGuard(bound, options)),
 		async execute(request) {
-			const command = readStringParam(request.input, "command");
-			const permissionRequests = command
-				? options.toolSet.hostServices.collectShellWritePermissionRequests(command, options.cwd)
-				: [];
-			const sessionId = options.getSessionId?.() ?? request.sessionId;
-			const allowWriteRoots: string[] = [];
-			for (const permissionRequest of permissionRequests) {
-				const cached = sessionId
-					? options.toolSet.hostServices.findSessionGrant(sessionId, permissionRequest)
-					: undefined;
-				if (cached) {
-					if (permissionRequest.grantRoot) allowWriteRoots.push(permissionRequest.grantRoot);
-					continue;
+			const { signal, sessionId } = request;
+			const {
+				cwd,
+				toolSet: { hostServices: host },
+			} = options;
+			const current = () => (options.getSessionId ? options.getSessionId() : request.sessionId);
+			signal.throwIfAborted();
+			if (!sessionId || current() !== sessionId) throw new Error("Access denied by sandbox: invalid session");
+			const originalInput = JSON.stringify(request.input);
+			const raw = readStringParam(request.input, "command");
+			if (!raw) throw new Error("Access denied by sandbox: missing command");
+			const prepared = host.prepareCommand?.(raw);
+			const command = prepared?.command ?? raw;
+			const collect = () => host.collectShellWritePermissionRequests(command, cwd);
+			const permissions = collect().map((permission) => Object.freeze({ ...permission }));
+			const deadline = Date.now() + APPROVAL_TIMEOUT_MS;
+			const cached = new Map<SandboxPermissionRequest, string>();
+			const pending = new Map<string, SandboxPermissionRequest>();
+			const sameRequest = () =>
+				!signal.aborted &&
+				Date.now() < deadline &&
+				options.cwd === cwd &&
+				current() === sessionId &&
+				request.sessionId === sessionId &&
+				JSON.stringify(request.input) === originalInput;
+			const valid = () => {
+				if (!sameRequest() || !sameShellTargets(permissions, collect())) return false;
+				for (const [permission, id] of cached) {
+					if (host.findSessionGrant(sessionId, permission)?.id !== id) return false;
 				}
-				const granted = await withSessionPermissionLock(sessionId, request.signal, async () => {
-					if (sessionId && options.toolSet.hostServices.findSessionGrant(sessionId, permissionRequest)) {
-						return true;
+				return true;
+			};
+			const changed = () => new Error("Access denied by sandbox: command changed or permission expired or revoked");
+			if (permissions.length) {
+				await withSessionPermissionLock(sessionId, signal, async () => {
+					for (const permission of permissions) {
+						signal.throwIfAborted();
+						const root = permission.grantRoot ?? permission.resolvedTarget;
+						if (pending.has(root)) continue;
+						const grant = host.findSessionGrant(sessionId, permission);
+						if (grant) {
+							cached.set(permission, grant.id);
+							continue;
+						}
+						if (!sameRequest()) throw changed();
+						const decision = await confirmSandboxPermission(
+							createPermissionContext(options.authorization),
+							sessionId,
+							permission,
+							host.isDeniedPath,
+							signal,
+							deadline,
+						);
+						signal.throwIfAborted();
+						if (decision === "deny") {
+							throw new Error(
+								`Access denied by sandbox: shell command requires write permission outside workspace.` +
+									`\ntarget=${permission.target}\nresolved=${permission.resolvedTarget}` +
+									(permission.grantRoot ? `\ngrantRoot=${permission.grantRoot}` : ""),
+							);
+						}
+						if (decision === "allow_session" && !isSensitiveSandboxRequest(permission, host.isDeniedPath))
+							pending.set(root, permission);
 					}
-					const decision = await confirmSandboxPermission(
-						createPermissionContext(options.authorization),
-						sessionId,
-						permissionRequest,
-						options.toolSet.hostServices.isDeniedPath,
-						request.signal,
-					);
-					request.signal.throwIfAborted();
-					if (decision === "deny") return false;
-					if (
-						decision === "allow_session" &&
-						sessionId &&
-						!isSensitiveSandboxRequest(permissionRequest, options.toolSet.hostServices.isDeniedPath)
-					) {
-						options.toolSet.hostServices.addSessionGrant(sessionId, permissionRequest);
-					}
-					return true;
 				});
-				if (!granted) {
-					throw new Error(
-						`Access denied by sandbox: shell command requires write permission outside workspace.` +
-							`\ntarget=${permissionRequest.target}` +
-							`\nresolved=${permissionRequest.resolvedTarget}` +
-							(permissionRequest.grantRoot ? `\ngrantRoot=${permissionRequest.grantRoot}` : ""),
-					);
-				}
-				if (permissionRequest.grantRoot) allowWriteRoots.push(permissionRequest.grantRoot);
 			}
-
-			if (allowWriteRoots.length === 0) return tool.execute(request);
-			const uniqueAllowWriteRoots = Array.from(new Set(allowWriteRoots));
-			return options.toolSet.hostServices.runWithShellGrant(
-				options.cwd,
-				{
-					allowReadRoots: uniqueAllowWriteRoots,
-					allowWriteRoots: uniqueAllowWriteRoots,
-				},
-				() => tool.execute(request),
-			);
+			signal.throwIfAborted();
+			if (!valid()) throw changed();
+			// 不在等待审批时申请进程槽。授权只在宿主准入且确认同一目标后发布，不得因等待而复活已撤销的许可。
+			const revalidate = () => {
+				if (!valid()) return false;
+				for (const permission of pending.values())
+					cached.set(permission, host.addSessionGrant(sessionId, permission).id);
+				pending.clear();
+				return true;
+			};
+			const execute = () => {
+				if (prepared) return prepared.run(() => tool.execute(request), revalidate);
+				if (!revalidate()) throw changed();
+				return tool.execute(request);
+			};
+			const roots = [...new Set(permissions.flatMap(({ grantRoot }) => (grantRoot ? [grantRoot] : [])))];
+			return roots.length
+				? host.runWithShellGrant(cwd, { allowReadRoots: roots, allowWriteRoots: roots }, execute)
+				: execute();
 		},
 	};
 }

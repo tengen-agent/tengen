@@ -195,7 +195,9 @@ export function createCodingAgentSessionContextAssembly(
 						readThinkingLevel: () => modelRuntime.readThinkingLevel(),
 					}
 				: undefined,
+		readExecutionMode: () => peripherals.executionRuntime.readMode(),
 		childEnvironment: {
+			enableBackgroundTasks: sessionOptions.enableBackgroundTasks,
 			sandboxHostPath: sessionOptions.sandboxHostPath,
 			linuxBubblewrapPath: sessionOptions.linuxBubblewrapPath,
 			macosSandboxExecPath: sessionOptions.macosSandboxExecPath,

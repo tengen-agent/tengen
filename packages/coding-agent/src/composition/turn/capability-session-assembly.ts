@@ -202,7 +202,17 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 	const pluginToolRuntime =
 		options.pluginRuntime && pluginRunOrchestrator
 			? new CodingAgentPluginToolRuntime({
-					readAgentPlugins: options.activation.readAgentPlugins,
+					// 仅保留宿主工具的激活策略。即便原绑定不可用，也不能由同名实现接管。
+					readAgentPlugins: () => {
+						const config = options.activation.readAgentPlugins();
+						if (!config?.toolContributions) return config;
+						return {
+							...config,
+							toolContributions: config.toolContributions.filter(
+								({ name }) => !isCodingAgentSessionExecutionToolName(name),
+							),
+						};
+					},
 					invokeTool: options.pluginRuntime.invokeTool,
 					runOrchestrator: pluginRunOrchestrator,
 					shouldPreserveBaseTool: (toolName) =>
@@ -378,7 +388,10 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 			...new Set([
 				...readAvailableTools().keys(),
 				...options.mcpCatalog().map(({ name }) => name),
-				...(options.readAllAgentPlugins()?.toolContributions?.map(({ name }) => name) ?? []),
+				...(options
+					.readAllAgentPlugins()
+					?.toolContributions?.map(({ name }) => name)
+					.filter((name) => !isCodingAgentSessionExecutionToolName(name)) ?? []),
 			]),
 		].sort(),
 		mcpServers: [

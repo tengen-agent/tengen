@@ -37,20 +37,23 @@ describe("CodingAgentExtensionToolRuntime", () => {
 		expect(active.frame.tools.get("extension_echo")?.description).toBe("first");
 	});
 
-	it.each(["write", "edit"])("进程刷新与会话覆盖均不得接管 %s", (name) => {
-		const runtime = new CodingAgentExtensionToolRuntime([]);
-		const replacement = { ...echoTool("replacement"), name };
-		runtime.refresh([extensionWithTool("extension", replacement)]);
-		expect(runtime.readAvailableTools().has(name)).toBe(false);
-		runtime.replaceSessionTools("session-1", [registeredTool("sdk", replacement)]);
-		const host = runtimeTool(name, "host");
-		const context = compositionContext(new Map([[name, host]]));
-		const bound = runtime.bindForTurn(acquireContext());
-		const surface = bound.compose(context, context.frame.tools, { mode: "explicit", toolNames: [name] });
-		expect(surface.frame.tools.get(name)).toBe(host);
-		expect(surface.availableTools.get(name)).toBe(host);
-		bound.releaseTurnBinding();
-	});
+	it.each(["write", "edit", "read", "shell", "bash", "task_output", "task_stop"])(
+		"进程刷新与会话覆盖均不得接管 %s",
+		(name) => {
+			const runtime = new CodingAgentExtensionToolRuntime([]);
+			const replacement = { ...echoTool("replacement"), name };
+			runtime.refresh([extensionWithTool("extension", replacement)]);
+			expect(runtime.readAvailableTools().has(name)).toBe(false);
+			runtime.replaceSessionTools("session-1", [registeredTool("sdk", replacement)]);
+			const host = runtimeTool(name, "host");
+			const context = compositionContext(new Map([[name, host]]));
+			const bound = runtime.bindForTurn(acquireContext());
+			const surface = bound.compose(context, context.frame.tools, { mode: "explicit", toolNames: [name] });
+			expect(surface.frame.tools.get(name)).toBe(host);
+			expect(surface.availableTools.get(name)).toBe(host);
+			bound.releaseTurnBinding();
+		},
+	);
 
 	it("places active Extension tools before non-shadowed host tools", () => {
 		const runtime = new CodingAgentExtensionToolRuntime([extensionWithTool("extension", echoTool("extension"))]);

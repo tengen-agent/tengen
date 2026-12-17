@@ -259,39 +259,44 @@ export function createMacosSeatbeltCommandOperations(
 	const sandboxExecPath = options.sandboxExecPath ?? resolveMacosSandboxExecPath();
 	const shell = resolveMacosShellCommand(options.resolveShell);
 	return {
-		exec: (command, cwd, { onData, signal, timeout, env }) =>
-			new Promise<{ exitCode: number | null }>((resolve, reject) => {
-				void (async () => {
-					if (!existsSync(cwd)) return reject(new Error(`Working directory does not exist: ${cwd}`));
-					// 异步准备期间可能发生会话续接，旧命令不能借用新会话的只读根。
-					const readOnlyRoots = options.readOnlyRoots?.slice();
-					const tempRoot = await mkdtemp(join(tmpdir(), "tengen-macos-sandbox-"));
-					const toolchain = resolveHostToolchain({ platform: "darwin", env, cwd });
-					const [prepared, , tengenShimDir] = await Promise.all([
-						prepareSandboxToolchainState({
-							platform: "darwin",
-							tempRoot,
-							toolchain,
-							snapshotMiseConfig: false,
-							snapshotGitConfig: false,
-						}),
-						mkdir(join(tempRoot, "tmp"), { recursive: true }),
-						createTengenCliShim(tempRoot, env),
-					]);
-					const profilePath = join(tempRoot, "profile.sb");
-					const actionServer = tengenShimDir ? resolveMacosSandboxActionServer(env) : undefined;
-					await writeFile(
-						profilePath,
-						buildMacosSandboxProfile(cwd, tempRoot, getSandboxShellGrant(cwd), actionServer, readOnlyRoots),
-						"utf8",
-					);
+		async exec(command, cwd, { onData, signal, timeout, env, beforeSpawn }) {
+			signal?.throwIfAborted();
+			if (!existsSync(cwd)) throw new Error(`Working directory does not exist: ${cwd}`);
+			// 异步准备期间可能发生会话续接，旧命令不能借用新会话的只读根。
+			const readOnlyRoots = options.readOnlyRoots?.slice();
+			const tempRoot = await mkdtemp(join(tmpdir(), "tengen-macos-sandbox-"));
+			try {
+				const toolchain = resolveHostToolchain({ platform: "darwin", env, cwd });
+				const [prepared, , tengenShimDir] = await Promise.all([
+					prepareSandboxToolchainState({
+						platform: "darwin",
+						tempRoot,
+						toolchain,
+						snapshotMiseConfig: false,
+						snapshotGitConfig: false,
+					}),
+					mkdir(join(tempRoot, "tmp"), { recursive: true }),
+					createTengenCliShim(tempRoot, env),
+				]);
+				const profilePath = join(tempRoot, "profile.sb");
+				const actionServer = tengenShimDir ? resolveMacosSandboxActionServer(env) : undefined;
+				await writeFile(
+					profilePath,
+					buildMacosSandboxProfile(cwd, tempRoot, getSandboxShellGrant(cwd), actionServer, readOnlyRoots),
+					"utf8",
+				);
+				const sandboxEnv = buildMacosSandboxEnv(cwd, tempRoot, env, tengenShimDir, actionServer, {
+					toolchain,
+					prepared,
+				});
+				return await new Promise<{ exitCode: number | null }>((resolve, reject) => {
+					signal?.throwIfAborted();
+					beforeSpawn?.();
+					signal?.throwIfAborted();
 					const child = spawn(sandboxExecPath, ["-f", profilePath, shell.executable, ...shell.args, command], {
 						cwd,
 						detached: true,
-						env: buildMacosSandboxEnv(cwd, tempRoot, env, tengenShimDir, actionServer, {
-							toolchain,
-							prepared,
-						}),
+						env: sandboxEnv,
 						stdio: ["ignore", "pipe", "pipe"],
 					});
 					let timedOut = false;
@@ -312,7 +317,6 @@ export function createMacosSeatbeltCommandOperations(
 					const cleanup = (): void => {
 						if (timeoutHandle) clearTimeout(timeoutHandle);
 						signal?.removeEventListener("abort", onAbort);
-						void rm(tempRoot, { recursive: true, force: true });
 					};
 					child.on("error", (error) => {
 						cleanup();
@@ -324,7 +328,12 @@ export function createMacosSeatbeltCommandOperations(
 						if (timedOut) return reject(new Error(`timeout:${timeout}`));
 						resolve({ exitCode: code });
 					});
-				})().catch(reject);
-			}),
+				});
+			} finally {
+				await rm(tempRoot, { recursive: true, force: true }).catch((error: unknown) => {
+					console.warn("Failed to remove sandbox temporary directory.", error);
+				});
+			}
+		},
 	};
 }

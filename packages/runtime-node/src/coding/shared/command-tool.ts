@@ -34,6 +34,7 @@ export type CommandToolName = "bash" | "shell";
 
 export interface CommandToolExecutorRequest {
 	readonly toolName: CommandToolName;
+	readonly sessionId?: string;
 	readonly cwd: string;
 	readonly toolCallId: string;
 	readonly input: Readonly<CommandToolInput>;
@@ -73,6 +74,7 @@ export function createCommandTool(options: CreateCommandToolOptions): RuntimeToo
 		execute(request: RuntimeToolExecutionRequest<CommandToolInput>) {
 			return options.executor.execute({
 				toolName: options.name,
+				sessionId: request.sessionId,
 				cwd: options.cwd,
 				toolCallId: request.toolCallId,
 				input: request.input,

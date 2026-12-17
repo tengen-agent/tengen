@@ -213,86 +213,92 @@ export function createWindowsSandboxCommandOperations(
 ): ForegroundCommandOperations {
 	const resolvedSandboxHostPath = resolveWindowsSandboxHostPath(sandboxHostPath);
 	return {
-		exec: (command, cwd, { onData, signal, timeout, env }) =>
-			new Promise<{ exitCode: number | null }>((resolve, reject) => {
-				void (async () => {
-					const shellCommand = resolveShell();
-					const tempRoot = await mkdtemp(join(tmpdir(), "tengen-windows-sandbox-"));
-					const toolchain = resolveHostToolchain({ platform: "win32", env, cwd });
-					const [prepared, tengenShimDir] = await Promise.all([
-						prepareSandboxToolchainState({
-							platform: "win32",
-							tempRoot,
-							toolchain,
-							gitGlobalConfigSource: resolveGitGlobalConfig(),
-							snapshotMiseConfig: true,
-							snapshotGitConfig: true,
-						}),
-						createTengenCliShim(tempRoot, env),
-					]);
-
-					const policy = buildWindowsSandboxPolicy({
-						cwd,
-						shellCommandPath: shellCommand.executable,
+		async exec(command, cwd, { onData, signal, timeout, env, beforeSpawn }) {
+			signal?.throwIfAborted();
+			const shellCommand = resolveShell();
+			const tempRoot = await mkdtemp(join(tmpdir(), "tengen-windows-sandbox-"));
+			try {
+				const toolchain = resolveHostToolchain({ platform: "win32", env, cwd });
+				const [prepared, tengenShimDir] = await Promise.all([
+					prepareSandboxToolchainState({
+						platform: "win32",
 						tempRoot,
-						grant: getSandboxShellGrant(cwd),
-						env,
 						toolchain,
-					});
-					const args = [
-						"--backend",
-						resolveWindowsSandboxBackend(),
-						"--policy",
-						"workspace-write",
-						"--policy-cwd",
+						gitGlobalConfigSource: resolveGitGlobalConfig(),
+						snapshotMiseConfig: true,
+						snapshotGitConfig: true,
+					}),
+					createTengenCliShim(tempRoot, env),
+				]);
+
+				const policy = buildWindowsSandboxPolicy({
+					cwd,
+					shellCommandPath: shellCommand.executable,
+					tempRoot,
+					grant: getSandboxShellGrant(cwd),
+					env,
+					toolchain,
+				});
+				const args = [
+					"--backend",
+					resolveWindowsSandboxBackend(),
+					"--policy",
+					"workspace-write",
+					"--policy-cwd",
+					cwd,
+					"--cwd",
+					cwd,
+					"--temp-root",
+					policy.tempRoot,
+					"--network",
+					policy.allowNetwork ? "default" : "none",
+					...buildWindowsSandboxEnvArgs(env, policy.tempRoot, tengenShimDir, {
 						cwd,
-						"--cwd",
-						cwd,
-						"--temp-root",
-						policy.tempRoot,
-						"--network",
-						policy.allowNetwork ? "default" : "none",
-						...buildWindowsSandboxEnvArgs(env, policy.tempRoot, tengenShimDir, {
-							cwd,
-							allowNetwork: policy.allowNetwork,
-							toolchain,
-							prepared,
-						}),
-					];
-					for (const root of policy.allowReadRoots) args.push("--read-root", root);
-					for (const root of policy.allowWriteRoots) args.push("--write-root", root);
-					for (const root of policy.denyReadRoots) args.push("--deny-read-path", root);
-					for (const root of policy.denyWriteRoots) args.push("--deny-write-path", root);
-					if (typeof timeout === "number" && timeout > 0) {
-						args.push("--timeout-ms", String(Math.max(1, Math.floor(timeout * 1000))));
-					}
-					const resolvedCommand = prependCommandPrefixes(command, [
-						shellCommand.commandPrefix ?? getNodeShellCommandPrefix(shellCommand.executable, "win32"),
-					]);
-					args.push("--", shellCommand.executable, ...shellCommand.args, resolvedCommand);
+						allowNetwork: policy.allowNetwork,
+						toolchain,
+						prepared,
+					}),
+				];
+				for (const root of policy.allowReadRoots) args.push("--read-root", root);
+				for (const root of policy.allowWriteRoots) args.push("--write-root", root);
+				for (const root of policy.denyReadRoots) args.push("--deny-read-path", root);
+				for (const root of policy.denyWriteRoots) args.push("--deny-write-path", root);
+				if (typeof timeout === "number" && timeout > 0) {
+					args.push("--timeout-ms", String(Math.max(1, Math.floor(timeout * 1000))));
+				}
+				const resolvedCommand = prependCommandPrefixes(command, [
+					shellCommand.commandPrefix ?? getNodeShellCommandPrefix(shellCommand.executable, "win32"),
+				]);
+				args.push("--", shellCommand.executable, ...shellCommand.args, resolvedCommand);
+				return await new Promise<{ exitCode: number | null }>((resolve, reject) => {
+					signal?.throwIfAborted();
+					beforeSpawn?.();
+					signal?.throwIfAborted();
 					const child = spawn(resolvedSandboxHostPath, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
 					child.stdout?.on("data", onData);
 					child.stderr?.on("data", onData);
 
-					const cleanup = (): void => void rm(tempRoot, { recursive: true, force: true });
 					const onAbort = () => child.kill();
 					if (signal?.aborted) onAbort();
 					else signal?.addEventListener("abort", onAbort, { once: true });
 					child.on("error", (error) => {
 						signal?.removeEventListener("abort", onAbort);
-						cleanup();
 						reject(error);
 					});
 					child.on("close", (code) => {
 						signal?.removeEventListener("abort", onAbort);
-						cleanup();
 						if (signal?.aborted) return reject(new Error("aborted"));
 						if (code === 192 && typeof timeout === "number" && timeout > 0) {
 							return reject(new Error(`timeout:${timeout}`));
 						}
 						resolve({ exitCode: code });
 					});
-				})().catch(reject);
-			}),
+				});
+			} finally {
+				await rm(tempRoot, { recursive: true, force: true }).catch((error: unknown) => {
+					console.warn("Failed to remove sandbox temporary directory.", error);
+				});
+			}
+		},
 	};
 }

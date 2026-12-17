@@ -3,31 +3,39 @@ import type { DetachedProcessGroup, DetachedProcessGroupListener } from "../shar
 
 const DEFAULT_POLL_MS = 1_000;
 const TERMINATE_GRACE_MS = 2_000;
+export const TERMINATION_CONFIRM_MS = 6_000;
+export const terminationUnconfirmed = () => new Error("Command process tree termination could not be confirmed.");
 /** `ps` reports elapsed time with one-second resolution. */
 const START_TIME_TOLERANCE_MS = 2_000;
 
-/** True while at least one process we may signal still belongs to the group. */
-export function isProcessGroupAlive(processGroupId: number): boolean {
-	if (process.platform === "win32" || processGroupId <= 1) return false;
+/** EPERM 等失败只能说明无法核实，不能把它当成已清空的证明。 */
+export function probeProcessGroup(processGroupId: number): "alive" | "gone" | "unknown" {
+	if (process.platform === "win32" || !Number.isSafeInteger(processGroupId) || processGroupId <= 1) return "unknown";
 	try {
 		process.kill(-processGroupId, 0);
-		return true;
-	} catch {
-		// ESRCH: the group is empty. EPERM: the id now belongs to someone else's processes.
-		return false;
+		return "alive";
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ESRCH" ? "gone" : "unknown";
 	}
 }
 
-/** SIGTERM first so servers can shut down cleanly, SIGKILL whatever is left after a grace period. */
-export function terminateProcessGroup(processGroupId: number, graceMs = TERMINATE_GRACE_MS): void {
-	if (!signalGroup(processGroupId, "SIGTERM")) return;
-	const timer = setTimeout(() => {
-		if (isProcessGroupAlive(processGroupId)) signalGroup(processGroupId, "SIGKILL");
-	}, graceMs);
-	timer.unref?.();
+export function isProcessGroupAlive(processGroupId: number): boolean {
+	return probeProcessGroup(processGroupId) === "alive";
 }
 
-function signalGroup(processGroupId: number, signal: NodeJS.Signals): boolean {
+/** SIGTERM first so servers can shut down cleanly, SIGKILL whatever is left after a grace period. */
+export function terminateProcessGroup(
+	processGroupId: number,
+	graceMs = TERMINATE_GRACE_MS,
+): NodeJS.Timeout | undefined {
+	if (!signalGroup(processGroupId, "SIGTERM")) return undefined;
+	return setTimeout(() => {
+		if (isProcessGroupAlive(processGroupId)) signalGroup(processGroupId, "SIGKILL");
+	}, graceMs);
+}
+
+export function signalGroup(processGroupId: number, signal: NodeJS.Signals): boolean {
+	if (process.platform === "win32" || !Number.isSafeInteger(processGroupId) || processGroupId <= 1) return false;
 	try {
 		process.kill(-processGroupId, signal);
 		return true;
@@ -86,19 +94,31 @@ export interface WatchedDetachedProcessGroup extends DetachedProcessGroup {
 export function watchDetachedProcessGroup(
 	processGroupId: number,
 	adoptedAt: number,
-	options: { readonly pollMs?: number; readonly onRelease?: () => void } = {},
+	options: { readonly pollMs?: number; readonly onRelease?: () => void; readonly onEnd?: () => void } = {},
 ): WatchedDetachedProcessGroup {
 	const pending: string[] = [];
 	let listener: DetachedProcessGroupListener | undefined;
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let finished = false;
+	let escalation: NodeJS.Timeout | undefined;
 
-	const end = (): void => {
+	let deadline: NodeJS.Timeout | undefined;
+	const clearTimers = () => {
+		clearInterval(timer);
+		clearTimeout(escalation);
+		clearTimeout(deadline);
+	};
+	const check = (expired = false): void => {
 		if (finished) return;
+		const state = probeProcessGroup(processGroupId);
+		if (state === "alive" && !expired) return;
 		finished = true;
-		if (timer) clearInterval(timer);
-		timer = undefined;
-		listener?.onExit();
+		// 不能让上一个命令遗留的延迟 SIGKILL 发给复用同一组号的新进程。
+		clearTimers();
+		options.onEnd?.();
+		if (state === "gone") listener?.onExit();
+		else if (listener?.onError) listener.onError(terminationUnconfirmed());
+		else console.warn(terminationUnconfirmed().message);
 	};
 
 	return {
@@ -108,13 +128,9 @@ export function watchDetachedProcessGroup(
 			if (finished || listener) return;
 			listener = next;
 			for (const text of pending.splice(0)) next.onOutput(text);
-			if (!isProcessGroupAlive(processGroupId)) {
-				end();
-				return;
-			}
-			timer = setInterval(() => {
-				if (!isProcessGroupAlive(processGroupId)) end();
-			}, options.pollMs ?? DEFAULT_POLL_MS);
+			check();
+			if (finished) return;
+			timer = setInterval(check, options.pollMs ?? DEFAULT_POLL_MS);
 			timer.unref?.();
 		},
 		push(text) {
@@ -123,13 +139,15 @@ export function watchDetachedProcessGroup(
 			else pending.push(text);
 		},
 		stop() {
-			terminateProcessGroup(processGroupId);
+			if (finished || deadline) return;
+			deadline = setTimeout(() => check(true), TERMINATE_GRACE_MS + TERMINATION_CONFIRM_MS);
+			escalation = terminateProcessGroup(processGroupId);
+			if (!escalation && listener) check(true);
 		},
 		release() {
 			if (finished) return;
 			finished = true;
-			if (timer) clearInterval(timer);
-			timer = undefined;
+			clearTimers();
 			listener = undefined;
 			options.onRelease?.();
 		},

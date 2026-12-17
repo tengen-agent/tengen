@@ -204,7 +204,10 @@ describe("streamFile 普通通道", () => {
 });
 
 describe("helper 文件操作", () => {
-	async function connectHelper(answer?: (range: { offset: number; length: number }) => unknown) {
+	async function connectHelper(
+		answer?: (range: { offset: number; length: number }) => unknown,
+		offline = () => false,
+	) {
 		const digest = createHash("sha256")
 			.update(await readFile(import.meta.filename))
 			.digest("hex");
@@ -221,6 +224,7 @@ describe("helper 文件操作", () => {
 					return ok(cmd.startsWith("uname") ? "Linux\nx86_64\n" : "/home/test");
 				},
 				open(request) {
+					if (offline()) throw new Error("offline");
 					reply = (id, result) => request.onStdout(encode(`${JSON.stringify({ id, result })}\n`));
 					return {
 						write(bytes) {
@@ -245,6 +249,19 @@ describe("helper 文件操作", () => {
 		commands.length = 0;
 		return { connection, helper, commands, reads, reply };
 	}
+
+	it("曾可用的 helper 首次重连失败后可再次建立，且并发请求仍复用同一通道", async () => {
+		let offline = false;
+		const { connection, helper } = await connectHelper(undefined, () => offline);
+		helper.close();
+		offline = true;
+		expect(await connection.helper()).toBeUndefined();
+		offline = false;
+		const [first, second] = await Promise.all([connection.helper(), connection.helper()]);
+		expect(first?.isClosed).toBe(false);
+		expect(second).toBe(first);
+		first?.close();
+	});
 
 	describe("streamFile 受管 helper", () => {
 		const block = 1024 * 1024;

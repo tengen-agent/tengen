@@ -86,6 +86,7 @@ export type {
 	ReadBackgroundCommandOutputOptions,
 	SpawnBackgroundCommandOptions,
 } from "./shared/background-command-service.js";
+export { createNodeCommandSession, type NodeCommandSession } from "./shared/command-session.js";
 export {
 	CommandExecutionError,
 	type CommandToolExecutor,

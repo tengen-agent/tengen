@@ -37,7 +37,11 @@ export function createBackgroundCommandToolExecutor(options: BackgroundCommandEx
 	const blockUntilSec = options.blockUntilSec ?? DEFAULT_COMMAND_BLOCK_UNTIL_SEC;
 	return {
 		async execute(request) {
-			if (!request.input.run_in_background && request.input.timeout !== undefined) {
+			request.signal.throwIfAborted();
+			if (
+				options.commandSession?.foregroundOnly ||
+				(!request.input.run_in_background && request.input.timeout !== undefined)
+			) {
 				return options.foregroundExecutor.execute(request);
 			}
 
@@ -47,64 +51,70 @@ export function createBackgroundCommandToolExecutor(options: BackgroundCommandEx
 				options,
 			);
 
-			if (request.input.run_in_background) {
+			const background = request.input.run_in_background;
+			const execute = async (signal: AbortSignal): Promise<RuntimeToolResult> => {
+				if (background) {
+					const task = options.backgroundService.spawn({
+						command: spawnContext.command,
+						cwd: spawnContext.cwd,
+						env: spawnContext.env,
+						toolCallId: request.toolCallId,
+					});
+					const text = prependPathCorrectionNotes(
+						`Command running in background with task ID: ${task.id}\n` +
+							`Output file: ${task.outputFile}\n` +
+							"A <task-notification> will be delivered automatically when the command finishes, so do not poll or sleep-wait for it with another command. " +
+							"Use task_output only to read incremental output on demand, task_stop to terminate.",
+						pathCorrections,
+					);
+					return {
+						content: [{ type: "text", text }],
+						details: {
+							backgroundTaskId: task.id,
+							fullOutputPath: task.outputFile,
+							...(pathCorrections.length > 0 ? { pathCorrections } : {}),
+						} satisfies BackgroundCommandToolDetails,
+					};
+				}
+
+				const protectedDirectories = options.protectedDirectories ?? [];
+				const protectedSnapshot = snapshotDirectories(protectedDirectories);
 				const task = options.backgroundService.spawn({
 					command: spawnContext.command,
 					cwd: spawnContext.cwd,
 					env: spawnContext.env,
 					toolCallId: request.toolCallId,
+					notifyOnlyIfPromoted: true,
+					onForegroundUpdate: (snapshot) => request.onUpdate?.(createForegroundUpdate(snapshot, pathCorrections)),
 				});
-				const text = prependPathCorrectionNotes(
-					`Command running in background with task ID: ${task.id}\n` +
-						`Output file: ${task.outputFile}\n` +
-						"A <task-notification> will be delivered automatically when the command finishes, so do not poll or sleep-wait for it with another command. " +
-						"Use task_output only to read incremental output on demand, task_stop to terminate.",
-					pathCorrections,
+				const { stillRunning, snapshot, inlineOutput } = await options.backgroundService.wait(task.id, {
+					maxMs: blockUntilSec * 1000,
+					signal,
+				});
+				const protectedChanges = detectDirectoryChanges(
+					protectedSnapshot,
+					snapshotDirectories(protectedDirectories),
+					protectedDirectories,
 				);
-				return {
-					content: [{ type: "text", text }],
-					details: {
-						backgroundTaskId: task.id,
-						fullOutputPath: task.outputFile,
-						...(pathCorrections.length > 0 ? { pathCorrections } : {}),
-					} satisfies BackgroundCommandToolDetails,
-				};
-			}
 
-			const protectedDirectories = options.protectedDirectories ?? [];
-			const protectedSnapshot = snapshotDirectories(protectedDirectories);
-			const task = options.backgroundService.spawn({
-				command: spawnContext.command,
-				cwd: spawnContext.cwd,
-				env: spawnContext.env,
-				toolCallId: request.toolCallId,
-				notifyOnlyIfPromoted: true,
-				onForegroundUpdate: (snapshot) => request.onUpdate?.(createForegroundUpdate(snapshot, pathCorrections)),
-			});
-			const { stillRunning, snapshot, inlineOutput } = await options.backgroundService.wait(task.id, {
-				maxMs: blockUntilSec * 1000,
-				signal: request.signal,
-			});
-			const protectedChanges = detectDirectoryChanges(
-				protectedSnapshot,
-				snapshotDirectories(protectedDirectories),
-				protectedDirectories,
-			);
+				if (stillRunning) {
+					return createAutoPromotedResult(
+						request.input.command,
+						blockUntilSec,
+						snapshot,
+						pathCorrections,
+						protectedChanges,
+					);
+				}
 
-			if (stillRunning) {
-				return createAutoPromotedResult(
-					request.input.command,
-					blockUntilSec,
-					snapshot,
-					pathCorrections,
-					protectedChanges,
-				);
-			}
-
-			const fullOutput =
-				inlineOutput ??
-				options.backgroundService.readOutput(snapshot.id, { fromStart: true, advanceCursor: false });
-			return createCompletedBackgroundResult(fullOutput, snapshot, pathCorrections, protectedChanges);
+				const fullOutput =
+					inlineOutput ??
+					options.backgroundService.readOutput(snapshot.id, { fromStart: true, advanceCursor: false });
+				return createCompletedBackgroundResult(fullOutput, snapshot, pathCorrections, protectedChanges);
+			};
+			return options.commandSession
+				? options.commandSession.invoke(request, spawnContext, undefined, execute)
+				: execute(request.signal);
 		},
 	};
 }
@@ -190,6 +200,14 @@ function createCompletedBackgroundResult(
 				}
 			: undefined;
 
+	if (task.status !== "completed" && task.exitCode === undefined) {
+		throw new CommandExecutionError(
+			`${outputText}
+
+Command ${task.status} without an exit code`,
+			details,
+		);
+	}
 	if (task.exitCode !== 0 && task.exitCode !== undefined) {
 		const errorMessage = `${outputText}\n\nCommand exited with code ${task.exitCode}`;
 		const errorDetails = ansiOutput

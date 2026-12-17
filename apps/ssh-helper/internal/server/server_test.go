@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -406,6 +407,60 @@ func TestTaskSurvivesTheConnectionThatStartedIt(t *testing.T) {
 	}
 }
 
+func TestReconnectWhileChildOutlivesWrapper(t *testing.T) {
+	useShellAsLoginShell(t)
+	stateDir, workDir := t.TempDir(), t.TempDir()
+	gate := filepath.Join(workDir, "gate")
+	if err := syscall.Mkfifo(gate, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := os.OpenFile(gate, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	first := startServer(t, stateDir)
+	var started taskView
+	first.mustCall("proc.spawn", spawnParams{Command: "(echo ready; read line < gate; echo done) & exit 3", Cwd: workDir}, &started)
+	p := taskIDParams{ID: started.ID}
+	dir := filepath.Join(stateDir, "tasks", started.ID)
+	waitFor(t, func() bool {
+		_, err := os.Stat(filepath.Join(dir, "exit"))
+		data, _ := os.ReadFile(filepath.Join(dir, "output.log"))
+		return err == nil && string(data) == "ready\n"
+	})
+	first.close()
+	second := startServer(t, stateDir)
+	for _, method := range []string{"proc.status", "proc.kill"} {
+		var view taskView
+		second.mustCall(method, p, &view)
+		if view.State != stateUnverifiable || view.ExitCode != nil {
+			t.Fatalf("%s confirmed a surviving group: %+v", method, view)
+		}
+	}
+	if response := second.call("proc.remove", p, nil); response.Error == nil || response.Error.Code != "ECONFLICT" {
+		t.Fatalf("must retain unverified task: %+v", response.Error)
+	}
+	var read readView
+	second.mustCall("proc.read", procReadParams{ID: p.ID}, &read)
+	if read.Status.State != stateUnverifiable || read.Data != "ready\n" {
+		t.Fatalf("unexpected read while child is alive: %+v", read)
+	}
+	if _, err := writer.WriteString("finish\n"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		var view taskView
+		second.mustCall("proc.status", p, &view)
+		return view.State == stateExited
+	})
+	second.mustCall("proc.read", procReadParams{ID: p.ID, Offset: read.NextOffset}, &read)
+	if read.Status.ExitCode == nil || *read.Status.ExitCode != 3 || read.Data != "done\n" || read.Status.OutputSize != read.NextOffset {
+		t.Fatalf("lost final output or wrapper status: %+v", read)
+	}
+	second.mustCall("proc.remove", p, nil)
+}
+
 func TestKillStopsTheWholeProcessTree(t *testing.T) {
 	useShellAsLoginShell(t)
 	workDir := t.TempDir()
@@ -425,7 +480,7 @@ func TestKillStopsTheWholeProcessTree(t *testing.T) {
 	if killed.State == "live" {
 		t.Fatal("task still live after kill")
 	}
-	waitFor(t, func() bool { return !processGroupAlive(startedPid(t, c, started.ID)) })
+	waitFor(t, func() bool { return probeGroup(startedPid(t, c, started.ID)) == syscall.ESRCH })
 
 	if response := c.call("proc.remove", map[string]any{"id": started.ID}, nil); response.Error != nil {
 		t.Fatalf("cannot forget a stopped task: %+v", response.Error)

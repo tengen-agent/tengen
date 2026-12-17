@@ -1128,6 +1128,40 @@
       "version": 1
     },
     {
+      "id": "cap.foundation.tengen.command.run",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "command",
+          "cwd",
+          "background"
+        ],
+        "properties": {
+          "command": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "cwd": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "background": {
+            "type": "boolean"
+          },
+          "timeout": {
+            "exclusiveMinimum": 0,
+            "description": "Timeout in seconds.",
+            "type": "number"
+          }
+        }
+      },
+      "kind": "command",
+      "layer": "foundation",
+      "outputSchema": false,
+      "version": 1
+    },
+    {
       "id": "cap.foundation.tengen.fs.read-directory",
       "inputSchema": {
         "type": "object",

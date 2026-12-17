@@ -21,6 +21,7 @@ import {
 	resolveNodeShell,
 	resolveNodeShellCommandPrefix,
 } from "@tengen/runtime-node/coding";
+import { clearSessionGrants } from "@tengen/runtime-node/sandbox";
 import { createCliBackgroundTaskStorage, resolveCliSessionReadOnlyRoots } from "../cli-session-artifacts.js";
 
 export interface CliCodingAgentToolEnvironmentOptions {
@@ -55,6 +56,9 @@ export function createCliCodingAgentSessionExecutionEnvironmentFactory(
 	return (context) => {
 		const host = createCliNodeToolHost(context.cwd, context.agentDir, options);
 		const command = createNodeHostSessionCommandEnvironment({
+			enableBackgroundTasks: context.enableBackgroundTasks,
+			sessionId: context.sessionId,
+			readSessionId: context.readSessionId,
 			cwd: context.cwd,
 			resolveShell: host.resolveShell,
 			environment: host.environment,
@@ -89,6 +93,7 @@ export function createCliCodingAgentSessionExecutionEnvironmentFactory(
 						cwd: context.cwd,
 						resolveShell: () => host.resolveShell(true),
 						environment: command.commandEnvironment,
+						commandSession: command.commandSession,
 						protectedDirectories: host.protectedCommandDirectories,
 						editPathPolicy: host.editPathPolicy,
 						writePathPolicy: host.writePathPolicy,
@@ -104,6 +109,8 @@ export function createCliCodingAgentSessionExecutionEnvironmentFactory(
 			},
 			dispose() {
 				readSession.dispose();
+				// 独立子宿主不一定另有 RuntimeHost 授权存储，不能让许可随同名会话复活。
+				clearSessionGrants(context.readSessionId?.() ?? context.sessionId);
 				command.dispose();
 			},
 		};

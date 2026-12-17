@@ -16,7 +16,7 @@ import type {
 	CodingAgentToolActivation,
 } from "../../runtime-contracts/index.js";
 import { selectCodingAgentToolRegistrations } from "../../runtime-contracts/index.js";
-import { isHostFileMutation } from "../../tool-policy/platform-tool-declarations.js";
+import { isCodingAgentSessionExecutionToolName } from "../../tool-policy/platform-tool-declarations.js";
 import type { RegisteredTool } from "../index.js";
 import { ExtensionRunnerGenerationOwner } from "./extension-runner-generations.js";
 
@@ -63,7 +63,7 @@ export class CodingAgentExtensionToolRuntime {
 		>();
 		for (const [sourceIndex, extension] of extensions.entries()) {
 			for (const [toolIndex, tool] of [...extension.tools.values()].entries()) {
-				if (isHostFileMutation(tool.definition.name)) continue;
+				if (isCodingAgentSessionExecutionToolName(tool.definition.name)) continue;
 				const contributions = sources.get(tool.extensionPath) ?? [];
 				contributions.push({
 					localId: tool.definition.name,
@@ -240,7 +240,7 @@ export class CodingAgentExtensionToolRuntime {
 	replaceSessionTools(sessionId: string, tools: readonly RegisteredTool[]): void {
 		const registrationsByName = new Map<string, AdaptedExtensionToolRegistration>();
 		for (const tool of tools) {
-			if (!isHostFileMutation(tool.definition.name))
+			if (!isCodingAgentSessionExecutionToolName(tool.definition.name))
 				registrationsByName.set(tool.definition.name, this.adaptTool(tool));
 		}
 		this.sessionRegistrations.set(sessionId, {

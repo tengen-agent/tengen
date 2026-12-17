@@ -21,6 +21,12 @@ Tengen Runtime 协议的共享 Node.js 实现层。
 
 网络路由按实际请求目标判定：本机和已识别私网直连，启用应用代理时按供应商排除，未启用时使用启动环境的 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`。无效代理不得回落直连。详见[模型网络 ADR](../../docs/adr/model-network-runtime.md)。
 
+### 受管会话命令
+
+`createNodeHostSessionCommandEnvironment` 为同一个会话的前台、后台和沙箱提供 `commandSession`。入口为注册的 `bash` / `shell`，不是向后台服务直接传一组 `env` 和 `cwd`。宿主用 `FOUNDATION_COMMAND_CAPABILITIES.RUN` 授权最终命令与工作目录；未提供会话身份的独立目录也使用宿主生成的独占主体。沙箱命令仅前台，须在平台完成准备后、实际 `spawn` 前调用 `beforeSpawn` 复核许可。诊断通道 `tengen.runtime-node.command` 不含命令、路径、环境或许可材料。
+
+每个宿主进程最多运行 16 个受管命令，每个会话环境最多 4 个。最多再排队 64 / 8 个，满额或排队满 10 秒返回 `command_busy`；排队可取消。文件 I/O 使用同一调度算法但独立计数。软等待默认 45 秒，提升不重新启动；显式前台硬超时不提升，显式后台按原合同忽略 `timeout`。进程槽随接管组移交而非随工具返回释放；重新接管时先计入已有组。进程组身份或终止回执无法核实时不推断成功。以上限制不是跨进程、操作系统进程总数或日志磁盘大小上限。
+
 ### 受管文件写入
 
 `createNodeFileReadSession` 创建的宿主文件会话同时约束读写。工具在审批前绑定目标，`runWrite` 在同一主体下通过 `WRITE_FILE` 校验路径和内容，持有共享文件配额执行一次提交。已由独立 Capability 授权的 Provider 使用 `writeManagedLocalFile` 提交本机文件，远端用 `runProviderFileIO` 准入，不能在占用配额时再次排队申请同一配额。沙箱授权由会话宿主负责，这些端口不直接交给插件或模型。

@@ -29,9 +29,11 @@ export async function createRpcRuntimeCapabilities(
 	try {
 		const bash = new CodingAgentRpcBashCapability({
 			executor: createHostBashExecutor(),
-			readContextDeliveryController: () => ({
-				deliver: (records, mode) => assembly.sessionHost.readSession().deliverContext(records, mode),
-			}),
+			readWorkingDirectory: () => assembly.sessionHost.readSession().readWorkingDirectory(),
+			readContextDeliveryController: () => {
+				const session = assembly.sessionHost.readSession();
+				return { deliver: (records, mode) => session.deliverContext(records, mode) };
+			},
 			readShellCommandPrefix: () => bootstrap.settingsManager.getShellCommandPrefix(),
 		});
 		const adapter =

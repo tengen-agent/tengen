@@ -4,6 +4,7 @@ import {
 	createNodeHostSessionCommandEnvironment,
 	createNodeSandboxCodingToolEnvironment,
 } from "@tengen/runtime-node/coding";
+import { clearSessionGrants } from "@tengen/runtime-node/sandbox";
 import type {
 	CodingAgentSessionExecutionEnvironment,
 	CodingAgentSessionExecutionEnvironmentContext,
@@ -21,10 +22,15 @@ export function createCodingAgentNodeSessionExecutionEnvironment(
 	const pathPolicy = createCodingAgentNodePathPolicy(context.cwd);
 	const resolveShell = resolveHostCommandShell;
 	const command = createNodeHostSessionCommandEnvironment({
+		enableBackgroundTasks: context.enableBackgroundTasks,
+		sessionId: context.sessionId,
+		readSessionId: context.readSessionId,
 		cwd: context.cwd,
 		resolveShell,
 		environment: getShellEnv,
-		sessionEnvironment: createCodingAgentSessionCommandEnvironment(context.sessionId, context.env),
+		get sessionEnvironment() {
+			return createCodingAgentSessionCommandEnvironment(context.readSessionId?.() ?? context.sessionId, context.env);
+		},
 		protectedDirectories: pathPolicy.protectedCommandDirectories,
 	});
 	const readSession = createNodeFileReadSession({
@@ -53,6 +59,7 @@ export function createCodingAgentNodeSessionExecutionEnvironment(
 					cwd: context.cwd,
 					resolveShell: () => resolveHostCommandShell(true),
 					environment: command.commandEnvironment,
+					commandSession: command.commandSession,
 					protectedDirectories: pathPolicy.protectedCommandDirectories,
 					editPathPolicy: createCodingAgentEditPathPolicy(pathPolicy.boundaries),
 					writePathPolicy: createCodingAgentWritePathPolicy(pathPolicy.boundaries),
@@ -62,6 +69,8 @@ export function createCodingAgentNodeSessionExecutionEnvironment(
 		},
 		dispose() {
 			readSession.dispose();
+			// 独立子宿主不一定另有 RuntimeHost 授权存储，不能让许可随同名会话复活。
+			clearSessionGrants(context.readSessionId?.() ?? context.sessionId);
 			command.dispose();
 		},
 	};

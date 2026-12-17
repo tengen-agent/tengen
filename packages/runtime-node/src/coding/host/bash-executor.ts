@@ -1,15 +1,15 @@
-import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createWriteStream, type WriteStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setImmediate } from "node:timers";
+import type { ForegroundCommandOperations } from "@tengen/runtime-tools";
 import stripAnsi from "strip-ansi";
 import { sanitizeBinaryOutput } from "../shared/text-decoding.js";
 import { truncateTail } from "../shared/truncation.js";
-import { killNodeProcessTree } from "./process-tree.js";
+import { createNodeForegroundCommandHost } from "./local-command-host.js";
 
 export interface NodeHostBashExecutionOptions {
+	readonly cwd?: string;
 	readonly onChunk?: (chunk: string) => void;
 	readonly signal?: AbortSignal;
 }
@@ -71,84 +71,37 @@ export function createNodeHostBashExecutor(options: NodeHostBashExecutorOptions)
 	};
 }
 
-function executeLocal(
+async function executeLocal(
 	command: string,
 	options: NodeHostBashExecutorOptions,
 	executionOptions?: NodeHostBashExecutionOptions,
 ): Promise<NodeHostBashResult> {
+	const cwd = executionOptions?.cwd ?? options.workingDirectory?.() ?? process.cwd();
+	if (/^ssh:\/\//i.test(cwd)) throw new Error("Cannot execute a local Bash command in an SSH workspace");
 	const shell = options.resolveShell();
-	const resolvedCommand = prependCommandPrefix(command, shell.commandPrefix);
-	const cwd = options.workingDirectory?.() ?? process.cwd();
-	const environment = options.environment?.() ?? process.env;
-
-	return new Promise((resolve, reject) => {
-		const child = spawn(shell.executable, [...shell.args, resolvedCommand], {
-			cwd,
-			detached: process.platform !== "win32",
-			env: environment,
-			stdio: ["ignore", "pipe", "pipe"],
-		});
-		const output = new NodeBashOutputCollector(executionOptions, options.temporaryDirectory);
-		let settled = false;
-		const cleanup = () => {
-			executionOptions?.signal?.removeEventListener("abort", onAbort);
-			child.stdout?.destroy();
-			child.stderr?.destroy();
-		};
-		const resolveOnce = (exitCode: number | undefined, cancelled: boolean) => {
-			if (settled) return;
-			settled = true;
-			cleanup();
-			resolve(output.finish(exitCode, cancelled));
-		};
-		const rejectOnce = (error: Error) => {
-			if (settled) return;
-			settled = true;
-			cleanup();
-			output.close();
-			reject(error);
-		};
-		const stop = () => {
-			if (child.pid) killNodeProcessTree(child.pid);
-			else child.kill();
-		};
-		const onAbort = () => {
-			stop();
-			resolveOnce(undefined, true);
-		};
-
-		if (executionOptions?.signal?.aborted) {
-			onAbort();
-			return;
-		}
-		executionOptions?.signal?.addEventListener("abort", onAbort, { once: true });
-		child.stdout?.on("data", (data: Buffer) => output.accept(data));
-		child.stderr?.on("data", (data: Buffer) => output.accept(data));
-		child.once("error", rejectOnce);
-		child.once("exit", (code) => {
-			if (executionOptions?.signal?.aborted) return;
-			// A daemon may inherit these pipes after its command shell exits. Give
-			// queued output one event-loop turn, then settle without waiting for the
-			// descendant to close pipes that no longer belong to this command.
-			setImmediate(() => resolveOnce(code ?? undefined, code === null));
-		});
-		child.once("close", (code) => {
-			resolveOnce(code ?? undefined, code === null || executionOptions?.signal?.aborted === true);
-		});
-	});
+	const host = createNodeForegroundCommandHost({ resolveShell: () => shell, environment: options.environment });
+	const result = await executeWithOperations(
+		prependCommandPrefix(command, host.commandPrefix),
+		cwd,
+		host.operations,
+		executionOptions,
+		options,
+	);
+	// 本机 shell 被信号终止时没有退出码；外部操作仍按其原有合同只由 signal 判定取消。
+	return result.exitCode === undefined ? { ...result, cancelled: true } : result;
 }
 
 async function executeWithOperations(
 	command: string,
 	cwd: string,
-	operations: NodeHostBashOperations,
+	operations: NodeHostBashOperations | ForegroundCommandOperations,
 	executionOptions: NodeHostBashExecutionOptions | undefined,
 	options: NodeHostBashExecutorOptions,
 ): Promise<NodeHostBashResult> {
 	const output = new NodeBashOutputCollector(executionOptions, options.temporaryDirectory);
 	try {
 		const result = await operations.exec(command, cwd, {
-			onData: (data) => output.accept(data),
+			onData: (data: Uint8Array) => output.accept(data),
 			signal: executionOptions?.signal,
 		});
 		return output.finish(result.exitCode ?? undefined, executionOptions?.signal?.aborted === true);
@@ -176,7 +129,7 @@ class NodeBashOutputCollector {
 		private readonly temporaryDirectory: (() => string) | undefined,
 	) {}
 
-	accept(data: Buffer): void {
+	accept(data: Uint8Array): void {
 		this.totalBytes += data.length;
 		const text = sanitizeBinaryOutput(stripAnsi(this.decoder.decode(data, { stream: true }))).replace(/\r/g, "");
 		if (this.totalBytes > DEFAULT_MAX_BYTES && !this.tempFilePath) {

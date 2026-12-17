@@ -47,6 +47,20 @@ const PLATFORM_TOOL_DECLARATIONS: Readonly<Record<string, PlatformToolDeclaratio
 	find: EXPLICIT_ONLY_CORE,
 });
 
+export const SESSION_EXECUTION_TOOL_NAMES = [
+	"bash",
+	"shell",
+	"read",
+	"write",
+	"edit",
+	"task_output",
+	"task_stop",
+] as const;
+/** Session execution owns these base tool names whenever its runtime is active. */
+export function isCodingAgentSessionExecutionToolName(toolName: string): boolean {
+	return (SESSION_EXECUTION_TOOL_NAMES as readonly string[]).includes(toolName);
+}
+
 /** 插件可以调整激活策略，但即便宿主不可用，也不能用同名实现代替受管写入。 */
 export function isHostFileMutation(name: string): boolean {
 	return name === "edit" || name === "write";

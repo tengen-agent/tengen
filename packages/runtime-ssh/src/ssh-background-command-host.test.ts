@@ -24,7 +24,7 @@ function start(connection: ReturnType<typeof createLoopbackSshConnection>, comma
 }
 
 describe("远端后台任务：没有 helper 时绑在 SSH 通道上", () => {
-	it("输出与退出码照常回来，停止时不报错", async () => {
+	it("输出与退出码照常回来，仅关闭通道不能确认远端已停止", async () => {
 		const finished = start(createLoopbackSshConnection(), "echo hello; exit 2");
 		await vi.waitFor(() => expect(finished.onExit).toHaveBeenCalledWith(2), { timeout: 10_000 });
 		expect(finished.output.join("")).toBe("hello\n");
@@ -32,8 +32,10 @@ describe("远端后台任务：没有 helper 时绑在 SSH 通道上", () => {
 		const stopped = start(createLoopbackSshConnection(), "echo up; sleep 60");
 		await vi.waitFor(() => expect(stopped.output.join("")).toBe("up\n"), { timeout: 10_000 });
 		stopped.process.stop();
-		await vi.waitFor(() => expect(stopped.onExit).toHaveBeenCalledWith(undefined), { timeout: 10_000 });
-		expect(stopped.onError).not.toHaveBeenCalled();
+		await vi.waitFor(() => expect(stopped.onError.mock.calls[0]?.[0]?.message).toMatch(/unverifiable/), {
+			timeout: 10_000,
+		});
+		expect(stopped.onExit).not.toHaveBeenCalled();
 	});
 });
 
@@ -67,7 +69,11 @@ describe.skipIf(!helperBinary)("远端后台任务：由 helper 托管", () => {
 
 		task.process.stop();
 
-		expect(task.onExit).toHaveBeenCalledWith(undefined);
+		await vi.waitFor(() => expect(task.onExit.mock.calls.length + task.onError.mock.calls.length).toBe(1), {
+			timeout: 15_000,
+		});
+		if (task.onError.mock.calls.length) expect(task.onError.mock.calls[0][0].message).toMatch(/unverifiable/);
+		else expect(task.onExit).toHaveBeenCalledWith(undefined);
 		const helper = await connection.helper();
 		await vi.waitFor(
 			async () => {

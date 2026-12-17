@@ -171,6 +171,7 @@ export class SshConnection {
 	private platform: RemotePlatform | undefined;
 	private homeDirectory: string | undefined;
 	private helperClient: Promise<SshHelperClient | undefined> | undefined;
+	private helperPreviouslyConnected = false;
 	/** 已经握手成功、可以直接用的 helper。部署过程中为空，那时文件操作走 `ssh exec`。 */
 	private readyHelper: SshHelperClient | undefined;
 	private readonly managedReads = new WeakMap<SshHelperClient, Set<Promise<unknown>>>();
@@ -692,7 +693,7 @@ export class SshConnection {
 	}
 
 	/**
-	 * 远端 helper；不可用时为 undefined，调用方必须有 `ssh exec` 的降级路径。
+	 * 远端 helper；仅派发前可选择普通 SSH，已派发的任务只能按原身份查询。
 	 *
 	 * 同一条连接上只建立一次。helper 的通道断了（网络抖动、远端被杀）之后下一次调用会重连，
 	 * 而「这台主机用不了 helper」的结论同样被记住，不会每个操作都重新上传一遍试试。
@@ -702,6 +703,9 @@ export class SshConnection {
 		if (!options) return Promise.resolve(undefined);
 		if (!this.helperClient) {
 			const attempt = connectSshHelper(this, options).then((client) => {
+				// 已建立过的任务可能正在等网络恢复，首次重连失败不能永久缓存为不支持。
+				if (client) this.helperPreviouslyConnected = true;
+				else if (this.helperPreviouslyConnected && this.helperClient === attempt) this.helperClient = undefined;
 				this.readyHelper = client;
 				client?.onClose(() => {
 					if (this.readyHelper === client) this.readyHelper = undefined;

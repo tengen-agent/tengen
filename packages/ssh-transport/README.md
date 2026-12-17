@@ -59,6 +59,10 @@
 
 `captureMutationTarget(path, signal)` 用非登录通道记录规范目标以及已有文件或最近目录的设备号与 inode。上层核对目标权限后，将同一连接取得的原快照交给 `commitMutation(snapshot, bytes, revision, signal, revalidate)`；`revision` 是原字节的 SHA-256，新建用 `null`。建目录和写入前同步复核权限，建目录后仍检查原始祖先的身份。冲突沿用 `SshRemoteCommandError` 的 `ECONFLICT`；传输失败不补发。复核与发布之间并非针对任意外部写者的原子 CAS。
 
+### 后台命令与重连
+
+首次连接时，未支持的平台可以记住 helper 不可用。若已建立成功，断线后的失败探测不会永久阻止再次重连；并发调用共享一次尝试。上层 [SSH 任务监督](../runtime-ssh/src/ssh-background-command-host.ts) 只按原任务身份和日志偏移继续读取，丢失停止回执后仅查询，不补发启动或终止。未核实终态不删除任务。普通通道中止不意味着已确认远端进程组退出。
+
 ### 命令构造集中在一处
 
 `remote-command.ts` 是整条链路上唯一允许拼接命令字符串的地方。路径来自用户选择的

@@ -57,7 +57,7 @@ import type {
 	CodingAgentToolActivation,
 } from "../../runtime-contracts/index.js";
 import { TurnFileChangesParticipant } from "../../sessions/turn-changes/turn-file-changes-participant.js";
-import { isHostFileMutation } from "../../tool-policy/platform-tool-declarations.js";
+import { isCodingAgentSessionExecutionToolName } from "../../tool-policy/platform-tool-declarations.js";
 import type { CodingAgentRuntimeSessionOptions } from "../contracts/index.js";
 import type { CodingAgentSessionResourceIndexes } from "../session-lifecycle/resource-lifecycle.js";
 import { createCodingAgentSubagentSessionExtension } from "../subagent/subagent-session-extension.js";
@@ -124,7 +124,9 @@ export async function createCodingAgentSessionPeripheralAssembly(
 	const configurationState = new CodingAgentSessionConfigurationState(sessionOptions.agentMode, () =>
 		pluginRuntime?.readAgentPlugins(),
 	);
-	const sessionTools = (sessionOptions.sessionRuntimeTools ?? []).filter(({ tool }) => !isHostFileMutation(tool.name));
+	const sessionTools = (sessionOptions.sessionRuntimeTools ?? []).filter(
+		({ tool }) => !isCodingAgentSessionExecutionToolName(tool.name),
+	);
 	const specializedToolRegistrations = [
 		...createCodingAgentSpecializedToolRegistrations({
 			knowledgePageWriter: sessionOptions.knowledgePageWriter ?? profile.knowledgeRuntime?.write,
@@ -198,9 +200,12 @@ export async function createCodingAgentSessionPeripheralAssembly(
 					...sessionTools.map(({ tool }) => tool.name),
 					...(sessionOptions.sessionTools ?? [])
 						.map(({ definition }) => definition.name)
-						.filter((name) => !isHostFileMutation(name)),
+						.filter((name) => !isCodingAgentSessionExecutionToolName(name)),
 				],
-				readPluginTools: () => pluginRuntime?.readAgentPlugins()?.toolContributions ?? [],
+				readPluginTools: () =>
+					pluginRuntime
+						?.readAgentPlugins()
+						?.toolContributions?.filter(({ name }) => !isCodingAgentSessionExecutionToolName(name)) ?? [],
 				isExtensionTool: (toolName) => options.isExtensionTool?.(toolName, options.readSessionId()) === true,
 				initialActivations: sessionOptions.initialToolActivations,
 			}),
@@ -252,6 +257,7 @@ export async function createCodingAgentSessionPeripheralAssembly(
 	});
 
 	const executionEnvironment = await profile.createSessionExecutionEnvironment({
+		enableBackgroundTasks: sessionOptions.enableBackgroundTasks,
 		readPluginSkillRoots: () =>
 			configurationState.readAgentPlugins()?.skillPathContributions?.flatMap(({ paths }) => paths) ?? [],
 		async confirmLocalRead(path, signal) {

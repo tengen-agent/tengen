@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { setImmediate } from "node:timers";
 import type { ForegroundCommandOperations } from "@tengen/runtime-tools";
@@ -11,8 +11,14 @@ import type {
 import type { ForegroundCommandExecutorOptions } from "../shared/foreground-command-executor.js";
 import { createTerminalOutputStreamNormalizer } from "../shared/text-decoding.js";
 import { createNodeTemporaryBackgroundCommandOutputStore } from "./background-command-output.js";
-import { isProcessGroupAlive, isSameProcessGroup, watchDetachedProcessGroup } from "./detached-process-group.js";
-import { killNodeProcessTree } from "./process-tree.js";
+import {
+	isProcessGroupAlive,
+	isSameProcessGroup,
+	probeProcessGroup,
+	terminationUnconfirmed,
+	watchDetachedProcessGroup,
+} from "./detached-process-group.js";
+import { stopCommandTree } from "./process-tree.js";
 
 export interface NodeShellCommand {
 	readonly executable: string;
@@ -63,6 +69,71 @@ export function createNodeBackgroundCommandHost(options: NodeBackgroundCommandHo
 	};
 }
 
+/** shell 的 exit、管道的 close 和进程树终止回执可能以任意顺序到达。 */
+function observeCommandExit(
+	child: ChildProcess,
+	onExit: (code: number | null) => void,
+	onError: (error: Error) => void,
+	policy?: "bounded" | { graceMs: number; adopt(pid: number, code: number | null): void },
+): () => void {
+	let finished = false;
+	let acknowledgeExit: ((code: number | null) => void) | undefined;
+	let grace: NodeJS.Timeout | undefined;
+	const finish = (code: number | null) => {
+		finished = true;
+		if (acknowledgeExit) acknowledgeExit(code);
+		else onExit(code);
+	};
+	const stop = () => {
+		if (finished || acknowledgeExit) return;
+		const shellExit = new Promise<number | null>((resolve) => {
+			acknowledgeExit = resolve;
+		});
+		void stopCommandTree(child, shellExit).then(onExit, onError);
+		if (grace) {
+			clearTimeout(grace);
+			finish(child.exitCode);
+		}
+	};
+	const exited = (code: number | null) => {
+		if (finished || grace) return;
+		const pid = child.pid;
+		if (acknowledgeExit || !policy || !pid || process.platform === "win32") return finish(code);
+		if (policy === "bounded") {
+			// 有硬期限的前台命令不能把同组后代移交给后台，独立组不属于该命令。
+			const state = probeProcessGroup(pid);
+			if (state === "unknown") {
+				finished = true;
+				return onError(terminationUnconfirmed());
+			}
+			if (state === "alive") stop();
+			return finish(code);
+		}
+		if (!isProcessGroupAlive(pid)) return finish(code);
+		// 只接管确实长于 shell 生命周期的进程；宽限期内仍由原命令负责取消。
+		grace = setTimeout(() => {
+			if (!isProcessGroupAlive(pid)) return finish(code);
+			finished = true;
+			policy.adopt(pid, code);
+		}, policy.graceMs);
+	};
+	// 另一进程组可能继承管道；给已排队的输出一个事件循环，不无限等待 close。
+	child.once("exit", (code) => setImmediate(() => exited(code)));
+	child.once("close", exited);
+	child.once("error", (error) => {
+		if (finished) return;
+		if (acknowledgeExit) {
+			// kill 也可能触发 error。继续等待有界的退出确认，不能第二次结算。
+			if (!child.pid) finish(null);
+			return;
+		}
+		finished = true;
+		clearTimeout(grace);
+		onError(error);
+	});
+	return stop;
+}
+
 function createForegroundOperations(
 	resolveShell: () => NodeShellCommand,
 	readEnvironment: (() => NodeJS.ProcessEnv) | undefined,
@@ -70,73 +141,56 @@ function createForegroundOperations(
 	return {
 		exec(command, cwd, { onData, signal, timeout, env }) {
 			return new Promise((resolveExecution, rejectExecution) => {
+				if (signal?.aborted) return rejectExecution(new Error("aborted"));
 				if (!existsSync(cwd)) {
 					rejectExecution(new Error(`Working directory does not exist: ${cwd}\nCannot execute bash commands.`));
 					return;
 				}
 				const shell = resolveShell();
+				const environment = { ...(env ?? readEnvironment?.() ?? process.env) };
+				if (signal?.aborted) return rejectExecution(new Error("aborted"));
 				const child = spawn(shell.executable, [...shell.args, command], {
 					cwd,
 					detached: process.platform !== "win32",
-					env: { ...(env ?? readEnvironment?.() ?? process.env) },
+					env: environment,
 					stdio: ["ignore", "pipe", "pipe"],
 					windowsHide: true,
 				});
-				let timedOut = false;
-				let settled = false;
+				let stopReason: Error | undefined;
 				let timeoutHandle: NodeJS.Timeout | undefined;
-				const cleanup = () => {
-					if (timeoutHandle) clearTimeout(timeoutHandle);
+				const finish = (exitCode: number | null, error?: Error) => {
+					clearTimeout(timeoutHandle);
 					signal?.removeEventListener("abort", onAbort);
 					child.stdout?.destroy();
 					child.stderr?.destroy();
+					if (stopReason && error) {
+						// 前台上层按原始 message 映射取消与超时，未确认信息另附在 cause。
+						console.warn(error.message);
+						rejectExecution(new Error(stopReason.message, { cause: error }));
+					} else if (stopReason || error) rejectExecution(stopReason ?? error);
+					else resolveExecution({ exitCode });
 				};
-				const resolveOnce = (exitCode: number | null) => {
-					if (settled) return;
-					settled = true;
-					cleanup();
-					resolveExecution({ exitCode });
-				};
-				const rejectOnce = (error: Error) => {
-					if (settled) return;
-					settled = true;
-					cleanup();
-					rejectExecution(error);
-				};
-				const stop = () => {
-					if (child.pid) killNodeProcessTree(child.pid);
-					else child.kill();
-				};
-				const onAbort = () => {
+				const stop = observeCommandExit(
+					child,
+					finish,
+					(error) => finish(null, error),
+					timeout !== undefined && timeout > 0 ? "bounded" : undefined,
+				);
+				const cancel = (error: Error) => {
+					if (stopReason) return;
+					stopReason = error;
+					child.stdout?.off("data", onData);
+					child.stderr?.off("data", onData);
 					stop();
-					rejectOnce(new Error("aborted"));
 				};
-
+				const onAbort = () => cancel(new Error("aborted"));
 				if (timeout !== undefined && timeout > 0) {
-					timeoutHandle = setTimeout(() => {
-						timedOut = true;
-						stop();
-						rejectOnce(new Error(`timeout:${timeout}`));
-					}, timeout * 1_000);
+					timeoutHandle = setTimeout(() => cancel(new Error(`timeout:${timeout}`)), timeout * 1_000);
 				}
 				child.stdout?.on("data", onData);
 				child.stderr?.on("data", onData);
-				child.once("error", rejectOnce);
 				if (signal?.aborted) onAbort();
 				else signal?.addEventListener("abort", onAbort, { once: true });
-				child.once("exit", (exitCode) => {
-					if (signal?.aborted || timedOut) return;
-					// Daemonizing commands can leave descendants holding the inherited
-					// output pipes after the command shell itself exits. Flush queued data
-					// for one turn, then settle from `exit` instead of waiting forever for
-					// `close`; `close` remains the fast path for ordinary commands.
-					setImmediate(() => resolveOnce(exitCode));
-				});
-				child.once("close", (exitCode) => {
-					if (signal?.aborted) rejectOnce(new Error("aborted"));
-					else if (timedOut) rejectOnce(new Error(`timeout:${timeout}`));
-					else resolveOnce(exitCode);
-				});
 			});
 		},
 	};
@@ -175,69 +229,41 @@ function createBackgroundProcessOperations(
 						: "";
 				if (text) deliverOutput(text);
 			};
-			let settled = false;
-			let stopping = false;
-			const cleanup = (): void => {
+			const cleanup = () => {
 				child.stdout?.destroy();
 				child.stderr?.destroy();
 			};
-			const completeExit = (exitCode: number | null): void => {
-				const processGroupId = child.pid;
-				if (
-					stopping ||
-					!request.onDetached ||
-					processGroupId === undefined ||
-					!isProcessGroupAlive(processGroupId)
-				) {
-					flushDecoded();
-					cleanup();
-					request.onExit(exitCode ?? undefined);
-					return;
-				}
-				// Stragglers that exit right after the shell are not worth a task of their own.
-				const grace = setTimeout(() => {
-					if (stopping || !isProcessGroupAlive(processGroupId)) {
-						flushDecoded();
-						cleanup();
-						request.onExit(exitCode ?? undefined);
-						return;
-					}
-					const group = watchDetachedProcessGroup(processGroupId, Date.now(), {
-						pollMs: options.detachedPollMs,
-						// Keep draining inherited pipes: closing them would SIGPIPE a group that still prints.
-						onRelease: () => {
-							deliverOutput = () => {};
-						},
-					});
-					deliverOutput = (text) => group.push(text);
-					request.onDetached?.(group);
-					request.onExit(exitCode ?? undefined);
-				}, options.detachedGraceMs ?? DEFAULT_DETACHED_GRACE_MS);
-				grace.unref?.();
+			const onExit = (code: number | null) => {
+				flushDecoded();
+				cleanup();
+				request.onExit(code ?? undefined);
 			};
-			const settleExit = (exitCode: number | null): void => {
-				if (settled) return;
-				settled = true;
-				completeExit(exitCode);
-			};
-			const settleError = (error: Error): void => {
-				if (settled) return;
-				settled = true;
+			const onError = (error: Error) => {
 				cleanup();
 				request.onError(error);
 			};
+			const adopt = (pid: number, code: number | null) => {
+				const group = watchDetachedProcessGroup(pid, Date.now(), {
+					pollMs: options.detachedPollMs,
+					onEnd: cleanup,
+					// Keep draining inherited pipes: closing them would SIGPIPE a group that still prints.
+					onRelease: () => {
+						deliverOutput = () => {};
+						for (const pipe of [child.stdout, child.stderr]) {
+							if (pipe && "unref" in pipe && typeof pipe.unref === "function") pipe.unref();
+						}
+					},
+				});
+				deliverOutput = (text) => group.push(text);
+				request.onDetached?.(group);
+				request.onExit(code ?? undefined);
+			};
 			child.stdout?.on("data", onData);
 			child.stderr?.on("data", onData);
-			child.once("exit", (exitCode) => setImmediate(() => settleExit(exitCode)));
-			child.once("close", settleExit);
-			child.once("error", settleError);
-			return {
-				stop() {
-					stopping = true;
-					if (child.pid) killNodeProcessTree(child.pid);
-					else child.kill();
-				},
-			};
+			const detach = request.onDetached
+				? { graceMs: options.detachedGraceMs ?? DEFAULT_DETACHED_GRACE_MS, adopt }
+				: undefined;
+			return { stop: observeCommandExit(child, onExit, onError, detach) };
 		},
 		async reattach(record) {
 			if (process.platform === "win32") return undefined;

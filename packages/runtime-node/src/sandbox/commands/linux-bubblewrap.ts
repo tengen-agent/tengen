@@ -204,9 +204,22 @@ function createTengenCliShim(
 	if (!tengenCliAppPath) return undefined;
 	const hostDir = mkdtempSync(join(tmpdir(), "tengen-linux-sandbox-bin-"));
 	const hostPath = join(hostDir, "tengen");
-	writeFileSync(hostPath, ["#!/usr/bin/env sh", `exec "${tengenCliAppPath}" "$@"`, ""].join("\n"), "utf8");
-	chmodSync(hostPath, 0o755);
-	return { hostDir, hostPath };
+	try {
+		writeFileSync(hostPath, ["#!/usr/bin/env sh", `exec "${tengenCliAppPath}" "$@"`, ""].join("\n"), "utf8");
+		chmodSync(hostPath, 0o755);
+		return { hostDir, hostPath };
+	} catch (error) {
+		removeShim(hostDir);
+		throw error;
+	}
+}
+
+function removeShim(hostDir: string) {
+	try {
+		rmSync(hostDir, { recursive: true, force: true });
+	} catch (error) {
+		console.warn("Failed to remove sandbox temporary directory.", error);
+	}
 }
 
 export function buildLinuxSandboxArgs(
@@ -368,11 +381,12 @@ export function createLinuxBubblewrapCommandOperations(
 	const shell = resolveLinuxShellCommand(options.resolveShell);
 	ensureShellIsWithinMountedRoots(shell.executable);
 	return {
-		exec: (command, cwd, { onData, signal, timeout, env }) =>
-			new Promise<{ exitCode: number | null }>((resolve, reject) => {
-				if (!existsSync(cwd)) return reject(new Error(`Working directory does not exist: ${cwd}`));
-				const readOnlyRoots = existingSessionReadOnlyRoots(options.readOnlyRoots);
-				const tengenCliShim = createTengenCliShim(env);
+		async exec(command, cwd, { onData, signal, timeout, env, beforeSpawn }) {
+			signal?.throwIfAborted();
+			if (!existsSync(cwd)) throw new Error(`Working directory does not exist: ${cwd}`);
+			const readOnlyRoots = existingSessionReadOnlyRoots(options.readOnlyRoots);
+			const tengenCliShim = createTengenCliShim(env);
+			try {
 				const args = buildLinuxSandboxArgs(
 					command,
 					resolvePath(cwd),
@@ -382,37 +396,44 @@ export function createLinuxBubblewrapCommandOperations(
 					tengenCliShim?.hostPath,
 					{ readOnlyRoots },
 				);
-				const child = spawn(bubblewrapPath, args, { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-				let timedOut = false;
-				let timeoutHandle: NodeJS.Timeout | undefined;
-				if (typeof timeout === "number" && timeout > 0) {
-					timeoutHandle = setTimeout(() => {
-						timedOut = true;
+				return await new Promise<{ exitCode: number | null }>((resolve, reject) => {
+					signal?.throwIfAborted();
+					beforeSpawn?.();
+					signal?.throwIfAborted();
+					const child = spawn(bubblewrapPath, args, { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+					let timedOut = false;
+					let timeoutHandle: NodeJS.Timeout | undefined;
+					if (typeof timeout === "number" && timeout > 0) {
+						timeoutHandle = setTimeout(() => {
+							timedOut = true;
+							if (child.pid) killProcessGroup(child.pid);
+						}, timeout * 1000);
+					}
+					child.stdout?.on("data", onData);
+					child.stderr?.on("data", onData);
+					const onAbort = () => {
 						if (child.pid) killProcessGroup(child.pid);
-					}, timeout * 1000);
-				}
-				child.stdout?.on("data", onData);
-				child.stderr?.on("data", onData);
-				const onAbort = () => {
-					if (child.pid) killProcessGroup(child.pid);
-				};
-				if (signal?.aborted) onAbort();
-				else signal?.addEventListener("abort", onAbort, { once: true });
-				const cleanup = () => {
-					if (timeoutHandle) clearTimeout(timeoutHandle);
-					signal?.removeEventListener("abort", onAbort);
-					if (tengenCliShim) rmSync(tengenCliShim.hostDir, { recursive: true, force: true });
-				};
-				child.on("error", (error) => {
-					cleanup();
-					reject(error);
+					};
+					if (signal?.aborted) onAbort();
+					else signal?.addEventListener("abort", onAbort, { once: true });
+					const cleanup = () => {
+						if (timeoutHandle) clearTimeout(timeoutHandle);
+						signal?.removeEventListener("abort", onAbort);
+					};
+					child.on("error", (error) => {
+						cleanup();
+						reject(error);
+					});
+					child.on("close", (code) => {
+						cleanup();
+						if (signal?.aborted) return reject(new Error("aborted"));
+						if (timedOut) return reject(new Error(`timeout:${timeout}`));
+						resolve({ exitCode: code });
+					});
 				});
-				child.on("close", (code) => {
-					cleanup();
-					if (signal?.aborted) return reject(new Error("aborted"));
-					if (timedOut) return reject(new Error(`timeout:${timeout}`));
-					resolve({ exitCode: code });
-				});
-			}),
+			} finally {
+				if (tengenCliShim) removeShim(tengenCliShim.hostDir);
+			}
+		},
 	};
 }

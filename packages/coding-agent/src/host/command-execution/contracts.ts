@@ -1,4 +1,5 @@
 export interface HostBashExecutionOptions {
+	readonly cwd?: string;
 	readonly onChunk?: (chunk: string) => void;
 	readonly signal?: AbortSignal;
 }

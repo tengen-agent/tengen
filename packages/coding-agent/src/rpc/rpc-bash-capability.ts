@@ -7,6 +7,7 @@ import type { RpcBashResult } from "./rpc-types.js";
 
 export interface CodingAgentRpcBashCapabilityOptions {
 	readonly executor: HostBashExecutor;
+	readonly readWorkingDirectory?: () => string | undefined;
 	readonly readContextDeliveryController: () => RuntimeSessionContextDeliveryController;
 	readonly readShellCommandPrefix: () => string | undefined;
 }
@@ -19,6 +20,10 @@ export class CodingAgentRpcBashCapability implements RpcBashCapability {
 
 	async execute(command: string, signal?: AbortSignal): Promise<RpcBashResult> {
 		signal?.throwIfAborted();
+		if (this.activeController) throw new Error("A Bash command is already running");
+		const cwd = this.options.readWorkingDirectory?.();
+		if (this.options.readWorkingDirectory && !cwd) throw new Error("Bash requires a session working directory");
+		const delivery = this.options.readContextDeliveryController();
 		const controller = new AbortController();
 		this.activeController = controller;
 		const abort = () => controller.abort();
@@ -26,7 +31,7 @@ export class CodingAgentRpcBashCapability implements RpcBashCapability {
 		const prefix = this.options.readShellCommandPrefix();
 		const resolvedCommand = prefix ? `${prefix}\n${command}` : command;
 		try {
-			const result = await this.options.executor.execute(resolvedCommand, { signal: controller.signal });
+			const result = await this.options.executor.execute(resolvedCommand, { cwd, signal: controller.signal });
 			const message: BashExecutionMessage = {
 				role: "bashExecution",
 				command,
@@ -37,7 +42,7 @@ export class CodingAgentRpcBashCapability implements RpcBashCapability {
 				fullOutputPath: result.fullOutputPath,
 				timestamp: Date.now(),
 			};
-			await this.options.readContextDeliveryController().deliver(
+			await delivery.deliver(
 				[
 					{
 						type: CODING_AGENT_EXTENDED_MESSAGE_CONTEXT_TYPE,

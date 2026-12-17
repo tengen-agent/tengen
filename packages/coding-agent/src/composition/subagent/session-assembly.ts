@@ -50,6 +50,7 @@ export type {
 
 export interface CodingAgentSubagentChildSessionOptions {
 	readonly executionMode?: SessionConfig["executionMode"];
+	readonly enableBackgroundTasks?: boolean;
 	readonly sandboxHostPath?: string;
 	readonly linuxBubblewrapPath?: string;
 	readonly macosSandboxExecPath?: string;
@@ -87,7 +88,7 @@ export interface CodingAgentSubagentSessionAssemblyOptions {
 	readonly managed?: ManagedSubagentSource;
 	readonly childEnvironment?: Pick<
 		CodingAgentSubagentChildSessionOptions,
-		"sandboxHostPath" | "linuxBubblewrapPath" | "macosSandboxExecPath"
+		"sandboxHostPath" | "linuxBubblewrapPath" | "macosSandboxExecPath" | "enableBackgroundTasks"
 	>;
 	readonly enabled: boolean;
 	readonly maxConcurrent?: number;
@@ -95,6 +96,7 @@ export interface CodingAgentSubagentSessionAssemblyOptions {
 	readonly pathPort?: { dirname(path: string): string; join(...parts: readonly string[]): string };
 	readonly cwd: string;
 	readonly scenario: ConversationScenario;
+	readonly readExecutionMode?: () => SessionConfig["executionMode"];
 	readonly readParentSessionId: () => string;
 	readonly readParentSessionPath: () => string;
 	readonly readParentMessages: () => Promise<readonly Message[]>;
@@ -324,7 +326,7 @@ async function openChild(
 	try {
 		const childOptions: CodingAgentSubagentChildSessionOptions = {
 			...options.childEnvironment,
-			...(options.managed ? { executionMode: options.managed.readMode() } : {}),
+			executionMode: options.readExecutionMode?.() ?? options.managed?.readMode() ?? "sandbox",
 			sessionId: childSessionId,
 			cwd: childCwd,
 			parentSessionPath: options.readParentSessionPath(),

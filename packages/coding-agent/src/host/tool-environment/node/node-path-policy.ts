@@ -12,6 +12,7 @@ export interface CodingAgentNodePathPolicy {
 
 /** @deprecated Compatibility path layout for Coding Agent's remaining embedded Node hosts. */
 export function createCodingAgentNodePathPolicy(cwd: string): CodingAgentNodePathPolicy {
+	if (/^ssh:\/\//i.test(cwd)) throw new Error("SSH projects require a remote tool host");
 	const protectedCommandDirectories = [
 		resolve(join(getAgentDir(), "skills")),
 		resolve(getUserSkillsDir()),

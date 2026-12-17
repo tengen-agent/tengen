@@ -23,12 +23,13 @@ describe("Coding Agent RPC capabilities", () => {
 			executor,
 			readContextDeliveryController: () => ({ deliver }) as unknown as RuntimeSessionContextDeliveryController,
 			readShellCommandPrefix: () => "prefix",
+			readWorkingDirectory: () => "/workspace",
 		});
 
 		await expect(bash.execute("command")).resolves.toEqual(result);
 		expect(executor.execute).toHaveBeenCalledWith(
 			"prefix\ncommand",
-			expect.objectContaining({ signal: expect.any(AbortSignal) }),
+			expect.objectContaining({ signal: expect.any(AbortSignal), cwd: "/workspace" }),
 		);
 		expect(deliver).toHaveBeenCalledWith(
 			[

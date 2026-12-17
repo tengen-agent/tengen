@@ -4,6 +4,8 @@ import {
 	FOUNDATION_BROWSER_CAPABILITIES,
 	FOUNDATION_BROWSER_CAPABILITY_CATALOG,
 	FOUNDATION_CAPABILITY_CATALOG,
+	FOUNDATION_COMMAND_CAPABILITIES,
+	FOUNDATION_COMMAND_CAPABILITY_CATALOG,
 	FOUNDATION_FILESYSTEM_CAPABILITIES,
 	FOUNDATION_FILESYSTEM_CAPABILITY_CATALOG,
 	FOUNDATION_GATEWAY_CAPABILITY_CATALOG,
@@ -13,6 +15,52 @@ import {
 	FOUNDATION_STORAGE_CAPABILITIES,
 	FOUNDATION_STORAGE_CAPABILITY_CATALOG,
 } from "../src/foundation.js";
+
+describe("command foundation capability", () => {
+	const foreground = { command: "echo ok", cwd: "/workspace", background: false, timeout: 0.5 };
+
+	it("accepts foreground and background requests without selecting the host", () => {
+		const run = FOUNDATION_COMMAND_CAPABILITIES.RUN;
+		const background = { command: "watch", cwd: "/workspace", background: true };
+		expect(run.parseInput(foreground)).toEqual(foreground);
+		expect(run.parseInput(background)).toEqual(background);
+		expect(run.parseOutput(undefined)).toBeUndefined();
+		expect(() => run.parseOutput({ pid: 1 })).toThrowError(
+			expect.objectContaining({ code: CAPABILITY_ERROR_CODES.INVALID_OUTPUT }),
+		);
+	});
+
+	it.each([
+		{ command: "" },
+		{ cwd: "  " },
+		{ background: undefined },
+		{ background: "false" },
+		{ timeout: 0 },
+		{ timeout: -1 },
+		{ timeout: Number.NaN },
+		{ timeout: Number.POSITIVE_INFINITY },
+		{ host: "local" },
+		{ sessionId: "other" },
+	])("rejects invalid or extra command fields: %o", (fields) => {
+		expect(() => FOUNDATION_COMMAND_CAPABILITIES.RUN.parseInput({ ...foreground, ...fields })).toThrowError(
+			expect.objectContaining({ code: CAPABILITY_ERROR_CODES.INVALID_INPUT }),
+		);
+	});
+
+	it("publishes the command schema in the foundation catalog", () => {
+		expect(FOUNDATION_COMMAND_CAPABILITY_CATALOG).toMatchObject([
+			{
+				id: `${CAPABILITY_PREFIXES.TENGEN_FOUNDATION}command.run`,
+				kind: "command",
+				layer: "foundation",
+				version: 1,
+				inputSchema: { additionalProperties: false, properties: { timeout: { exclusiveMinimum: 0 } } },
+				outputSchema: false,
+			},
+		]);
+		expect(FOUNDATION_CAPABILITY_CATALOG).toContainEqual(FOUNDATION_COMMAND_CAPABILITY_CATALOG[0]);
+	});
+});
 
 describe("network and namespaced storage foundation capabilities", () => {
 	it("uses one system-agnostic capability id per operation", () => {
@@ -101,7 +149,7 @@ describe("network and namespaced storage foundation capabilities", () => {
 		expect(FOUNDATION_STORAGE_CAPABILITY_CATALOG).toHaveLength(13);
 		expect(FOUNDATION_NETWORK_CAPABILITY_CATALOG).toHaveLength(1);
 		expect(FOUNDATION_GATEWAY_CAPABILITY_CATALOG).toHaveLength(1);
-		expect(FOUNDATION_CAPABILITY_CATALOG).toHaveLength(39);
+		expect(FOUNDATION_CAPABILITY_CATALOG).toHaveLength(40);
 		expect(() => JSON.stringify(FOUNDATION_CAPABILITY_CATALOG)).not.toThrow();
 		expect(
 			FOUNDATION_CAPABILITY_CATALOG.every(({ inputSchema, outputSchema }) => {

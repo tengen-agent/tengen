@@ -1,3 +1,4 @@
+import type { NodeCommandSession } from "./command-session.js";
 import type { ToolPathHost } from "./path-resolution.js";
 import { type PathLiteralCorrection, rewriteQuotedPathLiterals } from "./quoted-path-correction.js";
 
@@ -10,6 +11,7 @@ export interface CommandSpawnContext {
 export type CommandSpawnHook = (context: CommandSpawnContext) => CommandSpawnContext;
 
 export interface CommandExecutionContextOptions {
+	readonly commandSession?: NodeCommandSession;
 	readonly environment?: () => NodeJS.ProcessEnv;
 	readonly commandPrefix?: string;
 	readonly spawnHook?: CommandSpawnHook;

@@ -52,7 +52,7 @@ export interface BaselineOptions {
 	readonly responses: readonly (Response | ((call: ModelCall) => Response | Promise<Response>))[];
 	readonly session?: Pick<
 		CodingAgentRuntimeSessionOptions,
-		"agentPlugins" | "invokePluginTool" | "sessionRuntimeTools"
+		"agentPlugins" | "invokePluginTool" | "sessionRuntimeTools" | "executionMode" | "enableBackgroundTasks"
 	>;
 	readonly composition?: Partial<
 		Pick<

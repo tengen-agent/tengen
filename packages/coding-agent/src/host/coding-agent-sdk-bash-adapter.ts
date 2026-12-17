@@ -45,13 +45,14 @@ export class CodingAgentSdkBashAdapter implements CodingAgentSdkBashPort {
 		const controller = new AbortController();
 		const prefix = this.options.readShellCommandPrefix();
 		const resolvedCommand = prefix ? `${prefix}\n${command}` : command;
-		const cwd = session.readWorkingDirectory() ?? process.cwd();
+		const cwd = session.readWorkingDirectory();
+		if (!cwd) throw new Error("Bash requires a session working directory");
 		const operation = options?.operations
 			? this.options.executor.executeWithOperations(resolvedCommand, cwd, options.operations, {
 					onChunk,
 					signal: controller.signal,
 				})
-			: this.options.executor.execute(resolvedCommand, { onChunk, signal: controller.signal });
+			: this.options.executor.execute(resolvedCommand, { cwd, onChunk, signal: controller.signal });
 		this.active = { sessionId: session.sessionId, controller, operation };
 		try {
 			const result = await operation;
