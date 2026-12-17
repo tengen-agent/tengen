@@ -5,7 +5,7 @@ import { TOOL_SEARCH_TOOL_NAME } from "../../tool-policy/disclosure/tool-search-
 import { parseToolSearchQuery, scoreToolIndex } from "../../tool-policy/disclosure/tool-search-scoring.js";
 import { CODING_AGENT_MODEL_TOOL_ORDER } from "../../tool-policy/model-tool-order.js";
 
-const toolSearchSchema = Type.Object({
+export const toolSearchSchema = Type.Object({
 	description: Type.Optional(
 		Type.String({
 			description: "Brief user-facing reason for this tool call (max 100 chars).",

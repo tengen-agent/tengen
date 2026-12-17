@@ -2,6 +2,9 @@ import type { AgentPluginRuntimeConfig } from "@tengen/coding-agent/plugin-runti
 import { describe, expect, it, vi } from "vitest";
 import { DesktopCodingAgentPluginRuntimeSource } from "./coding-agent-plugin-runtime-source.js";
 
+// 这里只测不接 Renderer 的路径；完整授权和在途变更使用隔离安装集成测试。
+vi.mock("./plugin-catalog.js", () => ({}));
+
 describe("DesktopCodingAgentPluginRuntimeSource", () => {
 	it("merges Desktop built-in Skills once and publishes changes to existing Sessions", () => {
 		const build = vi.fn((): AgentPluginRuntimeConfig => configuration("initial"));

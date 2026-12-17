@@ -189,6 +189,8 @@ export interface RuntimeSessionQueueEntryView {
 }
 
 export interface RuntimeSessionQueueStateView {
+	/** 支持乐观校验的后端在同一快照中返回，不能用事件序号代替。 */
+	readonly revision?: number;
 	readonly stopRequestedTurnId?: string;
 	readonly paused: boolean;
 	readonly entries: readonly RuntimeSessionQueueEntryView[];
@@ -205,7 +207,24 @@ export interface RuntimeRecalledQueuedMessage {
 	readonly context?: PromptRequest["context"];
 }
 
+/**
+ * 后端选用此端口时，命令必须在提交中复核修订，确认成功才能 resolve。
+ * 清空只针对该修订的原条目，不能连带删除提交期间加入的新输入。
+ */
+export interface RuntimeSessionQueueCommands {
+	removeQueued(id: string, revision?: number): Promise<boolean>;
+	recallQueued(id: string, revision?: number): Promise<RuntimeRecalledQueuedMessage | null>;
+	reorderQueuedFollowUps(ids: readonly string[], revision?: number): Promise<void>;
+	enqueueContextCompaction(
+		request?: RuntimeContextCompactionRequest,
+		revision?: number,
+	): Promise<ReturnType<RuntimeSessionQueueController["enqueueContextCompaction"]>>;
+	clear(revision?: number): Promise<ReturnType<RuntimeSessionQueueController["clear"]>>;
+}
+
 export interface RuntimeSessionQueueController extends RuntimeSessionQueueView {
+	/** 只在未声明此端口时才沿用旧同步操作；命令失败不能切换入口重试。 */
+	readonly commands?: RuntimeSessionQueueCommands;
 	/** 缺省沿用宿主旁路；自持久化的队列仅向宿主发布视图。 */
 	readonly queuePersistence?: "sidecar" | "backend";
 	readSteeringMode(): RuntimeSessionInputQueueMode;

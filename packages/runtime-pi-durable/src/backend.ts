@@ -1,6 +1,9 @@
 import type { HistoryEntry, RuntimeHostSessionBackend } from "@tengen/runtime-core";
 import { projectConversationDocumentHistory } from "@tengen/runtime-core/conversation";
+import type { DurableForkDirectory } from "./fork.js";
 import { assemble, type DurableBackendOptions } from "./ports.js";
+import { queueCommands } from "./queue-commands.js";
+import { createControl } from "./queue-control.js";
 import { DurableSession, offlineDocument } from "./session.js";
 import { acquireFamily } from "./storage/lease.js";
 
@@ -9,7 +12,14 @@ export function createDurableSessionBackend(options: DurableBackendOptions): Run
 		async createAssembly(request) {
 			if (!request.sessionId || request.executionMode !== "sandbox")
 				throw new Error("Expected isolated sandbox identity");
-			const family = await acquireFamily(options.directory, request.sessionId, request.sessionPath);
+			const branch = request.sessionPath
+				? options.forks?.resolve(request.sessionId, request.sessionPath)
+				: undefined;
+			const family = await acquireFamily(
+				options.directory,
+				branch?.familyId ?? request.sessionId,
+				branch?.familyPath ?? request.sessionPath,
+			);
 			let binding: Awaited<ReturnType<typeof options.bind>> | undefined;
 			let session: DurableSession | undefined;
 			let closing: Promise<void> | undefined;
@@ -63,10 +73,13 @@ export function createDurableSessionBackend(options: DurableBackendOptions): Run
 				) {
 					throw new Error("Invalid Durable host binding");
 				}
-				session = new DurableSession(family.path, binding);
+				session = new DurableSession(family.path, binding, options.forks, branch ? request.sessionPath : undefined);
 				const requestedModel = request.model && `${request.model.provider}/${request.model.id}`;
 				await session.open(request.sessionPath !== undefined, requestedModel);
 				if (request.sessionPath === undefined) await family.publish();
+				const control = createControl(session);
+				session.queue.commands = queueCommands(session, control);
+				binding.attachControl?.(control);
 				return assemble(session, dispose);
 			} catch (error) {
 				try {
@@ -91,11 +104,17 @@ export function createDurableSessionBackend(options: DurableBackendOptions): Run
 	};
 }
 
-export async function readDurableHistory(directory: string, sessionId: string, path: string): Promise<HistoryEntry[]> {
-	const lease = await acquireFamily(directory, sessionId, path);
+export async function readDurableHistory(
+	directory: string,
+	sessionId: string,
+	path: string,
+	forks?: Pick<DurableForkDirectory, "resolve">,
+): Promise<HistoryEntry[]> {
+	const branch = forks?.resolve(sessionId, path);
+	const lease = await acquireFamily(directory, branch?.familyId ?? sessionId, branch?.familyPath ?? path);
 	try {
 		return await lease.offline(async (copy) =>
-			projectConversationDocumentHistory(await offlineDocument(copy, sessionId)),
+			projectConversationDocumentHistory(await offlineDocument(copy, sessionId, branch ? path : undefined)),
 		);
 	} finally {
 		await lease.release();

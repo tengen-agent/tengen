@@ -1,3 +1,4 @@
+import { Type, validateToolArguments } from "@tengen/ai";
 import type {
 	ModelCallFrame,
 	ModelCallFrameCompositionContext,
@@ -8,6 +9,7 @@ import type {
 } from "@tengen/runtime-core/kernel";
 import { RuntimeToolExecutionError } from "@tengen/runtime-core/kernel";
 import { createModelOnlyToolInputPropertyProjector, RuntimeToolProjectionPipeline } from "@tengen/runtime-tools";
+import { PendingToolResult } from "../../interception/tool/pipeline.js";
 import type {
 	AgentPluginRuntimeConfig,
 	AgentPluginToolContribution,
@@ -18,6 +20,47 @@ import { CODING_AGENT_MODEL_TOOL_ORDER } from "../../tool-policy/model-tool-orde
 import { isHostFileMutation } from "../../tool-policy/platform-tool-declarations.js";
 import type { CodingAgentPluginRunOrchestrator } from "./run-orchestrator.js";
 import { validatePluginToolHandlerResult } from "./runtime-effect-schema.js";
+import type { PluginToolEffectCommits } from "./tool-effect-commits.js";
+
+// 仅在产品进程内传递。标记随原工具投影、拦截器的浅拷贝保留，不进入 SDK 或发送到模型。
+const contributor = Symbol("plugin-contributor");
+const managed = Symbol("managed-plugin-invoker");
+export function boundPlugin(tool: RuntimeToolDefinition): AgentPluginToolContribution | undefined {
+	return (tool as RuntimeToolDefinition & { [contributor]?: AgentPluginToolContribution })[contributor];
+}
+export async function invokeManagedPlugin(
+	tool: RuntimeToolDefinition,
+	request: RuntimeToolExecutionRequest,
+	issue: (input: unknown, signal: AbortSignal) => Promise<string | undefined>,
+) {
+	const source = boundPlugin(tool);
+	if (!source) throw new Error("Missing bound plugin");
+	const invoke: AgentPluginToolInvoker = async (invocation, signal) => {
+		if (
+			!signal ||
+			invocation.handlerId !== source.handlerId ||
+			invocation.activationId !== source.activationId ||
+			invocation.pluginId !== source.pluginId ||
+			invocation.toolId !== source.id ||
+			invocation.trigger.toolCallId !== request.toolCallId
+		)
+			throw new Error("Plugin operation binding changed");
+		const value = await issue(invocation.input, signal);
+		if (value === undefined) throw new PendingToolResult();
+		return { value, effects: [] };
+	};
+	const input = validateToolArguments(
+		{ name: tool.name, description: tool.description, parameters: Type.Unsafe({ ...tool.inputSchema }) },
+		{ type: "toolCall", name: tool.name, id: request.toolCallId, arguments: structuredClone(request.input) },
+	);
+	const scoped = { ...request, input, [managed]: invoke };
+	try {
+		return await tool.execute(scoped);
+	} catch (error) {
+		if (!(error instanceof PendingToolResult)) throw error;
+		return { finish: (result: RuntimeToolResult, signal: AbortSignal) => error.finish(result, signal) };
+	}
+}
 
 export type CodingAgentPluginToolActivation =
 	| {
@@ -35,6 +78,7 @@ export interface CodingAgentPluginToolRuntimeOptions {
 	readonly readAgentPlugins: () => AgentPluginRuntimeConfig | undefined;
 	readonly invokeTool?: AgentPluginToolInvoker;
 	readonly runOrchestrator: CodingAgentPluginRunOrchestrator;
+	readonly effectCommits?: PluginToolEffectCommits;
 	readonly resolveActivation: (context: ModelCallFrameCompositionContext) => CodingAgentPluginToolActivation;
 	readonly bindActivation?: () => (context: ModelCallFrameCompositionContext) => CodingAgentPluginToolActivation;
 	/**
@@ -166,7 +210,8 @@ export class CodingAgentPluginToolRuntime {
 		contribution: AgentPluginToolContribution,
 		context: ModelCallFrameCompositionContext,
 	): RuntimeToolDefinition {
-		const tool: RuntimeToolDefinition = {
+		const tool: RuntimeToolDefinition & { [contributor]?: AgentPluginToolContribution } = {
+			...(this.options.effectCommits && { [contributor]: contribution }),
 			name: contribution.name,
 			label: contribution.label ?? contribution.name,
 			description: contribution.description,
@@ -198,7 +243,9 @@ export class CodingAgentPluginToolRuntime {
 			});
 		}
 
-		const invoke = this.options.invokeTool;
+		const invoke =
+			(request as RuntimeToolExecutionRequest & { [managed]?: AgentPluginToolInvoker })[managed] ??
+			this.options.invokeTool;
 		if (!invoke) {
 			throw new RuntimeToolExecutionError(
 				`Plugin tool is unavailable because no host bridge is registered: ${advertised.name}`,
@@ -243,7 +290,15 @@ export class CodingAgentPluginToolRuntime {
 			current.timeoutMs,
 		);
 		const result = validatePluginToolHandlerResult(rawResult);
-		this.options.runOrchestrator.commitToolEffects(request.turnId, current.pluginId, result.effects);
+		const { effectCommits, runOrchestrator } = this.options;
+		if (effectCommits) {
+			request.signal.throwIfAborted();
+			effectCommits.stage(request.turnId, request.toolCallId, current.pluginId, result.effects, (effects) =>
+				runOrchestrator.commitToolEffects(request.turnId, current.pluginId, effects),
+			);
+		} else {
+			runOrchestrator.commitToolEffects(request.turnId, current.pluginId, result.effects);
+		}
 		const { cards, rest } = liftPluginToolCards(result.value);
 		return {
 			content: [{ type: "text", text: formatPluginToolResult(rest) }],

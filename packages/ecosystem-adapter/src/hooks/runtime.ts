@@ -124,6 +124,8 @@ export interface EcosystemHookAdapter {
 	supports(event: EcosystemHookEvent): boolean;
 	dispatch(event: EcosystemHookEvent, signal?: AbortSignal): Promise<HookDispatchOutcome>;
 	registerContribution?(source: EcosystemHookContributionSource): Promise<HookContributionLease>;
+	/** Stop 可能产生续跑，只有 Runtime 聚合裁决后才能释放该 Turn 的快照。 */
+	releaseTurn?(turnId: string): void;
 	resetSessionState?(): void;
 }
 
@@ -150,6 +152,7 @@ export class EcosystemHookRuntime {
 	private readonly host: EcosystemHookHost;
 	private readonly loadAdapters: () => Promise<readonly EcosystemHookAdapter[]>;
 	private adaptersPromise: Promise<readonly EcosystemHookAdapter[]> | undefined;
+	private loadedAdapters: readonly EcosystemHookAdapter[] = [];
 	private readonly maxStopContinuations: number;
 	private pendingSessionStart: SessionStartSource | undefined;
 	private currentTurnId: string | undefined;
@@ -410,6 +413,7 @@ export class EcosystemHookRuntime {
 
 	private async dispatch(event: EcosystemHookEvent, signal?: AbortSignal): Promise<HookDispatchOutcome> {
 		const adapters = await this.getAdapters();
+		this.loadedAdapters = adapters;
 		const supported = adapters.filter((adapter) => adapter.supports(event));
 		if (supported.length === 0) return emptyHookDispatchOutcome();
 		const outcomes = await Promise.all(
@@ -449,6 +453,14 @@ export class EcosystemHookRuntime {
 	}
 
 	private finishTurn(): void {
+		if (this.currentTurnId)
+			for (const adapter of this.loadedAdapters) {
+				try {
+					adapter.releaseTurn?.(this.currentTurnId);
+				} catch {
+					console.warn(`[ecosystem-hooks] adapter ${adapter.id} Turn release failed`);
+				}
+			}
 		for (const contribution of this.currentTurnContributions.values()) contribution.lease.release();
 		this.currentTurnContributions.clear();
 		this.currentTurnId = undefined;

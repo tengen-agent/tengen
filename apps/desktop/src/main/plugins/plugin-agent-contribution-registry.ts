@@ -3,6 +3,7 @@ import type {
 	AgentPluginSystemPromptProviderContribution,
 	AgentPluginToolContribution,
 } from "@tengen/coding-agent/plugin-runtime";
+import type { DesktopPluginAgentHandlerKind } from "./coding-agent-handler-registry.js";
 import type { DesktopPluginHookRegistration, DesktopPluginHookRegistry } from "./coding-agent-hook-registry.js";
 
 export type RegisteredAgentTool = Omit<AgentPluginToolContribution, "pluginId"> & { activationId?: string };
@@ -172,6 +173,30 @@ export class PluginAgentContributionRegistry {
 		this.systemPrompts.delete(pluginId);
 		this.activations.delete(pluginId);
 		return previous;
+	}
+
+	/** 失去授权后不能让旧贡献在重新授权时复活。未发布的激活是原子批次，整体作废。 */
+	revoke(pluginId: string, kinds?: ReadonlySet<DesktopPluginAgentHandlerKind | "hook">) {
+		if (!kinds) this.clear(pluginId);
+		else {
+			if (kinds.has("tool")) this.tools.delete(pluginId);
+			if (kinds.has("hook")) this.hooks.clear(pluginId);
+			if (kinds.has("continuation")) this.continuations.delete(pluginId);
+			if (kinds.has("system-prompt")) this.systemPrompts.delete(pluginId);
+		}
+		const candidate = this.pending.get(pluginId);
+		if (!candidate) return;
+		if (
+			kinds &&
+			!(kinds.has("tool") && candidate.tools.size) &&
+			!(kinds.has("hook") && candidate.hooks.size) &&
+			!(kinds.has("continuation") && candidate.continuations.size) &&
+			!(kinds.has("system-prompt") && candidate.systemPrompts.size)
+		)
+			return;
+		const pending = this.readPending(pluginId, candidate.activationId);
+		this.pending.delete(pluginId);
+		return pending;
 	}
 
 	getTools(pluginId: string): readonly RegisteredAgentTool[] {

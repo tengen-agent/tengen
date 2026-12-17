@@ -66,10 +66,12 @@ export function createCodingAgentChildCompositionFactory(
 				if (result.status === "idle") return false;
 				const id = result.id;
 				if (!id) throw new Error("Missing steering receipt");
-				return new Promise<boolean>((resolve) => {
+				return new Promise<boolean>((resolve, reject) => {
 					const settle = () => {
 						unsubscribe();
-						resolve(!runtimeHost.removeQueuedMessage(session.sessionId, id));
+						void runtimeHost
+							.removeQueuedMessageAsync(session.sessionId, id)
+							.then((removed) => resolve(!removed), reject);
 					};
 					const unsubscribe = session.subscribe((event) => {
 						if (event.type === "queue.changed" && !event.entries.some((entry) => entry.id === id)) {

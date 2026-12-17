@@ -4,7 +4,8 @@ import { logAbilityInstallFailed, logAbilityInstallStarted } from "../abilities/
 import { recordAppMonitorEvent } from "../app-monitor/app-monitor-service.js";
 import { mainT } from "../i18n/index.js";
 import { getMainWindow, showMainWindow } from "../window-manager.js";
-import { applyPluginSetup, installPluginFromPath, readPluginPackageFromPath } from "./plugin-catalog.js";
+import { beginPluginInstall, readPluginPackageFromPath } from "./plugin-catalog.js";
+import { withFirstInstallGrants } from "./plugin-install-options.js";
 import { readPluginManifestFromArchive } from "./plugin-package.js";
 import { PluginPackageOpenService } from "./plugin-package-open-service.js";
 
@@ -21,8 +22,15 @@ async function showMessageBox(options: MessageBoxOptions): Promise<MessageBoxRet
 }
 
 export function createDesktopPluginPackageOpenService(): PluginPackageOpenService {
+	const inspected = new WeakMap<object, { install: ReturnType<typeof beginPluginInstall>; bytes: Buffer }>();
 	return new PluginPackageOpenService({
-		inspect: async (filePath) => readPluginManifestFromArchive(await readPluginPackageFromPath(filePath)),
+		inspect: async (filePath) => {
+			const install = beginPluginInstall();
+			const bytes = await readPluginPackageFromPath(filePath);
+			const manifest = readPluginManifestFromArchive(bytes);
+			inspected.set(manifest, { install, bytes });
+			return manifest;
+		},
 		confirm: async (filePath, manifest) => {
 			const permissions = manifest.permissions ?? [];
 			const commands = manifest.commands ?? [];
@@ -58,11 +66,16 @@ export function createDesktopPluginPackageOpenService(): PluginPackageOpenServic
 				artifactName,
 			};
 			logAbilityInstallStarted(logContext);
-			const installed = await installPluginFromPath(filePath, {
-				source: "archive",
-				enable: false,
-				grantedPermissions: manifest.permissions ?? [],
-			});
+			const pending = inspected.get(manifest);
+			if (!pending) throw new Error("Plugin package inspection is stale");
+			inspected.delete(manifest);
+			const installed = await pending.install(
+				pending.bytes,
+				withFirstInstallGrants(
+					{ source: "archive", enable: true, expectedId: manifest.id, expectedVersion: manifest.version },
+					manifest,
+				),
+			);
 			try {
 				recordAppMonitorEvent(
 					{
@@ -77,11 +90,7 @@ export function createDesktopPluginPackageOpenService(): PluginPackageOpenServic
 			} catch {
 				// Monitoring and logging must not affect a completed installation.
 			}
-			return applyPluginSetup(installed.id, {
-				enabled: true,
-				grantedPermissions: manifest.permissions ?? [],
-				grantedCommands: manifest.commands ?? [],
-			});
+			return installed;
 		},
 		notifyInstalled: async (plugin) => {
 			await showMessageBox({

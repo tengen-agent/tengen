@@ -1,4 +1,4 @@
-import type { EcosystemHookEvent, HookRunSummary } from "@tengen/coding-agent/hooks";
+import { type EcosystemHookEvent, EcosystemHookRuntime, type HookRunSummary } from "@tengen/coding-agent/hooks";
 import { PLUGIN_CODING_AGENT_HOOK_EVENT_NAMES } from "@tengen-agent/plugin-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDesktopPluginHookAdapterFactory } from "./coding-agent-hook-adapter.js";
@@ -10,6 +10,62 @@ describe("Desktop Plugin Coding Agent Hook adapter", () => {
 		desktopPluginHookRegistry.clear("plugin-a");
 		desktopPluginHookRegistry.clear("plugin-denied");
 		setDesktopPluginHookInvoker(undefined);
+	});
+
+	it.each([false, true])("聚合 Stop 后才释放 Turn Hook（是否续跑：%s）", async (more) => {
+		const adapter = await createAdapter();
+		const runtime = new EcosystemHookRuntime({
+			initialSessionStartSource: "startup",
+			loadAdapters: async () => [adapter],
+			host: {
+				cwd: "workspace",
+				getSessionId: () => "session-1",
+				getModelId: () => "model",
+				getTranscriptPath: () => null,
+				abortCurrentRun() {},
+			},
+		});
+		const used: string[] = [];
+		const released: string[] = [];
+		const unsubscribe = desktopPluginHookRegistry.onHandlerReleased((item) => released.push(item.handlerId));
+		const register = (activationId: string) =>
+			desktopPluginHookRegistry.register("plugin-a", {
+				id: "use",
+				eventName: "PreToolUse",
+				handlerId: activationId,
+				activationId,
+				scope_use: ["cli"],
+			});
+		register("old");
+		if (more)
+			desktopPluginHookRegistry.register("plugin-a", {
+				id: "stop",
+				eventName: "Stop",
+				handlerId: "stop",
+				scope_use: ["cli"],
+			});
+		setDesktopPluginHookInvoker(async (event) => {
+			if (event.event.eventName === "Stop" && !event.event.stopHookActive)
+				return { action: "continue-agent", continuationFragments: ["again"] };
+			if (event.event.eventName === "PreToolUse") used.push(event.handlerId);
+			return { action: "continue" };
+		});
+		try {
+			await runtime.runUserPromptSubmit("start");
+			await runtime.runPreToolUse("a", "read", {});
+			desktopPluginHookRegistry.unregister("plugin-a", "use", "old");
+			register("new");
+			expect(await runtime.runStop("first")).toEqual(more ? ["again"] : []);
+			if (more) {
+				await runtime.runPreToolUse("b", "read", {});
+				expect(used).toEqual(["old", "old"]);
+				await runtime.runStop("last");
+			}
+			expect(released).toContain("old");
+		} finally {
+			unsubscribe();
+			adapter.resetSessionState?.();
+		}
 	});
 
 	it("maps every Coding Agent Hook event without exposing transcript paths", async () => {

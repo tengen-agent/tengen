@@ -184,6 +184,7 @@ export type {
 	RuntimeSessionMetadataController,
 	RuntimeSessionModelController,
 	RuntimeSessionModelView,
+	RuntimeSessionQueueCommands,
 	RuntimeSessionQueueController,
 	RuntimeSessionQueueEntryView,
 	RuntimeSessionQueueStateView,

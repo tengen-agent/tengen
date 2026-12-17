@@ -158,13 +158,7 @@ export class CodingAgentModelCallFrameComposer implements ModelCallFrameComposer
 			| undefined;
 		let pluginHandlerLease: AgentPluginTurnHandlerLease | undefined;
 		try {
-			toolProjectionPipeline = await this.options.toolProjectionPipeline?.bindForTurn(context);
 			const agentPlugins = this.options.readAgentPlugins?.();
-			const pluginHandlerLeaseResult = this.options.pluginHandlerLeaseProvider?.bindForTurn(agentPlugins, {
-				sessionId: context.sessionId,
-				turnId: context.operationId,
-				signal: context.signal,
-			});
 			const availableTools = this.options.readAvailableTools
 				? new Map(this.options.readAvailableTools())
 				: undefined;
@@ -180,9 +174,23 @@ export class CodingAgentModelCallFrameComposer implements ModelCallFrameComposer
 				this.options.pluginToolRuntime?.bindForTurn?.(context) ?? this.options.pluginToolRuntime;
 			const resolveExtensionToolActivation =
 				this.options.bindExtensionToolActivation?.(context) ?? this.options.resolveExtensionToolActivation;
-			const resolveSystemPromptOptions =
-				(await this.options.bindSystemPromptOptions?.(context)) ?? this.options.resolveSystemPromptOptions;
-			pluginHandlerLease = await pluginHandlerLeaseResult;
+			// 所有来源须在首次 await 前捕获同一已发布代。即使一项失败，也要等其他租约返回后再回滚。
+			const [handlers, projection, prompt] = await Promise.allSettled([
+				(async () =>
+					this.options.pluginHandlerLeaseProvider?.bindForTurn(agentPlugins, {
+						sessionId: context.sessionId,
+						turnId: context.operationId,
+						signal: context.signal,
+					}))(),
+				(async () => this.options.toolProjectionPipeline?.bindForTurn(context))(),
+				(async () => this.options.bindSystemPromptOptions?.(context))(),
+			]);
+			if (handlers.status === "fulfilled") pluginHandlerLease = handlers.value;
+			if (projection.status === "fulfilled") toolProjectionPipeline = projection.value;
+			if (handlers.status === "rejected") throw handlers.reason;
+			if (projection.status === "rejected") throw projection.reason;
+			if (prompt.status === "rejected") throw prompt.reason;
+			const resolveSystemPromptOptions = prompt.value ?? this.options.resolveSystemPromptOptions;
 			context.signal.throwIfAborted();
 			return new CodingAgentModelCallFrameComposer({
 				...this.options,

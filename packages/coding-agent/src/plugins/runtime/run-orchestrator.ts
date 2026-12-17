@@ -19,6 +19,7 @@ import type {
 import { applySystemPromptOperations, renderSystemPromptDraft } from "../../model-context/index.js";
 import type { CodingAgentPluginRuntimeSource } from "../../runtime-contracts/index.js";
 import { validatePluginContinuationHandlerResult, validatePluginRuntimeEffects } from "./runtime-effect-schema.js";
+import { actionKey, type PluginToolEffectCommits } from "./tool-effect-commits.js";
 
 const DEFAULT_PLUGIN_PROVIDER_TIMEOUT_MS = 3_000;
 const DEFAULT_MAX_PLUGIN_CONTINUATIONS_PER_TURN = 8;
@@ -40,6 +41,7 @@ export interface CodingAgentPluginRunOrchestratorOptions extends CodingAgentPlug
 	};
 	readonly now?: () => number;
 	readonly maxContinuationsPerTurn?: number;
+	readonly effectCommits?: PluginToolEffectCommits;
 	readonly onProviderFailure?: (failure: CodingAgentPluginProviderFailure) => void;
 }
 
@@ -156,7 +158,10 @@ export class CodingAgentPluginRunOrchestrator implements ContinuationPolicy {
 			state = this.createTurnState(input.context.turnId);
 			this.activeTurn = state;
 			this.applyPendingEffects(state);
-			await this.invokeSystemPromptProviders(state, input);
+			const restored = this.options.effectCommits?.restored(state.turnId);
+			if (restored) {
+				for (const { pluginId, effects } of restored) this.applyEffects(state, pluginId, effects);
+			} else await this.invokeSystemPromptProviders(state, input);
 		}
 
 		const activeToolNames = replayToolEffects(
@@ -166,8 +171,10 @@ export class CodingAgentPluginRunOrchestrator implements ContinuationPolicy {
 		);
 		state.lastActiveToolNames = activeToolNames;
 		state.lastAvailableToolNames = [...input.availableTools.keys()];
+		const draft = replayPromptEffects(input.createDraft(activeToolNames), state.promptEffects);
+		this.options.effectCommits?.capture(state.turnId, draft);
 		return {
-			draft: replayPromptEffects(input.createDraft(activeToolNames), state.promptEffects),
+			draft,
 			tools: new Map(
 				activeToolNames.flatMap((name) => {
 					const tool = input.availableTools.get(name);
@@ -285,7 +292,9 @@ export class CodingAgentPluginRunOrchestrator implements ContinuationPolicy {
 					input.context.signal,
 					provider.timeoutMs ?? DEFAULT_PLUGIN_PROVIDER_TIMEOUT_MS,
 				);
-				this.applyEffects(state, provider.pluginId, validatePluginRuntimeEffects(rawEffects));
+				const effects = validatePluginRuntimeEffects(rawEffects);
+				const admitted = this.options.effectCommits?.provider(state.turnId, provider, effects) ?? effects;
+				this.applyEffects(state, provider.pluginId, admitted);
 			} catch (error) {
 				this.reportFailure("system-prompt", provider.pluginId, provider.id, error);
 			}
@@ -378,8 +387,13 @@ export class CodingAgentPluginRunOrchestrator implements ContinuationPolicy {
 			const text = requested.result.text.trim();
 			if (!text) continue;
 			const idempotencyKey = requested.result.idempotencyKey;
-			if (idempotencyKey && !this.markContinuationKey(`${requested.pluginId}:action:${idempotencyKey}`)) {
-				continue;
+			if (idempotencyKey) {
+				if (!this.markContinuationKey(actionKey(requested.pluginId, idempotencyKey))) continue;
+			} else {
+				// 无键请求不占用旧会话的显式去重集合；由后端最终接受输入时认领。
+				const commits = this.options.effectCommits;
+				const key = commits?.derivedKey(state.turnId, requested.result);
+				if (key) commits?.stageContinuation(state.turnId, key);
 			}
 			return text;
 		}
@@ -389,6 +403,7 @@ export class CodingAgentPluginRunOrchestrator implements ContinuationPolicy {
 	private markContinuationKey(key: string): boolean {
 		if (this.seenContinuationKeys.has(key)) return false;
 		this.seenContinuationKeys.add(key);
+		if (this.activeTurn) this.options.effectCommits?.stageContinuation(this.activeTurn.turnId, key);
 		return true;
 	}
 

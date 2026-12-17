@@ -6,11 +6,13 @@ import {
 	type Conversation,
 	type Cursor,
 	type EntryRecord,
+	ROOT_CONVERSATION_ID,
 	type Storage,
 	type SubmissionRecord,
+	UserEntry,
 } from "@earendil-works/pi-durable";
 import type { Message } from "@tengen/ai";
-import type { RuntimeTurnPromptOutcome } from "@tengen/runtime-core";
+import type { RuntimeTurnPrompt, RuntimeTurnPromptOutcome } from "@tengen/runtime-core";
 import {
 	type ConversationDocument,
 	type ConversationDocumentEntry,
@@ -18,14 +20,25 @@ import {
 	createEmptyConversationDocument,
 } from "@tengen/runtime-core/conversation";
 import type { SessionEvents } from "./events.js";
+import { restoreInput } from "./input.js";
 import { assistantMessage } from "./model.js";
 
-export async function submissions(storage: Storage) {
+export async function submissions(storage: Storage, selected = ROOT_CONVERSATION_ID, at?: number) {
 	const records: SubmissionRecord[] = [];
 	let cursor: Cursor | undefined;
 	do {
 		const page = await storage.scanSubmissions({ order: "ascending" }, 128, cursor, ctx);
-		records.push(...page.items);
+		records.push(
+			...page.items.filter(
+				(s) =>
+					s.conversationId === selected ||
+					(at !== undefined &&
+						s.conversationId === ROOT_CONVERSATION_ID &&
+						s.type === "input" &&
+						s.entry !== undefined &&
+						s.entry <= at),
+			),
+		);
 		cursor = page.next;
 	} while (cursor);
 	return records;
@@ -45,6 +58,7 @@ export class Projection {
 	document: ConversationDocument;
 	active?: number;
 	private lastTurn?: string;
+	readonly inputs: (RuntimeTurnPrompt | undefined)[] = [];
 	private restoring = true;
 	private readonly users = new Map<number, { messageId: string; run: number }>();
 	private readonly leaders = new Map<number, number>();
@@ -56,6 +70,7 @@ export class Projection {
 	constructor(
 		identity: ConversationDocumentIdentity,
 		private readonly window: () => number,
+		private readonly selected = ROOT_CONVERSATION_ID,
 	) {
 		this.document = createEmptyConversationDocument(identity);
 	}
@@ -82,15 +97,20 @@ export class Projection {
 
 	advance({ changes }: CommitPublication, events: SessionEvents): SubmissionRecord | undefined {
 		const submissions = changes.flatMap((c) =>
-			c.type === "submission" && c.value.type !== "write" ? [c.value] : [],
+			c.type === "submission" && c.value.conversationId === this.selected && c.value.type !== "write"
+				? [c.value]
+				: [],
 		);
 		const placed = submissions.filter((s) => s.status === "placed").sort((a, b) => (a.entry ?? 0) - (b.entry ?? 0));
 		if (this.active === undefined && placed.length) {
+			this.inputs.length = 0;
 			this.active = placed[0].id;
 			events.emit({ type: "conversation.turn.started", turnId: turn(this.active) });
 		}
 		for (const record of placed) this.link(record, this.active ?? record.id);
-		const entries = changes.flatMap((c) => (c.type === "entry" ? [c.value] : [])).sort((a, b) => a.id - b.id);
+		const entries = changes
+			.flatMap((c) => (c.type === "entry" && c.value.conversationId === this.selected ? [c.value] : []))
+			.sort((a, b) => a.id - b.id);
 		for (const entry of entries) this.apply(entry, events);
 		const terminal = submissions.find(
 			(s) => s.id === this.active && (s.status === "done" || s.status === "unanswered"),
@@ -180,10 +200,23 @@ export class Projection {
 		const user = this.users.get(entry.id);
 		if (user) this.lastTurn = turn(user.run);
 		const turnId = this.lastTurn;
-		if (!turnId || (value.role === "user" && !user)) throw new Error("Unlinked Durable entry");
+		if (!turnId || (value.role === "user" && !user && !(UserEntry.is(entry) && entry.byTaskId)))
+			throw new Error("Unlinked Durable entry");
 		const messageId = user?.messageId ?? `pi:message:${entry.id}`;
 		const base = this.base(entry, value.timestamp);
-		this.append({ ...base, type: "message", messageId, turnId, message: value });
+		const input = user && value.role === "user" ? restoreInput(value.content, messageId, entry.data) : undefined;
+		if (value.role === "user" && !this.restoring) this.inputs.push(input);
+		if (input?.attachments && value.role === "user")
+			this.append({
+				...base,
+				type: "message",
+				kind: "user",
+				author: { kind: "user", id: "user" },
+				turnId,
+				message: value,
+				attachments: input.attachments,
+			});
+		else this.append({ ...base, type: "message", messageId, turnId, message: value });
 		events?.emit({ type: "conversation.message.appended", entryId: base.id, messageId, turnId, message: value });
 		if (value.role === "assistant") {
 			if (value.failure) this.failures.set(turnId, value.failure.code);

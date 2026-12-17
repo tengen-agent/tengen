@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { readFile, rm, stat } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { getTengenHomePath } from "@tengen/action-rpc";
 import {
 	parsePluginCommandNames as parseCommands,
@@ -25,7 +26,7 @@ import { desktopPluginHookRegistry } from "./coding-agent-hook-registry.js";
 import { PluginAgentContributionService } from "./plugin-agent-contribution-service.js";
 import { PLUGIN_API_VERSION } from "./plugin-api-version.js";
 import { PluginDevLinkService } from "./plugin-dev-link-service.js";
-import { assertPluginInstallIdentity } from "./plugin-install-options.js";
+import { applyFirstInstallGrants, assertPluginInstallIdentity } from "./plugin-install-options.js";
 import {
 	copyPluginPackage,
 	createInstalledPluginFromManifest,
@@ -37,7 +38,11 @@ import {
 	TENGEN_PLUGIN_PACKAGE_EXTENSION,
 	validatePluginPackageResources,
 } from "./plugin-package.js";
-import { effectivePluginPermissions, grantDeclaredPluginCommands } from "./plugin-permission-policy.js";
+import {
+	effectivePluginPermissions,
+	grantDeclaredPluginCommands,
+	unauthorizedAgentHandlers,
+} from "./plugin-permission-policy.js";
 import { PluginRegistryStore, SystemPluginPreferenceStore } from "./plugin-registry-store.js";
 import { PluginSecretsStore } from "./plugin-secrets-store.js";
 import { SystemPluginCatalog } from "./plugin-system-catalog.js";
@@ -108,7 +113,31 @@ export function onPluginsChanged(listener: () => void): () => void {
 	return () => pluginsChangedListeners.delete(listener);
 }
 
+// 仅限在途调用。先收窄再广播，避免订阅者同步重新授权时跳过中间的撤权。
+const inFlightEffects = new Set<Pick<InstalledPlugin, "id" | "permissions" | "grantedPermissions">>();
+
+export function capturePluginEffectPermissions(pluginId: string) {
+	const plugin = listPlugins().find((candidate) => candidate.id === pluginId);
+	if (!plugin) throw new Error(`Plugin not found: ${pluginId}`);
+	const captured = {
+		id: pluginId,
+		permissions: [...plugin.permissions],
+		grantedPermissions: plugin.grantedPermissions.filter((p) => plugin.permissions.includes(p)),
+	};
+	inFlightEffects.add(captured);
+	return { plugin: captured, release: () => inFlightEffects.delete(captured) };
+}
+
 export function broadcastPluginsChanged(event?: PluginsChangedEvent): void {
+	if (inFlightEffects.size) {
+		const current = new Map(listPlugins().map((plugin) => [plugin.id, plugin]));
+		for (const captured of inFlightEffects) {
+			const plugin = current.get(captured.id);
+			captured.grantedPermissions = captured.grantedPermissions.filter(
+				(p) => plugin?.permissions.includes(p) && plugin.grantedPermissions.includes(p),
+			);
+		}
+	}
 	for (const listener of pluginsChangedListeners) {
 		try {
 			listener();
@@ -213,54 +242,127 @@ export function listPlugins(): InstalledPlugin[] {
 	);
 }
 
+function revokeRemovedHandlers(previous: PluginPermission[], plugin: InstalledPlugin): void {
+	const denied = unauthorizedAgentHandlers(previous);
+	const revoked = unauthorizedAgentHandlers(plugin.grantedPermissions).filter((kind) => !denied.includes(kind));
+	if (revoked.length)
+		pluginAgentContributionService.hardRevokeHandlers(plugin.id, "Plugin Agent permission was revoked", revoked);
+}
+
+// installedAt 在升级时沿用，时间戳也可能相同；同进程的每次安装替换都使用独立代次。
+let installationSerial = 0;
+const installationGenerations = new Map<string, number>();
+
+/** 此时尚未读取清单，不能相信外部传入的 expectedId。只保留复核所需的原登记事实。 */
+export function beginPluginInstall() {
+	const serial = installationSerial;
+	const baseline = new Map(
+		Object.values(pluginRegistry.read()).map(({ id, installedAt, activeVersion, grantedPermissions }) => [
+			id,
+			{ installedAt, activeVersion, grantedPermissions },
+		]),
+	);
+	return (bytes: ArrayBuffer | Buffer, options?: PluginInstallOptions) =>
+		installCapturedArchive(bytes, options, baseline, serial);
+}
+
 export async function installPluginFromArchive(
 	archiveBuffer: ArrayBuffer | Buffer,
 	options?: PluginInstallOptions,
 ): Promise<InstalledPlugin> {
+	return beginPluginInstall()(archiveBuffer, options);
+}
+
+async function installCapturedArchive(
+	archiveBuffer: ArrayBuffer | Buffer,
+	options: PluginInstallOptions | undefined,
+	baseline: ReadonlyMap<string, Pick<InstalledPlugin, "installedAt" | "activeVersion" | "grantedPermissions">>,
+	serial: number,
+): Promise<InstalledPlugin> {
 	const buffer = Buffer.isBuffer(archiveBuffer) ? archiveBuffer : Buffer.from(archiveBuffer);
 	verifySha256(buffer, options?.expectedSha256, "插件安装包");
-	const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-	const extractDir = join(tmpBaseDir, `_install_${stamp}`);
-	await extractPluginArchive(buffer, extractDir);
+	const work = join(tmpBaseDir, `_install_${randomUUID()}`);
+	const extractDir = join(work, "source");
+	const staging = join(work, "staging");
+	let retainWork = false;
 	try {
+		await extractPluginArchive(buffer, extractDir);
 		const { manifest, sourceDir } = await findPluginManifest(extractDir);
 		validatePluginPackageResources(sourceDir, manifest);
 		assertPluginInstallIdentity(manifest, options);
 		if (isSystemPluginId(manifest.id)) {
 			throw new Error(`Cannot install over a system plugin: ${manifest.id}`);
 		}
-		const registry = pluginRegistry.read();
-		const previous = registry[manifest.id];
-		await copyPluginPackage(sourceDir, pluginsBaseDir, manifest.id, manifest.version);
-		let installed = createInstalledPluginFromManifest({
+		// 旧安装不能在复核之前覆盖同名同版本的新包文件。复核至发布不再让出事件循环。
+		await copyPluginPackage(sourceDir, staging, manifest.id, manifest.version);
+		const current = pluginRegistry.read();
+		const previous = current[manifest.id];
+		const initial = baseline.get(manifest.id);
+		if (
+			(installationGenerations.get(manifest.id) ?? 0) > serial ||
+			initial?.installedAt !== previous?.installedAt ||
+			initial?.activeVersion !== previous?.activeVersion ||
+			isSystemPluginId(manifest.id)
+		) {
+			throw new Error(`Plugin installation changed during copy: ${manifest.id}`);
+		}
+		if (options?.source !== undefined && !["archive", "remote", "npm"].includes(options.source)) {
+			throw new Error("Invalid plugin installation source");
+		}
+		const target = join(pluginsBaseDir, manifest.id, "versions", manifest.version);
+		const installed = createInstalledPluginFromManifest({
 			manifest,
 			options,
 			previous,
 			locales: readPluginLocales(sourceDir, pluginLog),
 			hostApiVersion: PLUGIN_API_VERSION,
-			rootPath: computePluginRootPath(manifest.id, options?.source ?? "archive", manifest.version),
+			rootPath: target,
 			reloadToken: Date.now().toString(),
 		});
-		// Fresh install with explicit grants: if caller passed permissions, keep them.
-		// ADR-0042 agent path typically grants all declared permissions at approve time.
-		if (options?.grantedPermissions && options.grantedPermissions.length > 0) {
-			const allowed = new Set(installed.permissions);
-			installed = {
-				...installed,
-				grantedPermissions: options.grantedPermissions.filter((p) => allowed.has(p)),
-			};
+		if (!previous) applyFirstInstallGrants(installed, options);
+		else if (initial && options?.grantedPermissions) {
+			installed.grantedPermissions = installed.grantedPermissions.filter(
+				(permission) =>
+					!initial.grantedPermissions.includes(permission) || previous.grantedPermissions.includes(permission),
+			);
 		}
-		if (manifest.contributionMode?.hardIsolation) {
-			pluginAgentContributionService.registerModeGate(manifest.id);
+		const staged = join(staging, manifest.id, "versions", manifest.version);
+		const backup = join(work, "previous");
+		mkdirSync(dirname(target), { recursive: true });
+		const hadPrevious = existsSync(target);
+		if (hadPrevious) renameSync(target, backup);
+		let published = false;
+		try {
+			renameSync(staged, target);
+			published = true;
+			current[manifest.id] = installed;
+			pluginRegistry.write(current);
+		} catch (error) {
+			try {
+				// 未替入成功时目标可能属于其他写者，不得删除或挪走它。
+				if (published) renameSync(target, staged);
+				if (hadPrevious) renameSync(backup, target);
+			} catch (rollback) {
+				retainWork = true;
+				throw new AggregateError(
+					[error, rollback],
+					`Plugin publication and rollback failed; retained: ${hadPrevious ? backup : work}`,
+				);
+			}
+			throw error;
 		}
-		registry[manifest.id] = installed;
-		pluginRegistry.write(registry);
+		installationGenerations.set(manifest.id, ++installationSerial);
+		if (manifest.contributionMode?.hardIsolation) pluginAgentContributionService.registerModeGate(manifest.id);
+		if (previous) revokeRemovedHandlers(previous.grantedPermissions, installed);
 		// 能力安装台账（ADR-0049）：记生效中的版本；安装即生效，装完就是新版本。
 		recordAbilityInstall("plugin", installed.id, installed.activeVersion);
 		broadcastPluginChanged(installed.id);
 		return installed;
 	} finally {
-		await rm(extractDir, { recursive: true, force: true }).catch(() => {});
+		if (!retainWork)
+			await rm(work, { recursive: true, force: true }).catch((error) =>
+				pluginLog.warn("Plugin staging cleanup failed", error),
+			);
 	}
 }
 
@@ -269,12 +371,13 @@ export async function installPluginFromUrl(url: string, options?: PluginInstallO
 	if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
 		throw new Error("Plugin URL must use http or https");
 	}
+	const install = beginPluginInstall();
 	const response = await fetch(parsed);
 	if (!response.ok) {
 		throw new Error(`Failed to download plugin: ${response.status}`);
 	}
 	const buffer = Buffer.from(await response.arrayBuffer());
-	return installPluginFromArchive(buffer, { ...options, source: "remote" });
+	return install(buffer, { ...options, source: "remote" });
 }
 
 /** Install from a local Tengen package path; legacy .zip remains importable. */
@@ -282,8 +385,9 @@ export async function installPluginFromPath(
 	filePath: string,
 	options?: PluginInstallOptions,
 ): Promise<InstalledPlugin> {
+	const install = beginPluginInstall();
 	const buffer = await readPluginPackageFromPath(filePath);
-	return installPluginFromArchive(buffer, { ...options, source: options?.source ?? "archive" });
+	return install(buffer, { ...options, source: options?.source ?? "archive" });
 }
 
 export async function readPluginPackageFromPath(filePath: string): Promise<Buffer> {
@@ -311,8 +415,10 @@ export function uninstallPlugin(id: string): void {
 	// 卸载即断开 dev 链接（watcher/子进程由 ipc 层的 dev-watch 管理器同步停掉）。
 	pluginDevLinkService.clear(id, false);
 	const registry = pluginRegistry.read();
+	const wasInstalled = Object.hasOwn(registry, id);
 	delete registry[id];
 	pluginRegistry.write(registry);
+	if (wasInstalled) installationGenerations.set(id, ++installationSerial);
 	removeAbilityLedgerEntry("plugin", id);
 	rmSync(join(pluginsBaseDir, id), { recursive: true, force: true });
 	broadcastPluginChanged(id);
@@ -469,6 +575,7 @@ export function reloadPlugin(id: string): InstalledPlugin {
 		}),
 	);
 	// 授权集合裁剪到新声明内（避免授权指向已移除的命令、或新增命令因 declaredCommands 陈旧而永远无法授权）。
+	const previousPermissions = plugin.grantedPermissions;
 	plugin.grantedPermissions = effectivePluginPermissions(plugin.grantedPermissions).filter((permission) =>
 		plugin.permissions.includes(permission),
 	);
@@ -478,6 +585,7 @@ export function reloadPlugin(id: string): InstalledPlugin {
 	plugin.rootPath = computePluginRootPath(plugin.id, plugin.source, plugin.activeVersion);
 	plugin.updatedAt = new Date().toISOString();
 	pluginRegistry.write(registry);
+	revokeRemovedHandlers(previousPermissions, plugin);
 	// 台账（ADR-0049）跟着改写为实际生效的版本。
 	recordAbilityInstall("plugin", plugin.id, plugin.activeVersion);
 	// dev 链接期间：注册表照常收敛到实际版本（否则「应用到 Tengen」的新版本会被吞掉，

@@ -118,6 +118,60 @@ describe("Coding Agent model call and prompt runtime", () => {
 		expect(release).toHaveBeenCalledOnce();
 	});
 
+	it("captures plugin admission synchronously before awaiting tool projection", async () => {
+		let active = { toolPolicyContributions: [{ pluginId: "before" }] };
+		const acquired: string[] = [];
+		const composer = new CodingAgentModelCallFrameComposer({
+			resolveSystemPromptOptions: () => ({ cwd: "workspace" }),
+			readAgentPlugins: () => active,
+			pluginHandlerLeaseProvider: {
+				bindForTurn(config) {
+					acquired.push(config?.toolPolicyContributions?.[0]?.pluginId ?? "none");
+					return { release() {} };
+				},
+			},
+		});
+		const pending = composer.bindForTurn({
+			sessionId: "s",
+			operationId: "t",
+			reason: "turn",
+			signal: new AbortController().signal,
+		});
+		active = { toolPolicyContributions: [{ pluginId: "after" }] };
+		await (await pending).releaseTurnBinding?.();
+		expect(acquired).toEqual(["before"]);
+	});
+
+	it("releases an independently acquired plugin handler on prompt setup failure", async () => {
+		const live = new Set<string>();
+		const composer = new CodingAgentModelCallFrameComposer({
+			resolveSystemPromptOptions: () => ({ cwd: "workspace" }),
+			bindSystemPromptOptions: async () => {
+				if (!live.has("t")) throw new Error("Missing acquired handler");
+				throw new Error("prompt setup failed");
+			},
+			pluginHandlerLeaseProvider: {
+				bindForTurn: async (_config, { turnId }) => {
+					live.add(turnId);
+					return {
+						release() {
+							live.delete(turnId);
+						},
+					};
+				},
+			},
+		});
+		await expect(
+			composer.bindForTurn({
+				sessionId: "s",
+				operationId: "t",
+				reason: "turn",
+				signal: new AbortController().signal,
+			}),
+		).rejects.toThrow("prompt setup failed");
+		expect([...live]).toEqual([]);
+	});
+
 	it("holds dynamic Tool projector bindings for the complete Turn", async () => {
 		const releaseTurnBinding = vi.fn();
 		const bindForTurn = vi.fn(

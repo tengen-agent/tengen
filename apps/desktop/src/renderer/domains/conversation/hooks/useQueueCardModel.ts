@@ -68,8 +68,8 @@ function isWithinRecallOriginScope(scope: RecallOriginScope, store: ReturnType<t
 }
 
 /**
- * 队列抽屉数据模型。队列属主在主进程 kernel（ADR-0060）：本地 atom 只是镜像，
- * 增删排序与撤回修改全部走 IPC；镜像同时做乐观更新，等 queue.changed 回流校正。
+ * 排序与移除由宿主确认后通过 queue.changed 更新镜像，避免失败或迟到回执覆盖新快照。
+ * 已取回的本地暂存不在宿主队列中，仍在本地处理。
  */
 export function useQueueCardModel(runtimeId: string): QueueCardModel {
 	const { t } = useTranslation("chat");
@@ -114,11 +114,9 @@ export function useQueueCardModel(runtimeId: string): QueueCardModel {
 
 	const onReorder = useCallback(
 		(orderedIds: readonly string[]) => {
-			const kernelById = new Map(fullItems.map((item) => [item.id, item]));
-			const kernelOrderedIds = orderedIds.filter((id) => kernelById.has(id));
-			if (kernelOrderedIds.length > 0 || fullItems.length > 0) {
-				const next = kernelOrderedIds.map((id) => kernelById.get(id)).filter((item) => item !== undefined);
-				setQueue({ runtimeId, items: next });
+			if (fullItems.length > 0) {
+				const kernelIds = new Set(fullItems.map((item) => item.id));
+				const kernelOrderedIds = orderedIds.filter((id) => kernelIds.has(id));
 				void window.tengen.session.reorderQueuedMessages(runtimeId, kernelOrderedIds).catch((err) => {
 					console.warn("[useQueueCardModel] reorder failed", err);
 				});
@@ -129,7 +127,7 @@ export function useQueueCardModel(runtimeId: string): QueueCardModel {
 				setStashedForSession({ runtimeId, items: nextStashed });
 			}
 		},
-		[fullItems, runtimeId, setQueue, setStashedForSession, stashedItems],
+		[fullItems, runtimeId, setStashedForSession, stashedItems],
 	);
 
 	const onRemove = useCallback(
@@ -138,12 +136,11 @@ export function useQueueCardModel(runtimeId: string): QueueCardModel {
 				setStashedForSession({ runtimeId, items: stashedItems.filter((item) => item.id !== id) });
 				return;
 			}
-			setQueue({ runtimeId, items: fullItems.filter((item) => item.id !== id) });
 			void window.tengen.session.removeQueuedMessage(runtimeId, id).catch((err) => {
 				console.warn("[useQueueCardModel] remove failed", err);
 			});
 		},
-		[fullItems, runtimeId, setQueue, setStashedForSession, stashedItems],
+		[runtimeId, setStashedForSession, stashedItems],
 	);
 
 	const stashRecalledDraft = useCallback(

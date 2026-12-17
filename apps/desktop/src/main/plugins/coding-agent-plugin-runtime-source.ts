@@ -2,10 +2,28 @@ import type { CodingAgentPluginRuntimeSource } from "@tengen/coding-agent/host-s
 import type {
 	AgentPluginContinuationInvoker,
 	AgentPluginRuntimeConfig,
+	AgentPluginRuntimeEffect,
 	AgentPluginSystemPromptInvoker,
 	AgentPluginToolInvoker,
 	AgentPluginTurnHandlerLeaseProvider,
 } from "@tengen/coding-agent/plugin-runtime";
+import { capturePluginEffectPermissions } from "./plugin-catalog.js";
+import { assertEffectPermission } from "./system-prompt-operations.js";
+
+async function invokeWithEffectPermissions<
+	T extends AgentPluginRuntimeEffect[] | { effects: AgentPluginRuntimeEffect[] },
+>(pluginId: string, invoke: () => Promise<T>): Promise<T> {
+	const captured = capturePluginEffectPermissions(pluginId);
+	try {
+		const result = await invoke();
+		// IPC 已校验结构和回执时的权限；此处再检查它们从调用开始就一直有效。
+		for (const effect of Array.isArray(result) ? result : result.effects)
+			assertEffectPermission(captured.plugin, effect);
+		return result;
+	} finally {
+		captured.release();
+	}
+}
 
 export interface DesktopCodingAgentPluginRuntimeSourceOptions {
 	readonly build: () => AgentPluginRuntimeConfig | undefined;
@@ -60,15 +78,19 @@ export class DesktopCodingAgentPluginRuntimeSource implements CodingAgentPluginR
 	readonly invokeTool: AgentPluginToolInvoker = (invocation, signal) => {
 		const invoke = this.toolInvoker;
 		if (!invoke) return Promise.reject(new Error("Desktop Plugin tool host is unavailable"));
-		return invoke(invocation, signal);
+		return invokeWithEffectPermissions(invocation.pluginId, () => invoke(invocation, signal));
 	};
 
 	readonly invokeContinuation: AgentPluginContinuationInvoker = (invocation, signal) => {
-		return this.continuationInvoker?.(invocation, signal) ?? Promise.resolve({ value: null, effects: [] });
+		const invoke = this.continuationInvoker;
+		if (!invoke) return Promise.resolve({ value: null, effects: [] });
+		return invokeWithEffectPermissions(invocation.pluginId, () => invoke(invocation, signal));
 	};
 
 	readonly invokeSystemPrompt: AgentPluginSystemPromptInvoker = (invocation, signal) => {
-		return this.systemPromptInvoker?.(invocation, signal) ?? Promise.resolve([]);
+		const invoke = this.systemPromptInvoker;
+		if (!invoke) return Promise.resolve([]);
+		return invokeWithEffectPermissions(invocation.pluginId, () => invoke(invocation, signal));
 	};
 
 	publish(agentPlugins: AgentPluginRuntimeConfig | undefined): void {

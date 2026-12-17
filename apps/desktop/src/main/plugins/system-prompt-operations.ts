@@ -6,7 +6,9 @@ import type {
 	SystemPromptBlockInput,
 } from "../../preload/api-types/plugins.js";
 
-function hasGrantedPermission(plugin: InstalledPlugin, permission: PluginPermission): boolean {
+type EffectAuthority = Pick<InstalledPlugin, "id" | "permissions" | "grantedPermissions">;
+
+function hasGrantedPermission(plugin: EffectAuthority, permission: PluginPermission): boolean {
 	return plugin.permissions.includes(permission) && plugin.grantedPermissions.includes(permission);
 }
 
@@ -38,8 +40,11 @@ function asOptionalBoolean(value: unknown, fieldName: string): boolean | undefin
 	return value;
 }
 
-function assertBlockAccess(plugin: InstalledPlugin, blockId: string): void {
-	if (blockId.startsWith(`plugin.${plugin.id}.`) || hasGrantedPermission(plugin, "agent.systemPrompt.fullControl")) {
+function assertBlockAccess(plugin: EffectAuthority, blockId: string): void {
+	if (
+		hasGrantedPermission(plugin, "agent.systemPrompt.fullControl") ||
+		(blockId.startsWith(`plugin.${plugin.id}.`) && hasGrantedPermission(plugin, "agent.systemPrompt.write"))
+	) {
 		return;
 	}
 	throw new Error(`Plugin ${plugin.id} cannot modify system prompt block ${blockId}`);
@@ -107,26 +112,28 @@ function parseOperation(value: unknown): PluginDynamicSystemPromptOperation {
 	throw new Error(`Unsupported dynamic system prompt operation: ${type}`);
 }
 
+export function assertEffectPermission(plugin: EffectAuthority, operation: PluginDynamicSystemPromptOperation) {
+	if (operation.type === "setToolEnabled") {
+		if (!hasGrantedPermission(plugin, "agent.tools.control")) {
+			throw new Error(`Plugin ${plugin.id} cannot change runtime tool availability`);
+		}
+	} else if (operation.type === "requestContinuation") {
+		if (!hasGrantedPermission(plugin, "agent.continuation.register")) {
+			throw new Error(`Plugin ${plugin.id} cannot request Agent continuation`);
+		}
+	} else {
+		assertBlockAccess(plugin, operation.type === "addBlock" ? operation.block.id : operation.blockId);
+	}
+}
+
 export function normalizeDynamicSystemPromptOperations(
 	plugin: InstalledPlugin,
 	value: unknown,
 ): AgentPluginRuntimeEffect[] {
 	if (!Array.isArray(value)) throw new Error("Invalid dynamic system prompt result");
 	return value.map(parseOperation).map((operation): AgentPluginRuntimeEffect => {
-		if (operation.type === "setToolEnabled") {
-			if (!hasGrantedPermission(plugin, "agent.tools.control")) {
-				throw new Error(`Plugin ${plugin.id} cannot change runtime tool availability`);
-			}
-			return operation;
-		}
-		if (operation.type === "requestContinuation") {
-			if (!hasGrantedPermission(plugin, "agent.continuation.register")) {
-				throw new Error(`Plugin ${plugin.id} cannot request Agent continuation`);
-			}
-			return operation;
-		}
+		assertEffectPermission(plugin, operation);
 		if (operation.type === "addBlock") {
-			assertBlockAccess(plugin, operation.block.id);
 			return {
 				type: "addBlock",
 				block: {
@@ -138,7 +145,6 @@ export function normalizeDynamicSystemPromptOperations(
 				},
 			};
 		}
-		assertBlockAccess(plugin, operation.blockId);
 		if (operation.type === "replaceBlock") {
 			return {
 				type: "replaceBlock",

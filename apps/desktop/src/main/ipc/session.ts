@@ -99,6 +99,7 @@ import {
 	readDesktopConfig,
 	updateDesktopConfig,
 } from "./fs.js";
+import { registerSessionQueueIpc } from "./session-queue.js";
 import { parseSessionTraceContext } from "./session-trace-context.js";
 import { readSettings, updateSettings } from "./settings.js";
 
@@ -169,14 +170,6 @@ const CHANNELS = {
 	RESUME_AFTER_FAILURE: "tengen:session:resume-after-failure",
 	REQUEST_STOP_AT_CHECKPOINT: "tengen:session:request-stop-at-checkpoint",
 	ABORT: "tengen:session:abort",
-	QUEUE_STATE: "tengen:session:queue-state",
-	QUEUE_CONTEXT_COMPACTION: "tengen:session:queue-context-compaction",
-	QUEUE_REMOVE: "tengen:session:queue-remove",
-	QUEUE_RECALL: "tengen:session:queue-recall",
-	QUEUE_REORDER: "tengen:session:queue-reorder",
-	QUEUE_SEND_NOW: "tengen:session:queue-send-now",
-	QUEUE_RESUME: "tengen:session:queue-resume",
-	QUEUE_CLEAR: "tengen:session:queue-clear",
 	CLEAR_TODOS: "tengen:session:clear-todos",
 	SUBSCRIBE: "tengen:session:subscribe",
 	ATTACH: "tengen:session:attach",
@@ -1081,45 +1074,7 @@ export function registerSessionIpc(webContents: WebContents): () => void {
 		return stopController.abort(sessionId, turnId);
 	});
 
-	// 输入队列管理（ADR-0060）：薄桥接，能力全部在 RuntimeHost。
-	ipcMain.handle(CHANNELS.QUEUE_STATE, async (_event, sessionId: unknown) => {
-		assertNonEmptyString(sessionId, "sessionId");
-		return runtime.getQueueState(sessionId);
-	});
-	ipcMain.handle(CHANNELS.QUEUE_CONTEXT_COMPACTION, async (_event, sessionId: unknown) => {
-		assertNonEmptyString(sessionId, "sessionId");
-		return runtime.queueSessionContextCompaction(sessionId);
-	});
-	ipcMain.handle(CHANNELS.QUEUE_REMOVE, async (_event, sessionId: unknown, itemId: unknown) => {
-		assertNonEmptyString(sessionId, "sessionId");
-		assertNonEmptyString(itemId, "itemId");
-		return runtime.removeQueuedMessage(sessionId, itemId);
-	});
-	ipcMain.handle(CHANNELS.QUEUE_RECALL, async (_event, sessionId: unknown, itemId: unknown) => {
-		assertNonEmptyString(sessionId, "sessionId");
-		assertNonEmptyString(itemId, "itemId");
-		return runtime.recallQueuedMessage(sessionId, itemId);
-	});
-	ipcMain.handle(CHANNELS.QUEUE_REORDER, async (_event, sessionId: unknown, itemIds: unknown) => {
-		assertNonEmptyString(sessionId, "sessionId");
-		if (!Array.isArray(itemIds) || itemIds.some((id) => typeof id !== "string" || id.length === 0)) {
-			throw new Error("itemIds must be a non-empty-string array");
-		}
-		runtime.reorderQueuedMessages(sessionId, itemIds as string[]);
-	});
-	ipcMain.handle(CHANNELS.QUEUE_SEND_NOW, async (_event, sessionId: unknown, itemId: unknown) => {
-		assertNonEmptyString(sessionId, "sessionId");
-		assertNonEmptyString(itemId, "itemId");
-		return runtime.sendQueuedMessageNow(sessionId, itemId);
-	});
-	ipcMain.handle(CHANNELS.QUEUE_RESUME, async (_event, sessionId: unknown) => {
-		assertNonEmptyString(sessionId, "sessionId");
-		await runtime.resumeQueue(sessionId);
-	});
-	ipcMain.handle(CHANNELS.QUEUE_CLEAR, async (_event, sessionId: unknown) => {
-		assertNonEmptyString(sessionId, "sessionId");
-		runtime.clearQueue(sessionId);
-	});
+	const teardownQueue = registerSessionQueueIpc(runtime);
 
 	ipcMain.handle(CHANNELS.CLEAR_TODOS, async (_event, sessionId: unknown) => {
 		assertNonEmptyString(sessionId, "sessionId");
@@ -1919,6 +1874,7 @@ export function registerSessionIpc(webContents: WebContents): () => void {
 	});
 
 	return () => {
+		teardownQueue();
 		unsubscribeConversationListChanged();
 		webContents.removeListener("did-start-navigation", onDidStartNavigation);
 		webContents.removeListener("render-process-gone", onRenderGone);

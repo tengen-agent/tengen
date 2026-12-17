@@ -61,7 +61,6 @@ export function createDesktopPluginHookAdapterFactory(
 			dispatch: async (event, signal) => {
 				const bindings = readBindings(event).filter((binding) => matchesBindingEvent(binding, event));
 				if (bindings.length === 0) {
-					if (event.eventName === "Stop") releaseLease(event);
 					if (!readTurnId(event)) releaseLease(event);
 					if (event.eventName === "SessionEnd") releaseAll();
 					return emptyHookDispatchOutcome();
@@ -77,10 +76,13 @@ export function createDesktopPluginHookAdapterFactory(
 					}
 					return aggregateHookDispatchOutcomes(outcomes);
 				} finally {
-					if (event.eventName === "Stop") releaseLease(event);
 					if (!readTurnId(event)) releaseLease(event);
 					if (event.eventName === "SessionEnd") releaseAll();
 				}
+			},
+			releaseTurn(turnId) {
+				leases.get(turnId)?.release();
+				leases.delete(turnId);
 			},
 			resetSessionState: releaseAll,
 		};

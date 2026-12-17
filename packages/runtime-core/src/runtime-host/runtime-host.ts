@@ -360,6 +360,30 @@ export class RuntimeHost implements SessionFacade {
 		this.sessionOperations.reorderQueuedMessages(sessionId, itemIds);
 	}
 
+	queueSessionContextCompactionAsync(sessionId: string, request?: RuntimeContextCompactionRequest, revision?: number) {
+		return this.sessionOperations.queueSessionContextCompactionAsync(sessionId, request, revision);
+	}
+
+	removeQueuedMessageAsync(sessionId: string, itemId: string, revision?: number): Promise<boolean> {
+		return this.sessionOperations.removeQueuedMessageAsync(sessionId, itemId, revision);
+	}
+
+	recallQueuedMessageAsync(
+		sessionId: string,
+		itemId: string,
+		revision?: number,
+	): Promise<RuntimeRecalledQueuedMessage | null> {
+		return this.sessionOperations.recallQueuedMessageAsync(sessionId, itemId, revision);
+	}
+
+	reorderQueuedMessagesAsync(sessionId: string, itemIds: readonly string[], revision?: number): Promise<void> {
+		return this.sessionOperations.reorderQueuedMessagesAsync(sessionId, itemIds, revision);
+	}
+
+	clearQueueAsync(sessionId: string, revision?: number) {
+		return this.sessionOperations.clearQueueAsync(sessionId, revision);
+	}
+
 	async sendQueuedMessageNow(sessionId: string, itemId: string): Promise<"promoted" | "started" | "missing"> {
 		return this.sessionOperations.sendQueuedMessageNow(sessionId, itemId);
 	}

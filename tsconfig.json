@@ -140,6 +140,7 @@
 			"@tengen/runtime-node/conversation/legacy": ["./packages/runtime-node/src/conversation/legacy.ts"],
 			"@tengen/runtime-node/coding": ["./packages/runtime-node/src/coding/index.ts"],
 			"@tengen/runtime-node/mcp": ["./packages/runtime-node/src/mcp/index.ts"],
+			"@tengen/runtime-node/durable": ["./packages/runtime-node/src/durable.ts"],
 			"@tengen/runtime-node/host": ["./packages/runtime-node/src/host/index.ts"],
 			"@tengen/runtime-node/image-generation": ["./packages/runtime-node/src/image-generation/index.ts"],
 			"@tengen/runtime-node/sandbox": ["./packages/runtime-node/src/sandbox/index.ts"],

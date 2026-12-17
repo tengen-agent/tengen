@@ -11,7 +11,7 @@ import {
 	pendingMessageEditAtom,
 	sessionInputDraftMapAtom,
 } from "@shared/store/atoms";
-import { messageQueueBySessionAtom } from "@shared/store/message-queue-atoms";
+import { applyQueueSnapshotAtom, messageQueueBySessionAtom } from "@shared/store/message-queue-atoms";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
 import type { ReactNode } from "react";
@@ -44,6 +44,53 @@ beforeEach(() => {
 
 afterEach(() => {
 	window.tengen = originalTengen;
+});
+
+describe("useQueueCardModel 队列提交", () => {
+	it.each(["移除", "排序"])("%s未获确认或被拒绝时保留原队列，迟到回执不覆盖新快照", async (action) => {
+		let reject: ((error: Error) => void) | undefined;
+		const submitChange = (kind: string, sessionId: string, ids: string[]) => {
+			if (kind !== action || sessionId !== "session-1") throw new Error("Wrong queue target");
+			if (ids.join() !== (kind === "移除" ? "a" : "b,a")) throw new Error("Wrong queue items");
+			if (reject) return Promise.resolve(kind === "移除" ? false : undefined);
+			return new Promise<never>((_, fail) => {
+				reject = fail;
+			});
+		};
+		window.tengen = {
+			session: {
+				removeQueuedMessage: (sessionId: string, id: string) => submitChange("移除", sessionId, [id]),
+				reorderQueuedMessages: (sessionId: string, ids: string[]) => submitChange("排序", sessionId, ids),
+			},
+		} as unknown as typeof window.tengen;
+		const store = createStore();
+		const snapshot = (...ids: string[]) =>
+			store.set(applyQueueSnapshotAtom, "session-1", {
+				paused: true,
+				entries: ids.map((id) => ({ id, behavior: "followUp" as const, displayText: id })),
+			});
+		snapshot("a", "b");
+		const wrapper = ({ children }: { children: ReactNode }) => <Provider store={store}>{children}</Provider>;
+		const { result } = renderHook(() => useQueueCardModel("session-1"), { wrapper });
+		const rows = () => result.current.items.map((item) => item.id);
+		const submit = () => (action === "移除" ? result.current.onRemove("a") : result.current.onReorder(["b", "a"]));
+		act(submit);
+		expect.soft(rows()).toEqual(["a", "b"]);
+		await act(async () => {
+			if (!reject) throw new Error("Missing pending IPC request");
+			reject(new Error("Stale queue"));
+		});
+		expect.soft(rows()).toEqual(["a", "b"]);
+		await act(async () => {
+			submit();
+		});
+		expect.soft(rows()).toEqual(["a", "b"]);
+		await act(async () => {
+			submit();
+			snapshot("b", "new");
+		});
+		expect(rows()).toEqual(["b", "new"]);
+	});
 });
 
 describe("useQueueCardModel compaction barrier", () => {

@@ -14,6 +14,7 @@ import type {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ImageRepository } from "./image-repository";
 import { registerImageTools, selectImageProvider } from "./image-tools";
+import plugin from "./index";
 
 interface GenerateToolInput {
 	prompt: string;
@@ -139,7 +140,11 @@ describe("image generation media tools", () => {
 	it("saves the generated artifact as a plugin blob and releases the temporary handle", async () => {
 		const artifact = imageArtifact("artifact-1", "image/png", 128);
 		const job = succeededJob("job-1", artifact);
-		submit.mockResolvedValue(job);
+		const accepted: string[] = [];
+		submit.mockImplementation(async () => {
+			accepted.push(job.id);
+			return job;
+		});
 		wait.mockResolvedValue(job);
 		persistArtifact.mockResolvedValue({
 			type: "plugin-blob",
@@ -168,6 +173,7 @@ describe("image generation media tools", () => {
 			dimensions: { width: 1280, height: 720 },
 			inputs: [],
 		});
+		expect(accepted).toEqual(["job-1"]);
 		expect(wait).toHaveBeenCalledWith(job, { pollIntervalMs: 1_000 });
 		expect(persistArtifact).toHaveBeenCalledWith(artifact, { type: "plugin-blob" });
 		expect(releaseArtifact).toHaveBeenCalledWith(artifact);
@@ -177,6 +183,43 @@ describe("image generation media tools", () => {
 		);
 		// 带上触发会话，后台会话生成完不会在用户正在看的会话里打开面板。
 		expect(activityPanels).toEqual(new Map([["session-1", { tabId: "history", cwd: "/work/project" }]]));
+	});
+
+	it("宿主已接收生图但等待回执断开时，不重提、不伪造图片记录或打开历史卡", async () => {
+		registrations.clear();
+		const records = new Map<string, string>();
+		const pending: PluginMediaJob[] = [];
+		const saved: PluginMediaArtifact[] = [];
+		await plugin.activate({
+			...ctx,
+			media: {
+				...media,
+				async submit() {
+					const id = `image-${pending.length + 1}`;
+					pending.push({ id, domain: "media", operation: "generate", status: "running", artifacts: [] });
+					return pending.at(-1);
+				},
+			},
+			jobs: {
+				async wait(job: PluginMediaJob) {
+					if (!pending.includes(job)) throw new Error("unknown job");
+					throw new Error("receipt unavailable");
+				},
+			},
+			artifacts: { persist: async (artifact: PluginMediaArtifact) => saved.push(artifact) },
+			storage: {
+				readFile: async (path: string) => records.get(path) ?? null,
+				writeFile: async (path: string, data: string) => records.set(path, data),
+			},
+			ui: { openActivityTab, registerInputAction: vi.fn(), registerCardRenderer: vi.fn(), registerActivityTab: vi.fn() },
+		} as unknown as PluginContext);
+		await expect(
+			tool<GenerateToolInput>("generate-image").handler(toolContext({ prompt: "draw a fox" })),
+		).rejects.toThrow("receipt unavailable");
+		expect(pending).toMatchObject([{ id: "image-1", status: "running" }]);
+		expect(saved).toEqual([]);
+		expect(records.size).toBe(0);
+		expect(activityPanels.size).toBe(0);
 	});
 
 	it("uses the configured provider and model and preserves the provider id on the image record", async () => {

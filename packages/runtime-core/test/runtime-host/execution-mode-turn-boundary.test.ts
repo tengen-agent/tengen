@@ -178,6 +178,98 @@ describe("RuntimeHost execution mode Turn boundary", () => {
 		}
 	});
 
+	it("未提供队列时保留空队列语义，不能假装有修订或可提交压缩", async () => {
+		const host = new RuntimeHost({
+			sessionBackend: backend(() => assembly("empty", { isBusy: () => false, async reconfigure() {} })),
+		});
+		try {
+			const { sessionId } = await host.createSession();
+			expect(await host.removeQueuedMessageAsync(sessionId, "missing")).toBe(false);
+			expect(await host.recallQueuedMessageAsync(sessionId, "missing")).toBeNull();
+			await expect(host.reorderQueuedMessagesAsync(sessionId, [])).resolves.toBeUndefined();
+			expect(await host.clearQueueAsync(sessionId)).toEqual({ steering: [], followUp: [] });
+			await expect(host.clearQueueAsync(sessionId, 0)).rejects.toThrow(/revision/i);
+			await expect(host.queueSessionContextCompactionAsync(sessionId)).rejects.toThrow(/queue capability/);
+		} finally {
+			await host.close();
+		}
+	});
+
+	it("后端自持久化的队列只在提交后应答，过期或失败都不重试同步命令", async () => {
+		let revision = 0;
+		let commit!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			commit = resolve;
+		});
+		const failure = new Error("write failed");
+		const saved: string[] = [];
+		const queue: RuntimeSessionQueueController = {
+			...createQueueController(() => {}),
+			queuePersistence: "backend",
+			readQueueState: () => ({ paused: false, entries: [], revision }),
+			commands: {
+				async enqueueContextCompaction(request, expected) {
+					await gate;
+					if (expected !== revision) throw new Error("revision changed");
+					saved.push(request?.customInstructions ?? "");
+					revision++;
+					return { status: "queued", id: "barrier", pendingCount: 1 };
+				},
+				async reorderQueuedFollowUps(ids, expected) {
+					await gate;
+					if (expected !== revision) throw new Error("revision changed");
+					saved.push(...ids);
+				},
+				async removeQueued() {
+					throw failure;
+				},
+				async recallQueued(id, expected) {
+					return { id, text: `draft-${expected}` };
+				},
+				async clear(expected) {
+					return { steering: [], followUp: [`draft-${expected}`] };
+				},
+			},
+		};
+		const host = new RuntimeHost({
+			sessionBackend: backend(() =>
+				assembly("commit", { isBusy: () => false, async reconfigure() {}, queueController: queue }),
+			),
+		});
+		try {
+			const view = await host.createConversation();
+			const id = view.sessionId;
+			const request = { customInstructions: "保留" };
+			let acknowledged = false;
+			const pending = host.queueSessionContextCompactionAsync(id, request).then((result) => {
+				acknowledged = true;
+				return result;
+			});
+			const delayed = host.reorderQueuedMessagesAsync(id, ["stale"]);
+			request.customInstructions = "错误";
+			await host.recallQueuedMessageAsync(id, "other");
+			expect(acknowledged).toBe(false);
+			expect(saved).toEqual([]);
+			commit();
+			await expect(pending).resolves.toEqual({ status: "queued", id: "barrier", pendingCount: 1 });
+			await expect(delayed).rejects.toThrow("revision changed");
+			await expect(view.clearQueueAsync(0)).rejects.toThrow(/revision/i);
+			const ids = ["keep"];
+			const order = host.reorderQueuedMessagesAsync(id, ids, 1);
+			ids.push("wrong");
+			await order;
+			expect(saved).toEqual(["保留", "keep"]);
+			await expect(host.removeQueuedMessageAsync(id, "item")).rejects.toBe(failure);
+			expect(await host.recallQueuedMessageAsync(id, "item")).toEqual({ id: "item", text: "draft-1" });
+			expect(await view.clearQueueAsync()).toEqual({ steering: [], followUp: ["draft-1"] });
+			await host.disposeSession(id);
+			await expect(host.removeQueuedMessageAsync(id, "item")).rejects.toThrow();
+		} finally {
+			commit();
+			await host.close();
+		}
+	});
+
 	it("keeps a running Turn on its admitted mode and applies the update before the next Turn", async () => {
 		let busy = true;
 		const order: string[] = [];

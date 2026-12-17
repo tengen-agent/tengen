@@ -112,10 +112,12 @@ export class PluginAgentContributionService {
 		const selected = new Set<DesktopPluginAgentHandlerKind | "hook">(
 			kinds ?? ["tool", "hook", "continuation", "system-prompt"],
 		);
-		return (
+		const revoked =
 			(selected.has("hook") ? this.dependencies.hooks.hardRevoke(pluginId, reason) : 0) +
-			this.dependencies.handlers.hardRevoke(pluginId, reason, selected)
-		);
+			this.dependencies.handlers.hardRevoke(pluginId, reason, selected);
+		const discarded = this.registry.revoke(pluginId, kinds ? selected : undefined);
+		if (discarded) this.releaseUnpublishedHandlers(pluginId, discarded);
+		return revoked;
 	}
 
 	onHookHandlerReleased(listener: (handler: DesktopPluginHookReleasedHandler) => void): () => void {

@@ -4,7 +4,7 @@ import type { Api, Model, StreamFunction } from "@tengen/ai";
 import { RuntimeHost, RuntimeModel } from "@tengen/runtime-core";
 import { SessionExtensionFunctionRegistry } from "@tengen/runtime-core/session-extensions";
 import { nodeSandboxGrantStore } from "@tengen/runtime-node/sandbox";
-import { createDurableSessionBackend, readDurableHistory } from "@tengen/runtime-pi-durable";
+import { createDurableSessionBackend, type DurableHostBinding, readDurableHistory } from "@tengen/runtime-pi-durable";
 import type { CodingAgentSessionExecutionEnvironmentFactory } from "../../src/composition/contracts/index.js";
 import { bindCodingAgentReadSession } from "../../src/composition/read-session-binding.js";
 import { createCodingAgentRuntimeHostSessionConfig } from "../../src/composition/runtime-host-session-config.js";
@@ -72,6 +72,7 @@ export async function isolatedHost(stream: StreamFunction) {
 		options: {
 			sessionPath?: string;
 			agentId?: string;
+			extend?: (model: RuntimeModel) => Partial<DurableHostBinding>;
 			createSessionExecutionEnvironment?: CodingAgentSessionExecutionEnvironmentFactory;
 		} = {},
 	) {
@@ -87,7 +88,14 @@ export async function isolatedHost(stream: StreamFunction) {
 							options.createSessionExecutionEnvironment ?? createCodingAgentNodeSessionExecutionEnvironment,
 						sessionExtensionFunctions: functions,
 					});
-					return { ...binding, revision: "sandbox-read:offline/fixed:v1", model: recordedModel(), stream };
+					const runtime = recordedModel();
+					return {
+						...binding,
+						revision: "sandbox-read:offline/fixed:v1",
+						model: runtime,
+						stream,
+						...options.extend?.(runtime),
+					};
 				},
 			}),
 		});

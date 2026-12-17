@@ -1583,6 +1583,59 @@ describe("KernelRuntimeSessionBackend", () => {
 		}
 	});
 
+	it("异步队列命令复用 Kernel 原队列，取回附件、重排、移除与清空保留同步语义", async () => {
+		const engine = new BlockingTurnEngine();
+		const { backend } = createBackend(engine, undefined, undefined, undefined, {
+			executionController: { isBusy: () => false, reconfigure: () => {} },
+			configurationController: { setSteeringMode: () => {}, setFollowUpMode: () => {} },
+		});
+		const session = await backend.create({ id: "queue-commands" });
+		const result = assessRuntimeHostSessionAssembly(session.createRuntimeHostAssemblyCandidate());
+		if (!result.ready) throw new Error("Missing test assembly ports");
+		const host = new RuntimeHost({ sessionBackend: { createAssembly: async () => result.assembly } });
+		try {
+			const view = await host.createConversation();
+			const id = view.sessionId;
+			const first = view.prompt("首轮");
+			await engine.started;
+			const draft: PromptRequest = {
+				text: "待取回",
+				messageId: "draft",
+				attachments: [{ kind: "file", path: "/repo/a" }],
+			};
+			const queued = await view.prompt({ ...draft, streamingBehavior: "followUp" });
+			const { queueItemId: later } = await view.prompt({ text: "保留", streamingBehavior: "followUp" });
+			const { queueItemId: removed } = await view.prompt({ text: "移除", streamingBehavior: "followUp" });
+			await view.prompt({ text: "插入", streamingBehavior: "steer" });
+			if (!queued.queueItemId || !later || !removed) throw new Error("Missing queue receipts");
+			const barrier = await view.queueContextCompactionAsync("保留结论");
+			if (!barrier.id) throw new Error("Missing compaction receipt");
+			expect(host.queueSessionContextCompaction(id)).toEqual(barrier);
+			await host.reorderQueuedMessagesAsync(id, [later, later, "missing"]);
+			expect(view.readQueuedMessages()).toEqual({
+				steering: ["插入"],
+				followUp: ["保留", "待取回", "移除", "context.compact"],
+			});
+			expect(await host.recallQueuedMessageAsync(id, barrier.id)).toBeNull();
+			expect(await host.recallQueuedMessageAsync(id, queued.queueItemId)).toEqual({
+				...draft,
+				id: queued.queueItemId,
+			});
+			expect(host.recallQueuedMessage(id, queued.queueItemId)).toBeNull();
+			expect(await host.removeQueuedMessageAsync(id, removed)).toBe(true);
+			expect(host.removeQueuedMessage(id, removed)).toBe(false);
+			await host.abort(id);
+			await expect(first).resolves.toMatchObject({ status: "cancelled" });
+			await expect(view.clearQueueAsync(1)).rejects.toThrow(/revision/i);
+			expect(host.getQueueState(id).paused).toBe(true);
+			expect(await view.clearQueueAsync()).toEqual({ steering: ["插入"], followUp: ["保留", "context.compact"] });
+			expect(host.getQueueState(id)).toEqual({ paused: false, entries: [] });
+			expect(view.clearQueue()).toEqual({ steering: [], followUp: [] });
+		} finally {
+			await host.close();
+		}
+	});
+
 	it("recallQueued 原子撤回排队消息并完整还原正文、附件、截图上下文与图片，拒绝压缩屏障", async () => {
 		const engine = new BlockingTurnEngine();
 		const { backend } = createBackend(engine);

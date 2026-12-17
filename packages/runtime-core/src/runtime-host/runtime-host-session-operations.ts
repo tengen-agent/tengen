@@ -49,6 +49,14 @@ function historyWindowVersion(document: ConversationDocument): HistoryWindowVers
 	};
 }
 
+// 在首个 await 前读取同一后端的投影；此处的预检不能替代后端提交时的复核。
+function queueRevision(queue: RuntimeSessionQueueController | undefined, expected?: number): number | undefined {
+	if (!queue?.commands && expected === undefined) return;
+	const current = queue?.readQueueState().revision;
+	if (expected !== undefined && expected !== current) throw new Error("Stale queue revision");
+	return current;
+}
+
 export interface RuntimeHostSessionOperationsOptions {
 	readonly directory: RuntimeHostSessionDirectory;
 	readonly events: RuntimeHostSessionEventRelay;
@@ -259,6 +267,50 @@ export class RuntimeHostSessionOperations {
 
 	reorderQueuedMessages(sessionId: string, itemIds: readonly string[]): void {
 		this.requireSession(sessionId).queueController?.reorderQueuedFollowUps(itemIds);
+	}
+
+	async queueSessionContextCompactionAsync(
+		sessionId: string,
+		request?: RuntimeContextCompactionRequest,
+		revision?: number,
+	) {
+		const queue = this.requireQueueController(sessionId);
+		const current = queueRevision(queue, revision);
+		return queue.commands
+			? queue.commands.enqueueContextCompaction(request && { ...request }, current)
+			: queue.enqueueContextCompaction(request);
+	}
+
+	async removeQueuedMessageAsync(sessionId: string, itemId: string, revision?: number): Promise<boolean> {
+		const queue = this.requireSession(sessionId).queueController;
+		const current = queueRevision(queue, revision);
+		return queue?.commands ? queue.commands.removeQueued(itemId, current) : (queue?.removeQueued(itemId) ?? false);
+	}
+
+	async recallQueuedMessageAsync(
+		sessionId: string,
+		itemId: string,
+		revision?: number,
+	): Promise<RuntimeRecalledQueuedMessage | null> {
+		const queue = this.requireSession(sessionId).queueController;
+		const current = queueRevision(queue, revision);
+		return queue?.commands ? queue.commands.recallQueued(itemId, current) : (queue?.recallQueued?.(itemId) ?? null);
+	}
+
+	async reorderQueuedMessagesAsync(sessionId: string, itemIds: readonly string[], revision?: number): Promise<void> {
+		const queue = this.requireSession(sessionId).queueController;
+		const current = queueRevision(queue, revision);
+		if (queue?.commands) return queue.commands.reorderQueuedFollowUps([...itemIds], current);
+		queue?.reorderQueuedFollowUps(itemIds);
+	}
+
+	async clearQueueAsync(
+		sessionId: string,
+		revision?: number,
+	): Promise<ReturnType<RuntimeSessionQueueController["clear"]>> {
+		const queue = this.requireSession(sessionId).queueController;
+		const current = queueRevision(queue, revision);
+		return queue?.commands ? queue.commands.clear(current) : (queue?.clear() ?? { steering: [], followUp: [] });
 	}
 
 	async sendQueuedMessageNow(sessionId: string, itemId: string): Promise<"promoted" | "started" | "missing"> {

@@ -55,6 +55,7 @@ import type { AgentPluginRuntimeConfig } from "../../model-context/plugin-runtim
 import { CodingAgentPromptRuntime } from "../../model-context/prompt-runtime.js";
 import type { CodingAgentModePromptResolver } from "../../model-context/system-prompt-sources.js";
 import { CodingAgentPluginRunOrchestrator } from "../../plugins/runtime/run-orchestrator.js";
+import type { PluginToolEffectCommits } from "../../plugins/runtime/tool-effect-commits.js";
 import {
 	type CodingAgentPluginToolActivation,
 	CodingAgentPluginToolRuntime,
@@ -136,7 +137,7 @@ export interface CodingAgentTurnCapabilitySessionAssemblyOptions {
 	};
 	readonly baseCapabilities: RuntimeCapabilityDefinition;
 	readonly codingTools: CodingToolsRuntimeComposition;
-	readonly executionRuntime: CodingAgentSessionExecutionRuntime;
+	readonly executionRuntime: Pick<CodingAgentSessionExecutionRuntime, "ownsTool" | "readAvailableTools">;
 	readonly specializedToolFeature: AgentFeatureDefinition;
 	readonly specializedToolRegistrations: readonly CodingAgentRuntimeToolRegistration[];
 	readonly continuationSources: readonly SessionExtensionContinuationSource[];
@@ -154,6 +155,8 @@ export interface CodingAgentTurnCapabilitySessionAssemblyOptions {
 	readonly imageTextProjection: CodingAgentImageTextProjection;
 	readonly hookRuntime: EcosystemHookRuntime;
 	readonly pluginRuntime?: CodingAgentPluginRuntimeSource;
+	/** 由按提交回执执行的宿主提供；缺省保留原 Kernel 的同步效果合同。 */
+	readonly toolEffectCommits?: PluginToolEffectCommits;
 	readonly pluginMcpRuntime?: CodingAgentPluginMcpRuntime;
 	/** Shared and Session plugin MCP tools as currently registered. */
 	readonly mcpCatalog: () => readonly McpRuntimeToolDescriptor[];
@@ -195,6 +198,7 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 	const pluginRunOrchestrator = options.pluginRuntime
 		? new CodingAgentPluginRunOrchestrator({
 				session: pluginSession,
+				effectCommits: options.toolEffectCommits,
 				...options.pluginRuntime,
 				readAgentPlugins: options.activation.readAgentPlugins,
 			})
@@ -215,6 +219,7 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 					},
 					invokeTool: options.pluginRuntime.invokeTool,
 					runOrchestrator: pluginRunOrchestrator,
+					effectCommits: options.toolEffectCommits,
 					shouldPreserveBaseTool: (toolName) =>
 						options.mcpCatalog().some(({ name }) => name === toolName) ||
 						options.extensionToolRuntime?.hasTool(toolName, options.session.readSessionId()) === true,
@@ -466,7 +471,12 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 			return {
 				boundSessionTool: boundMaster?.tool,
 				wrapTools: (tools, frameContext) => {
-					const intercepted = wrapRuntimeToolsWithInterceptionPipeline(tools, catalog, frameContext);
+					const intercepted = wrapRuntimeToolsWithInterceptionPipeline(
+						tools,
+						catalog,
+						frameContext,
+						options.toolEffectCommits && options.baseCapabilities.toolPolicy,
+					);
 					return invokeSkillFeature?.wrapHookActivation(intercepted) ?? intercepted;
 				},
 				release: async () => {
@@ -491,10 +501,10 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 				options.agentConfiguration.readAdmitted(),
 			),
 		bindSystemPromptOptions: async (context) => {
-			const resolver = (await promptRuntime?.bindForTurn(context.signal)) ?? resolveSystemPromptOptions;
 			const agentPlugins = options.activation.readAgentPlugins();
 			const memory = options.memoryRuntime?.renderPromptMemory();
 			const configuration = options.agentConfiguration.readAdmitted();
+			const resolver = (await promptRuntime?.bindForTurn(context.signal)) ?? resolveSystemPromptOptions;
 			return (context) => enhanceSystemPromptOptions(resolver, context, agentPlugins, memory, configuration);
 		},
 		reportActiveToolNames: options.reportActiveToolNames,

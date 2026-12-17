@@ -87,6 +87,7 @@ export class DesktopPluginAgentHandlerRegistry {
 			if (generation.pluginId !== pluginId || !kinds.has(generation.kind) || generation.revokedReason !== undefined)
 				continue;
 			generation.revokedReason = reason;
+			if (!generation.retired) this.unregister(generation.kind, pluginId, generation.handlerId);
 			count += 1;
 		}
 		return count;

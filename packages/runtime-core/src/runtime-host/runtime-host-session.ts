@@ -208,6 +208,14 @@ export class RuntimeHostSession implements RuntimeActiveSession {
 		);
 	}
 
+	async queueContextCompactionAsync(customInstructions?: string, revision?: number) {
+		return this.host.queueSessionContextCompactionAsync(
+			this.sessionId,
+			customInstructions === undefined ? undefined : { customInstructions },
+			revision,
+		);
+	}
+
 	summarizeContext(request: RuntimeContextSummaryRequest): Promise<RuntimeContextSummaryResult> {
 		return this.host.summarizeSessionContext(this.sessionId, request);
 	}
@@ -289,6 +297,10 @@ export class RuntimeHostSession implements RuntimeActiveSession {
 
 	clearQueue(): { readonly steering: readonly string[]; readonly followUp: readonly string[] } {
 		return this.host.clearSessionQueue(this.sessionId);
+	}
+
+	async clearQueueAsync(revision?: number) {
+		return this.host.clearQueueAsync(this.sessionId, revision);
 	}
 
 	readPendingMessageCount(): number {

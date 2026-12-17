@@ -10,6 +10,11 @@ import {
 	selectConversationDocumentMessages,
 } from "@tengen/runtime-core/conversation";
 import type { RuntimeToolDefinition } from "@tengen/runtime-core/kernel";
+import type { DurableChildPolicy } from "./children/index.js";
+import { type DurableForkDirectory, forkSession } from "./fork.js";
+import type { DurableOperations } from "./operation.js";
+import type { DurableProduct } from "./product.js";
+import type { DurableControl } from "./queue-control.js";
 import type { DurableSession } from "./session.js";
 
 /** 由可信组合根提供。revision 覆盖授权上限、工具实现、模型端点及身份代次，不含凭证。 */
@@ -19,6 +24,10 @@ export interface DurableHostBinding {
 	readonly cwd: string;
 	readonly revision: string;
 	readonly read: RuntimeToolDefinition;
+	readonly product?: DurableProduct;
+	readonly children?: DurableChildPolicy;
+	readonly operations?: DurableOperations;
+	attachControl?(control: DurableControl): void;
 	readonly model: RuntimeModelRuntime;
 	readonly stream: StreamFunction;
 	dispose(): Promise<void>;
@@ -26,6 +35,7 @@ export interface DurableHostBinding {
 
 export interface DurableBackendOptions {
 	readonly directory: string;
+	readonly forks?: DurableForkDirectory;
 	bind(request: RuntimeSessionCreateRequest): Promise<DurableHostBinding>;
 }
 
@@ -43,7 +53,7 @@ export function assemble(session: DurableSession, dispose: () => Promise<void>):
 	const { sessionId, agentId, model, cwd, read } = binding;
 	const messages = () => selectConversationDocumentMessages(projection.document);
 	return {
-		lifecycle: { sessionId, agentId, sessionPath: session.path, dispose },
+		lifecycle: { sessionId, agentId, sessionPath: session.branchPath ?? session.path, dispose },
 		workspaceView: { readWorkingDirectory: () => cwd },
 		configurationController: {
 			setSteeringMode(mode) {
@@ -76,7 +86,7 @@ export function assemble(session: DurableSession, dispose: () => Promise<void>):
 			appendBranchSummary: async () => unsupported("branch summary"),
 			deleteMessage: async () => unsupported("delete"),
 			replaceLastUserMessage: async () => unsupported("replace"),
-			forkSession: async () => unsupported("fork"),
+			forkSession: (entryId) => forkSession(session, entryId),
 		},
 		corePorts: {
 			turnControl: session,
@@ -90,7 +100,7 @@ export function assemble(session: DurableSession, dispose: () => Promise<void>):
 					messageCount: messages().length,
 					contextWindow: model.readCurrentModel()?.contextWindow ?? 0,
 					contextPercent: null,
-					activeToolNames: [read.name],
+					activeToolNames: session.bridge.product?.activeNames() ?? [read.name],
 				}),
 			},
 		},

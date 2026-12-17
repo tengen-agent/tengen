@@ -1,10 +1,36 @@
 import { validatePluginId, validatePluginVersion } from "@tengen-agent/plugin-sdk/manifest";
 import type {
+	InstalledPlugin,
 	PluginInstallOptions,
 	PluginManifest,
 	PluginNpmDistribution,
 	PluginPermission,
 } from "../../preload/api-types/plugins.js";
+
+// 仅宿主能标记已确认的首装授权；不把自动授权开关暴露给 IPC 或插件清单。
+const firstInstall = Symbol("firstInstall");
+type HostInstallOptions = PluginInstallOptions & {
+	[firstInstall]?: "official" | Pick<PluginManifest, "permissions" | "commands">;
+};
+
+export function withFirstInstallGrants(
+	options: PluginInstallOptions,
+	approved: "official" | PluginManifest,
+): PluginInstallOptions {
+	const trusted: HostInstallOptions = { ...options, [firstInstall]: approved };
+	return trusted;
+}
+
+export function applyFirstInstallGrants(plugin: InstalledPlugin, options?: HostInstallOptions): void {
+	const approved = options?.[firstInstall];
+	if (!approved) return;
+	if (approved === "official") {
+		if (!options?.grantedPermissions?.length) plugin.grantedPermissions = [...plugin.permissions];
+		return;
+	}
+	plugin.grantedPermissions = plugin.permissions.filter((permission) => approved.permissions?.includes(permission));
+	plugin.grantedCommandNames = plugin.declaredCommands.filter((name) => approved.commands?.includes(name));
+}
 
 function optionalString(value: unknown, name: string): string | undefined {
 	if (value === undefined) return undefined;

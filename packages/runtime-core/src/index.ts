@@ -207,6 +207,7 @@ export type {
 	RuntimeSessionModelView,
 	RuntimeSessionPathResolveRequest,
 	RuntimeSessionPeripherals,
+	RuntimeSessionQueueCommands,
 	RuntimeSessionQueueController,
 	RuntimeSessionQueueEntryView,
 	RuntimeSessionQueueStateView,

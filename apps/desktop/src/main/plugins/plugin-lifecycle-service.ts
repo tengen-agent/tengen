@@ -6,6 +6,8 @@ import type {
 import type { InstalledPlugin, PluginInstallOptions, PluginPermission } from "../../preload/api-types/plugins.js";
 import type { AbilityInstallLogInput, AbilityLifecycleLogContext } from "../abilities/ability-lifecycle-log.js";
 import type { PluginActionService } from "./plugin-action-service.js";
+import { withFirstInstallGrants } from "./plugin-install-options.js";
+import { unauthorizedAgentHandlers } from "./plugin-permission-policy.js";
 
 export interface PluginLifecycleDependencies {
 	listPlugins(): InstalledPlugin[];
@@ -71,19 +73,24 @@ export class PluginLifecycleService {
 
 	async installOfficialPath(path: string, options?: PluginInstallOptions): Promise<InstalledPlugin> {
 		const enable = options?.enable !== false;
-		let plugin = await this.installPath(path, {
-			...options,
-			source: options?.source ?? "archive",
-			enable,
-		});
-		if ((!options?.grantedPermissions || options.grantedPermissions.length === 0) && plugin.permissions.length > 0) {
-			plugin = this.grantPermissions(plugin.id, plugin.permissions);
-		}
+		const plugin = await this.installPath(
+			path,
+			withFirstInstallGrants(
+				{
+					...options,
+					source: options?.source ?? "archive",
+					enable,
+					grantedPermissions: options?.grantedPermissions?.length ? options.grantedPermissions : undefined,
+				},
+				"official",
+			),
+		);
 		return this.setEnabled(plugin.id, enable);
 	}
 
 	uninstall(id: string): void {
 		const plugin = this.dependencies.listPlugins().find((candidate) => candidate.id === id);
+		if (plugin?.source === "system") throw new Error(`Cannot uninstall a system plugin: ${id}`);
 		this.dependencies.hardRevokeAgentHandlers(id, "Plugin was uninstalled");
 		this.stopPluginResources(id, true);
 		this.dependencies.uninstall(id);
@@ -117,23 +124,7 @@ export class PluginLifecycleService {
 	revokePermissions(id: string, permissions: PluginPermission[]): InstalledPlugin {
 		const previous = this.findPlugin(id)?.grantedPermissions ?? [];
 		const plugin = this.dependencies.revokePermissions(id, permissions);
-		const revokedKinds: Array<"tool" | "hook" | "continuation" | "system-prompt"> = [];
-		if (
-			!plugin.grantedPermissions.includes("agent.tools.register") ||
-			!plugin.grantedPermissions.includes("agent.toolHandler.execute")
-		)
-			revokedKinds.push("tool");
-		if (
-			!plugin.grantedPermissions.includes("agent.hooks.register") ||
-			!plugin.grantedPermissions.includes("agent.hookHandler.execute")
-		)
-			revokedKinds.push("hook");
-		if (!plugin.grantedPermissions.includes("agent.continuation.register")) revokedKinds.push("continuation");
-		if (
-			!plugin.grantedPermissions.includes("agent.systemPrompt.write") &&
-			!plugin.grantedPermissions.includes("agent.systemPrompt.fullControl")
-		)
-			revokedKinds.push("system-prompt");
+		const revokedKinds = unauthorizedAgentHandlers(plugin.grantedPermissions);
 		if (revokedKinds.length > 0) {
 			this.dependencies.hardRevokeAgentHandlers(id, "Plugin Agent permission was revoked", revokedKinds);
 		}
@@ -175,8 +166,10 @@ export class PluginLifecycleService {
 		const previous = this.findPlugin(id);
 		if (!this.dependencies.applySetup) throw new Error("Plugin setup transaction is unavailable");
 		const plugin = this.dependencies.applySetup(id, input);
-		if (previous && !plugin.grantedPermissions.includes("agent.tools.register")) {
-			this.dependencies.hardRevokeAgentHandlers(id, "Plugin Agent permission was revoked", ["tool"]);
+		if (previous && countRemoved(previous.grantedPermissions, plugin.grantedPermissions) > 0) {
+			const revokedKinds = unauthorizedAgentHandlers(plugin.grantedPermissions);
+			if (revokedKinds.length > 0)
+				this.dependencies.hardRevokeAgentHandlers(id, "Plugin Agent permission was revoked", revokedKinds);
 		}
 		if (plugin.enabled) this.dependencies.ensureCliProviders(id);
 		else this.actionService.clear(id);
