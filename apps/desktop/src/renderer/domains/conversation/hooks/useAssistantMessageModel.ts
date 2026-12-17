@@ -16,6 +16,7 @@ import { summarizeProcessBlocks } from "../components/message-list/processSummar
 import {
 	type GroupBlocksForWorkOptions,
 	groupBlocksForWork,
+	updateStreamingTail,
 	type WorkSegment,
 } from "../components/message-list/progressGroupModel";
 import type { AssistantMessageModel } from "../components/message-list/types";
@@ -29,17 +30,57 @@ interface ProcessModel {
 	readonly workFoldCount: number;
 }
 
-interface CompletedProcess {
+interface ProcessInputs {
 	readonly toolNames: ReadonlySet<string>;
 	readonly presentations: ChatAgentMessageViewModel["toolCallPresentations"];
 	readonly options: GroupBlocksForWorkOptions;
+}
+
+interface CompletedProcess extends ProcessInputs {
 	readonly model: ProcessModel;
 }
 
-// 虚拟列表会卸载整行。只弱引用已完成的块快照，按块数轮换，避免历史越长分组副本越多。
+interface StreamingProcess extends ProcessInputs {
+	readonly blocks: ChatAgentMessageViewModel["blocks"];
+	readonly segments: WorkSegment[];
+	readonly summaryBlocks: ChatAgentMessageViewModel["blocks"];
+	readonly processSummary: AssistantMessageModel["processSummary"];
+	readonly liveDiff: boolean;
+}
+
+function matchesProcessInputs(
+	cached: ProcessInputs,
+	toolNames: ReadonlySet<string>,
+	presentations: ChatAgentMessageViewModel["toolCallPresentations"],
+	options: GroupBlocksForWorkOptions,
+): boolean {
+	return (
+		cached.toolNames === toolNames &&
+		cached.presentations === presentations &&
+		cached.options.mode === options.mode &&
+		cached.options.showThinking === options.showThinking
+	);
+}
+
+// 虚拟列表会卸载整行。按块数轮换弱引用缓存，避免历史越长分组副本越多。
 const MAX_CACHED_BLOCKS = 8_192;
 let completedProcesses = new WeakMap<ChatAgentMessageViewModel["blocks"], CompletedProcess>();
 let cachedBlocks = 0;
+// 流式数组会不断换引用，每条回复只保留首块对应的最新一次分组。首块仅作查找键，命中仍需校验前缀。
+let streamingProcesses = new WeakMap<ChatAgentMessageViewModel["blocks"][number], StreamingProcess>();
+let streamingBlocks = 0;
+
+function rememberStreamingProcess(process: StreamingProcess): void {
+	const { blocks } = process;
+	if (blocks.length < 2 || blocks.length > MAX_CACHED_BLOCKS) return;
+	streamingBlocks -= streamingProcesses.get(blocks[0])?.blocks.length ?? 0;
+	if (streamingBlocks + blocks.length > MAX_CACHED_BLOCKS) {
+		streamingProcesses = new WeakMap();
+		streamingBlocks = 0;
+	}
+	streamingProcesses.set(blocks[0], process);
+	streamingBlocks += blocks.length;
+}
 
 function rememberProcess(blocks: ChatAgentMessageViewModel["blocks"], process: CompletedProcess): void {
 	if (blocks.length > MAX_CACHED_BLOCKS) return;
@@ -106,26 +147,72 @@ export function useAssistantMessageModel({
 	const visibleBlocks = useMemo(() => {
 		// 收起时渲染整个答案区（含插件产物卡片），而不是只留文本。
 		if (exportMode && foldData) return foldData.answerBlocks;
-		if (!foldData || expanded || isCurrentlyStreaming) return message.blocks;
+		if (!foldData || isCurrentlyStreaming) return message.blocks;
+		// 展开时已有独立的 processSegments，正文不能再对整轮做一遍分组。
+		if (expanded) return foldData.answerBlocks;
 		return pinApprovedPlanBlocks(foldData.processBlocks, foldData.answerBlocks);
 	}, [expanded, exportMode, foldData, isCurrentlyStreaming, message.blocks]);
+	const live = useMemo(() => {
+		if (!isCurrentlyStreaming || exportMode) return;
+		const blocks = message.blocks;
+		const presentations = message.toolCallPresentations;
+		const previous = streamingProcesses.get(blocks[0]);
+		const reused =
+			previous && matchesProcessInputs(previous, customToolNames, presentations, groupOptions)
+				? updateStreamingTail(previous.blocks, previous.segments, blocks)
+				: undefined;
+		const segments = reused ?? groupBlocksForWork(blocks, customToolNames, true, standaloneToolCallIds, groupOptions);
+		const summaryBlocks = foldData?.processBlocks ?? getLiveProcessBlocks(blocks, customToolNames);
+		// 非空思考继续放字不改变思考计数；正文长度却可能改变 todo 收尾特例的折叠边界。
+		const processSummary =
+			reused &&
+			previous &&
+			previous.liveDiff === liveToolDiff &&
+			(blocks.at(-1)?.type === "thinking" ||
+				(previous.summaryBlocks.length === summaryBlocks.length &&
+					summaryBlocks.every((block, index) => block === previous.summaryBlocks[index])))
+				? previous.processSummary
+				: summarizeProcessBlocks(summaryBlocks, {
+						showThinking: groupOptions.showThinking,
+						liveDiff: liveToolDiff,
+					});
+		rememberStreamingProcess({
+			blocks,
+			presentations,
+			segments,
+			summaryBlocks,
+			processSummary,
+			toolNames: customToolNames,
+			options: groupOptions,
+			liveDiff: liveToolDiff,
+		});
+		return { segments, processSummary };
+	}, [
+		isCurrentlyStreaming,
+		exportMode,
+		message.blocks,
+		message.toolCallPresentations,
+		customToolNames,
+		groupOptions,
+		standaloneToolCallIds,
+		foldData,
+		liveToolDiff,
+	]);
 	const segments = useMemo(
 		() =>
+			live?.segments ??
 			groupBlocksForWork(visibleBlocks, customToolNames, isCurrentlyStreaming, standaloneToolCallIds, groupOptions),
-		[visibleBlocks, customToolNames, isCurrentlyStreaming, standaloneToolCallIds, groupOptions],
+		[live, visibleBlocks, customToolNames, isCurrentlyStreaming, standaloneToolCallIds, groupOptions],
 	);
 	// 折叠条按「阶段数」计数，而不是原始 block 数——用户看到的单位就是阶段。
 	const { processSegments, processSummary, workFoldCount } = useMemo(() => {
+		// 流式折叠条展示原始块数，不用另算一次完成态的阶段数。
+		if (live) return { processSegments: [], processSummary: live.processSummary, workFoldCount: 0 };
 		const blocks = message.blocks;
 		const presentations = message.toolCallPresentations;
 		const completed = !exportMode && !isCurrentlyStreaming && foldData !== null;
 		const cached = completed ? completedProcesses.get(blocks) : undefined;
-		if (
-			cached?.toolNames === customToolNames &&
-			cached.presentations === presentations &&
-			cached.options.mode === groupOptions.mode &&
-			cached.options.showThinking === groupOptions.showThinking
-		) {
+		if (cached && matchesProcessInputs(cached, customToolNames, presentations, groupOptions)) {
 			return cached.model;
 		}
 
@@ -152,6 +239,7 @@ export function useAssistantMessageModel({
 			rememberProcess(blocks, { toolNames: customToolNames, presentations, options: groupOptions, model });
 		return model;
 	}, [
+		live,
 		exportMode,
 		isCurrentlyStreaming,
 		liveToolDiff,
@@ -165,22 +253,10 @@ export function useAssistantMessageModel({
 	]);
 
 	const answerSegments = useMemo(() => {
-		if (exportMode || isCurrentlyStreaming || !foldData) return segments;
-		if (expanded)
-			return groupBlocksForWork(foldData.answerBlocks, customToolNames, false, standaloneToolCallIds, groupOptions);
+		if (exportMode || isCurrentlyStreaming || !foldData || expanded) return segments;
 		// 收起时 segments 已含钉住的计划；仍须保留可能正在运行的子代理入口。
 		return [...processSegments.filter((segment) => segment.type === "dispatch"), ...segments];
-	}, [
-		processSegments,
-		exportMode,
-		isCurrentlyStreaming,
-		foldData,
-		segments,
-		expanded,
-		customToolNames,
-		standaloneToolCallIds,
-		groupOptions,
-	]);
+	}, [processSegments, exportMode, isCurrentlyStreaming, foldData, segments, expanded]);
 
 	const exportProcessSegments = useMemo(
 		() =>

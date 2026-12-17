@@ -332,7 +332,7 @@ export function applyStoredEventToConversationDocument(
 		throw new Error(`Conversation document parent does not exist: ${entryReference.parentId}`);
 	}
 	if (isPersistentCompactionEvent(event)) {
-		const activeBranchIds = new Set(selectBranchIds(document));
+		const activeBranchIds = selectBranchIds(document);
 		if (!activeBranchIds.has(event.record.firstKeptEntryId)) {
 			throw new Error(`Compaction first kept entry is not on the active branch: ${event.record.firstKeptEntryId}`);
 		}
@@ -415,12 +415,12 @@ function isPersistentCompactionEvent(event: StoredSessionEvent): event is Persis
 	return event.type === "context.compacted" && "firstKeptEntryId" in event.record;
 }
 
-function selectBranchIds(document: ConversationDocument): readonly string[] {
+function selectBranchIds(document: ConversationDocument): ReadonlySet<string> {
 	const byId = new Map(document.entries.map((entry) => [entry.id, entry]));
-	const ids: string[] = [];
+	const ids = new Set<string>();
 	let current = document.activeLeafId ? byId.get(document.activeLeafId) : undefined;
 	while (current) {
-		ids.unshift(current.id);
+		ids.add(current.id);
 		current = current.parentId ? byId.get(current.parentId) : undefined;
 	}
 	return ids;

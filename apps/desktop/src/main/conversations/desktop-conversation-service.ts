@@ -1,6 +1,7 @@
-import { stat } from "node:fs/promises";
-import { extname, isAbsolute, resolve } from "node:path";
+import { lstat, stat } from "node:fs/promises";
+import { dirname, extname, isAbsolute, resolve } from "node:path";
 import type { AgentTeamDocument } from "@tengen/agent-team";
+import { legacyCodingAgentSessionShardPath } from "@tengen/coding-agent/bootstrap";
 import { CODING_AGENT_SESSION_TITLE_GENERATE } from "@tengen/coding-agent/session-extensions";
 import {
 	isSessionError,
@@ -9,6 +10,7 @@ import {
 	type RuntimeContextCompactionResult,
 	type RuntimeFailure,
 	type RuntimeHost,
+	type RuntimeSessionAccess,
 	type RuntimeTurnPromptOutcome,
 	runtimeFailureFromAIErrorDetails,
 	type SessionEvent,
@@ -37,6 +39,7 @@ import {
 import { readSessionAgentBinding, recordSessionAgentBinding } from "./session-agent-binding-store.js";
 import { recordSessionAgentMode } from "./session-agent-mode-store.js";
 import { type ResolvedSessionAgentProfile, resolveSessionAgentProfile } from "./session-agent-profile.js";
+import { resolveDesktopRuntimeSessionRoots } from "./session-catalog-roots.js";
 import { DesktopSessionCreationTrace } from "./session-creation-trace.js";
 import {
 	isConversationCwd,
@@ -389,6 +392,42 @@ export class DesktopConversationService {
 		} finally {
 			signal?.removeEventListener("abort", onAbort);
 		}
+	}
+
+	/** 工作空间已知目标路径；只探测同一目录下的用户会话，不为恢复一行重建整个项目的摘要。 */
+	async resolveSessionAccess(cwd: string, sessionPath: string): Promise<RuntimeSessionAccess | undefined> {
+		if ((!isSshProjectUri(cwd) && !isAbsolute(cwd)) || !isAbsolute(sessionPath) || !sessionPath.endsWith(".jsonl"))
+			return;
+		const project = normalizeProjectCwd(cwd, resolve);
+		const path = resolve(sessionPath);
+		const directory = dirname(path);
+		const roots = resolveDesktopRuntimeSessionRoots().filter(
+			(root) => normalizeProjectCwd(root.cwd, resolve) === project,
+		);
+		if (!roots.length) return;
+		const explicit = resolveSessionDirForCwd(project);
+		// 旧格式目录按绝对 cwd 编码，可能与当前便携分片并存；固定目录的会话不探测全局分片。
+		const registered = explicit
+			? resolve(explicit) === directory
+			: roots.some((root) => resolve(root.sessionDir) === directory);
+		if (
+			!registered &&
+			(explicit ||
+				path.endsWith(".conversation.jsonl") ||
+				directory !== resolve(legacyCodingAgentSessionShardPath(project)))
+		)
+			return;
+		try {
+			if (!(await lstat(directory)).isDirectory() || !(await lstat(path)).isFile()) return;
+		} catch (error) {
+			if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR")) return;
+			throw error;
+		}
+		await this.ensureOwnershipReady?.();
+		if (this.ownershipCatalog && !(await this.ownershipCatalog.filterUserSessions([{ path }])).length) return;
+		const access = await this.runtime.resolveSessionAccess(path);
+		if (access?.resume || access?.readHistory) allowProjectRoot(project);
+		return access;
 	}
 
 	async listSessions(cwd: string): Promise<DesktopSessionHistoryInfo[]> {

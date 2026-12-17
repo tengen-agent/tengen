@@ -75,6 +75,29 @@ function fixturePage(page: number): HistoryWindowPage {
 
 afterEach(() => vi.useRealTimers());
 
+it("目录摘要请求允许乱序返回，拒绝缺失的结果，闲时释放并在宿主关闭后停止", async () => {
+	const { viewer, threads } = setup();
+	const summary = { id: "a", path: "a", cwd: "project", firstMessage: "question", modifiedAt: 27 };
+	const first = viewer.readSummary("a", "project", 27);
+	const second = viewer.readSummary("b", "project", 34);
+	const thread = threads[0];
+	expect(thread.requests[0]).toMatchObject({ kind: "summary", path: "a", fallbackCwd: "project", fileModifiedAt: 27 });
+	thread.reply({ requestId: thread.requests[1].requestId, revision: "" });
+	await expect(second).rejects.toThrow(/summary/);
+	vi.advanceTimersByTime(60_000);
+	expect(thread.terminated).toBe(false);
+	thread.reply({ requestId: thread.requests[0].requestId, revision: "", summary });
+	await expect(first).resolves.toEqual(summary);
+	vi.advanceTimersByTime(60_000);
+	expect(thread.terminated).toBe(true);
+	const pending = viewer.readSummary("c", "project", 42);
+	viewer.dispose();
+	await expect(pending).rejects.toThrow(/closed/);
+	await expect(viewer.readSummary("d", "project", 56)).rejects.toThrow(/closed/);
+	expect(threads).toHaveLength(2);
+	expect(threads[1].terminated).toBe(true);
+});
+
 it("句柄只属于打开它的窗口和路径，无权访问或错误页号在发给线程前就被拒绝", async () => {
 	const owner = setup();
 	const foreign = setup();

@@ -263,16 +263,24 @@ function areBlocksEqual(previous: GroupBlock[], next: GroupBlock[]): boolean {
 	return previous.length === next.length && previous.every((block, index) => block === next[index]);
 }
 
+function containsThinking(segment: WorkSegment, id: string | null | undefined): boolean {
+	if (!id) return false;
+	if (segment.type === "single") return segment.block.type === "thinking" && segment.block.id === id;
+	return (
+		(segment.type === "progress_group" || segment.type === "tool_group") &&
+		segment.blocks.some((block) => block.type === "thinking" && block.id === id)
+	);
+}
+
 function arePropsEqual(previous: WorkSegmentRendererProps, next: WorkSegmentRendererProps): boolean {
 	if (
 		previous.isStreamingTail !== next.isStreamingTail ||
 		previous.isLiveActivity !== next.isLiveActivity ||
-		previous.modelRequesting !== next.modelRequesting ||
-		previous.thinkingActive !== next.thinkingActive ||
+		(previous.isLiveActivity && previous.modelRequesting !== next.modelRequesting) ||
 		previous.isStreamingMessage !== next.isStreamingMessage ||
 		previous.liveDiff !== next.liveDiff ||
-		previous.isProcessSegment !== next.isProcessSegment ||
-		previous.liveThinkingId !== next.liveThinkingId ||
+		(previous.isProcessSegment !== next.isProcessSegment &&
+			previous.segment.type === "single" && previous.segment.block.type === "text") ||
 		previous.animateIn !== next.animateIn ||
 		previous.exportMode !== next.exportMode ||
 		previous.presentation !== next.presentation ||
@@ -282,6 +290,14 @@ function arePropsEqual(previous: WorkSegmentRendererProps, next: WorkSegmentRend
 	}
 	const a = previous.segment;
 	const b = next.segment;
+	// 平滑放字中的思考可能不在末段。旧、新归属段都要更新，其余段不跟随全局状态重绘。
+	if (
+		(previous.liveThinkingId !== next.liveThinkingId || previous.thinkingActive !== next.thinkingActive) &&
+		(containsThinking(a, previous.liveThinkingId) || containsThinking(b, next.liveThinkingId))
+	) {
+		return false;
+	}
+	if (a === b) return true;
 	if (a.type !== b.type) return false;
 	if (a.type === "single") return b.type === "single" && a.block === b.block;
 	if (a.type === "dispatch") return b.type === "dispatch" && areBlocksEqual(a.blocks, b.blocks);

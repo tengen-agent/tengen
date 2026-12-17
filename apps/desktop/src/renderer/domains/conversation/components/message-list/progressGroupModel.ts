@@ -282,6 +282,42 @@ export function groupBlocksForWork(
 	return segments;
 }
 
+/** 同一展示配置下，非空正文或思考继续放字不会改变工作段边界。其余情况由完整分组裁决。 */
+export function updateStreamingTail(
+	previous: readonly ContentBlock[],
+	segments: WorkSegment[],
+	blocks: readonly ContentBlock[],
+): WorkSegment[] | undefined {
+	if (blocks === previous) return segments;
+	if (blocks.length !== previous.length) return;
+	const tail = blocks.at(-1);
+	const before = previous.at(-1);
+	if (!tail || (tail.type !== "text" && tail.type !== "thinking") || before?.type !== tail.type) return;
+	if (before.id !== tail.id || !before.text.trim() || !tail.text.trim()) return;
+	// 并行工具可能回填中间任一块；不能只凭消息 ID、长度或首尾标识复用。
+	for (let i = 0; i < blocks.length - 1; i++) {
+		if (previous[i] !== blocks[i]) return;
+	}
+	const last = segments.at(-1);
+	let updated: WorkSegment;
+	if (last?.type === "single" && last.block === before) {
+		updated = { type: "single", block: tail };
+	} else if (
+		tail.type === "thinking" &&
+		(last?.type === "progress_group" || last?.type === "tool_group") &&
+		last.blocks.at(-1) === before
+	) {
+		const group = last.blocks.slice();
+		group[group.length - 1] = tail;
+		updated = { ...last, blocks: group };
+	} else {
+		return;
+	}
+	const next = segments.slice();
+	next[next.length - 1] = updated;
+	return next;
+}
+
 /** 组是否已跑完：阶段被显式关闭，且组内没有 pending 的工具调用。 */
 export function isProgressGroupDone(segment: ProgressGroupSegment): boolean {
 	const hasPending = segment.blocks.some((block) => block.type === "tool_call" && block.status === "pending");

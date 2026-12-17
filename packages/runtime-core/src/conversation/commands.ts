@@ -463,14 +463,15 @@ function selectBranch(
 	entries: readonly ConversationDocumentEntry[],
 	leafId: string | null,
 ): ConversationDocumentEntry[] {
-	const byId = new Map(entries.map((entry) => [entry.id, entry]));
+	const byId = new Map<string, ConversationDocumentEntry>();
+	for (const entry of entries) byId.set(entry.id, entry);
 	const branch: ConversationDocumentEntry[] = [];
 	let current = leafId ? byId.get(leafId) : undefined;
 	while (current) {
-		branch.unshift(current);
+		branch.push(current);
 		current = current.parentId ? byId.get(current.parentId) : undefined;
 	}
-	return branch;
+	return branch.reverse();
 }
 
 function childrenOf(entries: readonly ConversationDocumentEntry[], parentId: string): ConversationDocumentEntry[] {

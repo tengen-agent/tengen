@@ -9,6 +9,7 @@ import { assertOrdinaryConversationPath } from "./conversation-ownership-guard.j
 import { forgetConversations } from "./conversation-tags-store.js";
 import { isConversationSubCwd, readSessionCwdFromHeader, resolveSessionListCwd } from "./session-paths.js";
 import { forgetSessionPins } from "./session-pins-store.js";
+import { DesktopSessionSummaryCache } from "./session-summary-cache.js";
 
 const log = getAppLogger("session");
 
@@ -69,6 +70,7 @@ export function createDesktopSessionCommands(deps: DesktopSessionCommandsDepende
 			const cwd = await readSessionCwd(sessionPath);
 			await deps.runtime.deleteSession(sessionPath);
 			if (sessionPath.endsWith(".conversation.jsonl")) {
+				await new DesktopSessionSummaryCache().remove(sessionPath);
 				const cache = getApplicationCacheService().namespace("conversation-history-index");
 				await removeIndexedHistory(sessionPath, cache.rootDir).catch((error: unknown) => {
 					log.warn(

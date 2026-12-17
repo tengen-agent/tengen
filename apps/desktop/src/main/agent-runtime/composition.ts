@@ -64,7 +64,9 @@ import {
 	readDesktopConfig,
 } from "../config/desktop-config-store.js";
 import { resolveDesktopRuntimeSessionRoots } from "../conversations/session-catalog-roots.js";
+import { SessionHistoryViewer } from "../conversations/session-history-viewer.js";
 import { resolveSessionListCwd } from "../conversations/session-paths.js";
+import { DesktopSessionSummaryCache } from "../conversations/session-summary-cache.js";
 import { mainT } from "../i18n/index.js";
 import { getKnowledgeRoot } from "../knowledge/knowledge-layout.js";
 import { getAppLogger } from "../logger.js";
@@ -143,8 +145,12 @@ export function createDesktopRuntimeComposition(): DesktopRuntimeComposition {
 	// 正式版与 dev:home 等多个实例可能共用 ~/.tengen：会话打开期间持有进程级所有权，
 	// 另一实例恢复同一会话会被拒绝，而不是把这边正在跑的回合判为中断。
 	const conversationOwnershipManager = new FileConversationOwnershipManager();
+	// 冷列表扫描独占惰性线程，不排在用户打开历史、翻页的请求之前。
+	const summaries = new SessionHistoryViewer(() => log.warn("Session summary worker unavailable"));
 	const conversationCatalog = new DesktopRuntimeSessionCatalog({
 		resolveRoots: resolveDesktopRuntimeSessionRoots,
+		summaryCache: new DesktopSessionSummaryCache(),
+		readColdSummary: (path, cwd, modifiedAt) => summaries.readSummary(path, cwd, modifiedAt),
 		artifactCleaner: defaultResultArtifacts.sessionArtifactCleaner,
 		ownershipManager: conversationOwnershipManager,
 	});
@@ -303,6 +309,7 @@ export function createDesktopRuntimeComposition(): DesktopRuntimeComposition {
 				],
 				onRoute: logSessionRoute,
 				dispose: async () => {
+					summaries.dispose();
 					try {
 						await runtimeBackendPool.dispose();
 					} finally {

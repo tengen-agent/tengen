@@ -2,6 +2,7 @@ import { watch } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
+import type { SessionHistoryInfo } from "@tengen/runtime-core";
 import type {
 	HistoryWindowOpen,
 	HistoryWindowPage,
@@ -17,6 +18,7 @@ type ReadResult = Exclude<HistoryReadResponse, { error: string }>;
 /** 每个宿主共享一条只读线程；不让同步 JSONL 解析和历史投影阻塞主进程。 */
 export class SessionHistoryViewer {
 	private worker?: Worker;
+	private disposed = false;
 	private idleTimer?: NodeJS.Timeout;
 	private sequence = 0;
 	private readonly requests = new Map<
@@ -32,6 +34,17 @@ export class SessionHistoryViewer {
 		private readonly spawn = () => new Worker(join(HOST_DIR, "session-history-worker.js")),
 		private readonly watchFile = (path: string, changed: () => void) => watch(path, { persistent: false }, changed),
 	) {}
+
+	async readSummary(
+		path: string,
+		fallbackCwd: string,
+		fileModifiedAt: number,
+	): Promise<SessionHistoryInfo | undefined> {
+		const { summary, summaryReadFailed } = await this.send({ kind: "summary", path, fallbackCwd, fileModifiedAt });
+		if (summaryReadFailed) return undefined;
+		if (!summary) throw new Error("Missing session summary");
+		return summary;
+	}
 
 	async openWindow(
 		path: string,
@@ -92,8 +105,8 @@ export class SessionHistoryViewer {
 		}
 	}
 
-	async open(path: string): Promise<SessionViewerSnapshot> {
-		const snapshot = this.snapshot(await this.read(path));
+	async open(path: string, mode?: "preview"): Promise<SessionViewerSnapshot> {
+		const snapshot = this.snapshot(await (mode === "preview" ? this.send({ path, preview: true }) : this.read(path)));
 		if (!snapshot) throw new Error("Missing initial history snapshot");
 		return snapshot;
 	}
@@ -110,6 +123,7 @@ export class SessionHistoryViewer {
 	}
 
 	subscribe(path: string, send: (id: string, snapshot: SessionViewerSnapshot) => void): string {
+		if (this.disposed) throw new Error("Session viewer closed");
 		const id = `viewer-${++this.sequence}`;
 		let revision: string | undefined;
 		let timer: NodeJS.Timeout | undefined;
@@ -161,6 +175,12 @@ export class SessionHistoryViewer {
 		this.scheduleIdleStop();
 	}
 
+	/** 与渲染窗口刷新用的 reset 不同，宿主释放后在途目录扫描不得再创建线程。 */
+	dispose(): void {
+		this.disposed = true;
+		this.reset();
+	}
+
 	reset(): void {
 		for (const id of this.subscriptions.keys()) this.unsubscribe(id);
 		clearTimeout(this.idleTimer);
@@ -191,6 +211,7 @@ export class SessionHistoryViewer {
 	}
 
 	private getWorker(): Worker {
+		if (this.disposed) throw new Error("Session viewer closed");
 		if (this.worker) return this.worker;
 		const worker = this.spawn();
 		this.worker = worker;

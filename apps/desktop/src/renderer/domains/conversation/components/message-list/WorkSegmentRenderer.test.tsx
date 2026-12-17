@@ -181,6 +181,35 @@ function renderSegment(segment: ProgressGroupSegment, isLiveActivity = true, exp
 }
 
 describe("WorkSegmentRenderer live activity", () => {
+	it("其他阶段开始请求或思考时不重算旧阶段的技能统计，旧阶段状态变化仍会展示", () => {
+		let reads = 0;
+		const skill = tool("invoke_skill", {
+			status: "success",
+			args: { get name() { reads++; return "pdf"; } },
+		});
+		const group = stage([skill], { closed: true });
+		const store = createStore();
+		const view = (live: boolean, segment = group) => (
+			<Provider store={store}>
+				<WorkSegmentRenderer
+					segment={segment}
+					isStreamingMessage
+					isProcessSegment={live}
+					modelRequesting={live}
+					liveThinkingId={live ? "other" : null}
+					thinkingActive={live}
+				/>
+			</Provider>
+		);
+		const { rerender } = render(view(false));
+		const initialReads = reads;
+		expect(screen.getAllByText("技能: pdf").length).toBeGreaterThan(0);
+		rerender(view(true));
+		expect(reads).toBe(initialReads);
+		rerender(view(true, { ...group, blocks: [{ ...skill, status: "error" }] }));
+		expect(screen.getByText("1 项异常")).toBeTruthy();
+	});
+
 	it("用当前工具阶段取代运行中阶段的笼统标题", () => {
 		renderSegment(stage([tool("read", { currentPhase: "正在解析配置文件" })]));
 
@@ -280,6 +309,21 @@ describe("WorkSegmentRenderer live activity", () => {
 		expect(screen.getByTestId("thinking-text").textContent).toBe("正在核对公共协议");
 		expect(screen.getByTestId("thinking-title").textContent).toBe("思考");
 		expect(screen.getByTestId("group-title").textContent).toBe("思考：正在核对公共协议");
+	});
+
+	it("非末段延迟展示的思考开始、结束时仍会原位更新", () => {
+		const group = stage([thinking("等待放字")], { closed: true });
+		const view = (liveThinkingId: string) => (
+			<WorkSegmentRenderer segment={group} isStreamingMessage liveThinkingId={liveThinkingId} />
+		);
+		const { rerender } = render(view("other"));
+		const body = screen.getByTestId("thinking-block");
+		expect(body.getAttribute("data-live")).toBe("false");
+		rerender(view("thinking-1"));
+		expect(body.getAttribute("data-live")).toBe("true");
+		rerender(view("other"));
+		expect(body.getAttribute("data-live")).toBe("false");
+		expect(screen.getByTestId("thinking-block")).toBe(body);
 	});
 
 	it("阶段实时标题不透出尚未写完的尾词，思考正文不受摘要影响", () => {

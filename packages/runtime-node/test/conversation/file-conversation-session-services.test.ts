@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { appendFile, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MessageAppendedEvent, TurnCompletedEvent, TurnStartedEvent } from "@tengen/runtime-core/kernel";
@@ -114,6 +114,101 @@ describe("Greenfield runtime session services", () => {
 		await writeFile(sessionPath, original.replace("alpha question", "charlie question"));
 		await utimes(sessionPath, pinned, pinned);
 		expect((await catalog.listSessions(cwd, rootDir))[0]?.firstMessage).toBe("charlie question");
+	});
+
+	it("跨目录实例恢复大会话摘要，在线追加只复用已提交文档，缓存损坏则回退", async () => {
+		const root = await createTemporaryRoot();
+		const id = "summary";
+		const repository = new FileConversationRepository({ rootDir: root });
+		await repository.create({ sessionId: id, createdAt: 10 });
+		await repository.append(id, 0, [userMessage(id, "first", 11)]);
+		await repository.execute(id, null, {
+			type: "custom.append",
+			entryId: "large",
+			customType: "metadata",
+			data: "x".repeat(1024 * 1024),
+			timestamp: new Date(11).toISOString(),
+		});
+		await repository.close();
+		let saved: unknown;
+		let coldBytes = 0;
+		const cold = async (path: string, cwd: string, modified: number) => {
+			const { readSessionHistoryInfo } = await import(
+				"../../src/conversation/file-conversation-session-services.js"
+			);
+			coldBytes += (await stat(path)).size;
+			return readSessionHistoryInfo(path, cwd, modified);
+		};
+		const restart = async () => {
+			vi.resetModules();
+			const { FileConversationRuntimeSessionCatalog: Catalog } = await import("../../src/conversation/index.js");
+			return new Catalog({
+				readColdSummary: cold,
+				summaryCache: {
+					async read() {
+						return saved;
+					},
+					async write(_path, _cwd, value) {
+						saved = JSON.parse(JSON.stringify(value));
+					},
+				},
+			});
+		};
+		const catalog = await restart();
+		const [first, parallel] = await Promise.all([catalog.listSessions(root, root), catalog.listSessions(root, root)]);
+		expect(first).toMatchObject([{ firstMessage: "first", modifiedAt: 11 }]);
+		expect(parallel).toEqual(first);
+		expect(saved).toBeDefined();
+		expect(coldBytes).toBe((await stat(first[0].path)).size);
+		coldBytes = 0;
+		const resumed = await restart();
+		expect(await resumed.listSessions(root, root)).toEqual(first);
+		expect(coldBytes).toBe(0);
+		const { FileConversationRepository: Repository } = await import("../../src/conversation/index.js");
+		const active = new Repository({ rootDir: root });
+		await active.append(id, 1, [assistantMessage(id, "reply", 20)]);
+		expect(await resumed.listSessions(root, root)).toMatchObject([{ lastMessagePreview: "reply", modifiedAt: 20 }]);
+		expect(coldBytes).toBe(0);
+		await active.close();
+		saved = { version: 1, info: { id: "another" } };
+		expect(await (await restart()).listSessions(root, root)).toMatchObject([{ id, lastMessagePreview: "reply" }]);
+		expect(coldBytes).toBe((await stat(first[0].path)).size);
+		const broken = new FileConversationRuntimeSessionCatalog({ readColdSummary: async () => undefined });
+		expect(await broken.listSessions(join(root, "invalid"), root)).toEqual([]);
+		const unavailable = new FileConversationRuntimeSessionCatalog({
+			readColdSummary: async () => {
+				throw new Error("thread unavailable");
+			},
+			summaryCache: {
+				read: async () => Promise.reject(new Error("cache read")),
+				write: async () => Promise.reject(new Error("cache write")),
+			},
+		});
+		expect(await unavailable.listSessions(join(root, "fallback"), root)).toMatchObject([
+			{ id, lastMessagePreview: "reply" },
+		]);
+	});
+
+	it("平铺多个目录时限制冷摘要读取并发，单个失败不阻塞其余会话", async () => {
+		const roots = await Promise.all([createTemporaryRoot(), createTemporaryRoot()]);
+		for (const root of roots) {
+			for (let i = 0; i < 5; i++) await writeFile(join(root, `${i}.conversation.jsonl`), Buffer.alloc(300_000));
+		}
+		let live = 0;
+		let peak = 0;
+		let processed = 0;
+		const catalog = new FileConversationRuntimeSessionCatalog({
+			async readColdSummary(path, cwd) {
+				peak = Math.max(peak, ++live);
+				await new Promise<void>((resolve) => setImmediate(resolve));
+				live--;
+				if (++processed === 1) return undefined;
+				return { path, cwd, id: path, firstMessage: "test", modifiedAt: 1 };
+			},
+		});
+		const sessions = (await Promise.all(roots.map((root) => catalog.listSessions(root, root)))).flat();
+		expect(sessions).toHaveLength(9);
+		expect(peak).toBeLessThanOrEqual(4);
 	});
 
 	it("lists, reads, renames and deletes conversation artifacts without exposing storage details", async () => {

@@ -113,6 +113,37 @@ it("opens an indexed tail and reads either direction without pulling a large hid
 	}
 });
 
+it("以助手开头的长会话保留完整预览索引，不再重放隐藏的扩展记录", async () => {
+	const rootDir = await mkdtemp(join(process.cwd(), ".history-preview-"));
+	const repo = new FileConversationRepository({ rootDir });
+	try {
+		await repo.create({ sessionId, createdAt: 1 });
+		const path = repo.resolveConversationPath(sessionId);
+		await repo.execute(sessionId, null, {
+			type: "custom.append",
+			entryId: "hidden",
+			customType: "state",
+			timestamp: new Date(1).toISOString(),
+			data: "x".repeat(1024 * 1024),
+		});
+		const messages = history(2).slice(1);
+		await repo.append(sessionId, 0, messages);
+		let readPreview: (() => Promise<unknown>) | undefined;
+		const pages = await openHistoryPages(path, join(rootDir, "cache"), (read) => {
+			readPreview = read;
+		});
+		expect(pages).toBeUndefined();
+		expect(readPreview).toBeDefined();
+		const expected = new FileConversationRuntimeSessionFileHistoryReader().read(path).history;
+		expect(await readPreview?.()).toStrictEqual(expected);
+		await repo.append(sessionId, messages.length, [{ ...history(1)[0], turnId: "later" }]);
+		await expect(readPreview?.()).rejects.toThrow(/Stale/);
+	} finally {
+		await repo.close();
+		await rm(rootDir, { recursive: true, force: true });
+	}
+});
+
 it("does not split calls across turns or silently cut off ambiguous history", async () => {
 	const rootDir = await mkdtemp(join(process.cwd(), ".history-fallback-"));
 	const repo = new FileConversationRepository({ rootDir });
