@@ -194,6 +194,32 @@ const SSH_PROMPT_BROKER_TEST = "src/main/ssh/ssh-prompt-broker.test.ts";
 const SSH_PROMPT_DIALOG_TEST = "src/renderer/shared/components/SshPromptDialog.test.tsx";
 const SSH_SETTINGS_TEST = "src/renderer/domains/settings/components/useSshHostsSettingsModel.test.tsx";
 const EXPLICIT_SOURCE_TESTS = new Map([
+	// Worker 通过 fork 加载；test/ 内的装配夹具会被归类为直接测试，本身没有可执行用例。
+	...["operation-host", "operation-worker"].map((name) => [
+		`packages/coding-agent/test/durable-backend/${name}.ts`,
+		{ workspaceKey: "coding-agent", tests: ["test/durable-backend/operation.test.ts"] },
+	]),
+	...["isolated-host", "product-turn"].map((name) => [
+		`packages/coding-agent/test/durable-backend/${name}.ts`,
+		{
+			workspaceKey: "coding-agent",
+			tests: [
+				"test/durable-backend/effect-recovery.test.ts",
+				"test/durable-backend/product-turn.test.ts",
+				...(name === "isolated-host"
+					? ["test/durable-backend/durable-sample.test.ts", "test/durable-backend/runtime-host.test.ts"]
+					: []),
+			],
+		},
+	]),
+	[
+		"packages/runtime-pi-durable/test/queue-fixture.ts",
+		{ workspaceKey: "runtime-pi-durable", tests: ["test/queue-recovery.test.ts"] },
+	],
+	[
+		"packages/runtime-pi-durable/src/children/recovery-worker.ts",
+		{ workspaceKey: "runtime-pi-durable", tests: ["src/children/backend.test.ts"] },
+	],
 	// HTTP/3 迁到通用设置；局域网模型直连和取消由 Node 的生产传输验证。
 	...["main/network/model-http3.ts", "main/network/model-http3.test.ts", "shared/model-http3.ts"].map((file) => [
 		`apps/desktop/src/${file}`,

@@ -767,6 +767,32 @@ describe("affected package selection", () => {
 		]);
 	});
 
+	it.each([
+		["coding-agent", "test/durable-backend/operation-worker.ts", "test/durable-backend/operation.test.ts"],
+		["coding-agent", "test/durable-backend/operation-host.ts", "test/durable-backend/operation.test.ts"],
+		[
+			"coding-agent",
+			"test/durable-backend/isolated-host.ts",
+			"test/durable-backend/runtime-host.test.ts",
+			"test/durable-backend/durable-sample.test.ts",
+			"test/durable-backend/effect-recovery.test.ts",
+			"test/durable-backend/product-turn.test.ts",
+		],
+		[
+			"coding-agent",
+			"test/durable-backend/product-turn.ts",
+			"test/durable-backend/effect-recovery.test.ts",
+			"test/durable-backend/product-turn.test.ts",
+		],
+		["runtime-pi-durable", "test/queue-fixture.ts", "test/queue-recovery.test.ts"],
+		["runtime-pi-durable", "src/children/recovery-worker.ts", "src/children/backend.test.ts"],
+	])("单独修改 %s 的 %s 时运行宿主回归而不是夹具本身", (key, file, ...tests) => {
+		const plan = createImpactTestPlan([`packages/${key}/${file}`]);
+		expect(plan.selectionErrors).toEqual([]);
+		expect(plan.targets).toMatchObject([{ key, directTests: expect.arrayContaining(tests), relatedSources: [] }]);
+		expect(plan.targets[0].directTests).not.toContain(file);
+	});
+
 	it("selects the isolated Electron test for either conversation resize fixture input", () => {
 		for (const source of [
 			"apps/desktop/e2e/fixtures/conversation-content-width.tsx",
