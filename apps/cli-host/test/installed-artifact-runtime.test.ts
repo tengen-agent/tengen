@@ -413,7 +413,7 @@ describe("installed npm CLI artifact", () => {
 		await expectStandaloneArtifact(artifact);
 
 		providerServer = await startOpenAiResponsesTestServer((_request, index) => {
-			if (index === 0) return { kind: "http-error", status: 400, body: "installed Provider failure" };
+			if (index === 0) return { kind: "http-error", status: 402, body: "insufficient balance" };
 			return {
 				kind: "events",
 				events: textResponseEvents(index === 1 ? "Installed process recovered." : "Installed restart recovered."),
