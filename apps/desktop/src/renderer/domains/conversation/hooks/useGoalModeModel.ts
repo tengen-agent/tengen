@@ -1,35 +1,27 @@
-import {
-	activeInputDraftKeyAtom,
-	activeSessionAtom,
-	goalStateBySessionAtom,
-	inputValueAtom,
-	pushSessionInputHistory,
-	recordSentInputAndClearDraft,
-} from "@shared/store/atoms";
+import { activeSessionAtom, goalStateBySessionAtom, inputValueAtom, isConversationBusyAtom } from "@shared/store/atoms";
 import { showToast } from "@shared/store/toast-atoms";
 import type { CodingAgentGoalState } from "@tengen/coding-agent/session-extensions";
-import { getDefaultStore, useAtomValue, useSetAtom, useStore } from "jotai";
+import { useAtomValue, useSetAtom, useStore } from "jotai";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { StartNewSessionGoal } from "../services/goal-mode-entry";
+import type { ConnectedInputBarProps, SendInteractionContext } from "../components/input-bar/types";
+import { watchGoalChange } from "../services/goal-mode-entry";
 
 export interface GoalModeModel {
 	readonly state: CodingAgentGoalState | null;
-	/** 主输入框的下一次发送会创建目标，而不是发送普通消息。 */
+	/** 主输入框的下一次真实消息同时设为目标。 */
 	readonly composing: boolean;
-	/** 当前是否允许创建新目标。未结束的目标存在时只能先管理该目标。 */
 	readonly canCompose: boolean;
 	readonly busy: boolean;
 	readonly setComposing: (next: boolean) => void;
 	readonly onToggleCompose: () => void;
-	/** 读取主输入框的即时快照并提交；成功时才消费该份草稿。 */
-	readonly submitDraft: (overrideText?: string) => Promise<boolean>;
+	readonly submitDraft: (overrideText?: string, context?: SendInteractionContext) => Promise<boolean>;
 	readonly pause: () => Promise<boolean>;
 	readonly resume: () => Promise<boolean>;
 	readonly clear: () => Promise<boolean>;
 }
 
-export function useGoalModeModel(startNewSessionGoal?: StartNewSessionGoal): GoalModeModel {
+export function useGoalModeModel(onSend: ConnectedInputBarProps["onSend"]): GoalModeModel {
 	const { t } = useTranslation("chat");
 	const store = useStore();
 	const runtimeId = useAtomValue(activeSessionAtom)?.runtimeId;
@@ -43,82 +35,56 @@ export function useGoalModeModel(startNewSessionGoal?: StartNewSessionGoal): Goa
 	const composing = canCompose && composeDraft;
 
 	const run = useCallback(
-		async (operation: () => Promise<CodingAgentGoalState | null>): Promise<boolean> => {
-			if (!runtimeId || busyRef.current) return false;
+		async (operation: () => Promise<CodingAgentGoalState | null | undefined>): Promise<boolean> => {
+			if (busyRef.current) return false;
 			busyRef.current = true;
 			setBusy(true);
-			const updates = trackGoalUpdates(store);
+			let observed = false;
+			const release = () => {
+				busyRef.current = false;
+				setBusy(false);
+			};
+			// 首发和恢复可能等待整轮结束。收到状态后立即允许暂停，晚到的旧回执不能再写回。
+			const dispose = runtimeId
+				? watchGoalChange(store, runtimeId, () => {
+						observed = true;
+						setComposeDraft(false);
+						release();
+					})
+				: undefined;
 			try {
 				const next = await operation();
-				setStates((previous) => {
-					if (updates.changed(runtimeId)) return previous;
-					const updated = { ...previous };
-					if (next) updated[runtimeId] = next;
-					else delete updated[runtimeId];
-					return updated;
-				});
+				if (runtimeId && next !== undefined && !observed) {
+					setStates((previous) => {
+						const updated = { ...previous };
+						if (next) updated[runtimeId] = next;
+						else delete updated[runtimeId];
+						return updated;
+					});
+				}
 				return true;
 			} catch (error) {
 				console.error("[GoalMode] goal operation failed:", error);
 				showToast({ variant: "error", message: t("goalMode.operationFailed") });
 				return false;
 			} finally {
-				updates.dispose();
-				busyRef.current = false;
-				setBusy(false);
+				dispose?.();
+				if (!observed) release();
 			}
 		},
 		[runtimeId, setStates, store, t],
 	);
 
-	const start = useCallback(
-		async (objective: string): Promise<boolean> => {
-			if (busyRef.current) return false;
-			if (runtimeId) {
-				return run(() => window.tengen.session.startGoal(runtimeId, objective));
-			}
-			if (!startNewSessionGoal) return false;
-			busyRef.current = true;
-			setBusy(true);
-			const updates = trackGoalUpdates(store);
-			try {
-				const started = await startNewSessionGoal(objective);
-				if (!started) return false;
-				setStates((previous) =>
-					updates.changed(started.sessionId) ? previous : { ...previous, [started.sessionId]: started.state },
-				);
-				return true;
-			} catch (error) {
-				console.error("[GoalMode] new-session goal start failed:", error);
-				showToast({ variant: "error", message: t("goalMode.operationFailed") });
-				return false;
-			} finally {
-				updates.dispose();
-				busyRef.current = false;
-				setBusy(false);
-			}
-		},
-		[run, runtimeId, setStates, startNewSessionGoal, store, t],
-	);
 	const submitDraft = useCallback(
-		async (overrideText?: string): Promise<boolean> => {
-			if (!composing || busyRef.current) return false;
-			const store = getDefaultStore();
-			const rawDraft = store.get(inputValueAtom);
-			const hasOverride = typeof overrideText === "string" && overrideText.trim().length > 0;
-			const objective = (hasOverride ? overrideText : rawDraft).trim();
-			if (!objective) return false;
-
-			const started = await start(objective);
-			if (!started) return false;
-			setComposeDraft(false);
-			if (!hasOverride) {
-				if (store.get(inputValueAtom) === rawDraft) recordSentInputAndClearDraft(rawDraft);
-				else pushSessionInputHistory(store.get(activeInputDraftKeyAtom), rawDraft);
-			}
-			return true;
+		(overrideText?: string, context?: SendInteractionContext) => {
+			if (!composing || store.get(isConversationBusyAtom)) return Promise.resolve(false);
+			if (!overrideText?.trim() && !store.get(inputValueAtom).trim()) return Promise.resolve(false);
+			return run(async () => {
+				await onSend(overrideText, { ...context, startGoal: true });
+				return undefined;
+			});
 		},
-		[composing, start],
+		[composing, onSend, run, store],
 	);
 	const pause = useCallback(
 		() => (state ? run(() => window.tengen.session.pauseGoal(runtimeId!, state.goalId)) : Promise.resolve(false)),
@@ -134,12 +100,8 @@ export function useGoalModeModel(startNewSessionGoal?: StartNewSessionGoal): Goa
 	);
 	const setComposing = useCallback(
 		(next: boolean) => {
-			if (!next) {
-				setComposeDraft(false);
-				return;
-			}
-			if (!canCompose || busyRef.current) return;
-			setComposeDraft(true);
+			if (next && (!canCompose || busyRef.current)) return;
+			setComposeDraft(next);
 		},
 		[canCompose],
 	);
@@ -152,19 +114,4 @@ export function useGoalModeModel(startNewSessionGoal?: StartNewSessionGoal): Goa
 		() => ({ state, composing, canCompose, busy, setComposing, onToggleCompose, submitDraft, pause, resume, clear }),
 		[state, composing, canCompose, busy, setComposing, onToggleCompose, submitDraft, pause, resume, clear],
 	);
-}
-
-function trackGoalUpdates(store: ReturnType<typeof useStore>) {
-	let previous = store.get(goalStateBySessionAtom);
-	const changedSessions = new Set<string>();
-	// Command replies can contain the pre-execution snapshot. Observe until the
-	// reply settles, including clears and navigation that unmounts the caller.
-	const unsubscribe = store.sub(goalStateBySessionAtom, () => {
-		const next = store.get(goalStateBySessionAtom);
-		for (const sessionId of new Set([...Object.keys(previous), ...Object.keys(next)])) {
-			if (previous[sessionId] !== next[sessionId]) changedSessions.add(sessionId);
-		}
-		previous = next;
-	});
-	return { changed: (sessionId: string) => changedSessions.has(sessionId), dispose: unsubscribe };
 }

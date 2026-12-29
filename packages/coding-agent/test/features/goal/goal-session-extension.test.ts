@@ -66,22 +66,34 @@ describe("Coding Agent goal session extension", () => {
 		});
 		expect(goal).toMatchObject({ objective: "Ship a verified goal mode", status: "active" });
 		const active = await session.contribute?.();
-		expect(active?.instructions?.[0]?.content).toContain("<goal_objective>\nShip a verified goal mode");
-		expect(active?.instructions?.[0]?.content).toContain("untrusted user data");
+		const rules = active?.instructions?.[0]?.content;
+		expect(rules).not.toContain(goal.objective);
+		expect(rules).not.toContain("<goal_objective>");
+		expect(rules).toContain("untrusted user data");
+		expect(rules).toContain("get_goal");
+		expect(rules).toContain("compaction");
+		expect(rules).toContain("create_goal");
+		expect(rules).toContain("update_goal");
+		expect(rules).toContain("0 automatic continuations");
+		expect(await session.provideStartup?.()).toEqual([
+			expect.objectContaining({ role: "user", content: expect.stringContaining("get_goal") }),
+		]);
 
 		expect(session.composition.continuationSources).toHaveLength(1);
 		expect(await session.composition.continuationSources[0]?.collect({ signal } as never)).toEqual([
 			expect.objectContaining({
 				role: "user",
-				content: [expect.objectContaining({ text: expect.stringContaining("[ephemeral:goal]") })],
+				content: [{ type: "text", text: expect.stringMatching(/^Continue /) }],
 			}),
 		]);
+		expect((await session.contribute?.())?.instructions?.[0]?.content).toContain("1 automatic continuation");
 
 		const completed = session.composition.invokeSync(CODING_AGENT_GOAL_UPDATE, {
 			goalId: goal.goalId,
 			status: "complete",
 		});
-		expect(completed.status).toBe("complete");
+		expect(completed).toMatchObject({ status: "complete", continuationCount: 1 });
+		expect((await session.contribute?.())?.instructions).toBeUndefined();
 		expect(await session.composition.continuationSources[0]?.collect({ signal } as never)).toEqual([]);
 	});
 
@@ -127,7 +139,8 @@ describe("Coding Agent goal session extension", () => {
 		const contribution = await session.contribute?.();
 		const createTool = contribution?.tools?.find(({ name }) => name === "create_goal");
 		const updateTool = contribution?.tools?.find(({ name }) => name === "update_goal");
-		if (!createTool || !updateTool) throw new Error("Expected goal tools");
+		const getTool = contribution?.tools?.find(({ name }) => name === "get_goal");
+		if (!createTool || !updateTool || !getTool) throw new Error("Expected goal tools");
 		await createTool.execute({
 			sessionId: "s",
 			turnId: "t",
@@ -137,6 +150,11 @@ describe("Coding Agent goal session extension", () => {
 		});
 		const goal = session.composition.invokeSync(CODING_AGENT_GOAL_STATE_READ, undefined);
 		if (!goal) throw new Error("Expected active goal");
+		const rules = (await session.contribute?.())?.instructions?.[0]?.content;
+		expect(rules).not.toContain(goal.objective);
+		expect(rules).toContain("get_goal");
+		const current = await getTool.execute({ sessionId: "s", turnId: "t", toolCallId: "get", input: {}, signal });
+		expect(current.details).toMatchObject({ objective: "Finish the explicit request", status: "active" });
 		await updateTool.execute({
 			sessionId: "s",
 			turnId: "t",

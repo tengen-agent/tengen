@@ -23,7 +23,7 @@ export function createCodingAgentGoalFeature(
 			return [
 				{
 					role: "user",
-					content: "Begin working toward the active goal defined in the system instructions.",
+					content: "Call get_goal to review the active goal and its progress, then continue where you left off.",
 					timestamp: now(),
 				},
 			];

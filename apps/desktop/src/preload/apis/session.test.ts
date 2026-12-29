@@ -103,14 +103,15 @@ describe("createSessionApi trace propagation", () => {
 		const session = createSessionApi(ipc).session;
 
 		await session.getGoalState("session-1");
-		await session.startGoal("session-1", "Ship");
+		const request = { text: "Ship", messageId: "user-1", modelKey: "test/model", reasoning: "high" };
+		await session.startGoal("session-1", request);
 		await session.pauseGoal("session-1", "goal-1");
 		await session.resumeGoal("session-1", "goal-1");
 		await session.clearGoal("session-1", "goal-1");
 
 		expect(invoke.mock.calls).toEqual([
 			["tengen:session:goal-get-state", "session-1"],
-			["tengen:session:goal-start", "session-1", "Ship"],
+			["tengen:session:goal-start", "session-1", request],
 			["tengen:session:goal-pause", "session-1", "goal-1"],
 			["tengen:session:goal-resume", "session-1", "goal-1"],
 			["tengen:session:goal-clear", "session-1", "goal-1"],

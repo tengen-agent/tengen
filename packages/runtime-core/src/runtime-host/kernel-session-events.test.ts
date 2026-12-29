@@ -22,6 +22,21 @@ describe("mapKernelEventToSessionEvents identity contract", () => {
 		});
 	});
 
+	it("自动续跑不显示为用户消息，但用户亲自输入相同文本仍可见", () => {
+		const event = {
+			type: "message.appended",
+			sessionId: "session-1",
+			turnId: "turn-2",
+			messageId: "input-1",
+			message: { role: "user", content: "[ephemeral:goal] Continue", timestamp: 10 },
+			timestamp: 11,
+		} as const;
+		expect(mapKernelEventToSessionEvents({ ...event, origin: { kind: "continuation", source: "test" } })).toEqual([]);
+		expect(mapKernelEventToSessionEvents(event)).toMatchObject([
+			{ type: "conversation.message.appended", message: event.message },
+		]);
+	});
+
 	it("广播安全点状态，但 sidecar 只保留原消息，内部消息不进入用户队列", () => {
 		const input = { request: { payload: { text: "第二条" }, displayText: "第二条" } };
 		const entry = { id: "q1", behavior: "followUp" as const, input };

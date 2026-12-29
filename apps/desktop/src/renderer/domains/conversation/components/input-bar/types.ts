@@ -15,7 +15,6 @@ import type {
 } from "@tengen-agent/theme-ui/chat";
 import type { ComponentProps, MouseEvent, ReactNode } from "react";
 import type { ContextRingModel } from "../../hooks/useContextRingModel";
-import type { StartNewSessionGoal } from "../../services/goal-mode-entry";
 import type { AtPanelItem, AtPanelSelection } from "../AtPanel";
 import type { ExecutionModeSelectorViewProps } from "../execution-mode-selector/types";
 import type { McpElicitationPanel } from "../McpElicitationPanel";
@@ -50,8 +49,6 @@ export interface ConnectedInputBarProps {
 	 * 输入内容保持可编辑，发送按钮就地展开成带文案的胶囊并拒绝重复点击。
 	 */
 	sendPending?: { readonly label: string };
-	/** 新会话没有 runtimeId 时，由页面 Connector 负责先创建 Session 再启动目标。 */
-	startNewSessionGoal?: StartNewSessionGoal;
 }
 
 export interface ControlledInputBarProps {
@@ -62,6 +59,8 @@ export interface ControlledInputBarProps {
 export type InputBarProps = ControlledInputBarProps;
 
 export interface SendInteractionContext {
+	/** 将本次真实用户输入同时设为会话目标。 */
+	startGoal?: boolean;
 	interactionId?: string;
 	/** 用户发送意图；未指定时沿用普通 followUp。 */
 	streamingBehavior?: "steer" | "followUp";

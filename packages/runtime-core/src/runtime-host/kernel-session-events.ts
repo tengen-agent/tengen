@@ -41,6 +41,8 @@ export function mapKernelEventToSessionEvents(event: KernelEvent): SessionEvent[
 	}
 
 	if (event.type === "message.appended") {
+		// 与历史投影一致：内部续跑参与模型执行和持久化，不作为用户发言发布或回放。
+		if (event.message.role === "user" && event.origin?.kind === "continuation") return [];
 		const committed: SessionEvent[] = event.messageId
 			? [
 					{

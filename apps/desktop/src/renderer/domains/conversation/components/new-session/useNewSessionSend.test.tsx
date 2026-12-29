@@ -343,44 +343,70 @@ describe("useNewSessionSend", () => {
 		expect(openSession).toHaveBeenCalledOnce();
 	});
 
-	it("creates the session before starting a goal and does not synthesize a user prompt", async () => {
-		const order: string[] = [];
-		const startGoal = vi.fn(async (sessionId: string, objective: string) => {
-			order.push(`goal:${sessionId}:${objective}`);
-			return {
-				goalId: "goal-1",
-				objective,
-				status: "active" as const,
-				tokensUsed: 0,
-				timeUsedSeconds: 0,
-				continuationCount: 0,
-				createdAt: "t",
-				updatedAt: "t",
-			};
-		});
-		Object.defineProperty(window, "tengen", {
-			configurable: true,
-			value: { session: { startGoal } },
-		});
-		const openSession = vi.fn(
-			async (_cwd: string, _path?: string, _mode?: SessionExecutionMode, options?: OpenSessionOptions) => {
-				order.push("session");
-				await options?.onPromptReady?.("runtime-goal");
-			},
-		);
-		const sendMessage = vi.fn();
+	it("项目准备时目标正文被修改，不将未经用户提交的新内容设为目标", async () => {
+		const { inputValueAtom } = await import("@shared/store/atoms");
+		const { getDefaultStore } = await import("jotai");
+		const store = getDefaultStore();
+		const prepared = deferred<string>();
+		store.set(inputValueAtom, "first");
 		const { result } = renderHook(() =>
-			useNewSessionSend({ cwd: "C:/workspace", executionMode: "sandbox", openSession, sendMessage }),
+			useNewSessionSend({
+				cwd: "C:/workspace",
+				executionMode: "sandbox",
+				prepareCwd: () => prepared.promise,
+				openSession: async () => { throw new Error("Unexpected session creation for an edited draft"); },
+				sendMessage: vi.fn(),
+			}),
 		);
-
-		let started: Awaited<ReturnType<typeof result.current.startGoal>> | undefined;
 		await act(async () => {
-			started = await result.current.startGoal("Finish the release");
+			const pending = result.current.send(undefined, { startGoal: true });
+			store.set(inputValueAtom, "new draft");
+			prepared.resolve("C:/workspace");
+			await pending;
 		});
+		expect(store.get(inputValueAtom)).toBe("new draft");
+		store.set(inputValueAtom, "");
+	});
 
-		expect(order).toEqual(["session", "goal:runtime-goal:Finish the release"]);
-		expect(started).toMatchObject({ sessionId: "runtime-goal", state: { status: "active" } });
+	it("目标首发也先展示原始消息，订阅就绪后只提交同一份快照", async () => {
+		const sendMessage = vi.fn(async () => ({ status: "sent" }));
+		const { pendingSessionSendAtom } = await import("@shared/store/atoms");
+		const { getDefaultStore } = await import("jotai");
+		let ready: OpenSessionOptions["onPromptReady"];
+		const opened = deferred<void>();
+		const { result } = renderHook(() =>
+			useNewSessionSend({
+				cwd: "C:/workspace",
+				executionMode: "sandbox",
+				sendMessage,
+				openSession: (_cwd, _path, _mode, options) => {
+					ready = options?.onPromptReady;
+					return opened.promise;
+				},
+			}),
+		);
+		let sent: Promise<void> | undefined;
+		act(() => {
+			sent = result.current.send(undefined, { startGoal: true });
+			void result.current.send(undefined, { startGoal: true });
+		});
+		expect(getDefaultStore().get(pendingSessionSendAtom)?.messageId).toBe("user-staged");
 		expect(sendMessage).not.toHaveBeenCalled();
-		expect(stagedSend.stage).not.toHaveBeenCalled();
+		await act(async () => {
+			await ready?.("runtime-goal");
+			opened.resolve(undefined);
+			await sent;
+		});
+		expect(getDefaultStore().get(pendingSessionSendAtom)).toBeNull();
+		expect(sendMessage.mock.calls).toEqual([
+			[undefined, expect.objectContaining({
+				startGoal: true,
+				stagedInputOrigin: "new-session",
+				stagedInput: expect.objectContaining({
+					rawText: "hello",
+					optimisticMessage: expect.objectContaining({ id: "user-staged" }),
+				}),
+			})],
+		]);
 	});
 });

@@ -16,7 +16,11 @@ import type { RuntimeSnapshotAcquireContext } from "@tengen/runtime-core/kernel"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CompactionPreparation } from "../../src/compaction/index.js";
 import type { CodingAgentRuntimeComposition } from "../../src/composition/index.js";
-import { CODING_AGENT_GOAL_CREATE, CODING_AGENT_GOAL_UPDATE } from "../../src/features/goal/index.js";
+import {
+	CODING_AGENT_GOAL_CREATE,
+	CODING_AGENT_GOAL_STATE_READ,
+	CODING_AGENT_GOAL_UPDATE,
+} from "../../src/features/goal/index.js";
 import { CodingAgentTodoRuntime } from "../../src/features/todo/todo-runtime.js";
 import {
 	type EcosystemHookEvent,
@@ -380,15 +384,23 @@ describe("Coding Agent continuation orchestration", () => {
 		if (!goal) throw new Error("Expected goal extension endpoint");
 		goalId = goal.goalId;
 
-		await session.continue();
+		await session.prompt({ text: goal.objective });
 
 		expect(calls).toHaveLength(3);
-		expect(calls[1]?.systemPrompt).toContain("# Goal mode is active");
-		expect(calls[1]?.systemPrompt).toContain("Finish two verified steps");
-		const goalMessages = (await session.readMessages()).filter(
-			(message) => message.role === "user" && messageText(message).includes("[ephemeral:goal]"),
-		);
-		expect(goalMessages).toHaveLength(1);
+		const userTexts = (await session.readMessages()).filter((message) => message.role === "user").map(messageText);
+		expect(userTexts).toEqual(["seed the persisted session", goal.objective, expect.stringMatching(/^Continue /)]);
+		expect(userTexts[2]).not.toContain(goal.objective);
+		expect(userTexts[2]).not.toContain("[ephemeral:goal]");
+		expect(userTexts[2]).not.toContain("<goal_objective>");
+		for (const call of calls.slice(1)) {
+			expect(call.systemPrompt).toContain("# Goal mode is active");
+			expect(call.systemPrompt).not.toContain(goal.objective);
+		}
+		expect(calls[2]?.messages.filter((message) => message.role === "user").map(messageText)).toEqual(userTexts);
+		expect(await session.invokeExtension(CODING_AGENT_GOAL_STATE_READ, undefined)).toMatchObject({
+			status: "complete",
+			continuationCount: 1,
+		});
 		await session.dispose();
 	});
 });

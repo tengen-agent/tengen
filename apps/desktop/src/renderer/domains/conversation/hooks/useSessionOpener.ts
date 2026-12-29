@@ -439,7 +439,7 @@ export function useSessionOpener(): SessionOpenerController {
 				);
 				perfSendMark("session-create-end", interactionId);
 				markSessionSwitch("session-create-end");
-				// 目标首轮走 continue，不会像 prompt 那样绑定模型。先配置再发布会话，避免首轮用到默认值。
+				// 目标恢复走 continue，需让会话和首条 prompt 绑定同一份模型配置。
 				if (newSessionModel && myOpenToken === getOpenSessionToken()) {
 					const { modelKey, reasoning } = newSessionModel;
 					await window.tengen.session.updateSettings(createResult.sessionId, {

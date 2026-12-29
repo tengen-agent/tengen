@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import type { OpenSessionOptions, SessionExecutionMode } from "@shared/store/atoms";
+import type { OpenSessionOptions, SendMessageOptions, SessionExecutionMode } from "@shared/store/atoms";
 import { getDefaultStore } from "jotai";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -54,10 +54,7 @@ vi.mock("../services/context-composition-cache", () => ({
 interface SessionManagerProbe {
 	sendMessage(
 		overrideText?: string,
-		options?: {
-			stagedInput?: import("@shared/store/atoms").StagedSendInput;
-			stagedInputOrigin?: "new-session";
-		},
+		options?: SendMessageOptions,
 	): Promise<{ status: "sent" | "queued" | "failed"; error?: { message: string }; queueItemId?: string } | undefined>;
 	openSession(
 		cwd: string,
@@ -907,6 +904,74 @@ it("强制中断后再立即发送：上一回合已 streaming 的部分回复�
 		["user", "插队消息"],
 		["assistant", "回复二"],
 	]);
+});
+
+it("已有会话中切换目标，原文与附件使用同一条用户消息，后续补充不再建目标", async () => {
+	const store = await mount("第一条", false);
+	const { chatMessagesAtom, inputValueAtom, mentionedFilesAtom } = await import("@shared/store/atoms");
+	const startGoal = vi.fn(async () => ({ status: "completed" as const, turnId: "goal-turn" }));
+	window.tengen.session.startGoal = startGoal;
+	await act(async () => {
+		await manager?.sendMessage();
+		store.set(inputValueAtom, "继续修复");
+		store.set(mentionedFilesAtom, [{ name: "a.ts", path: "/workspace/a.ts", isDirectory: false }]);
+		await manager?.sendMessage(undefined, { startGoal: true });
+		await manager?.sendMessage("不要修改接口");
+	});
+	const users = store.get(chatMessagesAtom).filter((message) => message.kind === "user");
+	expect(users.map((message) => message.text)).toEqual(["第一条", "继续修复", "不要修改接口"]);
+	expect(startGoal.mock.calls).toEqual([
+		[
+			runtimeId,
+			expect.objectContaining({
+				text: "继续修复",
+				messageId: users[1]?.id,
+				attachments: [{ kind: "file", path: "/workspace/a.ts" }],
+			}),
+		],
+	]);
+	expect(mocks.prompt.mock.calls.map((call) => call[1])).toMatchObject([{ text: "第一条" }, { text: "不要修改接口" }]);
+	expect(store.get(inputValueAtom)).toBe("");
+});
+
+it("目标提交未投递时，重试沿用目标意图及同一消息，不覆盖下一条草稿", async () => {
+	const store = await mount("修复问题", false);
+	const { chatMessagesAtom, inputValueAtom } = await import("@shared/store/atoms");
+	const { failedPromptResendAtom } = await import("./failed-prompt-resend");
+	const startGoal = vi
+		.fn<typeof window.tengen.session.startGoal>()
+		.mockRejectedValueOnce(new Error("unavailable"))
+		.mockResolvedValueOnce({ status: "completed", turnId: "turn-1" });
+	window.tengen.session.startGoal = startGoal;
+	await act(async () => {
+		await manager?.sendMessage(undefined, { startGoal: true });
+	});
+	const id = store.get(chatMessagesAtom)[0]?.id;
+	expect(store.get(failedPromptResendAtom)).toMatchObject({ promptId: id });
+	store.set(inputValueAtom, "下一条");
+	await act(async () => store.get(failedPromptResendAtom)?.resend());
+	expect(store.get(chatMessagesAtom)).toMatchObject([
+		{ id, kind: "user", text: "修复问题", deliveryPhase: "completed" },
+	]);
+	expect(startGoal.mock.calls.map(([, request]) => request.messageId)).toEqual([id, id]);
+	expect(store.get(inputValueAtom)).toBe("下一条");
+});
+
+it("目标附件落盘时改写输入，不能清掉后来的草稿或偷发旧目标", async () => {
+	const store = await mount("旧目标", false);
+	const { attachedImagesAtom, inputValueAtom, chatMessagesAtom } = await import("@shared/store/atoms");
+	store.set(attachedImagesAtom, [{ id: "img", data: "aW1n", mimeType: "image/png", name: "test.png" }]);
+	const ready = deferred<[]>();
+	vi.mocked(window.tengen.dialog.persistImages).mockReturnValueOnce(ready.promise);
+	window.tengen.session.startGoal = vi.fn(async () => ({ status: "completed" as const }));
+	await act(async () => {
+		const pending = manager?.sendMessage(undefined, { startGoal: true });
+		store.set(inputValueAtom, "新草稿");
+		ready.resolve([]);
+		await pending;
+	});
+	expect(store.get(inputValueAtom)).toBe("新草稿");
+	expect(store.get(chatMessagesAtom)).toEqual([]);
 });
 
 it("空闲发送：正常上屏乐观气泡并返回 sent", async () => {

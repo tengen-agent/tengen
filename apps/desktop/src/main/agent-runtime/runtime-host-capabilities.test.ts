@@ -122,18 +122,30 @@ describe("Desktop RuntimeHost capabilities", () => {
 		});
 		const runtime = new RuntimeHost({ sessionBackend: pool, getDefaultExecutionMode: () => "full-access" });
 		registerDisposal(runtime, pool);
-		const goals = new DesktopGoalController(runtime);
+		const goals = new DesktopGoalController(runtime, (id, request) => runtime.prompt(id, request));
 		const { sessionId } = await runtime.createSession({ cwd, sessionDir, agentDir });
 		expect(runtime.getState(sessionId)).toMatchObject({ model: { id: MODEL.id }, thinkingLevel: "off" });
 		await runtime.updateSettings(sessionId, { modelKey, thinkingLevel: "high" });
 
-		const { goalId } = await goals.start(sessionId, "Prepare and finalize a draft");
+		const users: string[] = [];
+		const unsubscribe = runtime.subscribe(sessionId, (event) => {
+			if (event.type === "conversation.message.appended" && event.message.role === "user") {
+				users.push(event.messageId);
+			}
+		});
+		const request = { text: "Prepare and finalize a draft", messageId: "goal-input", modelKey, reasoning: "high" };
+		await expect(goals.start(sessionId, request)).resolves.toMatchObject({ status: "completed" });
+		const goal = await goals.read(sessionId);
+		if (!goal) throw new Error("Expected the paused goal");
+		const { goalId } = goal;
 		expect(await goals.read(sessionId)).toMatchObject({ status: "paused", continuationCount: 1 });
 		expect(calls).toHaveLength(3);
 
 		responses.push(assistantToolCall("update_goal", { goal_id: goalId, status: "complete" }), assistantText("Done."));
 		await goals.resume(sessionId, goalId);
 		expect(await goals.read(sessionId)).toMatchObject({ status: "complete" });
+		unsubscribe();
+		expect(users).toEqual([request.messageId]);
 		expect(calls).toHaveLength(5);
 		for (const call of calls) expect(call).toEqual([modelKey, "high"]);
 	});

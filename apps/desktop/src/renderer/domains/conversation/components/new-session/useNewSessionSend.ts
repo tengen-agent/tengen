@@ -3,6 +3,7 @@ import type { OpenSessionOptions, SendMessageOptions, SessionExecutionMode } fro
 import {
 	activeInputDraftKeyAtom,
 	activeSessionAtom,
+	inputValueAtom,
 	pendingSessionSendAtom,
 	selectedModelAtom,
 } from "@shared/store/atoms";
@@ -10,7 +11,6 @@ import { getDefaultStore } from "jotai";
 import { useCallback, useRef } from "react";
 import { dispatchConversationFeed } from "../../services/conversation-feed-store";
 import { readConversationModelSelection } from "../../services/conversation-model-selection";
-import type { StartNewSessionGoal } from "../../services/goal-mode-entry";
 import {
 	registerPendingSendAbort,
 	restoreStagedNewSessionSend,
@@ -47,7 +47,6 @@ interface NewSessionSendOptions {
 
 export function useNewSessionSend(options: NewSessionSendOptions): {
 	readonly send: (overrideText?: string, context?: SendInteractionContext) => Promise<void>;
-	readonly startGoal: StartNewSessionGoal;
 } {
 	const sendingRef = useRef(false);
 	const {
@@ -67,11 +66,25 @@ export function useNewSessionSend(options: NewSessionSendOptions): {
 			if (sendingRef.current) return;
 			sendingRef.current = true;
 			const interactionId = context?.interactionId ?? perfSendBegin("new-session-programmatic");
+			const store = getDefaultStore();
+			const goalDraft = context?.startGoal
+				? {
+						key: store.get(activeInputDraftKeyAtom),
+						text: store.get(inputValueAtom),
+						model: readConversationModelSelection(store.get(selectedModelAtom)),
+					}
+				: undefined;
 			perfSendMark("new-session-submit", interactionId);
 			try {
 				// 准备阶段也在闸门内：连点两下发送不会创建出两个项目。
 				const targetCwd = prepareCwd ? await prepareCwd() : cwd;
 				if (!targetCwd) return;
+				// 项目落盘期间编辑器仍可用。改变了草稿归属或正文时，不擅自把新文本设为目标。
+				if (
+					goalDraft &&
+					(goalDraft.key !== store.get(activeInputDraftKeyAtom) || goalDraft.text !== store.get(inputValueAtom))
+				)
+					return;
 				const stagedInput = stageNewSessionSend(overrideText, interactionId);
 				if (!stagedInput) return;
 				const messageId = stagedInput.optimisticMessage.id;
@@ -114,6 +127,7 @@ export function useNewSessionSend(options: NewSessionSendOptions): {
 				try {
 					await openSession(targetCwd, undefined, executionMode, {
 						interactionId,
+						newSessionModel: goalDraft?.model,
 						...(agentProfileId ? { agentProfileId } : {}),
 						newSessionDraftKey: draftKey,
 						newConversationSpace: targetCwd === defaultConversationCwd ? spaceId : undefined,
@@ -133,6 +147,7 @@ export function useNewSessionSend(options: NewSessionSendOptions): {
 								interactionId,
 								stagedInput,
 								stagedInputOrigin: "new-session",
+								...(goalDraft ? { startGoal: true, newSessionModel: goalDraft.model } : {}),
 							})
 								.catch((error: unknown) => {
 									console.error("[useNewSessionSend] prompt-ready send failed", error);
@@ -166,38 +181,5 @@ export function useNewSessionSend(options: NewSessionSendOptions): {
 		],
 	);
 
-	const startGoal = useCallback<StartNewSessionGoal>(
-		async (objective) => {
-			if (sendingRef.current) return null;
-			sendingRef.current = true;
-			const interactionId = perfSendBegin("new-session-goal");
-			perfSendMark("new-session-goal-submit", interactionId);
-			try {
-				const newSessionModel = readConversationModelSelection(getDefaultStore().get(selectedModelAtom));
-				const targetCwd = prepareCwd ? await prepareCwd() : cwd;
-				if (!targetCwd) return null;
-				let startPromise: ReturnType<StartNewSessionGoal> | undefined;
-				await openSession(targetCwd, undefined, executionMode, {
-					newSessionModel,
-					interactionId,
-					...(agentProfileId ? { agentProfileId } : {}),
-					newSessionDraftKey: draftKey,
-					newConversationSpace: targetCwd === defaultConversationCwd ? spaceId : undefined,
-					navigateBeforeCreate: true,
-					onPromptReady: (sessionId) => {
-						startPromise = window.tengen.session
-							.startGoal(sessionId, objective)
-							.then((state) => ({ sessionId, state }));
-						return startPromise;
-					},
-				});
-				return startPromise ? await startPromise : null;
-			} finally {
-				sendingRef.current = false;
-			}
-		},
-		[agentProfileId, cwd, defaultConversationCwd, draftKey, spaceId, executionMode, openSession, prepareCwd],
-	);
-
-	return { send, startGoal };
+	return { send };
 }

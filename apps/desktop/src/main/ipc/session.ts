@@ -413,7 +413,6 @@ export function registerSessionIpc(webContents: WebContents): () => void {
 	};
 
 	const runtime = getSharedRuntime();
-	const goalController = new DesktopGoalController(runtime);
 	const stopController = new SessionStopController(runtime);
 	const handleSessionsDeleted = (isDeleted: (sessionPath: string) => boolean): void => {
 		notifyAutomationSessionsDeleted(isDeleted);
@@ -453,6 +452,9 @@ export function registerSessionIpc(webContents: WebContents): () => void {
 	const pluginSystemPromptMap = new Map<string, (result: unknown) => void>();
 	/** Track session cwd for debug file writing */
 	const sessionCwdMap = new Map<string, string>();
+	const goalController = new DesktopGoalController(runtime, (sessionId, request) =>
+		conversationService.promptInteractiveSession(sessionId, request, sessionCwdMap.get(sessionId)),
+	);
 	/** Track debug request sequence per session */
 	const debugSeqMap = new Map<string, number>();
 	/** Track turn start time per session for duration calculation */
@@ -1488,10 +1490,12 @@ export function registerSessionIpc(webContents: WebContents): () => void {
 		assertNonEmptyString(sessionId, "sessionId");
 		return goalController.read(sessionId);
 	});
-	ipcMain.handle(CHANNELS.GOAL_START, (_event, sessionId: unknown, objective: unknown) => {
+	ipcMain.handle(CHANNELS.GOAL_START, (_event, sessionId: unknown, request: unknown) => {
 		assertNonEmptyString(sessionId, "sessionId");
-		assertNonEmptyString(objective, "objective");
-		return goalController.start(sessionId, objective);
+		const prompt = parsePromptRequest(request);
+		assertNonEmptyString(prompt.text, "objective");
+		interactiveResidency.touch(sessionId);
+		return goalController.start(sessionId, prompt);
 	});
 	ipcMain.handle(CHANNELS.GOAL_PAUSE, (_event, sessionId: unknown, goalId: unknown) => {
 		assertNonEmptyString(sessionId, "sessionId");

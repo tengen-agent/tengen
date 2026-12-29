@@ -508,7 +508,7 @@ export const actionButtonHandlersAtom = atom<Map<string, () => void>>(new Map())
 export interface OpenSessionOptions {
 	newSessionDraftKey?: string;
 	newConversationSpace?: string;
-	/** 不经 prompt 启动的新会话，须在首轮派发前应用提交时的模型选择。 */
+	/** 目标可能由后续 continue 恢复，首次派发前将模型选择固定到会话。 */
 	newSessionModel?: { readonly modelKey: string; readonly reasoning?: string };
 	/**
 	 * When false, create/subscribe the session and set it active, but stay on the
@@ -586,6 +586,10 @@ export const detachSessionFnRef: {
 
 /** Optional per-send options for {@link sendMessageFnRef} / useSessionManager.sendMessage. */
 export interface SendMessageOptions {
+	/** 仅针对用户此次手动提交，不经 metadata 传给模型或插件。 */
+	startGoal?: boolean;
+	/** 与新会话预配置共用提交时的模型与推理档位快照。 */
+	newSessionModel?: OpenSessionOptions["newSessionModel"];
 	/** Diagnostic correlation only; never merged into Prompt metadata or model context. */
 	interactionId?: string;
 	/**

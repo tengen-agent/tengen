@@ -161,7 +161,7 @@ export function createSessionApi(ipc: IpcRenderer): Pick<DesktopApi, "session"> 
 			setPermissionMode: (sessionId, permissionMode) =>
 				ipc.invoke(CHANNELS.PLAN_MODE_SET_PERMISSION_MODE, sessionId, permissionMode),
 			getGoalState: (sessionId) => ipc.invoke(CHANNELS.GOAL_GET_STATE, sessionId),
-			startGoal: (sessionId, objective) => ipc.invoke(CHANNELS.GOAL_START, sessionId, objective),
+			startGoal: (sessionId, request) => ipc.invoke(CHANNELS.GOAL_START, sessionId, request),
 			pauseGoal: (sessionId, goalId) => ipc.invoke(CHANNELS.GOAL_PAUSE, sessionId, goalId),
 			resumeGoal: (sessionId, goalId) => ipc.invoke(CHANNELS.GOAL_RESUME, sessionId, goalId),
 			clearGoal: (sessionId, goalId) => ipc.invoke(CHANNELS.GOAL_CLEAR, sessionId, goalId),
