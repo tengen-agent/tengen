@@ -329,6 +329,60 @@ describe("subagent_master", () => {
 		]);
 		await runtime.dispose();
 	});
+	it("继承 MCP 的只读职责可直接并行派发，也不与写入任务争用范围", async () => {
+		const { start, settings } = createFixture();
+		settings.overrides.explorer = { mcp: { mode: "inherit" } };
+		const { runtime, call } = await start();
+		const explore = { ...task, type: "explorer" };
+		await call("dispatch", {
+			tasks: [
+				{ ...explore, name: "甲" },
+				{ ...explore, name: "乙" },
+			],
+		});
+		await call("dispatch", {
+			tasks: [
+				{ ...explore, name: "丙", scope: "packages" },
+				{ ...task, type: "implementer", name: "丁", scope: "packages/a" },
+			],
+		});
+		expect(runtime.list().map((s) => s.alias)).toEqual(["甲", "乙", "丙", "丁"]);
+		await runtime.dispose();
+	});
+	it("list_types 标明哪些职责并行时需要写入范围", async () => {
+		const { start, settings } = createFixture();
+		settings.overrides.explorer = { mcp: { mode: "inherit" } };
+		const { runtime, call } = await start();
+		expect((await call("list_types")).details).toMatchObject([
+			{ type: "explorer", capabilities: { needs_scope_in_parallel: false } },
+			{ type: "reviewer", capabilities: { needs_scope_in_parallel: false } },
+			{ type: "implementer", capabilities: { needs_scope_in_parallel: true } },
+			{ type: "tester" },
+			{ type: "ui-designer", capabilities: { needs_scope_in_parallel: true } },
+		]);
+		await runtime.dispose();
+	});
+	it("并行写入缺少范围或范围重叠时指明任务，并整批拒收", async () => {
+		const { start } = createFixture();
+		const { runtime, call } = await start();
+		const write = (name: string, scope?: string) => ({
+			...task,
+			type: "implementer",
+			name,
+			...(scope ? { scope } : {}),
+		});
+		await expect(
+			call("dispatch", { tasks: [task, write("甲", "packages/a"), write("乙"), write("丙")] }),
+		).rejects.toThrow(/tasks\[2\] \(implementer: edit\), tasks\[3\] \(implementer: edit\).*scope/);
+		await expect(
+			call("dispatch", { tasks: [task, write("甲", "packages/a/src"), write("乙", "packages/a")] }),
+		).rejects.toThrow(/tasks\[1\] "packages\/a\/src".*tasks\[2\] "packages\/a"/);
+		expect(runtime.list()).toEqual([]);
+		await call("dispatch", { tasks: [write("甲")] });
+		await call("dispatch", { tasks: [write("乙", "packages/a"), write("丙", "packages/ab")] });
+		expect(runtime.list()).toHaveLength(3);
+		await runtime.dispose();
+	});
 	it("拒绝未知动作、冒用名称、越权模型、混合写入批次且不产生任何任务", async () => {
 		const { start, settings, enterPlan } = createFixture();
 		const { runtime, call } = await start();
