@@ -1,4 +1,3 @@
-import type { Message } from "@tengen/ai";
 import {
 	type InitializationRollbackTask,
 	type RuntimeResourceContext,
@@ -310,9 +309,6 @@ export async function createCodingAgentSessionPeripheralAssembly(
 	const features = [
 		...options.codingTools.capabilities.features,
 		executionRuntime.feature,
-		...(sessionOptions.forkContextMessages?.length
-			? [createForkContextFeature(sessionOptions.forkContextMessages)]
-			: []),
 		...sessionExtensions.features,
 		...(memoryRuntime ? [createCodingAgentMemoryRuntimeFeature(memoryRuntime.toolRegistration)] : []),
 	];
@@ -339,24 +335,6 @@ export async function createCodingAgentSessionPeripheralAssembly(
 		sessionExtensions,
 		turnFileChangesParticipant,
 		baseCapabilities,
-	};
-}
-
-function createForkContextFeature(messages: readonly Message[]): AgentFeatureDefinition {
-	const snapshot = [...messages];
-	return {
-		id: "coding-agent-parent-context",
-		prepare: async () => ({
-			contribute: async () => ({
-				contextProviders: [
-					{
-						id: "coding-agent-parent-context",
-						provide: async () => snapshot,
-					},
-				],
-			}),
-			dispose: async () => {},
-		}),
 	};
 }
 

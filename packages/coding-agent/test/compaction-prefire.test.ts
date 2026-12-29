@@ -40,6 +40,13 @@ describe("fingerprintCompactionPrefix", () => {
 		expect(fingerprintCompactionPrefix(after, "d")).not.toBe(fingerprintCompactionPrefix(before, "d"));
 	});
 
+	test("invalidates a fork summary when a committed compaction keeps the same child task", () => {
+		const task = entry("child-task");
+		const before = fingerprintCompactionPrefix([task], task.id);
+		const after = fingerprintCompactionPrefix([compactionEntry("summary"), task], task.id);
+		expect(after).not.toBe(before);
+	});
+
 	test("undefined when firstKept falls before the last compaction boundary", () => {
 		const entries = [entry("a"), entry("b"), compactionEntry("comp"), entry("c")];
 		expect(fingerprintCompactionPrefix(entries, "a")).toBeUndefined();

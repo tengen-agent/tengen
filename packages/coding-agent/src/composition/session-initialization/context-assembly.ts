@@ -153,6 +153,7 @@ export function createCodingAgentSessionContextAssembly(
 			};
 		},
 		bindPinnedModelContext: sessionOptions.bindPinnedModelContext,
+		forkContextMessages: sessionOptions.forkContextMessages?.slice(),
 		readCompactionWorkState: () => ({
 			todos: peripherals.todoRuntime.getAll().map((item) => ({ ...item })),
 			backgroundTasks: peripherals.executionRuntime.backgroundService.list().map((task) => ({

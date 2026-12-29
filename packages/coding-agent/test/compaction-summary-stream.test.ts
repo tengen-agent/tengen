@@ -88,6 +88,26 @@ describe("compaction summarized inside the conversation", () => {
 		expect(fallback.requests).toBe(0);
 	});
 
+	it("carries the previous summary through a split turn with no other history", async () => {
+		const fallback = recordedHistoryStream("<summary>Progress on the current task.</summary>");
+		const result = await compact(
+			{
+				...preparation(),
+				previousSummary: "Inherited background already summarized",
+				messagesToSummarize: [],
+				turnPrefixMessages: [userMessage("Continue the child task")],
+				isSplitTurn: true,
+			},
+			MODEL,
+			"key",
+			undefined,
+			undefined,
+			{ stream: fallback.stream },
+		);
+		expect(result.summary).toContain("Inherited background already summarized");
+		expect(result.summary).toContain("Progress on the current task.");
+	});
+
 	it("falls back to the serialized history when the conversation answers without a summary", async () => {
 		const sideRequest = recordedSideRequest("Let me keep working on the task instead.");
 		const fallback = recordedHistoryStream(

@@ -86,6 +86,8 @@ export type CodingAgentCompactionGenerator = (
 ) => Promise<CompactionResult>;
 
 export interface CodingAgentContextRuntimeOptions {
+	/** 子会话首次压缩前的历史前缀，不属于每轮都需恢复的临时上下文。 */
+	readonly forkContextMessages?: readonly Message[];
 	readonly hookRuntime: ContextHookRuntime;
 	readonly resolveApiKey: (model: Model<Api>) => Promise<string | undefined> | string | undefined;
 	readonly resolveSettings?: () => CompactionSettings;
