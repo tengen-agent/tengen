@@ -143,6 +143,7 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 	const sendMessage = useCallback(
 		async (overrideText?: string, options?: SendMessageOptions): Promise<SendMessageResult | undefined> => {
 			const interactionId = options?.interactionId;
+			const startGoal = options?.startGoal === true && options.source !== "plugin";
 			let stagedInput = options?.stagedInput;
 			// 目标会话读共享 atom（store 直读，不走 React 闭包）：openSession 同步写入
 			// activeSessionAtom，同一 tick 内「创建会话+发送」的组合仍读得到新值。不能读
@@ -324,6 +325,7 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 			perfSendMark("sender-enter", interactionId);
 			const rawText = stagedInput?.rawText ?? (hasOverride ? override : inputValue.trim());
 			const preparedInput = prepareInputPrompt(rawText, hasOverride ? undefined : inputSegments);
+			const text = hasOverride ? rawText : preparedInput.text;
 			const images = !hasOverride && attachedImages.length > 0 ? attachedImages : undefined;
 			// 把附图落盘到会话图片缓存，改用 @路径 引用而非把 base64 塞进上下文：
 			// 视觉模型经 Read 工具即可看到图，不支持视觉的模型也能用工具对图做 OCR/改图等。
@@ -341,7 +343,11 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 				}
 			}
 			if (prePromptAbort.signal.aborted) return;
-			if (captureSendKey) {
+			if (startGoal && (store.get(isStreamingAtom) || !text.trim())) {
+				if (stagedInput) cleanupPreCommitCancellation();
+				return;
+			}
+			if (captureSendKey || startGoal) {
 				if (store.get(activeSessionAtom)?.runtimeId !== session.runtimeId) {
 					if (stagedInput) restoreStagedPendingSessionSend(stagedInput);
 					return;
@@ -385,7 +391,6 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 			for (const capture of hasOverride ? [] : browserCaptures)
 				attachmentsByPath.set(toTokenPath(capture.imagePath), { kind: "image", path: capture.imagePath });
 			const attachments = [...attachmentsByPath.values()];
-			const text = hasOverride ? rawText : preparedInput.text;
 			if (stagedInput) {
 				// The staged bubble is already on screen; it gains the final attachment references.
 				dispatchConversationFeed({
@@ -665,7 +670,7 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 			const promptMessageId = optimisticUserMsgId ?? nextId("user");
 			const promptReq: PromptRequest = {
 				text: text || ATTACHMENT_ONLY_PROMPT_TEXT,
-				...readConversationModelSelection(selectedModel),
+				...(options?.newSessionModel ?? readConversationModelSelection(selectedModel)),
 				messageId: promptMessageId,
 			};
 			if (!hasOverride && browserCaptures.length) {
@@ -774,10 +779,10 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 				promptReq.metadata = { ...promptReq.metadata, pluginPromptContexts };
 			}
 			recordInputActionsUsed(usedInputActions);
-			// 恒置 followUp（ADR-0060）：streaming 中入 kernel 队列、立即收 queued 回执；
+			// 目标首发必须独占新轮次；普通发送默认 followUp（ADR-0060），
 			// 空闲时 kernel 忽略该字段直接开 turn。即便 isStreamingAtom 与主进程真实状态
 			// 失步，最坏结果也是入队而非 SESSION_BUSY 丢消息。
-			promptReq.streamingBehavior = options?.streamingBehavior ?? "followUp";
+			if (!startGoal) promptReq.streamingBehavior = options?.streamingBehavior ?? "followUp";
 			// 重发只复用已封装的请求与回执处理，不再消费编辑器、图片缓存或一次性插件附件。
 			const submit = async (resending = false): Promise<SendMessageResult | undefined> => {
 				let sendResult: SendMessageResult | undefined;
@@ -799,11 +804,13 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 						perfSendMark("prompt-ipc-start", interactionId);
 						capturePreparation?.[Symbol.dispose]();
 					}
-					const promptPromise = window.tengen.session.prompt(
-						session.runtimeId,
-						promptReq,
-						!resending && interactionId ? { interactionId } : undefined,
-					);
+					const promptPromise = startGoal
+						? window.tengen.session.startGoal(session.runtimeId, promptReq)
+						: window.tengen.session.prompt(
+								session.runtimeId,
+								promptReq,
+								!resending && interactionId ? { interactionId } : undefined,
+							);
 					if (!resending) perfSendComplete("prompt-dispatched", interactionId);
 					const outcome = await promptPromise;
 					if (!resending) perfSendMark("prompt-ipc-end", interactionId);
@@ -833,7 +840,7 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 							});
 						}
 						sendResult = { status: "queued", queueItemId: outcome.queueItemId };
-					} else if (outcome?.status === "cancelled") {
+					} else if (outcome?.status === "cancelled" || (startGoal && outcome?.status === "handled")) {
 						// 未携带 turnId 说明在 Turn 真正落盘开始前即被停止，既不会有 conversation.turn.cancelled
 						// 事件，消息也不在持久化历史中；立即撤下未落盘气泡/草稿、结束流式态，并在输入框为空时还原原文。
 						if (!outcome.turnId) {

@@ -33,7 +33,8 @@ export class SubagentRun<TProfile> {
 	private unsubscribe?: () => void;
 	private queuedRequest?: SubagentSpawnRequest;
 	private readonly reservedId?: string;
-	private readonly followUps: { message: string; title?: string }[] = [];
+	private readonly followUps: ({ message: string; title?: string } | { retry: true })[] = [];
+	private retrying = false;
 	private supplements: string[] = [];
 	private injection?: Promise<void>;
 	private opening?: Promise<void>;
@@ -106,13 +107,22 @@ export class SubagentRun<TProfile> {
 		return true;
 	}
 
+	queueRetry(): void {
+		// 失败事件可能早于旧句柄的释放。沿用续做队列，等结算完成再重开。
+		if (!this.startLifecycleCompleted) throw new Error("NOT_RESUMABLE");
+		this.followUps.push({ retry: true });
+	}
+
 	activateQueued(): void {
 		if (this.snapshot.status !== "queued") throw new Error(`Subagent "${this.taskName}" is not queued`);
 		if (!this.queuedRequest) {
 			const next = this.followUps.shift();
 			if (!next) throw new Error(`Subagent "${this.taskName}" has no queued continuation`);
-			this.snapshot.task = next.message;
-			this.snapshot.title = next.title ?? this.snapshot.title;
+			if ("retry" in next) this.retrying = true;
+			else {
+				this.snapshot.task = next.message;
+				this.snapshot.title = next.title ?? this.snapshot.title;
+			}
 		}
 		this.executionEpoch += 1;
 		this.snapshot.status = "pending";
@@ -179,10 +189,17 @@ export class SubagentRun<TProfile> {
 		) {
 			throw new Error(`Subagent "${this.taskName}" has no resumable session`);
 		}
-		if (mode === "immediate" && (this.status === "queued" || this.status === "pending")) {
+		const next = this.status === "queued" && !this.queuedRequest ? this.followUps[0] : this.snapshot;
+		// 恢复只使用已保存的用户输入，重开期间收到的新消息留给下一轮。
+		if (
+			mode === "immediate" &&
+			(this.status === "queued" || this.status === "pending") &&
+			!this.retrying &&
+			next &&
+			!("retry" in next)
+		) {
 			this.supplements.push(message);
-			const next = this.status === "queued" && !this.queuedRequest ? this.followUps[0] : this.snapshot;
-			if (title && next) next.title = title;
+			if (title) next.title = title;
 			this.options.hooks.onChanged();
 			return;
 		}
@@ -273,7 +290,9 @@ export class SubagentRun<TProfile> {
 				throw error;
 			}
 		}
-		void this.runPrompt(epoch, this.snapshot.task);
+		const message = this.retrying ? undefined : this.snapshot.task;
+		this.retrying = false;
+		void this.runPrompt(epoch, message);
 	}
 
 	interrupt(): SubagentSnapshot {
@@ -346,6 +365,7 @@ export class SubagentRun<TProfile> {
 	private beginExecution(status: "queued" | "pending"): void {
 		this.executionEpoch += 1;
 		this.stopContinuationCount = 0;
+		this.retrying = false;
 		this.endingEpoch = undefined;
 		this.snapshot.status = status;
 		this.snapshot.endedAt = undefined;
@@ -367,6 +387,12 @@ export class SubagentRun<TProfile> {
 		this.snapshot.sessionFile = handle.sessionFile;
 		this.handle = handle;
 		this.unsubscribe = handle.subscribe((event) => {
+			if (this.snapshot.status === "running" && (event.type === "retry.start" || event.type === "retry.end")) {
+				if (event.type === "retry.start") this.snapshot.retryAttempt = event.attempt;
+				else delete this.snapshot.retryAttempt;
+				this.options.hooks.onChanged();
+				return;
+			}
 			if (event.type === "agent_start" && this.snapshot.status === "pending") {
 				this.snapshot.status = "running";
 				this.options.hooks.onChanged();
@@ -379,17 +405,23 @@ export class SubagentRun<TProfile> {
 		});
 	}
 
-	private async runPrompt(epoch: number, message: string): Promise<void> {
+	private async runPrompt(epoch: number, message: string | undefined): Promise<void> {
 		const handle = this.handle;
 		if (!handle || !this.isCurrent(epoch)) return;
 		try {
 			this.snapshot.status = "running";
 			this.options.hooks.onChanged();
 			if (!this.isCurrent(epoch)) return;
-			const prompt = [message, ...this.supplements].join("\n\n");
-			this.supplements = [];
 			this.waitingForEndEpoch = undefined;
-			const outcome = await handle.prompt(prompt);
+			let outcome: Awaited<ReturnType<SubagentChildHandle["prompt"]>>;
+			if (message === undefined) {
+				if (!handle.retry) throw new Error("NOT_RESUMABLE");
+				outcome = await handle.retry();
+			} else {
+				const prompt = [message, ...this.supplements].join("\n\n");
+				this.supplements = [];
+				outcome = await handle.prompt(prompt);
+			}
 			if (!this.isCurrent(epoch) || this.snapshot.status !== "running") return;
 			if (outcome?.status === "failed") return await this.fail(outcome.error);
 			if (outcome?.status === "cancelled") {
@@ -483,6 +515,7 @@ export class SubagentRun<TProfile> {
 			this.injection = undefined;
 		}
 		this.snapshot.status = status;
+		delete this.snapshot.retryAttempt;
 		this.snapshot.endedAt = this.options.clock.now();
 		this.snapshot.errorMessage = error;
 		this.snapshot.generation += 1;

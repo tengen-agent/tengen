@@ -245,7 +245,7 @@ Return the user-visible changes, affected components, interactions and layouts a
 | `append` | `id, prompt`，可选 `summary, mode: queue或immediate`，默认 `queue` | 返回接受方式、当前简介、排队数与状态；沿用原身份、子会话、职责和模型。未提供简介保留原简介，不用长提示词替代。 |
 | `result` | `id`，`round` 可省略（默认 `last`），可为 `all`、`last` 或从 1 开始的整数 | 成功的模型可见内容**只含最终回复正文**。`all` 按顺序，每轮一个纯文本内容块，不加标题、编号、JSON 包装或元数据。可重复读取，不消耗通知。 |
 
-- `name` 是可选的父会话内别称，可用中文，去空白、限制长度、拒绝控制字符，归一化后在该父会话内唯一；其他会话可重名。省略时显示职责名称。`id` 是唯一控制目标，`taskName` 自动生成符合现有 snake_case 约束的内部键，三者不混用。`summary` 单行、建议上限 120 字符；`prompt` 非空，保留任务目标、范围、上下文、交付和验证，兼容原 [结构化任务合同](../../../../packages/coding-agent/src/composition/subagent/task-contract.ts) 的内部格式化，不伪造缺失事实。`todos` 仅在允许时接收；多个可写任务要求 `scope` 声明不重叠写入范围，否则拆批。范围声明不能替代沙箱。
+- `name` 是可选的父会话内别称，可用中文，去空白、限制长度、拒绝控制字符，归一化后在该父会话内唯一；其他会话可重名。省略时显示职责名称。`id` 是唯一控制目标，`taskName` 自动生成符合现有 snake_case 约束的内部键，三者不混用。`summary` 单行、建议上限 120 字符；`prompt` 非空，保留任务目标、范围、上下文、交付和验证，兼容原 [结构化任务合同](../../../../packages/coding-agent/src/composition/subagent/task-contract.ts) 的内部格式化，不伪造缺失事实。`todos` 仅在允许时接收；同批有多个带写入工具（`edit / write / bash / shell / builtin_browser`）的任务时，要求各自用 `scope` 声明不重叠写入范围，否则拆批；`list_types` 以 `capabilities.needs_scope_in_parallel` 标明这类职责。只继承 MCP 的只读职责不要求 `scope`，MCP 写入也不参与该冲突检查。范围声明不能替代沙箱。
 - 批量先全量校验（含重复别名、能力、模型、强度和写入范围），失败返回项下标且不创建任何任务；通过后启动失败只影响该项。错误采用稳定码，如 `TYPE_DISABLED / MODEL_NOT_ALLOWED / THINKING_UNSUPPORTED / IDENTITY_CONFLICT / POLICY_DENIED / NOT_RESUMABLE`，不向模型输出内部异常或凭据。`result` 的失败使用工具错误通道，不伪装成正文；无结果、轮次越界、历史不可恢复分别报告。
 - 不让 `result` 阻塞或轮询。完成仍异步通知主会话。正文超过宿主可安全交付大小时明确返回 `RESULT_TOO_LARGE` 及可选取的轮次；单轮超限支持同一操作按字符范围续读，成功仍只返回正文片段，不静默截断、不返回文件链接冒充结果。
 

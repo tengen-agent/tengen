@@ -88,6 +88,10 @@ export class SubagentCoordinator<TProfile = unknown> implements SubagentCoordina
 		return this.dispatcher.followUp(target, message);
 	}
 
+	retryFailed(id: string, expectedGeneration: number): void {
+		this.dispatcher.retryFailed(id, expectedGeneration);
+	}
+
 	interrupt(target: string): SubagentSnapshot {
 		return this.dispatcher.interrupt(target);
 	}

@@ -1,13 +1,13 @@
 import { ActivityPanel } from "@domains/activity-panel/components/ActivityPanel";
 import { Button } from "@shared/components/ui/button";
 import { cn } from "@shared/lib/utils";
-import { pageHeaderRightSlotAtom } from "@shared/store/atoms";
+import { getSubagentsForSession, pageHeaderRightSlotAtom, subagentsBySessionAtom } from "@shared/store/atoms";
 import { useActiveSessionRuntimeIds } from "@shared/workspace/active-session-runtime";
 import { createActivityWorkspace } from "@shared/workspace/activity-workspace";
 import { useThemeSurface } from "@tengen-agent/theme-sdk/appearance";
 import { SessionViewerPageView } from "@tengen-agent/theme-ui/chat";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useSetAtom } from "jotai";
+import { useAtomValue, useSetAtom } from "jotai";
 import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useSessionViewerPageModel } from "../hooks/useSessionViewerPageModel";
@@ -24,6 +24,11 @@ export function SessionViewerPage(): JSX.Element {
 	const model = useSessionViewerPageModel();
 	const isSubagent = origin === "subagent" || /(?:^|[\\/])\.subagents[\\/]/u.test(model.path);
 	const setHeaderRight = useSetAtom(pageHeaderRightSlotAtom);
+	// 路由来源和路径都不是执行权限。只有当前父会话唯一匹配的真实任务可以恢复。
+	const runtimeId = origin === "subagent" ? activeRuntimeIds[0] : undefined;
+	const tasks = getSubagentsForSession(useAtomValue(subagentsBySessionAtom), runtimeId);
+	const matches = tasks.filter((task) => task.parentSessionId === runtimeId && task.sessionFile === model.path);
+	const subagent = runtimeId && matches.length === 1 ? { runtimeId, task: matches[0] } : undefined;
 	const workspace = useMemo(() => {
 		// 子会话是文件查看器，不属于仍在后台活跃的父 Runtime。
 		if (isSubagent) return createActivityWorkspace(model.path || "viewer:unbound", null);
@@ -113,7 +118,14 @@ export function SessionViewerPage(): JSX.Element {
 				) : null
 			}
 			messageList={
-				<TranscriptConversation feedKey={model.path || null} messages={model.messages} workspace={workspace} />
+				<>
+					{subagent?.task.retryAttempt !== undefined && (
+						<div role="status" className="px-3 text-[12px] text-muted-foreground">
+							{t("subagentCard.retrying", { attempt: subagent.task.retryAttempt })}
+						</div>
+					)}
+					<TranscriptConversation feedKey={model.path || null} messages={model.messages} workspace={workspace} subagent={subagent} />
+				</>
 			}
 			activityPanel={
 				<ActivityPanel

@@ -1,3 +1,5 @@
+import { isProviderBillingFailure } from "@tengen/ai";
+
 export type RuntimeFailureKind = "aborted" | "input-too-large" | "transient" | "permanent";
 
 export function classifyRuntimeFailure(error: unknown, signal?: AbortSignal): RuntimeFailureKind {
@@ -15,13 +17,8 @@ export function classifyRuntimeFailure(error: unknown, signal?: AbortSignal): Ru
 }
 
 export function isRetryableRuntimeError(message: string): boolean {
-	if (
-		/额度已用尽|额度不足|窗口额度|余额不足|Token Plan|insufficient.?quota|insufficient.?balance|quota.?exhausted|quota.?exceeded|out of quota|exceeded your current quota/i.test(
-			message,
-		)
-	) {
-		return false;
-	}
+	if (isProviderBillingFailure(message)) return false;
+	if (/WebSocket (?:closed|stream ended)|before terminal response|upstream_protocol_error/i.test(message)) return true;
 	return /overloaded|rate.?limit|too many requests|no capacity available|model.?capacity.?exhausted|429|500|502|503|504|service.?unavailable|server error|internal error|connection.?error|connection.?refused|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|EHOSTUNREACH|ENETUNREACH|other side closed|fetch failed|upstream.?connect|reset before headers|terminated|retry delay/i.test(
 		message,
 	);

@@ -22,6 +22,7 @@ export interface ManagedSubagentSource {
 	readThinkingLevel(): Level;
 }
 const readOnly = new Set(["read", "glob", "grep", "ls", "find", "dir_tree", "current_time"]);
+const writeTools = new Set(["edit", "write", "bash", "shell", "builtin_browser"]);
 const localTools = new Set([
 	...readOnly,
 	"edit",
@@ -57,8 +58,7 @@ export function compileRole(
 		tools.push("invoke_skill");
 	if (source.isPlan() && (tools.some((n) => n !== "invoke_skill" && !readOnly.has(n)) || role.mcp.mode !== "none"))
 		throw new Error("POLICY_DENIED: plan mode requires read-only tools");
-	const writable =
-		tools.some((n) => ["edit", "write", "bash", "shell", "builtin_browser"].includes(n)) || role.mcp.mode !== "none";
+	const writable = tools.some((n) => writeTools.has(n)) || role.mcp.mode !== "none";
 	return {
 		id: role.id,
 		label: role.label,
@@ -76,6 +76,15 @@ export function compileRole(
 			todoPolicy: { mode: role.todo && available.includes("todo") ? "enabled" : "disabled" },
 		},
 	};
+}
+/**
+ * 并行派发时需要声明写入范围的工具。MCP 不计入：是否写文件无从得知，相对路径也约束不了它；
+ * 它仍会让 workspacePolicy 保持 isolated，两者不能互相推导。
+ */
+export function scopedWriteTools({ profile }: SubagentTypeDefinition<CodingAgentSubagentProfile>): string[] {
+	const policy = profile.toolPolicy;
+	if (policy?.mode !== "activation" || policy.activation.mode !== "explicit") return [];
+	return policy.activation.toolNames.filter((name) => writeTools.has(name));
 }
 export function modelKey(model: Model) {
 	return `${model.provider}/${model.id}`;

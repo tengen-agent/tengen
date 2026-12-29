@@ -3,6 +3,7 @@ import { getEnvApiKey } from "../../env-api-keys.js";
 import { calculateCost } from "../../models.js";
 import {
 	AIAbortedError,
+	AIStreamProtocolError,
 	type Api,
 	createAssistantMessage as createProtocolAssistantMessage,
 } from "../../protocol/index.js";
@@ -259,6 +260,8 @@ async function produceOpenAICompletions(
 			}
 		}
 		if (!receivedProviderChunk) throw new EmptyProviderStreamError();
+		// 缺少终止标记时不能把部分参数提交为可执行的工具调用。
+		if (!rawFinishReason) throw new AIStreamProtocolError("Stream ended without a finish_reason");
 
 		for (const segment of contentSplitter.flush()) emitContentSegment(segment);
 		finishCurrentBlock(currentBlock);

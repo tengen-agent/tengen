@@ -5,6 +5,7 @@
  * 只决定界面提示。重试资格由运行时判断，不能从展示分类反推。
  */
 import type { ChatErrorDetails, ChatErrorKind } from "@shared/conversation";
+import { isProviderBillingFailure } from "@tengen/ai/protocol";
 
 export type { ChatErrorKind } from "@shared/conversation";
 
@@ -12,13 +13,6 @@ export type ChatErrorClassificationDetails = Pick<
 	ChatErrorDetails,
 	"origin" | "statusCode" | "code" | "providerCode" | "faultLocation"
 >;
-
-/**
- * 配额 / 余额耗尽。重置时间通常在数小时后，重试无意义，只能等或充值。
- * 关键词与 retry-controller 的「非重试」名单对齐。
- */
-const QUOTA =
-	/额度已用尽|额度不足|窗口额度|余额不足|Token Plan|insufficient.?quota|insufficient.?balance|quota.?exhausted|quota.?exceeded|out of quota|exceeded your current quota|billing|payment required|\b402\b/i;
 
 /** 鉴权失败：密钥无效 / 过期 / 无权限。 */
 const AUTH =
@@ -47,13 +41,7 @@ const NETWORK =
 export function classifyChatError(text: string, details?: ChatErrorClassificationDetails): ChatErrorKind {
 	const { statusCode, origin, code, providerCode, faultLocation } = details ?? {};
 	if (origin && origin !== "provider" && statusCode === undefined) return "unknown";
-	if (
-		code === "AI_BILLING_REQUIRED" ||
-		statusCode === 402 ||
-		providerCode === "insufficient_quota" ||
-		QUOTA.test(text)
-	)
-		return "quota";
+	if (code === "AI_BILLING_REQUIRED" || isProviderBillingFailure(text, statusCode, providerCode)) return "quota";
 	if (
 		code === "AI_AUTHENTICATION_FAILED" ||
 		code === "AI_PERMISSION_DENIED" ||
@@ -73,6 +61,6 @@ export function classifyChatError(text: string, details?: ChatErrorClassificatio
 	if (AUTH.test(text)) return "auth";
 	if (RATE_LIMIT.test(text)) return "rate_limit";
 	if (SERVER.test(text)) return "server";
-	if (NETWORK.test(text)) return "network";
+	if (NETWORK.test(text) || /WebSocket (?:closed|stream ended)/i.test(text)) return "network";
 	return "unknown";
 }

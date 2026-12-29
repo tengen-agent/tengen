@@ -5,6 +5,7 @@ export interface CodingAgentSubagentWorkRuntime {
 	clearFinished(): number;
 	list(): readonly CodingAgentSubagentSnapshot[];
 	interrupt(target: string): CodingAgentSubagentSnapshot | undefined;
+	retryFailed(id: string, expectedGeneration: number): void;
 	interruptAll(): readonly CodingAgentSubagentSnapshot[];
 }
 
@@ -16,6 +17,7 @@ export interface CodingAgentBackgroundWorkRuntime {
 	readTasks(): readonly BackgroundCommandSnapshot[];
 	readSubagents(): readonly CodingAgentSubagentSnapshot[];
 	interruptSubagent(target: string): CodingAgentSubagentSnapshot | undefined;
+	resumeSubagentAfterFailure(id: string, expectedGeneration: number): void;
 	/** Unconditional stop: every live subagent and every running background command. */
 	stopAllWork(): number;
 }
@@ -53,6 +55,11 @@ export class CodingAgentBackgroundWorkController implements CodingAgentBackgroun
 
 	interruptSubagent(target: string): CodingAgentSubagentSnapshot | undefined {
 		return this.subagents?.interrupt(target);
+	}
+
+	resumeSubagentAfterFailure(id: string, expectedGeneration: number): void {
+		if (!this.subagents) throw new Error("NOT_RESUMABLE: subagents unavailable");
+		this.subagents.retryFailed(id, expectedGeneration);
 	}
 
 	stopAllWork(): number {

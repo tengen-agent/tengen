@@ -58,7 +58,7 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 	const queue = useInputBarQueueSource(runtimeId);
 	const todoItems = useInputBarTodoSource(runtimeId);
 	const currentScenario = useAtomValue(currentScenarioAtom);
-	const goalMode = useGoalModeModel(props.startNewSessionGoal);
+	const goalMode = useGoalModeModel(props.onSend);
 	const goalVisible =
 		currentScenario === null || currentScenario === "conversation" || currentScenario === "project";
 	const composingGoal = goalVisible && goalMode.composing;
@@ -80,7 +80,7 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 	const handleSend = useCallback(
 		async (overrideText?: string, context?: Parameters<ConnectedInputBarProps["onSend"]>[1]): Promise<void> => {
 			if (composingGoal) {
-				await goalMode.submitDraft(overrideText);
+				await goalMode.submitDraft(overrideText, context);
 				return;
 			}
 			await props.onSend(overrideText, context);
@@ -252,7 +252,7 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 			...(goalVisible ? [{ kind: "conversation-mode" as const, model: conversationModeModel }] : []),
 		],
 		trailingTools: contextUsageModel ? [{ kind: "context-usage", model: contextUsageModel }] : [],
-		sendBehavior: "queueable",
+		sendBehavior: composingGoal ? "direct" : "queueable",
 		labels,
 		actions: {
 			setFocused: trigger.setIsFocused,

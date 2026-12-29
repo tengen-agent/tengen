@@ -31,7 +31,12 @@ import type { SessionInputQueueEntry, SessionInputQueueSnapshot } from "../kerne
 import type { SessionContextState } from "../session-context-state.js";
 import type { SessionExtensionEndpointToken } from "../session-extensions/contracts.js";
 import { ConversationDocumentMutationCoordinator } from "./conversation-document-mutation-coordinator.js";
-import { mapKernelEventToSessionEvents, queueSidecarSnapshot, queueStateView } from "./kernel-session-events.js";
+import {
+	mapKernelEventToSessionEvents,
+	mapKernelPromptOutcome,
+	queueSidecarSnapshot,
+	queueStateView,
+} from "./kernel-session-events.js";
 import { RetryableCleanup } from "./retryable-cleanup.js";
 import type { RuntimeDocumentParticipant, RuntimeDocumentParticipantContext } from "./runtime-document-participant.js";
 import type { RuntimeModelRuntime } from "./runtime-model.js";
@@ -316,9 +321,22 @@ export class RuntimeSession {
 		return this.session.continue();
 	}
 
-	async retry(): Promise<TurnResult> {
+	async retry(target?: "latest-failure"): Promise<TurnResult> {
 		this.assertOpen();
 		if (this.historyMutation || this.contextController?.readState().isCompacting) throw sessionBusyError();
+		if (target === "latest-failure") {
+			// 重开会话后以活动分支为准；失败可能只有 turn.failed，没有 assistant。
+			const history = this.projection.readHistory();
+			const tail = history.filter((entry) => entry.type === "error" || entry.type === "message").at(-1);
+			if (
+				tail?.type !== "error" ||
+				!tail.turnId ||
+				!history.some((entry) => entry.type === "message" && entry.message.role === "user")
+			) {
+				throw new Error("No failed turn to retry on the active branch");
+			}
+			return this.session.retry(tail.turnId);
+		}
 		return this.session.retry();
 	}
 
@@ -611,32 +629,9 @@ export class RuntimeSession {
 			toolController: this.toolController,
 			corePorts: {
 				turnControl: {
-					prompt: async (request) => {
-						const result = await this.prompt(request);
-						if (result.status === "handled") return { status: "handled" as const };
-						if (result.status === "queued") {
-							return { status: "queued" as const, pendingCount: result.pendingCount, queueItemId: result.id };
-						}
-						return {
-							status: result.status,
-							...(result.status === "failed" ? { error: result.error, turnId: result.turnId } : {}),
-							...(result.status === "completed" ? { turnId: result.turnId } : {}),
-							...(result.status === "cancelled" && result.started !== false ? { turnId: result.turnId } : {}),
-						};
-					},
-					promptWhenAvailable: async (request, signal) => {
-						const result = await this.promptWhenAvailable(request, signal);
-						if (result.status === "handled") return { status: "handled" as const };
-						if (result.status === "queued") {
-							return { status: "queued" as const, pendingCount: result.pendingCount, queueItemId: result.id };
-						}
-						return {
-							status: result.status,
-							...(result.status === "failed" ? { error: result.error, turnId: result.turnId } : {}),
-							...(result.status === "completed" ? { turnId: result.turnId } : {}),
-							...(result.status === "cancelled" && result.started !== false ? { turnId: result.turnId } : {}),
-						};
-					},
+					prompt: async (request) => mapKernelPromptOutcome(await this.prompt(request)),
+					promptWhenAvailable: async (request, signal) =>
+						mapKernelPromptOutcome(await this.promptWhenAvailable(request, signal)),
 					queuePromptIfRunning: async (request) => this.queuePromptIfRunning(request),
 					continue: async () => {
 						await this.continue();
@@ -644,6 +639,7 @@ export class RuntimeSession {
 					retry: async () => {
 						await this.retry();
 					},
+					retryWithOutcome: async () => mapKernelPromptOutcome(await this.retry("latest-failure")),
 					readActiveTurnId: () => this.session.activeTurnId,
 					requestStopAtCheckpoint: (turnId) => this.session.requestStopAtCheckpoint(turnId),
 					abort: () => this.abort(),

@@ -20,7 +20,7 @@ export class CodingAgentGoalContinuationSource implements CodingAgentContinuatio
 				content: [
 					{
 						type: "text",
-						text: `[ephemeral:goal] Continue working toward the active goal. Audit what remains, take the next concrete action, and only stop after updating the goal to complete, blocked, or paused when that status is accurate.\n\n<goal_objective>\n${goal.objective}\n</goal_objective>`,
+						text: "Continue working toward the active goal. Check what remains and take the next concrete step.",
 					},
 				],
 				timestamp: this.now(),

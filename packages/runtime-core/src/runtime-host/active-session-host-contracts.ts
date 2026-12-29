@@ -1,5 +1,5 @@
 import type { Message } from "@tengen/ai";
-import type { PromptRequest, SessionEvent } from "../contracts.js";
+import type { PromptRequest, RuntimeTurnPromptOutcome, SessionEvent } from "../contracts.js";
 import type { RuntimeObservationPublisher } from "../observation/index.js";
 import type { SessionExtensionEndpointToken } from "../session-extensions/contracts.js";
 import type { RuntimeSessionExecutionObservation, RuntimeSessionState } from "./session-ports.js";
@@ -13,6 +13,8 @@ export interface RuntimeActiveSession {
 	prompt(request: PromptRequest): Promise<unknown>;
 	continue(): Promise<unknown>;
 	retry(): Promise<unknown>;
+	/** 只恢复当前活动分支末尾的失败；不支持回执的宿主不得以 void 推断成功。 */
+	retryWithOutcome?(): Promise<RuntimeTurnPromptOutcome>;
 	abort(reason?: string): Promise<void>;
 	readState(): RuntimeSessionState;
 	readMessages(): readonly Message[];

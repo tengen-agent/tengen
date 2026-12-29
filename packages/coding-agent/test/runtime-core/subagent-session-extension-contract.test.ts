@@ -11,7 +11,7 @@ import {
 
 describe("Coding Agent Subagent session extension contract", () => {
 	it("validates and copies product snapshots at the host boundary", () => {
-		const snapshots = [snapshot()];
+		const snapshots = [{ ...snapshot(), retryAttempt: 2 }];
 		const parsed = readCodingAgentSubagentsObservation(extensionEvent(CODING_AGENT_SUBAGENTS_OBSERVATION, snapshots));
 
 		expect(parsed).toEqual(snapshots);
@@ -28,6 +28,9 @@ describe("Coding Agent Subagent session extension contract", () => {
 		if (envelope.type !== "session.extension") throw new Error("Expected extension event");
 		const malformed: SessionEvent = { ...envelope, payload: [{ ...snapshot(), status: "unknown" }] };
 		expect(readCodingAgentSubagentsObservation(malformed)).toBeUndefined();
+		expect(
+			readCodingAgentSubagentsObservation({ ...envelope, payload: [{ ...snapshot(), retryAttempt: 0 }] }),
+		).toBeUndefined();
 	});
 
 	it("accepts both linked and legacy snapshots", () => {

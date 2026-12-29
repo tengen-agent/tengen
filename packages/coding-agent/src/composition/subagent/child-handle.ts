@@ -49,6 +49,14 @@ export function createCodingAgentSubagentChildHandle(
 			}
 			return { status: "completed" };
 		},
+		retry: async (): Promise<SubagentPromptOutcome> => {
+			if (!options.session.retryWithOutcome) throw new Error("NOT_RESUMABLE: missing retry receipt");
+			start = options.session.readMessages().length;
+			const outcome = await options.session.retryWithOutcome();
+			if (outcome.status === "failed") return { status: "failed", error: outcome.error };
+			if (outcome.status === "completed" || outcome.status === "cancelled") return { status: outcome.status };
+			throw new Error(`Unexpected subagent retry outcome: ${outcome.status}`);
+		},
 		sendMessage: async (text) => {
 			options.appendContext([contextRecord("subagent-message", text)]);
 		},
@@ -72,6 +80,8 @@ export function createCodingAgentSubagentChildHandle(
 		},
 		subscribe: (listener) =>
 			options.session.subscribe((event) => {
+				if (event.type === "retry.start") return listener({ type: event.type, attempt: event.attempt });
+				if (event.type === "retry.end") return listener({ type: event.type });
 				if (event.type !== "session.lifecycle") return;
 				if (event.phase === "agent_start") listener({ type: "agent_start" });
 				if (event.phase === "agent_end" || event.phase === "aborted") {

@@ -52,6 +52,12 @@ describe("createSessionApi trace propagation", () => {
 		const ipc = { invoke: async (...args: unknown[]) => args } as unknown as IpcRenderer;
 		const session = createSessionApi(ipc).session;
 
+		await expect(session.resumeSubagentAfterFailure("session-1", "child-2", 3)).resolves.toEqual([
+			"tengen:session:subagent-resume-after-failure",
+			"session-1",
+			"child-2",
+			3,
+		]);
 		await expect(session.resumeAfterFailure("session-1")).resolves.toEqual([
 			"tengen:session:resume-after-failure",
 			"session-1",
@@ -103,14 +109,15 @@ describe("createSessionApi trace propagation", () => {
 		const session = createSessionApi(ipc).session;
 
 		await session.getGoalState("session-1");
-		await session.startGoal("session-1", "Ship");
+		const request = { text: "Ship", messageId: "user-1", modelKey: "test/model", reasoning: "high" };
+		await session.startGoal("session-1", request);
 		await session.pauseGoal("session-1", "goal-1");
 		await session.resumeGoal("session-1", "goal-1");
 		await session.clearGoal("session-1", "goal-1");
 
 		expect(invoke.mock.calls).toEqual([
 			["tengen:session:goal-get-state", "session-1"],
-			["tengen:session:goal-start", "session-1", "Ship"],
+			["tengen:session:goal-start", "session-1", request],
 			["tengen:session:goal-pause", "session-1", "goal-1"],
 			["tengen:session:goal-resume", "session-1", "goal-1"],
 			["tengen:session:goal-clear", "session-1", "goal-1"],

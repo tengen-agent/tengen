@@ -1,9 +1,17 @@
-import type { CodingAgentGoalState } from "@tengen/coding-agent/session-extensions";
+import { goalStateBySessionAtom } from "@shared/store/atoms";
+import type { getDefaultStore } from "jotai";
 
-export interface StartedSessionGoal {
-	readonly sessionId: string;
-	readonly state: CodingAgentGoalState;
+/** 仅观察提交所在会话。命令可能等到整轮结束才返回，事件中的新状态（包括清除）优先。 */
+export function watchGoalChange(
+	store: ReturnType<typeof getDefaultStore>,
+	runtimeId: string,
+	onChanged: () => void,
+): () => void {
+	const before = store.get(goalStateBySessionAtom)[runtimeId];
+	const dispose = store.sub(goalStateBySessionAtom, () => {
+		if (store.get(goalStateBySessionAtom)[runtimeId] === before) return;
+		dispose();
+		onChanged();
+	});
+	return dispose;
 }
-
-/** 新会话页负责把主输入框的目标发送意图物化成 Session；已有会话直接调用 Runtime。 */
-export type StartNewSessionGoal = (objective: string) => Promise<StartedSessionGoal | null>;

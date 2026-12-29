@@ -1,11 +1,32 @@
 import type { Message, TextContent } from "@tengen/ai";
-import type { QueueChangedEvent, SessionEvent } from "../contracts.js";
+import type { QueueChangedEvent, RuntimeTurnPromptOutcome, SessionEvent } from "../contracts.js";
 import { runtimeError } from "../errors.js";
 import type { RuntimeFailure } from "../failure-contract.js";
 import { runtimeFailureFromAIErrorDetails } from "../failure-projection.js";
-import type { KernelEvent, QueueChangedKernelEvent, QueuedSessionInput } from "../kernel/contracts.js";
+import type {
+	KernelEvent,
+	QueueChangedKernelEvent,
+	QueuedSessionInput,
+	SessionSendResult,
+} from "../kernel/contracts.js";
 import type { RuntimeSessionObservationEvent } from "../session-observation.js";
 import { baseSessionEvent, mapRuntimeSessionObservationEvent } from "./session-events.js";
+
+/** 装配重试策略前后使用同一回执语义；取消发生在写入之前时不存在持久化 Turn。 */
+export function mapKernelPromptOutcome(result: SessionSendResult): RuntimeTurnPromptOutcome {
+	switch (result.status) {
+		case "queued":
+			return { status: "queued", pendingCount: result.pendingCount, queueItemId: result.id };
+		case "handled":
+			return { status: "handled" };
+		case "cancelled":
+			return { status: "cancelled", ...(result.started !== false ? { turnId: result.turnId } : {}) };
+		case "failed":
+			return { status: "failed", turnId: result.turnId, error: result.error };
+		case "completed":
+			return { status: "completed", turnId: result.turnId };
+	}
+}
 
 /** 将 Kernel EventSink 事件适配为宿主 SessionEvent。 */
 export function mapKernelEventToSessionEvents(event: KernelEvent): SessionEvent[] {
@@ -41,6 +62,8 @@ export function mapKernelEventToSessionEvents(event: KernelEvent): SessionEvent[
 	}
 
 	if (event.type === "message.appended") {
+		// 与历史投影一致：内部续跑参与模型执行和持久化，不作为用户发言发布或回放。
+		if (event.message.role === "user" && event.origin?.kind === "continuation") return [];
 		const committed: SessionEvent[] = event.messageId
 			? [
 					{

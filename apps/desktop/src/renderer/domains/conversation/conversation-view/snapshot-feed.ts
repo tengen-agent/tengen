@@ -3,7 +3,7 @@ import type { ChatConversationItem } from "@shared/store/chat-atoms";
 import type { ActivityWorkspace } from "@shared/workspace/activity-workspace";
 import { atom, useStore } from "jotai";
 import { useLayoutEffect, useMemo } from "react";
-import { type ConversationFeed, createConversationFeed } from "./feed";
+import { type ConversationFeed, createConversationFeed, type FailureRecoveryCapability } from "./feed";
 
 export interface SnapshotConversationFeedInput {
 	/** Scope of view state and the list identity, e.g. a transcript path or a Team feed key. */
@@ -14,11 +14,12 @@ export interface SnapshotConversationFeedInput {
 	readonly participants?: readonly ConversationParticipantViewModel[];
 	readonly pendingLabel?: string;
 	readonly openTeamMember?: (memberId: string) => void;
+	readonly failureRecovery?: FailureRecoveryCapability;
 }
 
 /**
  * A feed over messages the caller already holds (a transcript read from disk, a
- * Team timeline). It offers no session commands; a new message array replaces
+ * Team timeline). It has no implicit session commands; a new message array replaces
  * the feed's items while the feed object itself stays the same.
  */
 export function useSnapshotConversationFeed({
@@ -29,6 +30,7 @@ export function useSnapshotConversationFeed({
 	participants,
 	pendingLabel,
 	openTeamMember,
+	failureRecovery,
 }: SnapshotConversationFeedInput): ConversationFeed {
 	const store = useStore();
 	// The feed must stay one object for the life of a list: rows read it from context, so a
@@ -54,8 +56,11 @@ export function useSnapshotConversationFeed({
 				workspace,
 				...(participants ? { participants } : {}),
 				...(pendingLabel ? { pendingLabel } : {}),
-				capabilities: openTeamMember ? { openTeamMember } : {},
+				capabilities: {
+					...(openTeamMember ? { openTeamMember } : {}),
+					...(failureRecovery ? { failureRecovery } : {}),
+				},
 			}),
-		[key, items, streaming, workspace, participants, pendingLabel, openTeamMember],
+		[key, items, streaming, workspace, participants, pendingLabel, openTeamMember, failureRecovery],
 	);
 }

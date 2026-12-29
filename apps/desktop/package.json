@@ -1,6 +1,6 @@
 {
 	"name": "@tengen/desktop",
-	"version": "0.1.13",
+	"version": "0.1.14",
 	"description": "Tengen Desktop App",
 	"author": "Tengen",
 	"desktopName": "tengen.desktop",

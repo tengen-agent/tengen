@@ -243,8 +243,8 @@ export interface DesktopSessionApi {
 	setPermissionMode(sessionId: string, permissionMode: CodingAgentPermissionMode): Promise<CodingAgentPlanModeState>;
 	/** 目标模式：读取当前会话目标；没有目标时返回 null。 */
 	getGoalState(sessionId: string): Promise<CodingAgentGoalSnapshot>;
-	/** 创建目标并在会话空闲时立即开始执行。 */
-	startGoal(sessionId: string, objective: string): Promise<CodingAgentGoalState>;
+	/** 以真实用户消息启动目标；目标状态由会话事件同步，回执与普通发送一致。 */
+	startGoal(sessionId: string, request: PromptRequest): Promise<RuntimeTurnPromptOutcome>;
 	/** 先暂停目标状态，再中断当前执行，避免自然停止竞态继续续跑。 */
 	pauseGoal(sessionId: string, goalId: string): Promise<CodingAgentGoalState>;
 	resumeGoal(sessionId: string, goalId: string): Promise<CodingAgentGoalState>;
@@ -279,6 +279,7 @@ export interface DesktopSessionApi {
 	killBackgroundTask(sessionId: string, taskId: string): Promise<boolean>;
 	/** 中断运行中的子代理（explorer 等）。 */
 	interruptSubagent(sessionId: string, target: string): Promise<boolean>;
+	resumeSubagentAfterFailure(sessionId: string, id: string, expectedGeneration: number): Promise<void>;
 	getSessionPath(sessionId: string): Promise<string | undefined>;
 	updateSettings(sessionId: string, partialSettings: SettingsPatch): Promise<void>;
 	setExecutionMode(sessionId: string, mode: SessionExecutionMode): Promise<void>;

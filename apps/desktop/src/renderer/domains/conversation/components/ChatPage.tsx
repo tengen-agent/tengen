@@ -9,15 +9,7 @@ export function ChatPage(): JSX.Element | null {
 	// 会话打开/发送只在 RootLayout 挂一份 useSessionManager；这里走模块级 ref，
 	// 避免 ChatPage 再挂一份实例把 send/abort 身份搅乱。
 	const handleSend = useCallback(async (overrideText?: string, context?: SendInteractionContext) => {
-		await readSessionManagerFn(sendMessageFnRef, "sendMessage")?.(
-			overrideText,
-			context
-				? {
-						interactionId: context.interactionId,
-						streamingBehavior: context.streamingBehavior,
-					}
-				: undefined,
-		);
+		await readSessionManagerFn(sendMessageFnRef, "sendMessage")?.(overrideText, context);
 	}, []);
 	const handleAbort = useCallback(async () => {
 		await readSessionManagerFn(abortMessageFnRef, "abortMessage")?.();

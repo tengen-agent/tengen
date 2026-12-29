@@ -586,7 +586,11 @@ const response = await complete(model, context, { maxRetries: 2 });
 
 `event.failure` carries structured diagnostics when available. Keep `AI_TRANSPORT_FAILED` for existing route policies: use `statusCode` and `faultLocation` to distinguish gateway failures (502/504), service failures (other 5xx), network failures, and explicit upstream signals without a status. A 502 is not proof of a timeout or protocol mismatch. `phase` describes the client boundary, not a gateway's internal operation.
 
-Built-in streaming adapters report `api`, `transport` (when observed), `durationMs`, and `firstEventMs` (only after a validated event) on request failures. Timing starts at SDK invocation and may include SDK retries; a WebSocket fallback starts a new SSE measurement. `retryable` is not an attempt counter. A statusless `upstream_timeout` can be transient; `upstream_protocol_error` alone is ambiguous. Partial output, including tool calls, prevents automatic replay. Do not share raw provider messages, headers, or body previews as redacted diagnostics.
+Built-in streaming adapters report `api`, `transport` (when observed), `durationMs`, and `firstEventMs` (only after a validated event) on request failures. Timing starts at SDK invocation and may include SDK retries; a WebSocket fallback starts a new SSE measurement. Do not share raw provider messages, headers, or body previews as redacted diagnostics.
+
+`retryable` means eligible for bounded **session recovery**, not an attempt count or permission to resend a payload. Remote HTTP errors, unknown statusless failures, and interrupted streams (even with partial text, reasoning, or tool calls) are eligible by default. The host must exclude the failed reply from the next model request and never execute unfinished tool calls. After sending a WebSocket request, the transport will not switch to SSE to replay it.
+
+`isProviderBillingFailure` from `@tengen/ai/protocol` identifies explicit depleted balances or quotas; neither HTTP 402 alone nor a per-minute limit is enough. Cancellation, local configuration or validation failures, context overflow, and explicit non-retryable errors retain their separate handling.
 
 When a request ends with an error (including aborts and tool call validation errors), the streaming API emits an error event:
 

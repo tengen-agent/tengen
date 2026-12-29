@@ -233,6 +233,26 @@ export class CodingAgentSubagentRuntime
 		return this.project(this.coordinator.list()).filter((s) => !this.hidden.has(s.id));
 	}
 
+	retryFailed(id: string, expectedGeneration: number): void {
+		const task = this.coordinator.get(id);
+		if (
+			!task ||
+			task.id !== id ||
+			task.status !== "failed" ||
+			task.generation !== expectedGeneration ||
+			this.hidden.has(id)
+		) {
+			throw new Error("STALE_SUBAGENT_FAILURE");
+		}
+		if (this.managed) {
+			// 恢复旧任务时由原授权重建职责，不借用当前父会话的工具或模型权限。
+			this.managed.require(id, task.agentType);
+			const { limit, maxQueued } = this.managed.catalog();
+			this.coordinator.setMaxConcurrent(limit, maxQueued);
+		}
+		this.coordinator.retryFailed(id, expectedGeneration);
+	}
+
 	interrupt(target: string): CodingAgentSubagentSnapshot | undefined {
 		if (!this.coordinator.get(target)) return undefined;
 		return this.todoProjection.project(this.coordinator.interrupt(target));
@@ -312,8 +332,15 @@ export class CodingAgentSubagentRuntime
 // 复用活跃会话的排队任务不会再经过 factory.reopen，真正开始前再次检查撤权。
 function guardChild(handle: SubagentChildHandle, managed: ManagedDispatch, type: string): SubagentChildHandle {
 	const prompt = handle.prompt.bind(handle);
+	const retry = handle.retry?.bind(handle);
 	return {
 		...handle,
+		retry: retry
+			? () => {
+					managed.require(handle.sessionId, type);
+					return retry();
+				}
+			: undefined,
 		prompt: (text) => {
 			managed.require(handle.sessionId, type);
 			return prompt(text);

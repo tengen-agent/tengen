@@ -98,11 +98,7 @@ async function acquire(options: ConnectionOptions) {
 function handshakeError(error: Error) {
 	// ws 在 HTTP Upgrade 被拒时只通过 Error.message 返回 HTTP 状态。
 	const status = /(?:server response|status(?: code)?|HTTP)\D{0,3}([1-5]\d{2})\b/i.exec(error.message)?.[1];
-	const code = status ? Number(status) : undefined;
-	return Object.assign(error, {
-		status: code,
-		retryable: code === undefined || code >= 500 || code === 408 || code === 429,
-	});
+	return Object.assign(error, { status: status ? Number(status) : undefined });
 }
 
 /** 返回 false 仅表示尚未发送请求且可以安全地重新选择 SSE。 */
@@ -149,16 +145,13 @@ export async function runResponsesWebSocket(
 				case "error":
 					if (!sent) throw handshakeError(frame.error);
 					throw Object.assign(frame.error, {
-						retryable: false,
 						status: frame.error.error && "status" in frame.error.error ? frame.error.error.status : undefined,
 					});
 				case "close":
-					throw Object.assign(new Error(`WebSocket closed ${frame.code} before terminal response`), {
-						retryable: !sent,
-					});
+					throw new Error(`WebSocket closed ${frame.code} before terminal response`);
 			}
 		}
-		throw Object.assign(new Error("WebSocket stream ended before terminal response"), { retryable: !sent });
+		throw new Error("WebSocket stream ended before terminal response");
 	}
 	try {
 		signal?.throwIfAborted();
@@ -166,6 +159,7 @@ export async function runResponsesWebSocket(
 		completed = true;
 		return true;
 	} catch (error) {
+		// sent 仅限制本次调用切换 SSE；失败后的会话级重试由上层协调。
 		if (signal?.aborted || sent || !allowFallback) throw error;
 		const status = error instanceof Error && "status" in error ? error.status : undefined;
 		if (typeof status === "number" && status < 500 && ![400, 404, 405, 408, 426].includes(status)) throw error;

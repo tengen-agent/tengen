@@ -22,7 +22,8 @@ const task = Type.Object(
 		thinking_level: Type.Optional(text),
 		scope: Type.Optional(
 			Type.String({
-				description: "Relative write path; required for each writable task when several write concurrently.",
+				description:
+					"Relative write path. Omit for read-only types. When a batch has 2+ tasks whose type has needs_scope_in_parallel (see list_types), each of them needs a non-overlapping scope.",
 			}),
 		),
 		todos: Type.Optional(Type.Array(text, { minItems: 1 })),

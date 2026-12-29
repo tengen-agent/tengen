@@ -13,7 +13,10 @@ import { evaluatePlanModeToolCall } from "../../src/features/plan-mode/plan-mode
 import { defaultSubagentSettings } from "../../src/runtime-contracts/subagent-catalog.js";
 
 const model = { id: "default", provider: "fake", reasoning: false } as NonNullable<SessionConfig["model"]>;
-function createFixture(createChild?: (id: string) => SubagentChildHandle) {
+function createFixture(
+	createChild?: (id: string) => SubagentChildHandle,
+	reopen?: (id: string) => SubagentChildHandle,
+) {
 	const settings = defaultSubagentSettings();
 	settings.maxConcurrent = 1;
 	const entries: RuntimeCustomEntryInput[] = [];
@@ -64,7 +67,7 @@ function createFixture(createChild?: (id: string) => SubagentChildHandle) {
 				expect(type.profile.selectedModel?.provider).toBe("fake");
 				return (createChild ?? child)(req.reservedId!);
 			},
-			reopenChild: async (s) => child(s.id),
+			reopenChild: async (s) => (reopen ?? child)(s.id),
 		});
 		const doc: ConversationDocument = {
 			identity: { sessionId: "parent", createdAt: 1 },
@@ -108,10 +111,15 @@ function createFixture(createChild?: (id: string) => SubagentChildHandle) {
 	};
 }
 const task = { type: "reviewer", name: "核查", summary: "检查调用链", prompt: "检查调用链并报告" };
-function sessionChild(id: string, run: (text: string, end: () => void) => Promise<unknown>) {
+function sessionChild(
+	id: string,
+	run: (text: string, end: () => void) => Promise<unknown>,
+	retryWithOutcome?: RuntimeActiveSession["retryWithOutcome"],
+) {
 	const listeners = new Set<(event: SessionEvent) => void>();
 	const session = {
 		sessionId: id,
+		retryWithOutcome,
 		subscribe(listener: (event: SessionEvent) => void) {
 			listeners.add(listener);
 			return () => listeners.delete(listener);
@@ -136,6 +144,59 @@ function sessionChild(id: string, run: (text: string, end: () => void) => Promis
 }
 
 describe("subagent_master", () => {
+	it("重开父会话后恢复原失败任务，沿用权限，不向子代理追加消息", async () => {
+		const failed = {
+			status: "failed" as const,
+			error: {
+				code: "AI_TRANSPORT_FAILED",
+				message: "gateway failure",
+				retryable: true,
+				origin: "provider" as const,
+			},
+		};
+		const prompts: string[] = [];
+		const run = async (text: string) => {
+			prompts.push(text);
+			return failed;
+		};
+		let attempts = 0;
+		const { start, settings } = createFixture(
+			(id) => sessionChild(id, run),
+			(id) =>
+				sessionChild(id, run, async () => {
+					attempts++;
+					return attempts === 1 ? failed : { status: "completed" };
+				}),
+		);
+		const parent = await start();
+		await parent.call("dispatch", { tasks: [task] });
+		await vi.waitFor(() => expect(parent.runtime.list()[0].status).toBe("failed"));
+		const { id, generation } = parent.runtime.list()[0];
+		await parent.runtime.dispose();
+		const { runtime } = await start();
+		try {
+			expect(() => runtime.retryFailed(id, generation + 1)).toThrow("STALE");
+			settings.overrides.reviewer = { enabled: false };
+			expect(() => runtime.retryFailed(id, generation)).toThrow("TYPE_DISABLED");
+			delete settings.overrides.reviewer;
+			runtime.retryFailed(id, generation);
+			await vi.waitFor(() =>
+				expect(runtime.list()[0]).toMatchObject({
+					id,
+					status: "failed",
+					generation: 2,
+					errorCode: failed.error.code,
+				}),
+			);
+			expect(() => runtime.retryFailed(id, generation)).toThrow("STALE");
+			runtime.retryFailed(id, 2);
+			await vi.waitFor(() => expect(runtime.list()[0]).toMatchObject({ id, status: "completed", generation: 3 }));
+			expect(prompts).toEqual([task.prompt]);
+			expect(attempts).toBe(2);
+		} finally {
+			await runtime.dispose();
+		}
+	});
 	it("结束信号先到时仍等首轮回执，续做只启动一次", async () => {
 		let release!: () => void;
 		const receipt = new Promise<void>((resolve) => {
@@ -327,6 +388,60 @@ describe("subagent_master", () => {
 		expect((await call("result", { id, round: 1, offset: 16998, limit: 2 })).content).toEqual([
 			{ type: "text", text: "xx" },
 		]);
+		await runtime.dispose();
+	});
+	it("继承 MCP 的只读职责可直接并行派发，也不与写入任务争用范围", async () => {
+		const { start, settings } = createFixture();
+		settings.overrides.explorer = { mcp: { mode: "inherit" } };
+		const { runtime, call } = await start();
+		const explore = { ...task, type: "explorer" };
+		await call("dispatch", {
+			tasks: [
+				{ ...explore, name: "甲" },
+				{ ...explore, name: "乙" },
+			],
+		});
+		await call("dispatch", {
+			tasks: [
+				{ ...explore, name: "丙", scope: "packages" },
+				{ ...task, type: "implementer", name: "丁", scope: "packages/a" },
+			],
+		});
+		expect(runtime.list().map((s) => s.alias)).toEqual(["甲", "乙", "丙", "丁"]);
+		await runtime.dispose();
+	});
+	it("list_types 标明哪些职责并行时需要写入范围", async () => {
+		const { start, settings } = createFixture();
+		settings.overrides.explorer = { mcp: { mode: "inherit" } };
+		const { runtime, call } = await start();
+		expect((await call("list_types")).details).toMatchObject([
+			{ type: "explorer", capabilities: { needs_scope_in_parallel: false } },
+			{ type: "reviewer", capabilities: { needs_scope_in_parallel: false } },
+			{ type: "implementer", capabilities: { needs_scope_in_parallel: true } },
+			{ type: "tester" },
+			{ type: "ui-designer", capabilities: { needs_scope_in_parallel: true } },
+		]);
+		await runtime.dispose();
+	});
+	it("并行写入缺少范围或范围重叠时指明任务，并整批拒收", async () => {
+		const { start } = createFixture();
+		const { runtime, call } = await start();
+		const write = (name: string, scope?: string) => ({
+			...task,
+			type: "implementer",
+			name,
+			...(scope ? { scope } : {}),
+		});
+		await expect(
+			call("dispatch", { tasks: [task, write("甲", "packages/a"), write("乙"), write("丙")] }),
+		).rejects.toThrow(/tasks\[2\] \(implementer: edit\), tasks\[3\] \(implementer: edit\).*scope/);
+		await expect(
+			call("dispatch", { tasks: [task, write("甲", "packages/a/src"), write("乙", "packages/a")] }),
+		).rejects.toThrow(/tasks\[1\] "packages\/a\/src".*tasks\[2\] "packages\/a"/);
+		expect(runtime.list()).toEqual([]);
+		await call("dispatch", { tasks: [write("甲")] });
+		await call("dispatch", { tasks: [write("乙", "packages/a"), write("丙", "packages/ab")] });
+		expect(runtime.list()).toHaveLength(3);
 		await runtime.dispose();
 	});
 	it("拒绝未知动作、冒用名称、越权模型、混合写入批次且不产生任何任务", async () => {

@@ -305,8 +305,8 @@ describe("Agent non-RPC CLI compatibility", () => {
 		const observation = await runPrintContract(async () => {
 			const server = await startOpenAiResponsesTestServer(() => ({
 				kind: "http-error",
-				status: 401,
-				body: "invalid provider credential",
+				status: 402,
+				body: "insufficient balance",
 			}));
 			const fixture = await createAgentRpcFixture({ baseUrl: server.baseUrl });
 			await writeFile(
@@ -315,7 +315,7 @@ describe("Agent non-RPC CLI compatibility", () => {
 				"utf8",
 			);
 			try {
-				const result = await runAgentCli(fixture, ["--mode", "json", "do not retry authentication failures"]);
+				const result = await runAgentCli(fixture, ["--mode", "json", "do not retry depleted balances"]);
 				return {
 					code: result.code,
 					requestCount: server.requests.length,
@@ -332,7 +332,7 @@ describe("Agent non-RPC CLI compatibility", () => {
 		expect(observation).toEqual(legacyRuntimeContract.print.nonRetryableProviderFailure);
 	}, 60_000);
 
-	it("keeps text Print Provider failure exit status compatible with the frozen historical contract", async () => {
+	it("bounds session recovery for remote authentication failures", async () => {
 		const observation = await runPrintContract(async () => {
 			const server = await startOpenAiResponsesTestServer(() => ({
 				kind: "http-error",
@@ -340,8 +340,39 @@ describe("Agent non-RPC CLI compatibility", () => {
 				body: "invalid provider credential",
 			}));
 			const fixture = await createAgentRpcFixture({ baseUrl: server.baseUrl });
+			await writeFile(
+				join(fixture.agentDir, "settings.json"),
+				JSON.stringify({ retry: { enabled: true, maxRetries: 1, baseDelayMs: 0 } }),
+				"utf8",
+			);
 			try {
-				const result = await runAgentCli(fixture, ["--print", "report authentication failure"]);
+				const result = await runAgentCli(fixture, ["--mode", "json", "retry remote authentication failures once"]);
+				return {
+					code: result.code,
+					requestCount: server.requests.length,
+					retryFrameCount: readFrames(result.stdout).filter(
+						(frame) => frame.type === "auto_retry_start" || frame.type === "auto_retry_end",
+					).length,
+					fallback: result.stderr.includes("fallback="),
+				};
+			} finally {
+				await fixture.dispose();
+				await server.dispose();
+			}
+		});
+		expect(observation).toEqual({ code: 0, requestCount: 2, retryFrameCount: 2, fallback: false });
+	}, 60_000);
+
+	it("keeps text Print Provider failure exit status compatible with the frozen historical contract", async () => {
+		const observation = await runPrintContract(async () => {
+			const server = await startOpenAiResponsesTestServer(() => ({
+				kind: "http-error",
+				status: 402,
+				body: "insufficient balance",
+			}));
+			const fixture = await createAgentRpcFixture({ baseUrl: server.baseUrl });
+			try {
+				const result = await runAgentCli(fixture, ["--print", "report depleted balance"]);
 				return { code: result.code, requestCount: server.requests.length };
 			} finally {
 				await fixture.dispose();

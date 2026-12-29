@@ -31,10 +31,10 @@ describe.each([
 			expect(normalize(error, model)).toBe(error);
 		}
 	});
-	it("keeps authentication failures non-retryable", () => {
+	it("preserves remote HTTP authentication diagnostics while allowing session recovery", () => {
 		expect(normalize(Object.assign(new Error("unauthorized"), { status: 401 }), model)).toMatchObject({
 			code: "AI_AUTHENTICATION_FAILED",
-			retryable: false,
+			retryable: true,
 		});
 	});
 });

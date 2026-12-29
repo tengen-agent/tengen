@@ -1278,6 +1278,8 @@
 		"loadFailed": "Could not load the subagent transcript",
 		"retry": "Retry",
 		"stopFailed": "Could not stop the subagent. Try again.",
+		"retrying": "Retrying automatically (attempt {{attempt}})",
+		"resumeFailed": "Could not resume the subagent. Please try again.",
 		"back": "Back to parent session",
 		"open": "View messages from subagent {{name}}",
 		"viewerSubtitle": "Subagent messages (read only)",

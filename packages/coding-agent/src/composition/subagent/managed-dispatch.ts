@@ -3,7 +3,14 @@ import { type SubagentTypeDefinition, SubagentTypeRegistry } from "@tengen/runti
 import type { CodingAgentSubagentSnapshot, CodingAgentWorkflowDispatchRequest } from "../../runtime-contracts/index.js";
 import { resolveSubagentDefinitions, type SubagentDefinition } from "../../runtime-contracts/subagent-catalog.js";
 import type { CodingAgentSubagentProfile } from "../contracts/index.js";
-import { choicesFor, compileRole, type ManagedSubagentSource, modelKey, selectModel } from "./managed-policy.js";
+import {
+	choicesFor,
+	compileRole,
+	type ManagedSubagentSource,
+	modelKey,
+	scopedWriteTools,
+	selectModel,
+} from "./managed-policy.js";
 import { managedTaskContext, writeScopeSchema } from "./managed-task-context.js";
 import type { DispatchItem } from "./master-tool.js";
 
@@ -30,9 +37,28 @@ function parseWriteScope(scope: string | undefined) {
 	if (!parsed.success) throw new Error("Expected a relative scope path");
 	return parsed.data;
 }
-function writes(role: Role) {
-	const p = role.profile;
-	return p.workspacePolicy?.mode === "isolated";
+/** 同批有多个写入任务时，每项都要声明互不重叠的范围；报错指明任务，便于模型一次改对。 */
+function assertWriteScopes(plans: readonly { compiled: Role; grant: SubagentGrant }[]) {
+	const writers = plans.flatMap(({ compiled, grant }, index) => {
+		const tools = scopedWriteTools(compiled);
+		return tools.length ? [{ index, type: compiled.id, tools, scope: grant.writeScope }] : [];
+	});
+	if (writers.length < 2) return;
+	const missing = writers.filter((w) => !w.scope);
+	if (missing.length) {
+		const tasks = missing.map((w) => `tasks[${w.index}] (${w.type}: ${w.tools.join(", ")})`).join(", ");
+		throw new Error(
+			`${tasks}: scope is required because this batch has several tasks with write-capable tools. Set a non-overlapping relative path for each.`,
+		);
+	}
+	const scopes = writers.map((w) => ({ ...w, key: `${canonical(w.scope ?? "")}/` }));
+	for (const [i, a] of scopes.entries()) {
+		const b = scopes.slice(i + 1).find((other) => a.key.startsWith(other.key) || other.key.startsWith(a.key));
+		if (b)
+			throw new Error(
+				`Overlapping write scopes: tasks[${a.index}] "${a.scope}" and tasks[${b.index}] "${b.scope}". Use disjoint paths or dispatch them separately.`,
+			);
+	}
 }
 function policy(role: Role, source: ManagedSubagentSource) {
 	const { systemPromptAddon: _, ...profile } = role.profile;
@@ -89,7 +115,8 @@ export class ManagedDispatch {
 				default_level: c.defaultLevel,
 			}));
 			if (!models.length) return [];
-			const effective = compileRole(role, this.source).profile;
+			const compiled = compileRole(role, this.source);
+			const effective = compiled.profile;
 			return [
 				{
 					type: role.id,
@@ -104,6 +131,7 @@ export class ManagedDispatch {
 						skills: effective.skillPolicy,
 						mcp: effective.mcpPolicy,
 						todo: effective.todoPolicy?.mode === "enabled",
+						needs_scope_in_parallel: scopedWriteTools(compiled).length > 0,
 					},
 				},
 			];
@@ -156,15 +184,7 @@ export class ManagedDispatch {
 				throw new Error(`tasks[${index}]: ${error instanceof Error ? error.message : "invalid task"}`);
 			}
 		});
-		const writable = plans.filter((plan) => writes(plan.compiled));
-		if (writable.length > 1) {
-			const scopes = writable.map(({ grant }) => {
-				if (!grant.writeScope) throw new Error("Each writable task needs a relative scope path");
-				return `${canonical(grant.writeScope)}/`;
-			});
-			if (scopes.some((a, i) => scopes.some((b, j) => i !== j && a.startsWith(b))))
-				throw new Error("Overlapping write scopes");
-		}
+		assertWriteScopes(plans);
 		const history = plans.some((p) => p.role.context === "full") ? [...(await this.readHistory())] : undefined;
 		const batchId = items.length > 1 ? this.createId() : undefined;
 		const requests = plans.map(

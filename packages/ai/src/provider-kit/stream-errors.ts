@@ -42,7 +42,13 @@ export class ProviderStreamDiagnostics {
 	}
 
 	failure(error: AIError, output: AssistantMessage): AIError {
-		if (this.startTime === undefined || error.code === "AI_ABORTED") return error;
+		if (error.code === "AI_ABORTED") return error;
+		// 在调用 SDK 前失败的是本地参数或配置，不能当作无状态码的网关错误。
+		if (this.startTime === undefined) {
+			return error.retryable
+				? new AIError(error.code, error.message, { ...error, cause: error, retryable: false })
+				: error;
+		}
 		const options: AIErrorOptions = {
 			...error,
 			cause: error,
@@ -56,8 +62,9 @@ export class ProviderStreamDiagnostics {
 					: this.streaming || error instanceof AIStreamProtocolError
 						? "stream"
 						: (error.phase ?? "request"),
-			// 已有部分输出或工具调用时，不能因瞬时错误而重放整轮。
-			retryable: output.content.length === 0 && error.retryable,
+			// 会话恢复会剔除失败回复；部分内容与未执行的工具调用不是传输层重放授权。
+			retryable:
+				error.retryable || error instanceof AIStreamProtocolError || error.code === "AI_RESPONSE_VALIDATION_FAILED",
 		};
 		if (error instanceof EmptyProviderStreamError) return new EmptyProviderStreamError(error, options);
 		if (error instanceof AIStreamProtocolError) return new AIStreamProtocolError(error.message, options);

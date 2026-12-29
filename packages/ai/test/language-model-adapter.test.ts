@@ -112,10 +112,12 @@ describe("adaptApiProvider", () => {
 	});
 
 	it.each([
-		["401 unauthorized", "AI_AUTHENTICATION_FAILED", false],
-		["403 forbidden", "AI_PERMISSION_DENIED", false],
+		["401 unauthorized", "AI_AUTHENTICATION_FAILED", true],
+		["403 forbidden", "AI_PERMISSION_DENIED", true],
+		["402 payment required", "AI_TRANSPORT_FAILED", true],
+		["429 余额不足", "AI_BILLING_REQUIRED", false],
 		["429 too many requests", "AI_RATE_LIMITED", true],
-		["400 invalid request", "AI_INVALID_REQUEST", false],
+		["400 invalid request", "AI_INVALID_REQUEST", true],
 		["503 unavailable", "AI_TRANSPORT_FAILED", true],
 	] as const)("classifies legacy HTTP errors: %s", async (errorMessage, code, retryable) => {
 		const result = message("error", errorMessage);

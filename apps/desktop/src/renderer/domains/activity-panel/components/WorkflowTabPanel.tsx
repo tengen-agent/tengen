@@ -1,3 +1,4 @@
+import { SubagentResumeButton } from "@domains/conversation/components/SubagentResumeButton";
 import { TranscriptConversation } from "@domains/conversation/components/TranscriptConversation";
 import { Button } from "@shared/components/ui/button";
 import { subagentName } from "@shared/lib/subagent-presentation";
@@ -14,7 +15,8 @@ export function WorkflowTabPanel(): JSX.Element {
 	const { t } = useTranslation("chat");
 	const navigate = useNavigate();
 	const todoLabels = useTodoLabels();
-	const { selected, transcript, ...model } = useWorkflowTabPanelModel();
+	const { selected, selectedRuntimeId, transcript, ...model } = useWorkflowTabPanelModel();
+	const subagent = selected && selectedRuntimeId ? { runtimeId: selectedRuntimeId, task: selected } : undefined;
 	const workspace = useActivityWorkspace();
 	const file = selected?.sessionFile;
 	const waiting = transcript.loading || (!file && selected && isSubagentActive(selected.status));
@@ -36,6 +38,7 @@ export function WorkflowTabPanel(): JSX.Element {
 					messages={transcript.messages}
 					workspace={workspace}
 					isStreaming={selected?.status === "running"}
+					subagent={subagent}
 				/>
 			}
 			onSelect={model.onSelect}
@@ -57,6 +60,9 @@ export function WorkflowTabPanel(): JSX.Element {
 					/>
 				</details>
 			) : null}
+			{subagent?.task.status === "failed" && !transcript.loading && !transcript.hasRecoveryTarget && (
+				<SubagentResumeButton {...subagent} />
+			)}
 			{model.stopFailed && (
 				<span role="alert" className="text-[12px] text-destructive">
 					{t("subagentCard.stopFailed")}

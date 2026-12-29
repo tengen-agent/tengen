@@ -54,6 +54,7 @@ const CodingAgentSubagentSnapshotSchema = Type.Object(
 		thinkingLevel: Type.Optional(Type.String()),
 		resultCount: Type.Optional(Type.Integer({ minimum: 0 })),
 		queuedCount: Type.Optional(Type.Integer({ minimum: 0 })),
+		retryAttempt: Type.Optional(Type.Integer({ minimum: 1 })),
 		executionStartedAt: Type.Optional(Type.Number()),
 		deliveryMode: Type.Optional(Type.Union([Type.Literal("terminal"), Type.Literal("batch")])),
 		batchId: Type.Optional(Type.String()),

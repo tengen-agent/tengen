@@ -9,6 +9,7 @@ import {
 	CODING_AGENT_BACKGROUND_TASKS_CLEAR_FINISHED,
 	CODING_AGENT_BACKGROUND_TASKS_READ,
 	CODING_AGENT_SUBAGENT_INTERRUPT,
+	CODING_AGENT_SUBAGENT_RESUME_AFTER_FAILURE,
 	CODING_AGENT_SUBAGENTS_CLEAR_FINISHED,
 	CODING_AGENT_SUBAGENTS_READ,
 	CODING_AGENT_WORK_STOP_ALL,
@@ -54,6 +55,9 @@ describe("Coding Agent background work Session Extension", () => {
 			readTasks: () => [task],
 			readSubagents: () => [subagent],
 			interruptSubagent: (target) => (target === subagent.id ? subagent : undefined),
+			resumeSubagentAfterFailure: (id, generation) => {
+				if (id !== subagent.id || generation !== subagent.generation) throw new Error("STALE_SUBAGENT_FAILURE");
+			},
 			stopAllWork: () => 4,
 		};
 
@@ -70,6 +74,12 @@ describe("Coding Agent background work Session Extension", () => {
 		await expect(composition.invoke(CODING_AGENT_SUBAGENT_INTERRUPT, { target: subagent.id })).resolves.toEqual(
 			subagent,
 		);
+		await expect(
+			composition.invoke(CODING_AGENT_SUBAGENT_RESUME_AFTER_FAILURE, { id: subagent.id, expectedGeneration: 1 }),
+		).resolves.toBeUndefined();
+		await expect(
+			composition.invoke(CODING_AGENT_SUBAGENT_RESUME_AFTER_FAILURE, { id: subagent.id, expectedGeneration: 2 }),
+		).rejects.toThrow("STALE_SUBAGENT_FAILURE");
 		await expect(composition.invoke(CODING_AGENT_WORK_STOP_ALL, undefined)).resolves.toBe(4);
 	});
 
