@@ -326,7 +326,8 @@ describe("CatalogRoutedRuntimeHostSessionBackend", () => {
 		expect(session.sessionId).toBe("session-view");
 		expect(session.sessionPath).toBe("C:/sessions/view.jsonl");
 		expect(session.readState().isStreaming).toBe(false);
-		await session.retry();
+		await expect(session.retryWithOutcome()).rejects.toThrow(/retry outcome/i);
+		await expect(session.retry()).resolves.toBeUndefined();
 		expect(retry).toHaveBeenCalledOnce();
 
 		await session.dispose();

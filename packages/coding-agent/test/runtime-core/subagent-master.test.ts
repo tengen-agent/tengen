@@ -13,7 +13,10 @@ import { evaluatePlanModeToolCall } from "../../src/features/plan-mode/plan-mode
 import { defaultSubagentSettings } from "../../src/runtime-contracts/subagent-catalog.js";
 
 const model = { id: "default", provider: "fake", reasoning: false } as NonNullable<SessionConfig["model"]>;
-function createFixture(createChild?: (id: string) => SubagentChildHandle) {
+function createFixture(
+	createChild?: (id: string) => SubagentChildHandle,
+	reopen?: (id: string) => SubagentChildHandle,
+) {
 	const settings = defaultSubagentSettings();
 	settings.maxConcurrent = 1;
 	const entries: RuntimeCustomEntryInput[] = [];
@@ -64,7 +67,7 @@ function createFixture(createChild?: (id: string) => SubagentChildHandle) {
 				expect(type.profile.selectedModel?.provider).toBe("fake");
 				return (createChild ?? child)(req.reservedId!);
 			},
-			reopenChild: async (s) => child(s.id),
+			reopenChild: async (s) => (reopen ?? child)(s.id),
 		});
 		const doc: ConversationDocument = {
 			identity: { sessionId: "parent", createdAt: 1 },
@@ -108,10 +111,15 @@ function createFixture(createChild?: (id: string) => SubagentChildHandle) {
 	};
 }
 const task = { type: "reviewer", name: "核查", summary: "检查调用链", prompt: "检查调用链并报告" };
-function sessionChild(id: string, run: (text: string, end: () => void) => Promise<unknown>) {
+function sessionChild(
+	id: string,
+	run: (text: string, end: () => void) => Promise<unknown>,
+	retryWithOutcome?: RuntimeActiveSession["retryWithOutcome"],
+) {
 	const listeners = new Set<(event: SessionEvent) => void>();
 	const session = {
 		sessionId: id,
+		retryWithOutcome,
 		subscribe(listener: (event: SessionEvent) => void) {
 			listeners.add(listener);
 			return () => listeners.delete(listener);
@@ -136,6 +144,59 @@ function sessionChild(id: string, run: (text: string, end: () => void) => Promis
 }
 
 describe("subagent_master", () => {
+	it("重开父会话后恢复原失败任务，沿用权限，不向子代理追加消息", async () => {
+		const failed = {
+			status: "failed" as const,
+			error: {
+				code: "AI_TRANSPORT_FAILED",
+				message: "gateway failure",
+				retryable: true,
+				origin: "provider" as const,
+			},
+		};
+		const prompts: string[] = [];
+		const run = async (text: string) => {
+			prompts.push(text);
+			return failed;
+		};
+		let attempts = 0;
+		const { start, settings } = createFixture(
+			(id) => sessionChild(id, run),
+			(id) =>
+				sessionChild(id, run, async () => {
+					attempts++;
+					return attempts === 1 ? failed : { status: "completed" };
+				}),
+		);
+		const parent = await start();
+		await parent.call("dispatch", { tasks: [task] });
+		await vi.waitFor(() => expect(parent.runtime.list()[0].status).toBe("failed"));
+		const { id, generation } = parent.runtime.list()[0];
+		await parent.runtime.dispose();
+		const { runtime } = await start();
+		try {
+			expect(() => runtime.retryFailed(id, generation + 1)).toThrow("STALE");
+			settings.overrides.reviewer = { enabled: false };
+			expect(() => runtime.retryFailed(id, generation)).toThrow("TYPE_DISABLED");
+			delete settings.overrides.reviewer;
+			runtime.retryFailed(id, generation);
+			await vi.waitFor(() =>
+				expect(runtime.list()[0]).toMatchObject({
+					id,
+					status: "failed",
+					generation: 2,
+					errorCode: failed.error.code,
+				}),
+			);
+			expect(() => runtime.retryFailed(id, generation)).toThrow("STALE");
+			runtime.retryFailed(id, 2);
+			await vi.waitFor(() => expect(runtime.list()[0]).toMatchObject({ id, status: "completed", generation: 3 }));
+			expect(prompts).toEqual([task.prompt]);
+			expect(attempts).toBe(2);
+		} finally {
+			await runtime.dispose();
+		}
+	});
 	it("结束信号先到时仍等首轮回执，续做只启动一次", async () => {
 		let release!: () => void;
 		const receipt = new Promise<void>((resolve) => {

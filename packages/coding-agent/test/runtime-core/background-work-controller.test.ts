@@ -6,6 +6,11 @@ import {
 } from "../../src/execution/background/work-controller.js";
 
 describe("Coding Agent background work controller", () => {
+	it("没有子代理调度器时不能报告恢复成功", () => {
+		const controller = new CodingAgentBackgroundWorkController(backgroundService(() => 0));
+		expect(() => controller.resumeSubagentAfterFailure("child", 1)).toThrow("NOT_RESUMABLE");
+	});
+
 	it("separates subagent cleanup from the combined background cleanup", () => {
 		const clearBackground = vi.fn(() => 3);
 		const clearSubagents = vi.fn(() => 2);
@@ -69,6 +74,7 @@ function subagentRuntime(clearFinished: () => number): CodingAgentSubagentWorkRu
 		clearFinished,
 		list: () => [],
 		interrupt: () => undefined,
+		retryFailed: vi.fn(),
 		interruptAll: () => [],
 	};
 }

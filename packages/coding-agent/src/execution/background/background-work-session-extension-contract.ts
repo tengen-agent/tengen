@@ -44,6 +44,11 @@ export const CODING_AGENT_SUBAGENT_INTERRUPT = defineSessionExtensionEndpoint<
 	CodingAgentSubagentSnapshot | undefined
 >(CODING_AGENT_BACKGROUND_WORK_EXTENSION_ID, "subagents.interrupt");
 
+export const CODING_AGENT_SUBAGENT_RESUME_AFTER_FAILURE = defineSessionExtensionEndpoint<
+	{ readonly id: string; readonly expectedGeneration: number },
+	void
+>(CODING_AGENT_BACKGROUND_WORK_EXTENSION_ID, "subagents.resume-after-failure");
+
 /** Stops every live subagent and running background command of one session. */
 export const CODING_AGENT_WORK_STOP_ALL = defineSessionExtensionEndpoint<void, number>(
 	CODING_AGENT_BACKGROUND_WORK_EXTENSION_ID,

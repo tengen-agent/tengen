@@ -52,6 +52,12 @@ describe("createSessionApi trace propagation", () => {
 		const ipc = { invoke: async (...args: unknown[]) => args } as unknown as IpcRenderer;
 		const session = createSessionApi(ipc).session;
 
+		await expect(session.resumeSubagentAfterFailure("session-1", "child-2", 3)).resolves.toEqual([
+			"tengen:session:subagent-resume-after-failure",
+			"session-1",
+			"child-2",
+			3,
+		]);
 		await expect(session.resumeAfterFailure("session-1")).resolves.toEqual([
 			"tengen:session:resume-after-failure",
 			"session-1",

@@ -220,6 +220,13 @@ export class RuntimeHostSessionOperations {
 		await handle.turnControl.retry();
 	}
 
+	async retryWithOutcome(sessionId: string): Promise<RuntimeTurnPromptOutcome> {
+		const handle = this.requireSession(sessionId);
+		if (!handle.turnControl.retryWithOutcome) throw new Error("Session does not support retry outcomes");
+		await this.applyPendingExecutionMode(sessionId, handle);
+		return handle.turnControl.retryWithOutcome();
+	}
+
 	getActiveTurnId(sessionId: string): string | undefined {
 		return this.requireSession(sessionId).turnControl.readActiveTurnId?.();
 	}

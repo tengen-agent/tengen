@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { AIError, getAIErrorDetails } from "../src/protocol/index.js";
+import {
+	AIError,
+	getAIErrorDetails,
+	isProviderBillingFailure,
+	isRetryableProviderFailure,
+} from "../src/protocol/index.js";
 import { normalizeProviderError, requireProviderCredential } from "../src/provider-kit/index.js";
 import { normalizeAssistantMessageError } from "../src/runtime/index.js";
 import type { Model } from "../src/types.js";
@@ -72,9 +77,15 @@ describe("normalizeProviderError", () => {
 		);
 	});
 	it.each([
-		[401, "AI_AUTHENTICATION_FAILED", false],
-		[403, "AI_PERMISSION_DENIED", false],
-		[404, "AI_INVALID_REQUEST", false],
+		[400, "AI_INVALID_REQUEST", true],
+		[401, "AI_AUTHENTICATION_FAILED", true],
+		[402, "AI_TRANSPORT_FAILED", true],
+		[403, "AI_PERMISSION_DENIED", true],
+		[404, "AI_INVALID_REQUEST", true],
+		[408, "AI_TIMEOUT", true],
+		[409, "AI_INVALID_REQUEST", true],
+		[418, "AI_TRANSPORT_FAILED", true],
+		[422, "AI_INVALID_REQUEST", true],
 		[429, "AI_RATE_LIMITED", true],
 		[503, "AI_TRANSPORT_FAILED", true],
 	] as const)("maps HTTP %i to %s", (status, code, retryable) => {
@@ -96,8 +107,14 @@ describe("normalizeProviderError", () => {
 
 		expect(normalizeProviderError(source, model)).toMatchObject({
 			code: "AI_CONTEXT_OVERFLOW",
+			retryable: false,
 			statusCode: 400,
 		});
+	});
+
+	it("respects a structured context overflow even when its description is generic", () => {
+		const error = { status: 400, error: { code: "context_length_exceeded", message: "invalid request" } };
+		expect(normalizeProviderError(error, model)).toMatchObject({ code: "AI_CONTEXT_OVERFLOW", retryable: false });
 	});
 
 	it("preserves an existing structured AI error", () => {
@@ -106,10 +123,10 @@ describe("normalizeProviderError", () => {
 		expect(normalizeProviderError(source, model)).toBe(source);
 	});
 
-	it("maps statusless failures to non-retryable transport errors", () => {
+	it("allows recovery from unknown statusless transport errors", () => {
 		expect(normalizeProviderError(new Error("socket closed"), model)).toMatchObject({
 			code: "AI_TRANSPORT_FAILED",
-			retryable: false,
+			retryable: true,
 			message: "socket closed",
 		});
 	});
@@ -190,7 +207,12 @@ describe("normalizeProviderError", () => {
 
 	it.each([
 		[401, "余额不足。请前往计费页面充值"],
-		[402, "payment required"],
+		[402, "credit balance is too low"],
+		[429, "Token Plan 5h 窗口额度已用尽"],
+		[429, "余额不足，请于每分钟刷新后查看最新余额"],
+		[402, "Your account balance is insufficient"],
+		[503, "剩余可用额度为零"],
+		[429, "You exceeded your current quota, please check your plan and billing details"],
 		[429, "quota exhausted"],
 	] as const)("prioritizes explicit billing signals over HTTP %i", (status, message) => {
 		const source = Object.assign(new Error(message), { status });
@@ -199,6 +221,43 @@ describe("normalizeProviderError", () => {
 			code: "AI_BILLING_REQUIRED",
 			retryable: false,
 			statusCode: status,
+		});
+	});
+
+	it.each([
+		[402, "payment required"],
+		[502, "窗口额度查询超时"],
+		[503, "Token Plan billing service unavailable"],
+		[429, "quota exceeded per minute"],
+		[429, "每分钟请求配额已用尽，请稍后重试"],
+		[429, "quota exceeded, please retry in 2 seconds"],
+		[429, "Per-minute quota exhausted"],
+		[429, "Quota exceeded for quota metric 'Requests' and limit 'Requests per minute'"],
+		[429, "resource exhausted"],
+	] as const)("does not infer depleted credit from %i %s", (status, message) => {
+		expect(isProviderBillingFailure(message, status)).toBe(false);
+		expect(isRetryableProviderFailure(message, status)).toBe(true);
+		expect(normalizeProviderError({ status, message }, model).retryable).toBe(true);
+	});
+
+	it("does not let generic gateway rate-limit codes mask explicit plan depletion", () => {
+		expect(isProviderBillingFailure("套餐额度已耗尽", 429, "rate_limit_error")).toBe(true);
+		expect(isProviderBillingFailure("Rate limited", 429, "quota_exhausted")).toBe(true);
+		expect(isProviderBillingFailure("每分钟配额已用尽", 429, "rate_limit_error")).toBe(false);
+	});
+
+	it.each(["insufficient_balance", "insufficient_quota", "quota_exhausted", "credit_balance_too_low"])(
+		"stops on explicit billing code %s even if the transport suggests retrying",
+		(code) => {
+			const error = { status: 503, error: { code, message: "gateway failed" }, retryable: true };
+			expect(normalizeProviderError(error, model)).toMatchObject({ code: "AI_BILLING_REQUIRED", retryable: false });
+		},
+	);
+
+	it("does not recover a cancelled fetch as a statusless gateway failure", () => {
+		expect(normalizeProviderError(new DOMException("cancelled", "AbortError"), model)).toMatchObject({
+			code: "AI_ABORTED",
+			retryable: false,
 		});
 	});
 

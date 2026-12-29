@@ -332,33 +332,24 @@ export function createAIErrorFromDetails(details: AIErrorDetails): AIError {
 }
 
 /**
- * Classifies provider failures for automatic retry without inspecting provider-specific
- * SDK classes at the Agent/Runtime boundary. Quota and billing failures are deliberately
- * non-retryable even when a gateway reports them as HTTP 429.
+ * 只认明确的账户余额或可用额度耗尽。保留 statusCode 参数以兼容旧调用；
+ * 单独的 402、计费页提示和 Token Plan 都不能证明账户已没有可用额度。
  */
-export function isProviderBillingFailure(message: string, statusCode?: number, providerCode?: string): boolean {
-	if (statusCode === 402) return true;
-	return /额度已用尽|额度不足|窗口额度|余额不足|余额已用尽|insufficient[_ .-]?(quota|balance|credits?)|quota[_ .-]?(exhausted|exceeded)|out of quota|no remaining credits?|billing required|payment required|account suspended/i.test(
-		`${message} ${providerCode ?? ""}`,
-	);
+export function isProviderBillingFailure(message: string, _statusCode?: number, providerCode?: string): boolean {
+	const text = `${providerCode ?? ""} ${message}`.replace(/[_-]/g, " ");
+	const depleted = /(余额|额度|配额)\s*(?:不足|(?:已|已经)?(?:用尽|耗尽|用完)|为(?:零|0(?![.\d])))/u.exec(text);
+	if (depleted?.[1] === "余额" || /^quota[_ .-]exhausted$/i.test(providerCode ?? "")) return true;
+	if (/\b(?:insufficient[ .]?(?:balance|credits?|quota)|no remaining credits?|out of quota)\b/i.test(text))
+		return true;
+	if (/\bbalance(?: is)? (?:too low|insufficient|exhausted)\b/i.test(text)) return true;
+	// 部分网关将每分钟请求数或 Token 限流也报告成 quota exceeded。
+	if (/\b(?:per (?:second|minute)|rpm|tpm)\b|每(?:秒|分钟)/i.test(text)) return false;
+	if (depleted || /\b(?:quota[ .]?exhausted|exceeded your current quota)\b/i.test(text)) return true;
+	if (/\b(?:rate limit(?:ed)?|retry in [\d.]+ ?(?:s|seconds?))\b/i.test(text)) return false;
+	return /\bquota[ .]?exceeded\b/i.test(text);
 }
 
-// HTTP、SSE 及 SDK 错误共用。单独的 upstream_protocol_error 不能证明故障是瞬时的。
-const TRANSIENT_PROVIDER_CODES = new Set([
-	"upstream_error",
-	"upstream_timeout",
-	"upstream_connection_error",
-	"upstream_stream_error",
-	"server_error",
-	"internal_error",
-	"overloaded_error",
-	"rate_limit_error",
-	"service_unavailable",
-	"timeout",
-]);
-
+/** 网关和上游的未识别故障默认允许会话恢复，不在此触发传输层重发。 */
 export function isRetryableProviderFailure(message: string, statusCode?: number, providerCode?: string): boolean {
-	if (isProviderBillingFailure(message, statusCode, providerCode)) return false;
-	if (statusCode === undefined) return providerCode !== undefined && TRANSIENT_PROVIDER_CODES.has(providerCode);
-	return statusCode === 408 || statusCode === 409 || statusCode === 429 || statusCode >= 500;
+	return !isProviderBillingFailure(message, statusCode, providerCode);
 }

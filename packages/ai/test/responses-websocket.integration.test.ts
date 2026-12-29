@@ -238,18 +238,22 @@ describe("OpenAI Responses SDK WebSocket", () => {
 		expect(posts).toHaveLength(1);
 	});
 
-	it.each([401, 403, 429])("does not replay an HTTP %s handshake failure", async (status) => {
+	it.each([401, 403, 429])("allows session recovery without replaying HTTP %s handshake failures", async (status) => {
 		const { invoke, posts, upgrades } = await endpoint(undefined, status);
-		expect((await invoke()).stopReason).toBe("error");
+		expect(await invoke()).toMatchObject({ stopReason: "error", failure: { statusCode: status, retryable: true } });
 		expect(upgrades).toHaveLength(1);
 		expect(posts).toHaveLength(0);
 	});
 
-	it("does not replay a request when the socket closes before a terminal event", async () => {
-		const { invoke, posts, frames } = await endpoint((socket) => socket.close());
+	it("allows session recovery after a 1006 close without immediately replaying via SSE", async () => {
+		const { invoke, posts, frames } = await endpoint((socket) => {
+			socket.send(JSON.stringify({ type: "response.created", response: { status: "in_progress" } }));
+			socket.terminate();
+		});
 		expect(await invoke()).toMatchObject({
 			stopReason: "error",
-			failure: { transport: "websocket", phase: "stream", retryable: false },
+			errorMessage: "WebSocket closed 1006 before terminal response",
+			failure: { transport: "websocket", phase: "stream", retryable: true, firstEventMs: expect.any(Number) },
 		});
 		expect(frames).toHaveLength(1);
 		expect(posts).toHaveLength(0);

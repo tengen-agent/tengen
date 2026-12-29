@@ -590,6 +590,115 @@ describe("KernelRuntimeSessionBackend", () => {
 		expect((await session.getMessages()).map((message) => message.role)).toEqual(["user", "assistant", "assistant"]);
 	});
 
+	it("连续恢复只向模型和检查点提供原请求、已完成的工具及其结果，失败回复仍可查", async () => {
+		const call: AssistantMessage = {
+			...assistantMessage(""),
+			content: [{ type: "toolCall", id: "write-1", name: "write", arguments: {} }],
+			stopReason: "toolUse",
+		};
+		const result: Message = {
+			role: "toolResult",
+			toolCallId: "write-1",
+			toolName: "write",
+			content: [{ type: "text", text: "saved" }],
+			isError: false,
+			timestamp: 3,
+		};
+		const requests: Message[][] = [];
+		const checkpoints: Message[][] = [];
+		const engine: TurnEnginePort = {
+			async *execute(request) {
+				requests.push([...request.messages]);
+				await request.checkpoint?.(
+					{ reason: "model_call", messages: request.messages, modelCallIndex: 0, recoveryAttempt: 0 },
+					request.signal,
+				);
+				if (requests.length === 1) {
+					yield { type: "message", message: call };
+					yield { type: "message", message: result };
+				}
+				if (requests.length <= 2) {
+					const partial = requests.length === 1 ? assistantMessage("unfinished") : call;
+					yield { type: "message", message: { ...partial, stopReason: "error", errorMessage: "gateway" } };
+					yield { type: "completed", stopReason: "error" };
+					return;
+				}
+				yield { type: "message", message: assistantMessage("done") };
+				yield { type: "completed", stopReason: "stop" };
+			},
+		};
+		const { backend } = createBackend(engine, undefined, undefined, undefined, {}, true, true, true, {
+			async prepare(input) {
+				if (input.reason === "model_call") checkpoints.push([...input.historyMessages]);
+				return { messages: input.messages, estimatedTokens: input.messages.length };
+			},
+		});
+		const session = await backend.create({ id: "retry-tools" });
+		try {
+			await expect(session.prompt({ text: "write" })).resolves.toMatchObject({ status: "failed" });
+			await expect(session.retry()).resolves.toMatchObject({ status: "failed" });
+			await expect(session.retry()).resolves.toMatchObject({ status: "completed" });
+			const valid = [userMessage("write"), call, result];
+			expect(requests.slice(1)).toEqual([valid, valid]);
+			expect(checkpoints.slice(1)).toEqual([valid, valid]);
+			expect((await session.getMessages()).map(readMessageText)).toEqual([
+				"write",
+				"",
+				"saved",
+				"unfinished",
+				"",
+				"done",
+			]);
+		} finally {
+			await session.dispose();
+		}
+	});
+
+	it("未装配自动重试时仍返回恢复回执，不能越过已成功的新回复恢复旧失败", async () => {
+		const engine = new ErrorThenSuccessTurnEngine();
+		const { backend } = createBackend(engine);
+		const session = await backend.create({ id: "retry-outcome" });
+		const control = session.createCoreAssembly().corePorts.turnControl;
+		try {
+			await expect(control.prompt({ text: "hello" })).resolves.toMatchObject({ status: "failed" });
+			await expect(control.retryWithOutcome?.()).resolves.toEqual({ status: "completed", turnId: "turn-2" });
+			await expect(control.retryWithOutcome?.()).rejects.toThrow(/failed turn/i);
+			expect(engine.requests.map((messages) => messages.map(readMessageText))).toEqual([["hello"], ["hello"]]);
+		} finally {
+			await session.dispose();
+		}
+	});
+
+	it("没有 assistant 的失败也能恢复，在途取消保留真实回合编号", async () => {
+		const blocking = new BlockingTurnEngine();
+		let attempts = 0;
+		const { backend } = createBackend({
+			async *execute(request) {
+				attempts++;
+				if (attempts === 1) throw new Error("gateway disconnected");
+				if (attempts === 2) yield* blocking.execute(request);
+				else yield { type: "completed", stopReason: "stop" };
+			},
+		});
+		const session = await backend.create({ id: "retry-cancelled" });
+		const control = session.createCoreAssembly().corePorts.turnControl;
+		try {
+			await expect(control.retryWithOutcome?.()).rejects.toThrow(/failed turn/i);
+			await expect(control.prompt({ text: "hello" })).resolves.toMatchObject({
+				status: "failed",
+				turnId: "turn-1",
+				error: { message: "gateway disconnected" },
+			});
+			const retry = control.retryWithOutcome?.();
+			await blocking.started;
+			await control.abort();
+			await expect(retry).resolves.toEqual({ status: "cancelled", turnId: "turn-2" });
+			await expect(control.retryWithOutcome?.()).rejects.toThrow(/failed turn/i);
+		} finally {
+			await session.dispose();
+		}
+	});
+
 	it("exposes synchronous lifecycle, workspace, turn, event and state core ports", async () => {
 		const { backend, publish } = createBackend(new CompletingTurnEngine());
 		const session = await backend.create({ id: "session-1" });

@@ -162,7 +162,7 @@ for (const fixture of fixtures) {
 				code: "AI_TRANSPORT_FAILED",
 				message: "provider failed",
 				providerCode: "provider_failed",
-				retryable: false,
+				retryable: true,
 			});
 		});
 

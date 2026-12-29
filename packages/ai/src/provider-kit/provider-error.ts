@@ -1,12 +1,12 @@
 import {
 	AI_ERROR_CODES,
+	AIAbortedError,
 	AIError,
 	type AIErrorOptions,
 	type Api,
 	type AssistantMessage,
 	createAssistantMessage,
 	isAIError,
-	isProviderBillingFailure,
 	isRetryableProviderFailure,
 } from "../protocol/index.js";
 import type { Model } from "../types.js";
@@ -40,7 +40,6 @@ export function normalizeProviderError<TApi extends Api>(error: unknown, model: 
 	const url = readUrl(error);
 	const network = statusCode === undefined ? isKnownNetworkFailure(error) : undefined;
 	const phase = readPhase(error) ?? (statusCode !== undefined ? "response" : undefined);
-	const retryableOverride = readRetryableOverride(error);
 	const options: AIErrorOptions = {
 		api: model.api,
 		faultLocation: faultLocation(statusCode, providerCode, network),
@@ -57,37 +56,30 @@ export function normalizeProviderError<TApi extends Api>(error: unknown, model: 
 		cause: error,
 	};
 
-	if (isContextOverflow(createErrorMessage(model, message, statusCode), model.contextWindow)) {
-		return new AIError(AI_ERROR_CODES.CONTEXT_OVERFLOW, message, { ...options, retryable: false });
+	if (error instanceof Error && error.name === "AbortError") return new AIAbortedError(message, options);
+	if (
+		providerCode === "context_length_exceeded" ||
+		isContextOverflow(createErrorMessage(model, message, statusCode), model.contextWindow)
+	) {
+		return new AIError(AI_ERROR_CODES.CONTEXT_OVERFLOW, message, options);
 	}
-	if (isProviderBillingFailure(message, statusCode, providerCode)) {
-		return new AIError(AI_ERROR_CODES.BILLING_REQUIRED, message, { ...options, retryable: false });
+	if (!isRetryableProviderFailure(message, statusCode, providerCode)) {
+		return new AIError(AI_ERROR_CODES.BILLING_REQUIRED, message, options);
 	}
-	if (statusCode === 401)
-		return new AIError(AI_ERROR_CODES.AUTHENTICATION_FAILED, message, { ...options, retryable: false });
-	if (statusCode === 403)
-		return new AIError(AI_ERROR_CODES.PERMISSION_DENIED, message, { ...options, retryable: false });
+
+	// 网关可能使用任意 HTTP 状态或无状态的流内错误。保留诊断码，不用它阻止会话恢复。
+	options.retryable = phase !== "resolve" && phase !== "decode" && (readRetryableOverride(error) ?? true);
+	if (statusCode === 401) return new AIError(AI_ERROR_CODES.AUTHENTICATION_FAILED, message, options);
+	if (statusCode === 403) return new AIError(AI_ERROR_CODES.PERMISSION_DENIED, message, options);
 	if (statusCode === 404 && /model|deployment|engine/i.test(`${message} ${providerCode ?? ""}`)) {
-		return new AIError(AI_ERROR_CODES.MODEL_NOT_FOUND, message, { ...options, retryable: false });
+		return new AIError(AI_ERROR_CODES.MODEL_NOT_FOUND, message, options);
 	}
-	if (statusCode === 429) {
-		return new AIError(AI_ERROR_CODES.RATE_LIMITED, message, {
-			...options,
-			retryable: retryableOverride ?? isRetryableProviderFailure(message, statusCode, providerCode),
-		});
-	}
-	if (statusCode === 408)
-		return new AIError(AI_ERROR_CODES.TIMEOUT, message, { ...options, retryable: retryableOverride ?? true });
+	if (statusCode === 429) return new AIError(AI_ERROR_CODES.RATE_LIMITED, message, options);
+	if (statusCode === 408) return new AIError(AI_ERROR_CODES.TIMEOUT, message, options);
 	if (statusCode === 400 || statusCode === 404 || statusCode === 409 || statusCode === 422) {
-		return new AIError(AI_ERROR_CODES.INVALID_REQUEST, message, { ...options, retryable: false });
+		return new AIError(AI_ERROR_CODES.INVALID_REQUEST, message, options);
 	}
-	return new AIError(AI_ERROR_CODES.TRANSPORT_FAILED, message, {
-		...options,
-		retryable:
-			retryableOverride ??
-			network ??
-			(/^Retryable HTTP Error:/i.test(message) || isRetryableProviderFailure(message, statusCode, providerCode)),
-	});
+	return new AIError(AI_ERROR_CODES.TRANSPORT_FAILED, message, options);
 }
 
 function faultLocation(

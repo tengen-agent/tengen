@@ -16,7 +16,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { createInstance } from "i18next";
 import { createStore, Provider } from "jotai";
 import { I18nextProvider } from "react-i18next";
-import { afterEach, beforeAll, expect, it } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import chat from "../../../../../shared/i18n/locales/zh/chat.json";
 import { AgentMessage, AgentMessageProvider } from "../../conversation-view/agent-message";
 import { groupBlocksForWork } from "./progressGroupModel";
@@ -26,7 +26,11 @@ const i18n = createInstance();
 beforeAll(async () => {
 	await i18n.init({ lng: "zh", resources: { zh: { chat } } });
 });
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	vi.unstubAllGlobals();
+	vi.useRealTimers();
+});
 function call(id: string, toolName = "spawn_agent"): ToolCallBlock {
 	return { type: "tool_call", toolCallId: id, toolName, args: { description: id }, status: "success" };
 }
@@ -186,6 +190,54 @@ it("失败原因直接可见，追加失败保留此前的结果，重新运行�
 	act(() => store.set(subagentsBySessionAtom, new Map([["parent", [{ ...retry, status: "running" as const }]]])));
 	expect(screen.queryByText(/上一轮会话尚未结束/)).toBeNull();
 	expect(screen.getByText("1 轮结果")).toBeTruthy();
+});
+
+it("主会话恢复失败子任务前先显示等待，重复点击不重新派发；拒绝后可以再次恢复", async () => {
+	const failed = { ...child("a", "检查实现"), sessionFile: "a.jsonl", status: "failed" as const, generation: 2 };
+	const store = setup([call("a")], [failed]);
+	const requests: [string, string, number][] = [];
+	vi.stubGlobal("tengen", {
+		session: {
+			async resumeSubagentAfterFailure(runtimeId: string, id: string, generation: number) {
+				requests.push([runtimeId, id, generation]);
+				if (requests.length === 1) throw new Error("SECRET");
+				const running = { ...failed, id, status: "running" as const, retryAttempt: 1 };
+				store.set(subagentsBySessionAtom, new Map([[runtimeId, [running]]]));
+			},
+		},
+	});
+	const button = screen.getByRole("button", { name: "恢复" });
+	fireEvent.click(button);
+	fireEvent.click(button);
+	expect(screen.getByRole("button", { name: "正在恢复…" }).hasAttribute("disabled")).toBe(true);
+	expect(requests).toEqual([]);
+	expect((await screen.findByRole("alert")).textContent).toBe("未能恢复子代理，请重试。");
+	expect(requests).toEqual([["parent", "a", 2]]);
+	expect(store.get(activityPanelOpenAtom)).toBe(false);
+	fireEvent.click(screen.getByRole("button", { name: "恢复" }));
+	expect(await screen.findByText("正在自动重试（第 1 次）")).toBeTruthy();
+	expect(requests).toEqual([["parent", "a", 2], ["parent", "a", 2]]);
+	expect(screen.queryByRole("button", { name: "恢复" })).toBeNull();
+});
+
+it("绘制期间失败代次被替换或原任务不再可用时不启动恢复", async () => {
+	vi.useFakeTimers();
+	const admitted: number[] = [];
+	vi.stubGlobal("tengen", {
+		session: {
+			async resumeSubagentAfterFailure(_runtimeId: string, _id: string, generation: number) {
+				admitted.push(generation);
+			},
+		},
+	});
+	const failed = { ...child("a", "检查实现"), sessionFile: "a.jsonl", status: "failed" as const, generation: 2 };
+	const store = setup([call("a")], [failed]);
+	fireEvent.click(screen.getByRole("button", { name: "恢复" }));
+	act(() => store.set(subagentsBySessionAtom, new Map([["parent", [{ ...failed, generation: 3 }]]])));
+	await act(async () => vi.advanceTimersByTimeAsync(100));
+	expect(admitted).toEqual([]);
+	act(() => store.set(subagentsBySessionAtom, new Map([["parent", [{ ...failed, sessionFile: undefined }]]])));
+	expect(screen.getByRole("button", { name: "恢复" }).hasAttribute("disabled")).toBe(true);
 });
 
 it("父会话收起过程后仍显示批量派发的失败和运行中成员", () => {

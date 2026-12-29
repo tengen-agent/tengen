@@ -75,7 +75,8 @@ export function useWorkflowTabPanelModel() {
 			role: [role, task.modelKey, task.thinkingLevel].filter(Boolean).join(" · "),
 			durationLabel: metrics.duration,
 			progressLabel: [metrics.progress, metrics.rounds, metrics.queued, metrics.queue].filter(Boolean).join(" · "),
-			statusLabel: meta.label,
+			statusLabel:
+				task.retryAttempt === undefined ? meta.label : t("subagentCard.retrying", { attempt: task.retryAttempt }),
 			statusIcon: meta.icon,
 			statusClassName: meta.className,
 			objective: subagentObjective(task.task),
@@ -101,6 +102,7 @@ export function useWorkflowTabPanelModel() {
 	return {
 		items,
 		selected,
+		selectedRuntimeId: current?.runtimeId,
 		transcript,
 		stopFailed: selected && isSubagentActive(selected.status) && stopError === current.key,
 		onSelect: (key: string) => setSelections((previous) => new Map(previous).set(workspaceId, key)),

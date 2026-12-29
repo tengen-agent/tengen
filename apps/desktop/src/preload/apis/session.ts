@@ -77,6 +77,7 @@ const CHANNELS = {
 	BACKGROUND_TASKS_CLEAR_FINISHED: "tengen:session:background-tasks-clear-finished",
 	BACKGROUND_TASKS_KILL: "tengen:session:background-tasks-kill",
 	SUBAGENT_INTERRUPT: "tengen:session:subagent-interrupt",
+	SUBAGENT_RESUME_AFTER_FAILURE: "tengen:session:subagent-resume-after-failure",
 	SET_GLOBAL_THINKING: "tengen:session:set-global-thinking-level",
 	GET_GLOBAL_THINKING: "tengen:session:get-global-thinking-level",
 	GET_PERSONAS: "tengen:session:get-personas",
@@ -191,6 +192,8 @@ export function createSessionApi(ipc: IpcRenderer): Pick<DesktopApi, "session"> 
 			clearFinishedBackgroundTasks: (sessionId) => ipc.invoke(CHANNELS.BACKGROUND_TASKS_CLEAR_FINISHED, sessionId),
 			killBackgroundTask: (sessionId, taskId) => ipc.invoke(CHANNELS.BACKGROUND_TASKS_KILL, sessionId, taskId),
 			interruptSubagent: (sessionId, target) => ipc.invoke(CHANNELS.SUBAGENT_INTERRUPT, sessionId, target),
+			resumeSubagentAfterFailure: (sessionId, id, expectedGeneration) =>
+				ipc.invoke(CHANNELS.SUBAGENT_RESUME_AFTER_FAILURE, sessionId, id, expectedGeneration),
 			getSessionPath: (sessionId) => ipc.invoke("tengen:session:get-session-path", sessionId),
 			updateSettings: (sessionId, partialSettings) =>
 				ipc.invoke(CHANNELS.UPDATE_SETTINGS, sessionId, partialSettings),

@@ -1,20 +1,6 @@
+import { isProviderBillingFailure } from "@tengen/ai/protocol";
 import { describe, expect, it } from "vitest";
 import { type ChatErrorKind, classifyChatError } from "./classifyChatError";
-
-/**
- * 从 coding-agent `src/core/session/retry-controller.ts:70` / `:78` 逐字抄来的两条
- * 正则。这里不是要测 coding-agent，而是把「重试策略」与「文案分类」的一致性钉死：
- * 任一侧改了正则，下面的断言会先炸。抄的时候不要顺手改写。
- */
-const RETRY_CONTROLLER_NON_RETRYABLE =
-	/额度已用尽|额度不足|窗口额度|余额不足|Token Plan|insufficient.?quota|insufficient.?balance|quota.?exhausted|quota.?exceeded|out of quota|exceeded your current quota/i;
-const RETRY_CONTROLLER_RETRYABLE =
-	/overloaded|rate.?limit|too many requests|no capacity available|model.?capacity.?exhausted|429|500|502|503|504|service.?unavailable|server error|internal error|connection.?error|connection.?refused|other side closed|fetch failed|upstream.?connect|reset before headers|terminated|retry delay|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|EHOSTUNREACH|ENETUNREACH/i;
-
-function isRetryableByController(text: string): boolean {
-	if (RETRY_CONTROLLER_NON_RETRYABLE.test(text)) return false;
-	return RETRY_CONTROLLER_RETRYABLE.test(text);
-}
 
 /** 真实出现过的错误样本：网关中文串、provider 原生 JSON、Node 网络错误。 */
 const SAMPLES: ReadonlyArray<{ text: string; kind: ChatErrorKind }> = [
@@ -54,6 +40,9 @@ describe("classifyChatError", () => {
 			"gateway",
 		],
 		[{ statusCode: 504, faultLocation: "gateway" }, "Connection timed out", "gateway_timeout"],
+		[{ statusCode: 502 }, "窗口额度查询超时", "gateway"],
+		[{ statusCode: 429 }, "quota exceeded per minute", "rate_limit"],
+		[{ code: "AI_TRANSPORT_FAILED" }, "WebSocket closed 1006 before terminal response", "network"],
 		[{ code: "AI_TRANSPORT_FAILED", faultLocation: "upstream" }, "ETIMEDOUT", "upstream"],
 		[{ providerCode: "upstream_timeout" }, "No response", "upstream"],
 		[{ providerCode: "rate_limit_error" }, "Slow down", "rate_limit"],
@@ -75,17 +64,9 @@ describe("classifyChatError", () => {
 		});
 	}
 
-	it("配额类必须与 retry-controller 的「不可重试」一致", () => {
+	it("配额卡片与 Provider 的计费判定一致", () => {
 		for (const { text, kind } of SAMPLES) {
-			if (kind !== "quota") continue;
-			expect(isRetryableByController(text), text).toBe(false);
-		}
-	});
-
-	it("限流 / 服务端 / 网络类必须落在 retry-controller 的「可重试」里", () => {
-		for (const { text, kind } of SAMPLES) {
-			if (kind !== "rate_limit" && kind !== "server" && kind !== "network") continue;
-			expect(isRetryableByController(text), text).toBe(true);
+			expect(isProviderBillingFailure(text), text).toBe(kind === "quota");
 		}
 	});
 
@@ -101,7 +82,7 @@ describe("classifyChatError", () => {
 		expect(classifyChatError("Request failed", { origin: "extension", statusCode: 503 })).toBe("server");
 		expect(classifyChatError("Request failed", { origin: "runtime", statusCode: 401 })).toBe("auth");
 		expect(classifyChatError("Request failed", { origin: "tool", statusCode: 429 })).toBe("rate_limit");
-		expect(classifyChatError("Request failed", { origin: "provider", statusCode: 402 })).toBe("quota");
+		expect(classifyChatError("Request failed", { origin: "provider", statusCode: 402 })).toBe("unknown");
 		expect(classifyChatError("Request failed", { origin: "provider", statusCode: 400 })).toBe("unknown");
 	});
 
@@ -120,10 +101,10 @@ describe("classifyChatError", () => {
 		).toBe("quota");
 	});
 
-	it("402 仅在独立词边界处命中 quota，不误伤 UUID 或普通数字", () => {
+	it("仅有 402 或计费提示不足以证明余额耗尽", () => {
 		expect(classifyChatError("Conversation 2acf2cb5-26d0-402d-842a-69f49fe59a82 failed")).toBe("unknown");
 		expect(classifyChatError("Expected 14020 items")).toBe("unknown");
-		expect(classifyChatError("HTTP 402")).toBe("quota");
-		expect(classifyChatError("402 Payment Required")).toBe("quota");
+		expect(classifyChatError("HTTP 402")).toBe("unknown");
+		expect(classifyChatError("402 Payment Required")).toBe("unknown");
 	});
 });

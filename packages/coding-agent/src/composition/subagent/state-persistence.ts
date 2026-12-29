@@ -324,8 +324,9 @@ function deliveryKey(marker: SubagentDeliveryMarker): string {
 }
 
 function cloneSnapshot(snapshot: CodingAgentSubagentSnapshot): CodingAgentSubagentSnapshot {
+	const { retryAttempt: _liveAttempt, ...persisted } = snapshot;
 	return {
-		...snapshot,
+		...persisted,
 		usage: { ...snapshot.usage },
 		todoProgress: snapshot.todoProgress ? { ...snapshot.todoProgress } : undefined,
 	};

@@ -119,6 +119,10 @@ export class RuntimeHostSession implements RuntimeActiveSession {
 		return this.host.retry(this.sessionId);
 	}
 
+	retryWithOutcome(): Promise<RuntimeTurnPromptOutcome> {
+		return this.host.retryWithOutcome(this.sessionId);
+	}
+
 	abort(_reason?: string): Promise<void> {
 		return this.host.abort(this.sessionId);
 	}

@@ -51,6 +51,7 @@ export interface RuntimeSessionTurnControl {
 	queuePromptIfRunning?(request: RuntimeTurnPrompt): Promise<RuntimeQueuePromptIfRunningOutcome>;
 	continue(): Promise<void>;
 	retry(): Promise<void>;
+	retryWithOutcome?(): Promise<RuntimeTurnPromptOutcome>;
 	/** 仅提供给有明确 Turn 身份和安全点语义的 Backend，不允许降级为无条件中断。 */
 	readActiveTurnId?(): string | undefined;
 	requestStopAtCheckpoint?(turnId: string): CheckpointStopResult;

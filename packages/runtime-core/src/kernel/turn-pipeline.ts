@@ -82,6 +82,7 @@ interface MutableTurnState {
 }
 
 interface ContextCheckpointPreparation {
+	readonly retrying: boolean;
 	readonly turnId: string;
 	readonly snapshot: RuntimeSnapshot;
 	readonly modelBinding?: RuntimeTurnModelBinding;
@@ -193,7 +194,7 @@ export class TurnPipeline {
 		inputQueue?: TurnInputQueue,
 		fallbackPreparer?: RuntimeInputRequestPreparer,
 	): Promise<TurnResult | HandledSessionInputResult> {
-		return this.runTurn(sessionIdentity, undefined, signal, inputQueue, [], false, request, fallbackPreparer);
+		return this.runTurn(sessionIdentity, undefined, signal, inputQueue, [], undefined, request, fallbackPreparer);
 	}
 
 	async continue(
@@ -210,8 +211,9 @@ export class TurnPipeline {
 		sessionIdentity: string | TurnSessionIdentity,
 		signal: AbortSignal,
 		inputQueue?: TurnInputQueue,
+		expectedFailedTurnId?: string,
 	): Promise<TurnResult> {
-		const result = await this.runTurn(sessionIdentity, undefined, signal, inputQueue, [], true);
+		const result = await this.runTurn(sessionIdentity, undefined, signal, inputQueue, [], { expectedFailedTurnId });
 		return assertTurnResult(result);
 	}
 
@@ -221,11 +223,12 @@ export class TurnPipeline {
 		signal: AbortSignal,
 		inputQueue: TurnInputQueue | undefined,
 		continuationContext: readonly SessionContextRecord[] = [],
-		retrying = false,
+		retry?: { readonly expectedFailedTurnId?: string },
 		request?: SessionInputRequest,
 		fallbackPreparer?: RuntimeInputRequestPreparer,
 	): Promise<TurnResult | HandledSessionInputResult> {
 		const identity = normalizeSessionIdentity(sessionIdentity);
+		const retrying = retry !== undefined;
 		const turnId = this.idGenerator.next("turn");
 		inputQueue?.boundary?.begin(turnId);
 		const state: MutableTurnState = {
@@ -290,6 +293,15 @@ export class TurnPipeline {
 			state.version = conversation.version;
 			signal.throwIfAborted();
 
+			// 取消或成功可能未产生消息，不能只看历史卡片。与本次写入使用同一份日志版本校验目标。
+			if (retry?.expectedFailedTurnId !== undefined) {
+				let index = conversation.events.length - 1;
+				while (index >= 0 && conversation.events[index].turnId === undefined) index--;
+				const terminal = conversation.events[index];
+				if (terminal?.type !== "turn.failed" || terminal.turnId !== retry.expectedFailedTurnId) {
+					throw turnProtocolError("Failed turn is no longer the latest turn");
+				}
+			}
 			const startedAt = this.clock.now();
 			const startEvents: StoredSessionEvent[] = [
 				{
@@ -378,8 +390,12 @@ export class TurnPipeline {
 					content: record.content,
 					timestamp: record.timestamp ?? startedAt,
 				}));
-			const projectedHistory = projectConversationContext(snapshot, conversationDocument, conversation.messages);
-			const modelHistory = retrying ? omitLastFailedAssistant(projectedHistory) : projectedHistory;
+			const modelHistory = projectConversationContext(
+				snapshot,
+				conversationDocument,
+				conversation.messages,
+				retrying,
+			);
 			const historyMessages = projectRuntimeModelMessages(modelHistory);
 			const assembledMessages = input
 				? [
@@ -426,7 +442,7 @@ export class TurnPipeline {
 					snapshot,
 				);
 				contextMessages = reconcileRuntimeMessageEnvelopes(prepared.messages, [
-					...projectConversationContext(snapshot, document, prepared.messages),
+					...projectConversationContext(snapshot, document, prepared.messages, retrying),
 					...providerMessages.map(toRuntimeMessageEnvelope),
 				]);
 			} else {
@@ -540,6 +556,7 @@ export class TurnPipeline {
 				reportObservation: (observation) => this.publishObservation(state.sessionId, turnId, observation),
 				checkpoint: async (request, checkpointSignal) =>
 					await this.prepareContextCheckpoint({
+						retrying,
 						turnId,
 						snapshot,
 						modelBinding,
@@ -702,7 +719,7 @@ export class TurnPipeline {
 			}
 			// Request preparation 属于宿主 prompt admission。它尚未写入 turn.started；
 			// 保持抛错让 Runtime Host 记录 prompt_rejected，而不是伪造一个没有用户消息的 failed Turn。
-			if (request && !state.started) throw error;
+			if ((request || retry?.expectedFailedTurnId !== undefined) && !state.started) throw error;
 
 			const normalized = normalizeError(error);
 			await this.publishSafely({
@@ -740,7 +757,7 @@ export class TurnPipeline {
 		const conversation = await this.repository.load(state.sessionId);
 		const currentDocument = await this.conversationDocumentReader?.readDocument(state.sessionId);
 		const historyMessages = projectRuntimeModelMessages(
-			projectConversationContext(snapshot, currentDocument, conversation.messages),
+			projectConversationContext(snapshot, currentDocument, conversation.messages, checkpoint.retrying),
 		);
 		const preparationInput = {
 			sessionId: state.sessionId,
@@ -783,7 +800,7 @@ export class TurnPipeline {
 			snapshot,
 		);
 		const contextMessageEnvelopes = reconcileRuntimeMessageEnvelopes(prepared.messages, [
-			...projectConversationContext(snapshot, committedDocument, prepared.messages),
+			...projectConversationContext(snapshot, committedDocument, prepared.messages, checkpoint.retrying),
 			...checkpoint.providerMessages.map(toRuntimeMessageEnvelope),
 		]);
 
@@ -1259,10 +1276,26 @@ function projectConversationContext(
 	snapshot: RuntimeSnapshot,
 	document: ConversationDocument | undefined,
 	fallbackMessages: readonly Message[],
+	retrying: boolean,
 ): readonly RuntimeMessageEnvelope[] {
-	return document && snapshot.conversationContextProjector
-		? snapshot.conversationContextProjector.project(document)
-		: fallbackMessages.map(toRuntimeMessageEnvelope);
+	const history =
+		document && snapshot.conversationContextProjector
+			? snapshot.conversationContextProjector.project(document)
+			: fallbackMessages.map(toRuntimeMessageEnvelope);
+	if (!retrying) return history;
+
+	// 一次请求可反复失败，期间仍可能完成工具调用。只排除该请求的失败输出，
+	// 不回退到首个错误前的历史，也不越过新的用户输入删除更早任务的回复。
+	let prompt = history.length - 1;
+	for (; prompt >= 0; prompt--) {
+		const entry = history[prompt];
+		if (entry.kind === "message" && entry.message.role === "user" && !entry.origin) break;
+	}
+	return history.filter((entry, index) => {
+		if (index <= prompt) return true;
+		const message = projectRuntimeMessageEnvelope(entry);
+		return message?.role !== "assistant" || message.stopReason !== "error";
+	});
 }
 
 function projectRuntimeModelMessages(envelopes: readonly RuntimeMessageEnvelope[]): readonly Message[] {
@@ -1270,21 +1303,6 @@ function projectRuntimeModelMessages(envelopes: readonly RuntimeMessageEnvelope[
 		const message = projectRuntimeMessageEnvelope(envelope);
 		return message ? [message] : [];
 	});
-}
-
-function omitLastFailedAssistant(envelopes: readonly RuntimeMessageEnvelope[]): readonly RuntimeMessageEnvelope[] {
-	let failedAssistantIndex = -1;
-	for (let index = envelopes.length - 1; index >= 0; index -= 1) {
-		const envelope = envelopes[index];
-		if (!envelope) continue;
-		const message = projectRuntimeMessageEnvelope(envelope);
-		if (message?.role === "assistant" && message.stopReason === "error") {
-			failedAssistantIndex = index;
-			break;
-		}
-	}
-	if (failedAssistantIndex < 0) return envelopes;
-	return envelopes.filter((_, index) => index !== failedAssistantIndex);
 }
 
 function kernelMessageId(turnId: string, journalSequence: number): string {

@@ -1,5 +1,5 @@
 import type { ErrorEvent, RuntimeTurnPromptOutcome, SessionEvent } from "../contracts.js";
-import { type RuntimeFailure, readRuntimeFailure } from "../failure-contract.js";
+import type { RuntimeFailure } from "../failure-contract.js";
 import type { RuntimeObservationPublisher } from "../observation/index.js";
 import {
 	type RuntimeRetryStop,
@@ -7,7 +7,8 @@ import {
 	type RuntimeTurnRetryEvent,
 	type RuntimeTurnRetryPolicy,
 } from "../retry/index.js";
-import type { RuntimeSession } from "./kernel-runtime-session-backend.js";
+import type { RuntimePromptResult, RuntimeSession } from "./kernel-runtime-session-backend.js";
+import { mapKernelPromptOutcome } from "./kernel-session-events.js";
 import type { RuntimeHostSessionAssembly } from "./session-backend.js";
 import { mapRuntimeSessionObservationEvent } from "./session-events.js";
 import type { RuntimeSessionEventStream, RuntimeTurnPrompt } from "./session-ports.js";
@@ -51,7 +52,7 @@ export function withRuntimeHostSessionRetry(
 		observationContext: { sessionId },
 	});
 	const stopSupersedeListener = events.onSupersede(() => retry.supersedeRetry());
-	const executeRetry = async (): Promise<unknown> => {
+	const executeRetry = async (): Promise<RuntimePromptResult> => {
 		events.expectRetryTurn();
 		try {
 			return await session.retry();
@@ -59,8 +60,9 @@ export function withRuntimeHostSessionRetry(
 			events.endRetryAttempt();
 		}
 	};
-	const isSuperseded = (result: unknown): boolean => events.isFailureSuperseded(readResultTurnId(result));
-	const run = async (execute: () => Promise<unknown>): Promise<unknown> => {
+	const isSuperseded = (result: RuntimePromptResult): boolean =>
+		events.isFailureSuperseded("turnId" in result ? result.turnId : undefined);
+	const run = async (execute: () => Promise<RuntimePromptResult>): Promise<RuntimeTurnPromptOutcome> => {
 		const release = events.enterDeferral();
 		// 仅当前操作持有策略结果；并发排队回执不能继承另一个 Turn 的停止原因。
 		let stop: RuntimeRetryStop | undefined;
@@ -68,18 +70,19 @@ export function withRuntimeHostSessionRetry(
 			const result = await retry.run(execute, executeRetry, options.readFailure, isSuperseded, (decision) => {
 				stop = decision;
 			});
-			if (isPromptReceipt(result)) return result;
+			if (result.status === "queued" || result.status === "handled") return mapKernelPromptOutcome(result);
 			const failure = options.readFailure(result);
 			if (failure) {
 				events.flushPendingError(stop);
-				if (stop && result && typeof result === "object" && "error" in result) {
-					return { ...result, error: withRetryStop(failure, stop) };
-				}
-			} else events.releasePendingLifecycle();
-			return result;
+				return { status: "failed", turnId: result.turnId, error: withRetryStop(failure, stop) };
+			}
+			events.releasePendingLifecycle();
+			return mapKernelPromptOutcome(result);
 		} catch (error) {
-			if (!events.flushPendingError()) throw error;
-			return undefined;
+			// 重试可能在创建新 Turn 前抛错。保留已向宿主放行的失败，不把 void 当作成功。
+			const pending = events.flushPendingFailure();
+			if (!pending) throw error;
+			return pending;
 		} finally {
 			release();
 		}
@@ -114,15 +117,16 @@ export function withRuntimeHostSessionRetry(
 					if (result === "requested" || result === "already_requested") retry.abortRetry();
 					return result;
 				},
-				prompt: async (request: RuntimeTurnPrompt) => mapPromptOutcome(await run(() => session.prompt(request))),
-				promptWhenAvailable: async (request: RuntimeTurnPrompt, signal?: AbortSignal) =>
-					mapPromptOutcome(await run(() => session.promptWhenAvailable(request, signal))),
+				prompt: (request: RuntimeTurnPrompt) => run(() => session.prompt(request)),
+				promptWhenAvailable: (request: RuntimeTurnPrompt, signal?: AbortSignal) =>
+					run(() => session.promptWhenAvailable(request, signal)),
 				continue: async () => {
 					await run(() => session.continue());
 				},
 				retry: async () => {
 					await run(() => session.retry());
 				},
+				retryWithOutcome: () => run(() => session.retry("latest-failure")),
 				abort: async () => {
 					retry.abortRetry();
 					await session.abort();
@@ -244,7 +248,8 @@ export class DeferredRuntimeRetryEventStream implements RuntimeSessionEventStrea
 			);
 			return;
 		}
-		if (event.success) this.clearPendingError();
+		// retry.start 已丢弃失败回合的 agent_end；没有 assistant.done 时只剩成功回合的收尾。
+		if (event.success) this.releasePendingLifecycle();
 		else if (event.failure?.code !== "RETRY_CANCELLED" && event.failure?.code !== "RETRY_SUPERSEDED") {
 			this.retryAttempts = event.attempt;
 		}
@@ -293,16 +298,21 @@ export class DeferredRuntimeRetryEventStream implements RuntimeSessionEventStrea
 	 * 都已过时，放出去会把正在运行的接管 Turn 标成已结束，因此只放行 error。
 	 */
 	flushPendingError(stop?: RuntimeRetryStop): boolean {
+		return this.flushPendingFailure(stop) !== undefined;
+	}
+
+	flushPendingFailure(stop?: RuntimeRetryStop): RuntimeTurnPromptOutcome | undefined {
 		const pending = this.pendingError;
-		if (!pending) return false;
+		if (!pending) return undefined;
 		const pendingAgentEnd = this.pendingAgentEnd;
 		const retryAttempts = stop?.retryAttempts ?? this.retryAttempts;
 		const failedTurnId = this.pendingErrorTurnId;
 		const superseded = this.hasSupersedingTurn();
 		this.clearPendingError();
-		this.broadcast({ ...pending, error: withRetryStop(pending.error, stop), retryAttempts });
+		const error = withRetryStop(pending.error, stop);
+		this.broadcast({ ...pending, error, retryAttempts });
 		if (!superseded) this.broadcast(pendingAgentEnd ?? this.syntheticAgentEnd(failedTurnId));
-		return true;
+		return { status: "failed", turnId: failedTurnId, error };
 	}
 
 	private syntheticAgentEnd(turnId: string | undefined): SessionEvent {
@@ -393,45 +403,6 @@ export class DeferredRuntimeRetryEventStream implements RuntimeSessionEventStrea
 	}
 }
 
-function readResultTurnId(result: unknown): string | undefined {
-	if (typeof result !== "object" || result === null || !("turnId" in result)) return undefined;
-	return typeof result.turnId === "string" ? result.turnId : undefined;
-}
-
-function isPromptReceipt(result: unknown): result is { status: "queued" | "handled" } {
-	return (
-		typeof result === "object" &&
-		result !== null &&
-		"status" in result &&
-		((result as { status: unknown }).status === "queued" || (result as { status: unknown }).status === "handled")
-	);
-}
-
 function withRetryStop(error: RuntimeFailure, stop?: RuntimeRetryStop): RuntimeFailure {
 	return stop ? { ...error, details: { ...error.details, ...stop } } : error;
-}
-
-function mapPromptOutcome(result: unknown): RuntimeTurnPromptOutcome {
-	if (typeof result === "object" && result !== null && "status" in result) {
-		const { status } = result as { status: unknown };
-		if (status === "queued") {
-			const receipt = result as { pendingCount?: unknown; id?: unknown };
-			return {
-				status: "queued",
-				pendingCount: typeof receipt.pendingCount === "number" ? receipt.pendingCount : undefined,
-				queueItemId: typeof receipt.id === "string" ? receipt.id : undefined,
-			};
-		}
-		if (status === "handled") return { status: "handled" };
-		if (status === "completed" || status === "cancelled" || status === "failed") {
-			const candidate = result as { error?: unknown; turnId?: unknown };
-			const error = readRuntimeFailure(candidate.error);
-			return {
-				status,
-				...(error ? { error } : {}),
-				...(typeof candidate.turnId === "string" ? { turnId: candidate.turnId } : {}),
-			};
-		}
-	}
-	return { status: "completed" };
 }

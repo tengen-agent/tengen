@@ -100,6 +100,8 @@ describe("CodingAgentSubagentStatePersistence", () => {
 		);
 
 		runtime.recordSnapshots([initial]);
+		runtime.recordSnapshots([{ ...initial, status: "running", retryAttempt: 1 }]);
+		runtime.recordSnapshots([{ ...initial, status: "running", retryAttempt: 2 }]);
 		runtime.recordSnapshots([{ ...initial, finalText: "updated" }]);
 		runtime.recordDelivery({ id: "child-1", generation: 1 });
 		runtime.recordDelivery({ id: "child-1", generation: 1 });
@@ -107,6 +109,11 @@ describe("CodingAgentSubagentStatePersistence", () => {
 		await runtime.flush();
 
 		expect(context.entries.map(({ data }) => data)).toEqual([
+			{
+				version: 1,
+				event: "upsert",
+				snapshot: { ...initial, status: "running" },
+			},
 			{
 				version: 1,
 				event: "upsert",

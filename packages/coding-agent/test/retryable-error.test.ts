@@ -7,6 +7,10 @@ describe("runtime failure classification", () => {
 		["HTTP 429 too many requests", "transient"],
 		["No capacity available: MODEL_CAPACITY_EXHAUSTED", "transient"],
 		["ECONNRESET", "transient"],
+		["WebSocket closed 1006 before terminal response", "transient"],
+		["502 窗口额度查询超时", "transient"],
+		["429 quota exceeded per minute", "transient"],
+		["502 套餐额度已耗尽", "permanent"],
 		["invalid API key", "permanent"],
 		["AbortError: cancelled", "aborted"],
 	] as const)("classifies %s", (message, expected) => {

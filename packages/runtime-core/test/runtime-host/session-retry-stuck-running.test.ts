@@ -81,11 +81,73 @@ describe("自动重试尝试抛错后的回合终结", () => {
 		host.onRunningChanged((_path, running, _sessionId, reason) => reasons.push({ running, reason }));
 		await host.createSession({});
 
-		await host.prompt("session-1", { text: "还有什么别的地块吗" });
+		const result = await host.prompt("session-1", { text: "还有什么别的地块吗" });
+		expect(result).toMatchObject({ status: "failed", error: failure() });
 
 		expect(reasons.at(-1)).toEqual({ running: false, reason: "error" });
 		expect(host.getRunningSessionPaths()).toEqual([]);
 		await host.close();
+	});
+
+	it("手动恢复复用自动重试，耗尽后回传最后一次失败并且只放行一次终态", async () => {
+		const emitted: Array<(event: SessionEvent) => void> = [];
+		let turn = 0;
+		const session = {
+			retry: async () => {
+				const turnId = `attempt-${++turn}`;
+				emitFailedTurn(emitted, turnId);
+				return { status: "failed", turnId, error: failure() };
+			},
+		} as unknown as RuntimeSession;
+		const host = await createRetryHost(session, emitted, 0);
+		const observed: SessionEvent[] = [];
+		try {
+			const view = host.getSessionView("session-1");
+			view.subscribe((event) => observed.push(event));
+			const result = await view.retryWithOutcome();
+			expect(result).toMatchObject({
+				status: "failed",
+				turnId: "attempt-4",
+				error: { ...failure(), details: { retryAttempts: 3, retryStopReason: "attempts-exhausted" } },
+			});
+			expect(observed.filter(isAgentEnd)).toHaveLength(1);
+			expect(observed.slice(-3)).toMatchObject([
+				{ type: "retry.end", success: false, attempt: 3 },
+				{ type: "error", turnId: result.turnId, error: result.error },
+				{ type: "session.lifecycle", phase: "agent_end", turnId: result.turnId },
+			]);
+		} finally {
+			await host.close();
+		}
+	});
+
+	it("手动恢复中自动重试成功时返回新回合，取消时不伪造已落盘的回合", async () => {
+		const emitted: Array<(event: SessionEvent) => void> = [];
+		let turn = 0;
+		const session = {
+			retry: async () => {
+				turn++;
+				if (turn === 1) {
+					emitFailedTurn(emitted, "failed");
+					return { status: "failed", turnId: "failed", error: failure() };
+				}
+				if (turn === 2) return runRetryTurn(emitted);
+				return { status: "cancelled", turnId: "not-started", started: false };
+			},
+		} as unknown as RuntimeSession;
+		const host = await createRetryHost(session, emitted, 0);
+		try {
+			const view = host.getSessionView("session-1");
+			const observed: SessionEvent[] = [];
+			view.subscribe((event) => observed.push(event));
+			await expect(view.retryWithOutcome()).resolves.toEqual({ status: "completed", turnId: "turn-r" });
+			expect(host.getRunningSessionPaths()).toEqual([]);
+			expect(observed.filter(isAgentEnd)).toMatchObject([{ turnId: "turn-r" }]);
+			expect(observed.some((event) => event.type === "error")).toBe(false);
+			await expect(view.retryWithOutcome()).resolves.toEqual({ status: "cancelled" });
+		} finally {
+			await host.close();
+		}
 	});
 
 	it("不经 turnControl 启动的回合失败时也要放行 error/agent_end 并把 running 落回 false", async () => {

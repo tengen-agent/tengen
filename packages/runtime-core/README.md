@@ -148,6 +148,12 @@ fields are quarantined in the Session request factory instead of being spread ac
 `retry.end.failure` 另带 `retryAttempts`（不计退避中尚未执行的尝试）与 `retryStopReason`。
 每次尝试的 `turn.failed` 先于策略决定写入，历史只展示记录中已有的诊断，不根据相邻回合猜测重试结果。
 
+`RuntimeHostSession.retryWithOutcome()` 仅恢复活动分支末尾的失败，不追加用户消息。它与普通请求共用
+自动重试协调器（若已装配），返回最终 `RuntimeTurnPromptOutcome`；失败不等于 Promise 拒绝，调用者须检查
+`status`。重试时模型及检查点的历史视图跳过当前请求中所有失败的 assistant，保留已完成的工具调用及结果，
+不改写会话记录。未落盘的取消没有 `turnId`。`RuntimeActiveSession` 和自定义 Turn 端口可不实现该能力；
+后端不支持时宿主拒绝请求，不会用只返回 `void` 的旧 `retry()` 猜测结果。
+
 ## Minimal streaming API
 
 The scoped API subscribes before prompting, so callers do not need to coordinate

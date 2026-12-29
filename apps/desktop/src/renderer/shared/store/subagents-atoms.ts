@@ -17,6 +17,8 @@ export interface SubagentTask {
 	errorMessage?: string;
 	errorCode?: string;
 	generation: number;
+	/** 仅自动重试退避期间存在，不代表已完成的重试次数。 */
+	retryAttempt?: number;
 	/** Workflow children mirror their todo progress (display only). */
 	todoProgress?: { done: number; total: number };
 	/** Human-readable one-line summary for UI display. */

@@ -27,6 +27,7 @@ import {
 	CODING_AGENT_SESSION_PROFILE_STATE_READ,
 	CODING_AGENT_SESSION_TITLE_GENERATE,
 	CODING_AGENT_SUBAGENT_INTERRUPT,
+	CODING_AGENT_SUBAGENT_RESUME_AFTER_FAILURE,
 	CODING_AGENT_SUBAGENTS_OBSERVATION,
 	CODING_AGENT_SUBAGENTS_READ,
 	CODING_AGENT_TODO_CLEAR,
@@ -244,6 +245,7 @@ const CHANNELS = {
 	BACKGROUND_TASKS_CLEAR_FINISHED: "tengen:session:background-tasks-clear-finished",
 	BACKGROUND_TASKS_KILL: "tengen:session:background-tasks-kill",
 	SUBAGENT_INTERRUPT: "tengen:session:subagent-interrupt",
+	SUBAGENT_RESUME_AFTER_FAILURE: "tengen:session:subagent-resume-after-failure",
 	LIST_RUNNING: "tengen:session:list-running",
 	/** 有会话在跑的项目 cwd 列表；会话路径无法反推项目，见处理器上的说明。 */
 	LIST_RUNNING_CWDS: "tengen:session:list-running-cwds",
@@ -1619,6 +1621,25 @@ export function registerSessionIpc(webContents: WebContents): () => void {
 		assertNonEmptyString(taskId, "taskId");
 		return runtime.invokeSessionExtension(sessionId, CODING_AGENT_BACKGROUND_TASK_KILL, { taskId });
 	});
+
+	ipcMain.handle(
+		CHANNELS.SUBAGENT_RESUME_AFTER_FAILURE,
+		(_event, sessionId: unknown, id: unknown, expectedGeneration: unknown) => {
+			assertNonEmptyString(sessionId, "sessionId");
+			assertNonEmptyString(id, "id");
+			if (
+				typeof expectedGeneration !== "number" ||
+				!Number.isSafeInteger(expectedGeneration) ||
+				expectedGeneration < 1
+			) {
+				throw new Error("Invalid expectedGeneration");
+			}
+			return runtime.invokeSessionExtension(sessionId, CODING_AGENT_SUBAGENT_RESUME_AFTER_FAILURE, {
+				id,
+				expectedGeneration,
+			});
+		},
+	);
 
 	ipcMain.handle(CHANNELS.SUBAGENT_INTERRUPT, async (_event, sessionId: unknown, target: unknown) => {
 		assertNonEmptyString(sessionId, "sessionId");

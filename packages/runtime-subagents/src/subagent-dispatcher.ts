@@ -203,6 +203,28 @@ export class SubagentDispatcher<TProfile> {
 		}
 	}
 
+	retryFailed(id: string, expectedGeneration: number): void {
+		this.assertNotDisposed();
+		const run = this.requireRun(id);
+		const current = run.readSnapshot();
+		if (
+			current.id !== id ||
+			current.status !== "failed" ||
+			current.generation !== expectedGeneration ||
+			current.queuedCount
+		) {
+			throw new Error("STALE_SUBAGENT_FAILURE");
+		}
+		this.requireType(current.agentType);
+		if (!current.sessionFile || !this.options.factory.reopen) throw new Error("NOT_RESUMABLE");
+		if ((this.pool.isActive(run) || !this.pool.hasCapacity) && !this.pool.capacity().availableQueueSlots) {
+			throw new Error("QUEUE_FULL: no queue slot available");
+		}
+		run.queueRetry();
+		this.enqueueFollowUp(run);
+		this.drainQueue();
+	}
+
 	interrupt(target: string): SubagentSnapshot {
 		this.assertNotDisposed();
 		const run = this.requireRun(target);

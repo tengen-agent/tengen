@@ -244,14 +244,14 @@ export class AgentSession {
 		return this.startTurn();
 	}
 
-	async retry(): Promise<TurnResult> {
+	async retry(expectedFailedTurnId?: string): Promise<TurnResult> {
 		await this.contextWrite;
 		if (this.currentState === "closed" || this.currentState === "closing") {
 			throw sessionClosedError();
 		}
 		if (this.currentState === "recovery_required") throw turnPersistenceError();
 		if (this.currentState !== "idle") throw sessionBusyError();
-		return this.startTurn(undefined, [], true);
+		return this.startTurn(undefined, [], { expectedFailedTurnId });
 	}
 
 	/**
@@ -494,15 +494,15 @@ export class AgentSession {
 	private async startTurn(
 		input?: SessionInput,
 		continuationContext: readonly SessionContextRecord[] = [],
-		retrying = false,
+		retry?: { readonly expectedFailedTurnId?: string },
 	): Promise<TurnResult> {
 		this.currentState = "running";
 		const controller = new AbortController();
 		this.activeController = controller;
 		const turn = input
 			? this.pipeline.run(this.identity, input, controller.signal, this.turnInputQueue)
-			: retrying
-				? this.pipeline.retry(this.identity, controller.signal, this.turnInputQueue)
+			: retry
+				? this.pipeline.retry(this.identity, controller.signal, this.turnInputQueue, retry.expectedFailedTurnId)
 				: this.pipeline.continue(this.identity, controller.signal, this.turnInputQueue, continuationContext);
 		this.activeTurn = turn;
 

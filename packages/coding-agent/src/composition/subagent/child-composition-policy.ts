@@ -108,7 +108,6 @@ function createChildCompositionOptions(
 		mcpSource: _mcpSource,
 		createPluginMcpRuntime: _createPluginMcpRuntime,
 		extensionTools: _extensionTools,
-		runtimeHostRetrySettings: _runtimeHostRetrySettings,
 		...inheritedOptions
 	} = parent;
 	// 只转交由宿主注册且本次明确授权的浏览器，不复制其他扩展。

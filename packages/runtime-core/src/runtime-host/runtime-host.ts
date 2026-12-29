@@ -323,6 +323,10 @@ export class RuntimeHost implements SessionFacade {
 		await this.sessionOperations.retry(sessionId);
 	}
 
+	retryWithOutcome(sessionId: string): Promise<RuntimeTurnPromptOutcome> {
+		return this.sessionOperations.retryWithOutcome(sessionId);
+	}
+
 	getActiveTurnId(sessionId: string): string | undefined {
 		return this.sessionOperations.getActiveTurnId(sessionId);
 	}

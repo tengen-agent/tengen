@@ -2,6 +2,7 @@ import type { Api, Model } from "@tengen/ai";
 import {
 	type RuntimeHostSessionAssembly,
 	RuntimeObservationHub,
+	type RuntimeSession,
 	type RuntimeSessionCreateRequest,
 } from "@tengen/runtime-core";
 import type { SessionContextRecord } from "@tengen/runtime-core/kernel";
@@ -11,10 +12,12 @@ import type {
 	CodingAgentRuntimeComposition,
 	CodingAgentRuntimeCompositionOptions,
 } from "../../src/composition/contracts/index.js";
+import { withCodingAgentRuntimeHostRetry } from "../../src/composition/runtime-host-retry.js";
 import {
 	type CodingAgentChildRuntimeCompositionFactory,
 	createCodingAgentChildCompositionFactory,
 } from "../../src/composition/subagent/child-composition-policy.js";
+import { createCodingAgentSubagentChildHandle } from "../../src/composition/subagent/child-handle.js";
 import type {
 	CodingAgentSubagentChildCompositionRequest,
 	CodingAgentSubagentChildSessionOptions,
@@ -62,6 +65,10 @@ describe("Coding Agent Child Composition policy", () => {
 			tracer,
 			tracing,
 			enableSubagents: true,
+			runtimeHostRetrySettings: {
+				getRetrySettings: () => ({ enabled: true, maxRetries: 3, baseDelayMs: 2000 }),
+				setRetryEnabled: vi.fn(),
+			},
 			knowledgeRuntime,
 			systemPromptAdvertisedToolNames: ["parent_tool"],
 		};
@@ -101,6 +108,7 @@ describe("Coding Agent Child Composition policy", () => {
 			knowledgeRuntime,
 			systemPromptAdvertisedToolNames: ["parent_tool"],
 		});
+		expect(childOptions.runtimeHostRetrySettings).toBe(parentOptions.runtimeHostRetrySettings);
 		expect(childOptions.createPluginRuntime).toBe(createPluginRuntime);
 		expect(childOptions.tracer).toBe(tracer);
 		expect(childOptions.tracing).toBe(tracing);
@@ -144,6 +152,70 @@ describe("Coding Agent Child Composition policy", () => {
 		expect(fixture.appendSessionContext).toHaveBeenCalledWith("child-create", records);
 		expect(fixture.deliverSessionContext).toHaveBeenCalledWith("child-create", records);
 		expect(fixture.dispose).toHaveBeenCalledOnce();
+	});
+
+	it("子代理在同一任务内退避再执行，不重复发送用户消息", async () => {
+		const fixture = compositionFixture();
+		const failed = {
+			status: "failed",
+			error: { origin: "provider", retryable: true, code: "AI_TRANSPORT_FAILED", message: "WebSocket closed 1006" },
+		};
+		const prompts: string[] = [];
+		const create = createCodingAgentChildCompositionFactory({
+			parentOptions: {
+				conversationDir: "sessions",
+				initialModel: MODEL,
+				initialThinkingLevel: "off",
+				createConversationPersistence: createTestConversationPersistence,
+				createToolEnvironment: createCodingAgentNodeToolEnvironment,
+				createSessionExecutionEnvironment: createCodingAgentNodeSessionExecutionEnvironment,
+				modelRegistry: {} as CodingAgentRuntimeCompositionOptions["modelRegistry"],
+				runtimeHostRetrySettings: {
+					getRetrySettings: () => ({ enabled: true, maxRetries: 1, baseDelayMs: 0 }),
+					setRetryEnabled: vi.fn(),
+				},
+			},
+			createComposition: async (options) => {
+				fixture.createAssembly.mockImplementation(async () => {
+					const base = createRuntimeHostSessionAssembly("child");
+					if (!options.runtimeHostRetrySettings) throw new Error("missing retry settings");
+					const session = {
+						prompt: async ({ text }: { text: string }) => {
+							prompts.push(text);
+							return failed;
+						},
+						retry: async () => ({ status: "completed" }),
+					} as unknown as RuntimeSession;
+					return withCodingAgentRuntimeHostRetry(session, base, options.runtimeHostRetrySettings);
+				});
+				return fixture.composition;
+			},
+		});
+		const child = await create({
+			conversationDir: "sessions/children",
+			cwd: "child",
+			initialModel: MODEL,
+			initialThinkingLevel: "off",
+			activation: { mode: "scope", scope: "project" },
+			inheritedMcpView: { tools: [] },
+			skillPolicy: { mode: "inherit" },
+		});
+		const handle = createCodingAgentSubagentChildHandle({
+			session: await child.createSession(sessionOptions("child")),
+			appendContext() {},
+			deliverContext: async () => {},
+			disposeComposition: () => child.dispose(),
+		});
+		const events: string[] = [];
+		const unsubscribe = handle.subscribe((event) => events.push(event.type));
+		try {
+			await expect(handle.prompt("review")).resolves.toEqual({ status: "completed" });
+			expect(prompts).toEqual(["review"]);
+			expect(events).toEqual(["retry.start", "retry.end"]);
+		} finally {
+			unsubscribe();
+			await handle.dispose();
+		}
 	});
 
 	it("applies a child skill allow-list without mutating the parent resource source", async () => {

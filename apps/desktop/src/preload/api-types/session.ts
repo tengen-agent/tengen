@@ -279,6 +279,7 @@ export interface DesktopSessionApi {
 	killBackgroundTask(sessionId: string, taskId: string): Promise<boolean>;
 	/** 中断运行中的子代理（explorer 等）。 */
 	interruptSubagent(sessionId: string, target: string): Promise<boolean>;
+	resumeSubagentAfterFailure(sessionId: string, id: string, expectedGeneration: number): Promise<void>;
 	getSessionPath(sessionId: string): Promise<string | undefined>;
 	updateSettings(sessionId: string, partialSettings: SettingsPatch): Promise<void>;
 	setExecutionMode(sessionId: string, mode: SessionExecutionMode): Promise<void>;

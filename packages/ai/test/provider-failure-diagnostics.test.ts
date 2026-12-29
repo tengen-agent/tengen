@@ -94,9 +94,20 @@ describe("Provider failure diagnostics", () => {
 		},
 	);
 
-	it("does not count an invalid first event as a valid response", async () => {
+	it("keeps preflight validation errors out of session recovery", async () => {
+		const transport = createProviderTestTransport([]);
+		const call = await openAIResponsesAdapter.stream({
+			model,
+			context: { messages: [] },
+			options: { apiKey: "test", maxRetries: -1, fetch: transport.fetch },
+		});
+		await expect(call.result).rejects.toMatchObject({ retryable: false });
+		expect(transport.requests).toHaveLength(0);
+	});
+
+	it("allows recovery from malformed remote events without counting them as valid responses", async () => {
 		const failure = await failRequest(sseResponse([{ data: { choices: [] } }]));
-		expect(failure).toMatchObject({ code: "AI_RESPONSE_VALIDATION_FAILED", phase: "decode", retryable: false });
+		expect(failure).toMatchObject({ code: "AI_RESPONSE_VALIDATION_FAILED", phase: "decode", retryable: true });
 		expect(failure?.firstEventMs).toBeUndefined();
 	});
 
@@ -127,17 +138,35 @@ describe("Provider failure diagnostics", () => {
 		expect(failure?.durationMs).toBeGreaterThanOrEqual(failure?.firstEventMs ?? Infinity);
 	});
 
-	it("does not authorize replay after tool output starts", async () => {
+	it("allows session recovery without transport replay after a tool call starts", async () => {
 		const data = {
 			type: "response.output_item.added",
 			output_index: 0,
 			item: { type: "function_call", id: "fc", call_id: "call", name: "lookup", arguments: "" },
 		};
 		const failure = await failRequest(sseResponse([{ data }, { data: failed }]));
-		expect(failure).toMatchObject({ providerCode: timeout.code, retryable: false });
+		expect(failure).toMatchObject({ providerCode: timeout.code, retryable: true });
 	});
 
-	it("does not infer a timeout or retry from an ambiguous provider code alone", async () => {
+	it.each(["message", "reasoning"])("allows recovery after truncated SSE with partial %s", async (type) => {
+		const added = { type: "response.output_item.added", output_index: 0, item: { type, id: "item", content: [] } };
+		const delta = {
+			type: type === "message" ? "response.output_text.delta" : "response.reasoning_text.delta",
+			output_index: 0,
+			item_id: "item",
+			delta: "partial",
+		};
+		const failure = await failRequest(sseResponse([{ data: added }, { data: delta }]));
+		expect(failure).toMatchObject({ code: "AI_STREAM_PROTOCOL_FAILED", phase: "stream", retryable: true });
+	});
+
+	it("does not treat an incomplete Chat Completions tool call as a successful reply", async () => {
+		const delta = { tool_calls: [{ index: 0, id: "call", function: { name: "lookup", arguments: "{" } }] };
+		const failure = await failRequest(sseResponse([{ data: { choices: [{ delta }] } }]), "openai-completions");
+		expect(failure).toMatchObject({ code: "AI_STREAM_PROTOCOL_FAILED", phase: "stream", retryable: true });
+	});
+
+	it("allows recovery from upstream protocol failures without guessing a timeout", async () => {
 		const error = { code: "upstream_protocol_error", message: "Upstream returned an unsupported response." };
 		const failure = await failRequest(errorResponse(502, { error }));
 		expect(failure).toMatchObject({
@@ -153,7 +182,11 @@ describe("Provider failure diagnostics", () => {
 		});
 		expect(failure?.firstEventMs).toBeUndefined();
 		expect(failure?.durationMs).toBeGreaterThanOrEqual(0);
-		expect(normalizeProviderError({ error }, model).retryable).toBe(false);
+		expect(normalizeProviderError({ error }, model)).toMatchObject({
+			code: "AI_TRANSPORT_FAILED",
+			faultLocation: "upstream",
+			retryable: true,
+		});
 	});
 
 	it.each([408, 429, 502, undefined])("honors a non-replayable transport for status %s", (status) => {

@@ -139,7 +139,7 @@ export function SubagentReplyCards({ blocks, exportMode }: { blocks: ToolCallBlo
 												className="absolute inset-y-0 -left-4 hidden w-4 border-l border-border group-first/child:top-1/2 group-last/child:bottom-1/2 after:absolute after:top-1/2 after:w-full after:border-t after:border-border group-first/child:after:top-0 group-last/child:after:top-full @xl:block"
 											/>
 										)}
-										<SubagentReplyCard task={task} now={now} onOpen={() => open(runtimeId, task.id)} />
+										<SubagentReplyCard runtimeId={runtimeId} task={task} now={now} onOpen={() => open(runtimeId, task.id)} />
 									</li>
 								))
 							) : (

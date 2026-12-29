@@ -26,6 +26,8 @@ export interface SubagentSnapshot {
 	readonly finalText?: string;
 	readonly errorMessage?: string;
 	readonly errorCode?: string;
+	/** 仅用于实时展示，不计入交付代次或持久化历史。 */
+	readonly retryAttempt?: number;
 	readonly usage: SubagentUsageSnapshot;
 	readonly generation: number;
 	readonly title?: string;
@@ -62,9 +64,9 @@ export interface SubagentTypeRegistryLike<TProfile = unknown> {
 	ids(): readonly SubagentTypeId[];
 }
 
-export interface SubagentChildEvent {
-	readonly type: "agent_start" | "agent_end";
-}
+export type SubagentChildEvent =
+	| { readonly type: "agent_start" | "agent_end" | "retry.end" }
+	| { readonly type: "retry.start"; readonly attempt: number };
 
 export type SubagentPromptOutcome =
 	| { readonly status: "completed" | "queued" | "cancelled" }
@@ -75,6 +77,8 @@ export interface SubagentChildHandle {
 	readonly sessionFile?: string;
 	/** 旧句柄可返回 void；有回执时以回执而非提前发出的生命周期事件裁决本轮。 */
 	prompt(text: string): Promise<void> | Promise<SubagentPromptOutcome>;
+	/** 复用已保存的输入，不追加新提示；旧句柄没有此能力时拒绝恢复。 */
+	retry?(): Promise<SubagentPromptOutcome>;
 	sendMessage(text: string): Promise<void>;
 	/** 只有当前轮确实消费才返回 true；false 保证本轮不会再消费，由调度器排队。 */
 	tryInject?(message: string): Promise<boolean>;

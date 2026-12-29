@@ -244,6 +244,20 @@ describe("Google Generative AI native adapter", () => {
 });
 
 describe("Google Vertex native adapter", () => {
+	it("does not recover invalid local Vertex configuration as a gateway failure", async () => {
+		vi.stubEnv("GOOGLE_CLOUD_PROJECT", "");
+		vi.stubEnv("GCLOUD_PROJECT", "");
+		vi.stubEnv("GOOGLE_CLOUD_LOCATION", "");
+		try {
+			for (const options of [{}, { project: "test" }]) {
+				const response = await createGoogleVertexAdapter().stream({ model: vertexModel, context, options });
+				await expect(response.result).rejects.toMatchObject({ phase: "resolve", retryable: false });
+			}
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
 	it("preserves partial text when Gemini requests continuation at the token limit", async () => {
 		const adapter = createGoogleVertexAdapter({
 			send: async () =>
@@ -331,7 +345,7 @@ describe("Google Gemini CLI native adapter", () => {
 		);
 	});
 
-	it("maps authentication failures and does not retry non-retryable 4xx responses", async () => {
+	it("maps remote authentication failures without retrying at the transport layer", async () => {
 		const fetch = vi.fn(async () => new Response("unauthorized", { status: 401 }));
 
 		await expectNativeFailure(
