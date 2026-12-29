@@ -504,6 +504,7 @@ export interface CompactionPreparation {
 export function prepareCompaction(
 	pathEntries: readonly CompactionHistoryEntry[],
 	settings: CompactionSettings,
+	forkContextMessages?: readonly AgentMessage[],
 ): CompactionPreparation | undefined {
 	if (pathEntries.length > 0 && pathEntries[pathEntries.length - 1].type === "compaction") {
 		return undefined;
@@ -520,7 +521,9 @@ export function prepareCompaction(
 	const boundaryEnd = pathEntries.length;
 
 	const usageStart = prevCompactionIndex >= 0 ? prevCompactionIndex : 0;
-	const usageMessages: AgentMessage[] = [];
+	// 父历史不写入子会话文档，不能作为保留切点；首次压缩后由活动分支的摘要承接。
+	const inherited = prevCompactionIndex < 0 ? forkContextMessages : undefined;
+	const usageMessages: AgentMessage[] = inherited ? [...inherited] : [];
 	for (let i = usageStart; i < boundaryEnd; i++) {
 		const msg = getMessageFromEntry(pathEntries[i]);
 		if (msg) usageMessages.push(msg);
@@ -573,7 +576,8 @@ export function prepareCompaction(
 
 	return {
 		firstKeptEntryId,
-		messagesToSummarize,
+		// 仅将父历史作为摘要背景，不能把父会话的文件操作算作子代理的工作。
+		messagesToSummarize: inherited ? [...inherited, ...messagesToSummarize] : messagesToSummarize,
 		turnPrefixMessages,
 		isSplitTurn: cutPoint.isSplitTurn,
 		tokensBefore,
@@ -656,7 +660,7 @@ export async function compact(
 						previousSummary,
 						generationOptions,
 					)
-				: Promise.resolve("No prior history."),
+				: Promise.resolve(previousSummary ?? "No prior history."),
 			generateTurnPrefixSummary(
 				turnPrefixMessages,
 				model,

@@ -5,7 +5,7 @@
  * 用户无感。采用时沿用生成时的切点，保留的尾巴比按当下重新切略大。只有上下文涨到硬上限
  * （阈值与窗口的中点）或模型报告溢出时，模型调用才会停下来等摘要。
  *
- * 指纹 = 上一次 compaction 边界之后、firstKeptEntryId 之前全部 entry id 链的
+ * 指纹 = 从上一次 compaction 边界（含）到 firstKeptEntryId 之前全部 entry id 链的
  * FNV-1a 哈希。rewind / 分支切换 / 编辑历史都会改变 id 链 → 指纹天然失效，
  * 无需额外事件监听。摘要仅存内存（会话重载后重新生成）。
  */
@@ -43,7 +43,8 @@ export function fingerprintCompactionPrefix(
 	}
 	const keptIndex = pathEntries.findIndex((entry) => entry.id === firstKeptEntryId);
 	if (keptIndex < boundaryStart) return undefined; // 含 -1（id 不在分支上）
-	const ids: string[] = [];
+	// 只压缩父快照时，首条保留消息不变，必须靠摘要边界区分前后两份历史。
+	const ids: string[] = boundaryStart > 0 ? [pathEntries[boundaryStart - 1].id] : [];
 	for (let i = boundaryStart; i < keptIndex; i++) {
 		ids.push(pathEntries[i].id ?? "");
 	}

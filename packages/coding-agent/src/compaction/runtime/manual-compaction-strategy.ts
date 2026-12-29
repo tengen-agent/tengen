@@ -12,6 +12,7 @@ import { toCompactionSessionEntries } from "./conversation-compaction-projection
 import { projectPinnedConversationDocument } from "./pinned-conversation-projection.js";
 
 export interface CodingAgentManualCompactionStrategyOptions {
+	readonly forkContextMessages?: CodingAgentContextRuntimeOptions["forkContextMessages"];
 	readonly resolveApiKey: CodingAgentContextRuntimeOptions["resolveApiKey"];
 	readonly hookRuntime: CodingAgentContextRuntimeOptions["hookRuntime"];
 	readonly generateCompaction: NonNullable<CodingAgentContextRuntimeOptions["generateCompaction"]>;
@@ -41,7 +42,7 @@ export class CodingAgentManualCompactionStrategy {
 		}
 
 		const entries = toCompactionSessionEntries(projectPinnedConversationDocument(input.document, pinnedContext));
-		const preparation = prepareCompaction(entries, settings);
+		const preparation = prepareCompaction(entries, settings, this.options.forkContextMessages);
 		if (!preparation) {
 			const lastEntry = entries[entries.length - 1];
 			if (lastEntry?.type === "compaction") throw new Error("Already compacted");

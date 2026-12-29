@@ -1,5 +1,6 @@
 import { type Api, type Message, type Model, providerAuthenticationError } from "@tengen/ai";
 import { runtimeFailureFromError } from "@tengen/runtime-core";
+import { selectConversationDocumentEntries } from "@tengen/runtime-core/conversation";
 import type {
 	ConsecutiveFailureCircuitBreaker,
 	ContextPreparationInput,
@@ -22,6 +23,7 @@ import {
 	estimateTokens,
 	getCompactionPressure,
 	getCompactThreshold,
+	PREFIRE_LEAD_PERCENT,
 	prepareCompaction,
 } from "../index.js";
 import type { BackgroundCompaction } from "./background-compaction.js";
@@ -40,6 +42,7 @@ import { projectPinnedConversationDocument } from "./pinned-conversation-project
 import { applyPinnedModelContext } from "./pinned-model-context-projection.js";
 
 export interface CodingAgentAutomaticCompactionStrategyOptions {
+	readonly forkContextMessages?: readonly Message[];
 	readonly resolveApiKey: CodingAgentContextRuntimeOptions["resolveApiKey"];
 	readonly hookRuntime: CodingAgentContextRuntimeOptions["hookRuntime"];
 	readonly memoryRollover: CodingAgentContextRuntimeOptions["memoryRollover"];
@@ -102,25 +105,39 @@ export class CodingAgentAutomaticCompactionStrategy {
 			canRecoverOverflow &&
 			model !== undefined &&
 			isOverflowFromCurrentModel(input.triggeringAssistantMessage, model, contextWindow);
+		const fork = this.options.forkContextMessages;
+		if (reason === "turn_start") {
+			// 只信任活动分支中已提交的压缩记录；生成失败、取消或回退到压缩前都保留原始前缀。
+			const compacted =
+				fork?.length &&
+				input.document &&
+				selectConversationDocumentEntries(input.document).some((entry) => entry.type === "compaction");
+			const messages = fork?.length && !compacted ? [...fork, ...input.messages] : [...input.messages];
+			const tokens = estimateContextTokens(messages).tokens;
+			this.options.recordEstimatedTokens(tokens);
+			return unchanged(messages, tokens);
+		}
 		const callMessages = overflow
 			? removeAssistantMessage(input.messages, input.triggeringAssistantMessage)
 			: [...input.messages];
-		const measuredMessages = reason === "turn_start" ? [...input.historyMessages] : callMessages;
-		const estimate = estimateContextTokens(measuredMessages);
 		const assembledTokens = estimateContextTokens(callMessages).tokens;
 		this.options.recordEstimatedTokens(assembledTokens);
-		if (reason === "turn_start") return unchanged(callMessages, assembledTokens);
 		if (!model || !input.document || contextWindow <= 0 || !settings.enabled) {
 			return unchanged(callMessages, assembledTokens);
 		}
 
-		const entries = toActiveCompactionSessionEntries(
+		if (reason === "assistant_error" && !overflow) return unchanged(callMessages, assembledTokens);
+		const pressure = overflow ? "overflow" : getCompactionPressure(assembledTokens, contextWindow, settings);
+		if (pressure === "below") return unchanged(callMessages, assembledTokens);
+		let entries = toActiveCompactionSessionEntries(
 			projectPinnedConversationDocument(input.compactionSourceDocument ?? input.document, pinnedContext),
 		);
-
-		if (reason === "assistant_error" && !overflow) return unchanged(callMessages, assembledTokens);
-		const pressure = overflow ? "overflow" : getCompactionPressure(estimate.tokens, contextWindow, settings);
-		if (pressure === "below") return unchanged(callMessages, assembledTokens);
+		// 首轮派发前没有可用切点。保留从第一条子会话记录起的全部内容，包括任务前的附加上下文。
+		if (fork?.length && input.compactionSourceDocument && entries.length === 0) {
+			entries = toActiveCompactionSessionEntries(
+				projectPinnedConversationDocument(input.document, pinnedContext),
+			).slice(0, 1);
+		}
 		const compactionReason = overflow ? "overflow" : "threshold";
 		const report = (observation: CompactionEndObservation) =>
 			input.reportObservation({ type: "compaction.end", reason: compactionReason, source: "agent", ...observation });
@@ -128,7 +145,7 @@ export class CodingAgentAutomaticCompactionStrategy {
 			input.reportObservation({
 				type: "compaction.start",
 				reason: compactionReason,
-				contextTokens: estimate.tokens,
+				contextTokens: assembledTokens,
 				contextWindow,
 				thresholdTokens: getCompactThreshold(contextWindow, settings),
 				source: "agent",
@@ -147,7 +164,17 @@ export class CodingAgentAutomaticCompactionStrategy {
 			}
 		}
 		if (!job) {
-			const preparation = prepareCompaction(entries, settings);
+			const preparation = prepareCompaction(entries, settings, fork);
+			// 高用量回执可能来自不可压缩的固定开销。首次摘要后，等可移除的新增历史
+			// 累积到预压缩提前量（最多一个预留区）再发起摘要；真实溢出仍立即恢复。
+			if (fork?.length && !overflow && preparation?.previousSummary !== undefined) {
+				const minimum = Math.min(settings.reserveTokens, Math.floor((contextWindow * PREFIRE_LEAD_PERCENT) / 100));
+				const removable = [...preparation.messagesToSummarize, ...preparation.turnPrefixMessages].reduce(
+					(total, message) => total + estimateTokens(message),
+					0,
+				);
+				if (removable < minimum) return unchanged(callMessages, assembledTokens);
+			}
 			const skipReason = this.skipReason(preparation);
 			if (skipReason || !preparation) {
 				// Crossing the threshold again is checked on every model call; a skip there is not news

@@ -100,6 +100,7 @@ export class DefaultCodingAgentContextRuntime
 			readCompactionWorkState: options.readCompactionWorkState,
 		};
 		this.automaticCompaction = new CodingAgentAutomaticCompactionStrategy({
+			forkContextMessages: options.forkContextMessages,
 			resolveApiKey: options.resolveApiKey,
 			hookRuntime: options.hookRuntime,
 			memoryRollover: options.memoryRollover,
@@ -113,6 +114,7 @@ export class DefaultCodingAgentContextRuntime
 			timeoutMs: options.automaticCompactionTimeoutMs,
 		});
 		this.manualCompaction = new CodingAgentManualCompactionStrategy({
+			forkContextMessages: options.forkContextMessages,
 			resolveApiKey: options.resolveApiKey,
 			hookRuntime: options.hookRuntime,
 			generateCompaction,
@@ -264,7 +266,7 @@ export class DefaultCodingAgentContextRuntime
 		if (entries.at(-1)?.type === "compaction") {
 			return { status: "ineligible", reason: "already_compacted" };
 		}
-		return prepareCompaction(entries, this.readSettings())
+		return prepareCompaction(entries, this.readSettings(), this.options.forkContextMessages)
 			? { status: "eligible" }
 			: { status: "ineligible", reason: "insufficient_history" };
 	}

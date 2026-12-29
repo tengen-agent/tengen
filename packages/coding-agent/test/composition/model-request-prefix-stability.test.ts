@@ -11,7 +11,7 @@ import {
 	type Model,
 } from "@tengen/ai";
 import { afterEach, describe, expect, it } from "vitest";
-import type { CompactionSettings } from "../../src/compaction/index.js";
+import type { CompactionPreparation, CompactionSettings } from "../../src/compaction/index.js";
 import type { CodingAgentRuntimeModelSource } from "../../src/public-api/host-services.js";
 import { createCodingAgentRuntimeComposition } from "../fixtures/conversation-persistence.js";
 
@@ -64,7 +64,110 @@ describe("model request prefix stability", () => {
 		expect(JSON.stringify(secondTurn?.messages[0])).toContain("Ship the compaction fix");
 	});
 
+	const fork: Message[] = [{ role: "user", content: "parent-only background", timestamp: 1 }];
+	const forkSettings = { enabled: true, keepRecentTokens: 0, reserveTokens: 5_000, minFreePercent: 90 };
+
+	it("summarizes the inherited snapshot once and never restores it on follow-up child turns", async () => {
+		const summaries: CompactionPreparation[] = [];
+		const requests = await recordRequests({
+			settings: forkSettings,
+			reportedInputTokens: 6_000,
+			forkContextMessages: fork,
+			summaries,
+		});
+		expect(JSON.stringify(requests[0]?.messages)).toContain("parent-only background");
+		expect(summaries[0]?.messagesToSummarize).toContainEqual(fork[0]);
+		for (const request of requests.slice(1)) {
+			const messages = JSON.stringify(request.messages);
+			expect(messages).toContain("condensed background");
+			expect(messages).not.toContain("parent-only background");
+		}
+		expect(JSON.stringify(requests[2]?.messages)).toContain("second task");
+		expect(summaries).toHaveLength(1);
+	});
+
+	it("keeps the tool call and result but not the inherited snapshot in the same turn", async () => {
+		const summaries: CompactionPreparation[] = [];
+		const requests = await recordRequests({
+			settings: forkSettings,
+			reportedInputTokens: 6_000,
+			forkContextMessages: fork,
+			summaries,
+			prompts: ["check the time"],
+			callToolFirst: true,
+		});
+		expect(requests).toHaveLength(2);
+		const next = requests[1]?.messages;
+		expect(JSON.stringify(next)).toContain("condensed background");
+		expect(JSON.stringify(next)).not.toContain("parent-only background");
+		expect(next?.slice(-2)).toMatchObject([
+			{ role: "assistant", content: [{ type: "toolCall", id: "clock" }] },
+			{ role: "toolResult", toolCallId: "clock", isError: false },
+		]);
+	});
+
+	it("can compact an oversized fork before the first model call without losing the child task", async () => {
+		const summaries: CompactionPreparation[] = [];
+		const requests = await recordRequests({
+			settings: { ...forkSettings, keepRecentTokens: 1_000 },
+			reportedInputTokens: 100,
+			forkContextMessages: [{ role: "user", content: "parent-only background".repeat(1_200), timestamp: 1 }],
+			summaries,
+			prompts: ["child task"],
+		});
+		expect(summaries).toHaveLength(1);
+		expect(summaries[0]?.tokensBefore).toBeGreaterThan(5_500);
+		const messages = JSON.stringify(requests[0]?.messages);
+		expect(messages).toContain("condensed background");
+		expect(messages).toContain("child task");
+		expect(messages).not.toContain("parent-only background");
+	});
+
+	it("compacts again after enough new child work without re-summarizing the raw fork", async () => {
+		const summaries: CompactionPreparation[] = [];
+		await recordRequests({
+			settings: forkSettings,
+			reportedInputTokens: 6_000,
+			forkContextMessages: fork,
+			summaries,
+			prompts: ["first task", "next task".repeat(500), "continue"],
+		});
+		expect(summaries[1]?.previousSummary).toContain("condensed background");
+		expect(summaries[1]?.messagesToSummarize).not.toContainEqual(fork[0]);
+		expect(JSON.stringify(summaries[1]?.turnPrefixMessages)).toContain("next task");
+	});
+
+	it("replaces the fork after manual compaction even with automatic compaction disabled", async () => {
+		const summaries: CompactionPreparation[] = [];
+		const requests = await recordRequests({
+			settings: { ...forkSettings, enabled: false },
+			reportedInputTokens: 100,
+			forkContextMessages: fork,
+			summaries,
+			manualAfterFirst: true,
+		});
+		expect(summaries[0]?.messagesToSummarize).toContainEqual(fork[0]);
+		expect(JSON.stringify(requests[1]?.messages)).toContain("condensed background");
+		expect(JSON.stringify(requests[1]?.messages)).not.toContain("parent-only background");
+	});
+
+	it("keeps inherited history until a summary is successfully committed", async () => {
+		const requests = await recordRequests({
+			settings: forkSettings,
+			reportedInputTokens: 6_000,
+			forkContextMessages: fork,
+		});
+		expectAppendOnly(requests);
+		expect(
+			requests[2]?.messages.filter((message) => JSON.stringify(message).includes("parent-only background")),
+		).toHaveLength(1);
+	});
+
 	async function recordRequests(options: {
+		readonly forkContextMessages?: readonly Message[];
+		readonly summaries?: CompactionPreparation[];
+		readonly manualAfterFirst?: boolean;
+		readonly callToolFirst?: boolean;
 		readonly settings: CompactionSettings;
 		readonly reportedInputTokens: number;
 		readonly useDefaultCompaction?: boolean;
@@ -78,12 +181,20 @@ describe("model request prefix stability", () => {
 			modelRegistry: modelRegistry(),
 			initialModel: MODEL,
 			initialThinkingLevel: "off",
-			activation: { mode: "explicit", toolNames: [] },
+			activation: { mode: "explicit", toolNames: options.callToolFirst ? ["current_time"] : [] },
 			resolveCompactionSettings: () => options.settings,
 			...(options.useDefaultCompaction
 				? {}
 				: {
-						generateCompaction: async () => {
+						generateCompaction: async (preparation: CompactionPreparation) => {
+							if (options.summaries) {
+								options.summaries.push(preparation);
+								return {
+									summary: "condensed background",
+									firstKeptEntryId: preparation.firstKeptEntryId,
+									tokensBefore: preparation.tokensBefore,
+								};
+							}
 							throw new Error("compaction is unavailable in this test");
 						},
 					}),
@@ -92,14 +203,24 @@ describe("model request prefix stability", () => {
 				const text = isSummaryRequest(context)
 					? "<summary>## Primary Goal\nShip the compaction fix for the long-running task.\n\n## Next Steps\n1. Run the second task.</summary>"
 					: `answer ${requests.length}`;
-				return new RecordedAssistantStream(assistantMessage(text, options.reportedInputTokens));
+				const message = assistantMessage(text, options.reportedInputTokens);
+				if (options.callToolFirst && requests.length === 1) {
+					message.stopReason = "toolUse";
+					message.content = [{ type: "toolCall", id: "clock", name: "current_time", arguments: {} }];
+				}
+				return new RecordedAssistantStream(message);
 			},
 		});
 		cleanups.push(() => composition.dispose());
-		const session = await composition.createSession({ sessionId: "prefix", cwd: conversationDir });
+		const session = await composition.createSession({
+			sessionId: "prefix",
+			cwd: conversationDir,
+			forkContextMessages: options.forkContextMessages,
+		});
 		cleanups.push(() => session.dispose());
 		for (const text of options.prompts ?? ["first task", "second task", "third task"]) {
 			await expect(session.prompt({ text })).resolves.toMatchObject({ status: "completed" });
+			if (options.manualAfterFirst && requests.length === 1) await session.compact();
 		}
 		return requests;
 	}
@@ -140,7 +261,8 @@ class RecordedAssistantStream extends EventStream<AssistantMessageEvent, Assista
 				throw new Error("Unexpected assistant event");
 			},
 		);
-		queueMicrotask(() => this.push({ type: "done", reason: "stop", message }));
+		const reason = message.stopReason === "toolUse" ? "toolUse" : "stop";
+		queueMicrotask(() => this.push({ type: "done", reason, message }));
 	}
 }
 
@@ -171,7 +293,7 @@ function assistantMessage(text: string, inputTokens: number): AssistantMessage {
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 		},
 		stopReason: "stop",
-		timestamp: 2,
+		timestamp: Date.now(),
 	};
 }
 
